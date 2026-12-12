@@ -482,6 +482,35 @@ def _resampling_reference(first, last):
     return 0
 
 
+def _resample_wide_integers(x, y, anchor, *, cancelled_callback=None):
+    """Interpolate before narrowing when no shared offset preserves all bits."""
+    count = len(x)
+    first = sample_fraction(x[0])
+    step = (sample_fraction(x[-1]) - first) / (count - 1)
+    result = np.empty(count)
+    total = Fraction()
+    segment = 0
+    left, right = first, sample_fraction(x[1])
+    before, after = sample_fraction(y[0]) - anchor, sample_fraction(y[1]) - anchor
+    for index in _checked_items(range(count), cancelled_callback):
+        target = first + index * step
+        while target > right:
+            segment += 1
+            if segment % 1024 == 0:
+                _check_cancelled(cancelled_callback)
+            left, right = right, sample_fraction(x[segment + 1])
+            before, after = after, sample_fraction(y[segment + 1]) - anchor
+        value = before + (after - before) * (target - left) / (right - left)
+        result[index] = float(value)
+        total += value
+        # Unrelated segment widths can cause unbounded denominator growth.
+        # Retain exact ties for ordinary grids. For very large denominators,
+        # bound the mean error well below the smallest binary64 (2**-1074).
+        if total.denominator.bit_length() > 2048:
+            total = Fraction((total.numerator << 1100) // total.denominator, 1 << 1100)
+    return result, total / count
+
+
 def native_fourier_transform(
     x: np.ndarray, y: np.ndarray, *, subtract_mean=False, cancelled_callback=None,
 ):
@@ -520,10 +549,12 @@ def native_fourier_transform(
         # unnormalized sum can overflow, not just before normalization.
         y = y.astype(np.float64)
     dc_offset = None
+    recorded_samples = y
+    resampling_anchor = Fraction()
     if y.dtype.kind in "iu":
         if resampled:
             anchor = _resampling_reference(int(y[0]), int(y[-1]))
-            dc_offset = Fraction(anchor)
+            resampling_anchor = dc_offset = Fraction(anchor)
             if subtract_mean:
                 dc_offset -= Fraction(sum(map(int, _checked_items(y, cancelled_callback))), len(y))
             y = np.fromiter((int(value) - anchor for value in _checked_items(y, cancelled_callback)),
@@ -540,7 +571,7 @@ def native_fourier_transform(
                      for value in _checked_items(y, cancelled_callback)]
             offset = (_resampling_reference(exact[0], exact[-1]) if resampled else
                       sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact))
-            dc_offset = Fraction(offset)
+            resampling_anchor = dc_offset = Fraction(offset)
             if subtract_mean:
                 dc_offset -= sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact)
             y = np.array([float(value - offset)
@@ -571,8 +602,15 @@ def native_fourier_transform(
     if acquired_mean is not None:
         dc_offset = (float_anchor or Fraction()) - acquired_mean
     # Match PyQtGraph's uniformity tolerance and normalized real FFT.
+    resampled_mean = None
     if resampled:
-        y = _resample_fft_samples(x, y, recorded_coordinates, cancelled_callback=cancelled_callback)
+        if (recorded_samples.dtype.kind in "iu" or exact_objects) and np.max(np.abs(y)) >= 2**53:
+            y, resampled_mean = _resample_wide_integers(
+                recorded_coordinates, recorded_samples, resampling_anchor,
+                cancelled_callback=cancelled_callback,
+            )
+        else:
+            y = _resample_fft_samples(x, y, recorded_coordinates, cancelled_callback=cancelled_callback)
         if dc_offset is None and np.all(np.isfinite(y)):
             if float_anchor is None:
                 float_dc = finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
@@ -592,7 +630,9 @@ def native_fourier_transform(
     if dc_offset is not None:
         # Resampling may change the centered mean. Restore its signed
         # value before taking the magnitude, retaining the exact offset.
-        if resampled:
+        if resampled_mean is not None:
+            dc_offset += resampled_mean
+        elif resampled:
             dc_offset += exact_finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
         magnitudes[0] = abs(_fraction_as_float(dc_offset))
     elif float_dc is not None:

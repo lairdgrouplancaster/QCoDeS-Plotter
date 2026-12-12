@@ -170,6 +170,37 @@ def test_fft_skipped_spike_preserves_display_and_export(fft_plots, no_callback_e
             np.testing.assert_array_equal(actual, raw)
 
 
+@pytest.mark.parametrize("fft_plots", [
+    dict(case, heatmap=heatmap)
+    for heatmap in (False, True) for case in (
+        {"x": [0, 1, 4, 6, 8], "y": [2**60 + 1, 0, 0, 0, -(2**60)]},
+        {"x": [0, 1, 3, 4, 8], "y": [0, 2**60 + 1, -(2**60), 0, 0]},
+    )
+], indirect=True)
+def test_wide_integer_fft_retains_cancellation(fft_plots, no_callback_errors, tmp_path):
+    _, plots, x, _ = fft_plots
+    # The grid [0, 2, 4, 6, 8] retains the two endpoints in the first
+    # sweep. In the second it samples a single impulse of height 1/2.
+    # Both acquired means are 1/5, before any uniform interpolation.
+    impulse = x[2] == 3
+    for plot in plots:
+        plot.line.setDynamicRangeLimit(None)
+        click_control(plot, "fftCheck")
+        for subtract in (False, True):
+            if subtract:
+                click_control(plot, "subtractMeanCheck")
+            expected = .1 if impulse else (0. if subtract else .2)
+            for item in (plot.line, plot.line.curve):
+                assert item.getData()[1][0] == expected
+                if impulse:
+                    np.testing.assert_allclose(item.getData()[1], .1, rtol=1e-14)
+            path = tmp_path / "spectrum.csv"
+            plot._capture_line_csv(CSVExporter(plot.plot), transformed=True).write(path)
+            with path.open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.reader(stream))[1:]
+            assert float(rows[0][1]) == expected
+
+
 @pytest.mark.parametrize("fft_plots", [_OFFSET_CASES[0]], indirect=True)
 def test_integer_fft_retains_fractional_limit_cells(fft_plots, no_callback_errors, tmp_path):
     _window, (plot, _other), _x, y = fft_plots
