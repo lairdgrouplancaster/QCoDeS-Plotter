@@ -387,7 +387,7 @@ The main window is the database and run-selection hub.
 Common actions:
 
 * `File -> Load database…` loads a QCoDeS database.
-* **File → Recent databases** reopens a recently used database. When filenames match, the menu includes enough parent folders to distinguish them. If qPlot cannot save the list, newly opened databases still appear here for this session. Choose **Details** in the notice to see the settings path and error. Opening a database again retries the save.
+* **File → Recent databases** reopens a recently used database. When filenames match, the menu includes enough parent folders to distinguish them. qPlot checks availability when you choose an entry. If a file is missing, qPlot leaves the current database open. You can try the same entry again after reconnecting the drive. If qPlot cannot save the list, newly opened databases still appear here for this session. Choose **Details** in the notice to see the settings path and error. Opening a database again retries the save.
 * **File → Refresh runs and live plots** checks the current database for new runs and refreshes all
   live plot windows once.
 * `File -> Open database folder` opens the folder containing the loaded

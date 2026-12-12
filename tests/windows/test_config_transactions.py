@@ -20,6 +20,7 @@ from qplot.windows._window_controls import (
     ask_confirmation_with_dont_ask_again,
 )
 from qplot.windows.plot2d import plot2d
+from tests.support.windows.pending_close_all_publication import _protected_artifacts
 from tests.support.windows.plot_integration import build_line_database, wait_for
 from tests.support.windows.typed_run_keyboard_launch import (
     typed_run_window as typed_run_window,
@@ -555,6 +556,37 @@ def test_recent_database_save_failure_keeps_menu_and_load_usable(typed_run_windo
     assert config().get(key) == [third, second, original]
     assert not notice.isVisible()
     assert not notice.details.text()
+
+
+def test_missing_recent_database_can_be_retried_when_available(typed_run_window, tmp_path):
+    window, runs = typed_run_window
+    current = window.fileTextbox.text()
+    returning = tmp_path / "returning.db"
+    history = [current, str(returning)]
+    key = "file.recent_file_paths"
+    window.config.update(key, history)
+    window.refresh_recent_database_menu()
+    _, retry = window.recentDatabaseMenu.actions()
+
+    assert retry.isEnabled()
+    with patch.object(window, "show_error") as error:
+        retry.trigger()
+        error.assert_called_once_with(
+            "Database Load Failed", "The selected database file could not be found.", str(returning),
+        )
+    assert not window._database_load_active
+    assert window.fileTextbox.text() == current
+    assert window._selected_run_guid == runs[-1][1]
+    assert config().get(key) == history
+    assert not returning.exists()
+
+    _, guid, _ = build_line_database(returning, 5)
+    baseline = _protected_artifacts(returning)
+    retry.trigger()
+    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    assert window.fileTextbox.text() == str(returning)
+    assert config().get(key) == [str(returning), current]
+    assert _protected_artifacts(returning) == baseline
 
 
 def test_recent_database_menu_disambiguates_only_shared_names(typed_run_window, tmp_path):

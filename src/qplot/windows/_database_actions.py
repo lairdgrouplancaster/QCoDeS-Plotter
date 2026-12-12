@@ -1695,7 +1695,8 @@ class DatabaseActionsMixin:
             action = QtGui.QAction(label.replace("&", "&&"), self.recentDatabaseMenu)
             action.setToolTip(path)
             action.setStatusTip(path)
-            action.setEnabled(os.path.isfile(path))
+            # A disconnected drive may return. load_database_path checks
+            # availability when selected, without probing every recent path.
             action.triggered.connect(
                 lambda _, filename=path: self.load_database_path(filename)
             )
