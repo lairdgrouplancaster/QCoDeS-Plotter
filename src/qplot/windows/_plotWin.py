@@ -464,6 +464,19 @@ class plotWidget(
             self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
 
 
+    def close(self) -> bool:
+        # Qt ignores a second close() while an export confirmation is running.
+        # Source replacement and shutdown cancel exports before closing plots.
+        # Finish the original event now so its specialised handler can release
+        # the dataset before the caller evicts it. It also dismisses the prompt.
+        pending = self.__dict__.get("_pending_export_close")
+        if pending is not None and not pending_export_message(self):
+            self._pending_export_close = None
+            super().event(pending)
+            return pending.isAccepted()
+        return super().close()
+
+
     def event(self, event):
         # Menu hover tips must not create a bottom status bar or overwrite the
         # persistent operation message in the window header.
@@ -473,7 +486,14 @@ class plotWidget(
             # Confirm before a specialised plot's closeEvent releases its data.
             warning = pending_export_message(self)
             if warning:
-                if not confirm_action(self, "Close plot?", warning, affirmative="Close plot"):
+                self._pending_export_close = event
+                try:
+                    confirmed = confirm_action(self, "Close plot?", warning, affirmative="Close plot")
+                finally:
+                    self._pending_export_close = None
+                if self._closed:
+                    return True
+                if not confirmed:
                     event.ignore()
                     return True
                 cancel_owner_exports(self)

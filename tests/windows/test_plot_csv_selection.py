@@ -2,12 +2,15 @@
 
 import csv
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows import _database_actions
 from qplot.windows._export_tasks import start_export_task
 from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
 from tests.support.windows.mixed_plot_drops import _added, _drop, _wait_for
@@ -74,6 +77,83 @@ def test_closing_warns_only_for_affected_unfinished_exports(mixed_plot, tmp_path
         _wait_for(lambda: plot_task.done and raw_task.done)
     assert raw_task.stage.published == (scope != "database")
     assert not plot_task.stage.published
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "confirm", "replacement"])
+def test_source_replacement_during_plot_export_confirmation(mixed_plot, tmp_path, monkeypatch, outcome):
+    main, plot, _runs = mixed_plot
+    entered, release = threading.Event(), threading.Event()
+    target = tmp_path / "pending.csv"
+    closed, dismissed, failures = [], [], []
+    plot.closed.connect(lambda owner: closed.append(owner._dataset_key in main.dataset_holder))
+
+    def writer(filename, *_args):
+        entered.set()
+        assert release.wait(30)
+        Path(filename).write_bytes(b"x,y\n1,2\n")
+
+    def respond():
+        box = qtw.QApplication.activeModalWidget()
+        if not isinstance(box, qtw.QMessageBox):
+            return
+        timer.stop()
+        try:
+            assert box.parent() is plot
+            if outcome == "replacement":
+                # Simulate just one changed identity during automatic refresh.
+                # The real reader reopens the untouched temporary database.
+                observe = _database_actions.database_instance
+
+                def changed(path):
+                    monkeypatch.setattr(_database_actions, "database_instance", observe)
+                    return replace(observe(path), identity=(999999, 8888888))
+
+                monkeypatch.setattr(_database_actions, "database_instance", changed)
+                main.refreshMain(automatic=True)
+                assert main._database_load_active
+            elif outcome == "confirm":
+                next(button for button in box.buttons() if button.text() == "Close plot").click()
+            else:
+                box.button(qtw.QMessageBox.StandardButton.Cancel).click()
+            dismissed.append(sip.isdeleted(box) or not box.isVisible())
+        except Exception as error:
+            failures.append(error)
+        finally:
+            if not sip.isdeleted(box) and box.isVisible():
+                box.reject()
+
+    def abort():
+        for box in plot.findChildren(qtw.QMessageBox):
+            if box.isVisible():
+                box.reject()
+
+    task = start_export_task(plot, title="Plot data", destination=target, writer=writer)
+    timer = QtCore.QTimer()
+    timer.timeout.connect(respond)
+    timeout = QtCore.QTimer()
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(abort)
+    try:
+        _wait_for(entered.is_set)
+        timer.start(10)
+        timeout.start(15_000)
+        plot.close()
+        assert timeout.isActive()
+    finally:
+        timer.stop()
+        timeout.stop()
+        release.set()
+        _wait_for(lambda: task.done and not main._database_load_active)
+    if failures:
+        raise failures[0]
+    assert dismissed == [True]
+    if outcome == "cancel":
+        assert not closed and plot in main.windows and plot.isVisible()
+        assert plot.ds.guid == plot._dataset_key.guid
+        assert task.stage.published and target.read_bytes() == b"x,y\n1,2\n"
+    else:
+        assert closed == [True] and plot not in main.windows
+        assert task.cancelled and not target.exists()
 
 
 def _select(dialog, item):
