@@ -263,6 +263,9 @@ class RunListTooltipTestCase(unittest.TestCase):
             self.assertEqual(non_single, [True, True])
         finally:
             if "run_list" in locals():
+                # QTest.mouseClick leaves the synthetic Ctrl modifier on
+                # QApplication, affecting later ExtendedSelection widgets.
+                QTest.keyRelease(run_list, QtCore.Qt.Key.Key_Control)
                 run_list.hide()
                 run_list.deleteLater()
                 qtw.QApplication.sendPostedEvents(
