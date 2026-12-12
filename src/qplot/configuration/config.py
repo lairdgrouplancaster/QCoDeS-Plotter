@@ -125,7 +125,11 @@ class config:
         self.schema = self.load_config(self.default__schema_file)
         self.startup_warning = None
         
+        # Recovery may only replace the file we attempted to load. Another
+        # viewer can finish recovery and save preferences during validation.
+        original_signature = None
         try:
+            original_signature = _settings_signature(self.default_file)
             loaded_config = self.load_config(self.default_file)
         except FileNotFoundError as error:
             # A read can fail with ENOENT even when the settings path still
@@ -156,7 +160,10 @@ class config:
             # JSONDecodeError subclasses ValueError. The decoder also raises
             # ValueError for integer conversion limits and RecursionError for
             # excessive nesting; these concern only the user settings read.
-            self._recover_invalid_config(error)
+            if original_signature is None:
+                self._recover_unreadable_config(error)
+                return
+            self._recover_invalid_config(error, original_signature)
         except OSError as error:
             self._recover_unreadable_config(error)
         else:
@@ -169,7 +176,7 @@ class config:
                 self.validate(loaded_config)
                 self.config = loaded_config
             except jsonschema.ValidationError as error:
-                self._recover_invalid_config(error)
+                self._recover_invalid_config(error, original_signature)
         
     
     def __str__(self) -> str:
@@ -486,7 +493,7 @@ class config:
         return config
 
 
-    def _recover_invalid_config(self, original_error):
+    def _recover_invalid_config(self, original_error, original_signature):
         """Use defaults after an invalid config without risking the original."""
 
         diagnostic = original_error
@@ -504,13 +511,10 @@ class config:
             "Invalid configuration was reset to defaults; the original "
             "settings were backed up."
             )
+        self._invalid_settings_signature = original_signature
         try:
-            self._invalid_settings_signature = _settings_signature(self.default_file)
             self._ensure_recovery_backup()
         except OSError as error:
-            if self._invalid_settings_signature is None:
-                self._recover_unreadable_config(error)
-                return
             self._record_startup_persistence_failure(
                 "Could not back up invalid configuration at "
                 f"{self.default_file}",

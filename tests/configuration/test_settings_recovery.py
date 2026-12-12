@@ -242,6 +242,30 @@ def test_failed_backup_retry_preserves_newer_settings(settings_path):
     assert not list(settings_path.parent.glob("config.invalid*"))
 
 
+@pytest.mark.parametrize("original", [b"[", b"{}"], ids=["invalid-json", "invalid-schema"])
+def test_recovery_preserves_settings_saved_after_the_invalid_read(settings_path, original):
+    settings_path.write_bytes(original)
+
+    class PausedStartup(config):
+        def load_config(self, path):
+            try:
+                return super().load_config(path)
+            finally:
+                # Another session finishes recovery and saves preferences
+                # after our file closes, before our startup handles the error.
+                if path == self.default_file:
+                    config().update("user_preference.theme", "dark")
+
+    session = PausedStartup()
+    assert session.startup_warning
+    assert config().get("user_preference.theme") == "dark"
+    with pytest.raises(OSError, match="changed"):
+        session.update("file.recent_file_paths", ["new.db"])
+    assert config().get("user_preference.theme") == "dark"
+    backups = list(settings_path.parent.glob("config.invalid*"))
+    assert [backup.read_bytes() for backup in backups] == [original]
+
+
 def test_backup_source_open_failure_closes_and_removes_empty_backup(settings_path):
     original = b'invalid'
     settings_path.write_bytes(original)
