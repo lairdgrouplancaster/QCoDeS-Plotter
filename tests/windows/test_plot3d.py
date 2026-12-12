@@ -37,6 +37,40 @@ from tests.support.windows.plot_integration import (
 )
 
 
+def test_skipped_refresh_keeps_export_on_the_rendered_plane(tmp_path, main, monkeypatch):
+    window, errors = main
+    path = tmp_path / "skipped.db"
+    guid = build_volume(path, array=True, gate_points=[-3., 1., 5., 9.])
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    plot = window.windows[0]
+    plot.spinBox.setValue(0.)
+    plot.select_slice(1)
+    wait_for(lambda: loaded(plot) and plot.slice_frame.depth == 2.5)
+    shown = plot.image.image.copy()
+
+    def interrupt(_worker):
+        raise AttributeError("interrupted immediately before display")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(plot.plot_state_overlay, "rendering", interrupt)
+        plot.select_slice(2)
+        wait_for(lambda: plot.plot_state_overlay.title_label.text() == "Refresh skipped")
+    captured = plot._capture_heatmap_csv()
+    np.testing.assert_array_equal(plot.image.image, shown)
+    np.testing.assert_array_equal(captured.grid, shown)
+    assert dict(captured.constants)["field (V)"] == 2.5
+    plot.refresh_plot_data()
+    wait_for(lambda: loaded(plot) and plot.slice_frame.depth == 4.)
+    np.testing.assert_array_equal(plot.image.image, shown + 150)
+    np.testing.assert_array_equal(plot._capture_heatmap_csv().grid, plot.image.image)
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+    assert not errors
+
+
 def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     window, errors = main
     path = tmp_path / "colour.db"

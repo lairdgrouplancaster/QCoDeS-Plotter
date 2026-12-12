@@ -822,7 +822,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
             self.show_plot_state("Refresh skipped", str(err), kind="error")
             if not self._refresh_publication_source_is_current(worker):
                 return False
-            self._discard_refresh_publication(worker)
+            # The renderer still shows the previous samples. Restore the
+            # matching export fields and cache without rejecting the source
+            # or suppressing the next scheduled refresh.
+            self._publication_owner().rollback(worker, getattr(self, "worker", None), self.__dict__)
+            worker._qplot_display_commit_ready = False
             return None
 
         except Exception:
