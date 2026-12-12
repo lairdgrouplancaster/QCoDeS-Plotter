@@ -725,7 +725,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         ui.linkCombo.currentIndexChanged.connect(lambda _index: self._axis_scale_link_changed(axis))
         ui.visibleOnlyCheck.toggled.connect(lambda checked: self._axis_scale_visible_only_toggled(axis, checked))
         ui.invertCheck.toggled.connect(lambda checked: self._axis_scale_invert_toggled(axis, checked))
-        ui.logCheck.toggled.connect(lambda checked: self._axis_scale_log_toggled(axis, checked))
+        ui.logCheck.toggled.connect(lambda checked: self._axis_scale_log_toggled(axis, checked, from_editor=True))
         return ui
 
     def _remember_axis_edit(self, axis: _AxisName) -> None:
@@ -852,7 +852,9 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             view.linkView(number, target)
 
     @contextmanager
-    def _pause_following_range_links(self) -> Iterator[None]:
+    def _pause_following_range_links(
+        self, *, replacement: "PlotAxisScalingMixin | None" = None,
+    ) -> Iterator[None]:
         """Hold other windows at their current range until their target has moved."""
         followers = []
         for window in qtw.QApplication.topLevelWidgets():
@@ -871,7 +873,18 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             yield
         finally:
             for window, axis, link in followers:
-                window._apply_range_link(axis, link)
+                if sip.isdeleted(window) or window.__dict__.get("_closed"):
+                    continue
+                destination: _RangeLink | None = link
+                if replacement is not None and self.__dict__.get("_closed"):
+                    # A promoted source has its own original orientation.
+                    # Keep links on surviving displayed sides only.
+                    side = self._axis_in_original_orientation(link.axis)
+                    if window is replacement or not replacement._axis_scale_axis_is_used(side):
+                        destination = None
+                    else:
+                        destination = _RangeLink(ref(replacement), replacement._axis_in_original_orientation(side))
+                window._apply_range_link(axis, destination)
                 controls = window.__dict__.get("_axis_scale_controls", {}).get(axis)
                 if controls is not None:
                     with QtCore.QSignalBlocker(controls.linkCombo):
@@ -892,6 +905,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self._ensure_trace_axis_viewboxes(top=need_top, right=need_right)
         saved = {axis: self._capture_axis_settings(axis) for axis, other in _TRANSPOSED_AXIS.items()
                  if axis in used or other in used}
+        invalid = {axis: ui.rangeEntry.invalid_edits() for axis, ui in self._axis_scale_controls.items()
+                   if axis in saved}
         dialog = self.__dict__.get("_plot_appearance_dialog")
         if dialog is not None and dialog._session_active and not dialog._session_finishing:
             for axis in used:
@@ -917,7 +932,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                         if dialog is not None and (dialog._session_active or dialog._session_finishing):
                             dialog.transpose_axis_edits(_TRANSPOSED_AXIS)
                     for axis, settings in saved.items():
-                        self._restore_axis_settings(_TRANSPOSED_AXIS[axis] if transposed else axis, settings)
+                        destination = _TRANSPOSED_AXIS[axis] if transposed else axis
+                        self._restore_axis_settings(destination, settings)
+                        if invalid.get(axis):
+                            self._axis_scale_controls[destination].rangeEntry.restore_invalid_edits(invalid[axis])
                 finally:
                     self._swapping_axis_scales = False
                     for axis in self._axis_scale_controls:
@@ -936,7 +954,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self._axis_scale_log_mode(axis), self._range_link(axis),
         )
 
-    def _restore_axis_settings(self, axis: _AxisName, saved: _AxisSettings) -> None:
+    def _restore_axis_settings(self, axis: _AxisName, saved: _AxisSettings, *, clear_draft: bool = True) -> None:
         """Restore the edited side independently of live updates on the other axes."""
         if not self.__dict__.get("_swapping_axis_scales") and not self._axis_scale_axis_is_used(axis):
             return
@@ -962,7 +980,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self._axis_scale_mouse_toggled(axis, saved.mouse)
         self._axis_scale_invert_toggled(axis, saved.inverted)
         ui = self._axis_scale_controls.get(axis)
-        if ui is not None:
+        if ui is not None and clear_draft:
             ui.rangeEntry.restore()
         # Restore the saved viewport before resuming live fits.
         self._apply_axis_scale_manual_limits(axis, limits)
@@ -1315,6 +1333,27 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         else:
             viewbox.setMouseEnabled(y=checked)
 
+    @contextmanager
+    def _preview_linked_axis(self, axis: _AxisName) -> Iterator[None]:
+        """Track only synchronous peer changes caused by an active axis edit."""
+        dialog = self.__dict__.get("_plot_appearance_dialog")
+        if (dialog is None or not dialog._session_active or dialog._session_finishing
+                or axis not in dialog._edited_axes or axis in self._paused_axis_links):
+            yield
+            return
+        link = self._range_link(axis)
+        target = link.owner() if link is not None else None
+        if not isinstance(target, PlotAxisScalingMixin) or link is None or link.endpoint() is None:
+            yield
+            return
+        side = target._axis_in_original_orientation(link.axis)
+        before = target._capture_axis_settings(side)
+        yield
+        if link.endpoint() is not None:
+            after = target._capture_axis_settings(side)
+            if before != after:
+                dialog.remember_linked_preview(link, before, after)
+
     def _apply_axis_scale_manual_limits(
             self,
             axis: _AxisName,
@@ -1334,10 +1373,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self.__dict__.get("_axis_scale_custom_auto_axes", set()).discard(axis)
         self._axis_scale_programmatic_change_depth = self.__dict__.get("_axis_scale_programmatic_change_depth", 0) + 1
         try:
-            if self._axis_scale_dimension(axis) == "x":
-                viewbox.setXRange(*view_values, padding=0)
-            else:
-                viewbox.setYRange(*view_values, padding=0)
+            with self._preview_linked_axis(axis):
+                if self._axis_scale_dimension(axis) == "x":
+                    viewbox.setXRange(*view_values, padding=0)
+                else:
+                    viewbox.setYRange(*view_values, padding=0)
         finally:
             self._axis_scale_programmatic_change_depth -= 1
         self._view_range_changed_programmatically()
@@ -1427,10 +1467,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 _disable_native_axis_auto(bounds_viewbox, axis_constant)
             if all(bounds_viewbox is not viewbox for bounds_viewbox, _items in bound_groups):
                 _disable_native_axis_auto(viewbox, axis_constant)
-            if self._axis_scale_dimension(axis) == "x":
-                viewbox.setXRange(*limits, padding=0)
-            else:
-                viewbox.setYRange(*limits, padding=0)
+            with self._preview_linked_axis(axis):
+                if self._axis_scale_dimension(axis) == "x":
+                    viewbox.setXRange(*limits, padding=0)
+                else:
+                    viewbox.setYRange(*limits, padding=0)
         finally:
             self._axis_scale_programmatic_change_depth -= 1
         self._sync_axis_scale_controls(axis)
@@ -1536,14 +1577,27 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self._axis_scale_log_mode(y_axis),
         )
 
-    def _axis_scale_log_toggled(self, axis: _AxisName, checked: bool) -> None:
+    def _axis_scale_log_toggled(self, axis: _AxisName, checked: bool, *, from_editor: bool = False) -> None:
         """Apply a tab's log state to its ticks and assigned line traces."""
 
         if checked and not self._axis_scale_log_is_supported(axis):
             self._sync_axis_scale_controls(axis)
             return
 
+        previous_log = self._axis_scale_log_mode(axis)
         self._set_axis_log_mode(axis, checked)
+        saved = self.__dict__.get("_axis_range_states", {}).get(axis)
+        if from_editor and previous_log != checked and saved is not None and saved.lock is not None:
+            # Measure the newly mapped trace, but keep the old viewport and
+            # mapping together if its held physical value prevents a fit.
+            try:
+                fitted = replace(saved, automatic=True).fit(self._axis_scale_data_limits(axis))
+                self._accept_axis_range(axis, fitted)
+            except ValueError as exc:
+                self._set_axis_log_mode(axis, previous_log)
+                self._sync_axis_scale_controls(axis)
+                self._axis_scale_controls[axis].rangeEntry.show_error(str(exc))
+            return
         if self._axis_scale_uses_filtered_auto(axis):
             self._apply_axis_scale_filtered_auto(axis)
         else:

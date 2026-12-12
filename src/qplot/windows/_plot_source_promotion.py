@@ -84,6 +84,8 @@ def _copy_view(owner: Any, replacement: Any) -> None:
             new.invertX(old.state["xInverted"])
         else:
             new.invertY(old.state["yInverted"])
+        if owner._axis_scale_axis_is_used(axis):
+            replacement._apply_range_link(axis, owner._range_link(axis))
     replacement._axis_scale_custom_auto_axes = set(owner._axis_scale_custom_auto_axes)
     replacement._axis_range_states = dict(owner._axis_range_states)
 
@@ -262,9 +264,10 @@ def promote_plot_source(
         dialog.adopt_preview(replacement)
         replacement.show()
         return replacement
-    if not owner.close():
-        replacement.close()
-        return None
+    with owner._pause_following_range_links(replacement=replacement):
+        if not owner.close():
+            replacement.close()
+            return None
     owner._preview_drop_replacement = ref(replacement)
     if owner._merged_trace_users <= 0:
         owner.deleteLater()

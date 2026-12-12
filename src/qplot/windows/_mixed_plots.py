@@ -390,6 +390,17 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         return any(assignment.get(dimension) == side for assignment in
                    self.__dict__.get("_heatmap_axis_assignments", {}).values())
 
+    def _set_layer_axes(self, layer, x_axis, y_axis):
+        previous = self._heatmap_axis_sides(layer)
+        if previous != (x_axis, y_axis):
+            # Moving the layer fits its destination view. Moving it back on
+            # Cancel also fits the original view, including the other side.
+            for side in {*previous, x_axis, y_axis}:
+                axis = self._axis_scale_normalise_axis(side)
+                if self._axis_scale_axis_is_used(axis):
+                    self._remember_axis_edit(axis)
+        super()._set_layer_axes(layer, x_axis, y_axis)
+
     def _apply_heatmap_axis_assignment(self, layer, *, auto_range=True):
         super()._apply_heatmap_axis_assignment(layer, auto_range=auto_range)
         x_side, y_side = self._heatmap_axis_sides(layer)
@@ -397,6 +408,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             # Heatmap geometry uses physical coordinates. A shared axis must
             # stay linear, including when a heatmap is added to a log plot.
             if self._axis_scale_log_mode(axis):
+                self._remember_axis_edit(axis)
                 self._axis_scale_log_toggled(axis, False)
         self._sync_plot_item_order()
 
@@ -431,6 +443,11 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             if line_host:
                 self._colorbar_manual_levels = None
                 self._init_colorbar_scale_controls()
+                # The first heatmap can create these controls after Plot
+                # settings opened. Cancel must also undo their preview edits.
+                dialog = self.__dict__.get("_plot_appearance_dialog")
+                if dialog is not None and dialog._session_active and dialog._session_root is self:
+                    dialog._opening_colour_scale = self._capture_colour_range_settings()
             items = self._heatmap_colorbar_items()
             self.bar = self._add_heatmap_colorbar(items, self._data_colorbar_rounding())
             self._heatmap_colorbar_item_ids = tuple(id(item) for item in items)

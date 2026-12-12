@@ -178,6 +178,73 @@ def add(dialog, run, kind):
     dialog.add_item_button.click()
 
 
+def _enter_limit(field, value):
+    field.setFocus()
+    field.selectAll()
+    QtTest.QTest.keyClicks(field, str(value))
+    QtTest.QTest.keyClick(field, QtCore.Qt.Key.Key_Return)
+
+
+def test_cancel_restores_axes_changed_by_a_heatmap_preview(mixed_plot):
+    _main, plot, runs = mixed_plot
+    line = plot.operation_kind == "plot1d"
+    plot.open_axis_scale_dialog("x")
+    dialog = plot._plot_appearance_dialog
+    controls = plot._axis_scale_controls["x"]
+    if line:
+        controls.logCheck.click()
+    _enter_limit(controls.maxText, 10)
+    _enter_limit(controls.minText, 0.5)
+    controls.rangeEntry.locks["min"].click()
+    dialog.accept()
+    assert plot._axis_range_state("x").limits == pytest.approx((0.5, 10))
+    assert plot._axis_scale_log_mode("x") == line
+
+    plot.open_plot_appearance_dialog()
+    if line:
+        add(dialog, runs["heatmap"], "heatmap")
+        _added(plot, runs["heatmap"])
+        assert not plot.line.opts["logMode"][0]
+    else:
+        dialog.table.selectRow(0)
+        dialog.heatmap_controls.x_axis.setCurrentText("Top")
+        assert plot._axis_scale_axis_is_used("x2")
+    dialog.reject()
+
+    assert plot._axis_scale_axis_is_used("x")
+    assert not plot._axis_scale_axis_is_used("x2")
+    state = plot._axis_range_state("x")
+    assert state.limits == pytest.approx((0.5, 10))
+    assert not state.automatic and state.lock == "min" and state.held == 0.5
+    assert plot._axis_scale_log_mode("x") == line
+    if line:
+        assert not plot.heatmaps and plot.line.opts["logMode"][0]
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_cancel_discards_colour_limits_created_with_first_heatmap(mixed_plot):
+    _main, plot, runs = mixed_plot
+    dialog = plot.open_plot_appearance_dialog()
+    add(dialog, runs["heatmap"], "heatmap")
+    _added(plot, runs["heatmap"])
+    plot.colorbar_scale_action.trigger()
+    entry = plot.colorbar_range_entry
+    entry.percent.setValue(72)
+    _enter_limit(entry.fields["max"], 200)
+    _enter_limit(entry.fields["min"], 100)
+    assert plot._current_colorbar_levels() == (100, 200)
+    dialog.reject()
+    assert not plot.heatmaps and not plot.colorbar_scale_action.isVisible()
+
+    plot.open_plot_appearance_dialog()
+    add(dialog, runs["heatmap"], "heatmap")
+    _added(plot, runs["heatmap"])
+    plot.colorbar_scale_action.trigger()
+    assert entry.state.automatic and entry.percent.value() == 100
+    assert plot._current_colorbar_levels() == pytest.approx((10, 22))
+    dialog.accept()
+
+
 @pytest.mark.parametrize("exit_action", ["cancel", "escape", "close"])
 def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatch, exit_action):
     _main, target, runs = mixed_plot
