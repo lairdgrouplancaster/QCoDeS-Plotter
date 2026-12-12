@@ -196,6 +196,33 @@ def test_multiple_visible_auto_axes_keep_options_and_empty_regions(loaded_plot, 
     assert np.mean(window.right_vb.viewRange()[1]) == pytest.approx(15)
 
 
+@pytest.mark.parametrize("reopen_with", ["axis scales", "context menu"])
+def test_opening_controls_preserves_both_visible_filters(loaded_plot, reopen_with):
+    window = loaded_plot
+    window.open_axis_scale_dialog("x")
+    dialog = window._axis_scale_dialog
+    for index, axis in enumerate(("x", "y")):
+        window._axis_scale_tabs.setCurrentIndex(index)
+        controls = window._axis_scale_controls[axis]
+        click(controls.autoRadio)
+        click(controls.visibleOnlyCheck)
+    dialog.accept()
+    assert window.vb.state["autoVisibleOnly"] == [True, True]
+
+    if reopen_with == "axis scales":
+        window.open_axis_scale_dialog("x")
+        dialog.reject()
+    else:
+        window.vbMenu.popup(window.pos())
+        window.vbMenu.hide()
+
+    # Only the samples with X = 20 through 30 should determine Y.
+    window.vb.setXRange(19.5, 30.5, padding=0)
+    wait_for(lambda: not window._axis_scale_visible_refresh_timer.isActive())
+    assert_data_bounds(window.vb.viewRange()[1], [30, 40])
+    assert window.vb.state["autoVisibleOnly"] == [True, True]
+
+
 def test_mutually_dependent_visible_auto_axes_settle_without_feedback(loaded_plot):
     window = loaded_plot
     overlays._assign_trace_axes(window, window.label, "Bottom", "Right")

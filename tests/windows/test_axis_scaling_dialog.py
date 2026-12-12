@@ -68,6 +68,42 @@ def test_log_toggle_rejects_impossible_held_fit_and_recovers(mixed_plot, qapplic
         assert low == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize("merged_plots", [[1, 2, 3, 4]], indirect=True)
+@pytest.mark.parametrize("axis,side,original", [("x2", "Top", "Bottom"), ("y2", "Right", "Left")])
+def test_cancel_restores_limits_when_reusing_an_unassigned_axis(merged_plots, axis, side, original):
+    _main, (plot, *_others), x, y = merged_plots
+    dialog = plot.open_plot_appearance_dialog()
+    assignment = dialog.x_axis if axis == "x2" else dialog.y_axis
+    assignment.setCurrentText(side)
+    plot.open_axis_scale_dialog(axis)
+    controls = plot._axis_scale_controls[axis]
+    _enter(controls.maxText, 25)
+    dialog.show_page("Datasets")
+    assignment.setCurrentText(original)
+    dialog.accept()
+
+    plot.open_plot_appearance_dialog()
+    assignment.setCurrentText(side)
+    plot.open_axis_scale_dialog(axis)
+    assert controls.rangeEntry.state.limits[1] == 25
+    controls.logCheck.click()
+    controls.invertCheck.click()
+    _enter(controls.maxText, 987)
+    controls.rangeEntry.locks["max"].click()
+    assert controls.rangeEntry.state.held == pytest.approx(987)
+    dialog.reject()
+    assert not plot._axis_scale_axis_is_used(axis)
+
+    plot.open_plot_appearance_dialog()
+    assignment.setCurrentText(side)
+    plot.open_axis_scale_dialog(axis)
+    assert not controls.logCheck.isChecked() and not controls.invertCheck.isChecked()
+    assert controls.rangeEntry.state.lock is None
+    assert controls.rangeEntry.state.limits[1] == 25
+    assert plot.line.getData()[0] == pytest.approx(x)
+    assert plot.line.getData()[1] == pytest.approx(y)
+
+
 def test_invalid_axis_edit_follows_quantity_through_swap(mixed_plot, qapplication):
     _main, plot, _runs = mixed_plot
     plot.open_axis_scale_dialog("x")

@@ -387,6 +387,12 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
             self.vbMenu.removeAction(action)
 
+        # The removed native axis menus still mirror the view on every menu
+        # update. Their toggled handlers would clear the other axis's filter
+        # when both axes use qPlot's visible-data autoscale.
+        for controls in self.vbMenu.ctrl:
+            controls.visibleOnlyCheck.blockSignals(True)
+
         # Log controls now live with the other per-axis controls. The original
         # PlotItem checkboxes are global to both sides and cannot represent X2
         # and Y2 independently.
@@ -967,12 +973,13 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     def _restore_axis_settings(self, axis: _AxisName, saved: _AxisSettings, *, clear_draft: bool = True) -> None:
         """Restore the edited side independently of live updates on the other axes."""
-        if not self.__dict__.get("_swapping_axis_scales") and not self._axis_scale_axis_is_used(axis):
-            return
+        # Cancel restores assignments first. A now-unused side retains its
+        # view for future assignments, so it must lose the preview edits too.
+        used = self._axis_scale_axis_is_used(axis)
         view = self._axis_scale_viewbox(axis)
         number = self._axis_scale_axis_number(axis)
         self._apply_range_link(axis, None)
-        log = saved.log and self._axis_scale_log_is_supported(axis)
+        log = saved.log and (not used or self._axis_scale_log_is_supported(axis))
         limits = saved.limits
         if saved.log and not log:
             # The datasets may have changed during a modeless edit. Heatmaps
@@ -997,7 +1004,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self._apply_axis_scale_manual_limits(axis, limits)
         if saved.filtered_auto:
             self._axis_scale_custom_auto_axes.add(axis)
-            if not self.__dict__.get("_swapping_axis_scales"):
+            if used and not self.__dict__.get("_swapping_axis_scales"):
                 self._apply_axis_scale_filtered_auto(axis)
         elif saved.auto is not False:
             view.enableAutoRange(number, saved.auto)
