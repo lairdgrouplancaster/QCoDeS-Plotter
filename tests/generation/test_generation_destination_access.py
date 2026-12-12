@@ -163,6 +163,7 @@ def test_gui_worker_downloads_cloud_target_before_generating(
     def generate(*args, **kwargs):
         events.append("generate")
         assert kwargs["overwrite"] is True
+        assert kwargs["confirmed_destination"] == testdata.generation_destination_state(destination)
         return destination
 
     monkeypatch.setattr(actions, "prefetch_database_file_with_timeout", download)

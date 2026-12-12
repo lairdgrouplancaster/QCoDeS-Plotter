@@ -8,7 +8,14 @@ from pathlib import Path
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
-from qplot.testdata import INSTRUCTION_FILE_NAMES, RunSpecification, read_specifications
+from qplot.testdata import (
+    INSTRUCTION_FILE_NAMES,
+    GenerationDestinationState,
+    RunSpecification,
+    SpecificationError,
+    generation_destination_state,
+    read_specifications,
+)
 
 from ._file_manager import reveal_file_in_file_manager
 from ._small_dialogs import confirm_action, dialog_layout
@@ -22,7 +29,8 @@ class GenerationReview(qtw.QDialog):
         self.remember_directory = parent._remember_test_database_csv_directory
         self.custom_path = ""
         self.database_path = ""
-        self.overwrite = False
+        self.confirmed_destination: GenerationDestinationState | None = None
+        self.show_error = parent.show_error
         self.specifications: list[RunSpecification] = []
         layout = dialog_layout(self)
         form = qtw.QFormLayout()
@@ -130,13 +138,22 @@ class GenerationReview(qtw.QDialog):
     def accept(self):
         if not self.specifications or not self.database_path:
             return
-        self.overwrite = os.path.lexists(self.database_path)
-        if self.overwrite and not confirm_action(
+        try:
+            destination = generation_destination_state(Path(self.database_path))
+        except SpecificationError as error:
+            self.show_error(
+                "Test Database Generation Failed",
+                "Could not check the output database.",
+                str(error),
+            )
+            return
+        if destination is not None and not confirm_action(
             self, "Replace database?",
             f"Replace this file with the generated database?\n\n{self.database_path}",
             affirmative="Replace file",
         ):
             return
+        self.confirmed_destination = destination
         super().accept()
 
 

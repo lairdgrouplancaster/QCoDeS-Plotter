@@ -1,6 +1,7 @@
 import csv
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -8,6 +9,10 @@ from unittest.mock import Mock, patch
 import pytest
 from PyQt6 import QtGui
 from PyQt6 import QtWidgets as qtw
+from qcodes.dataset import Measurement, initialise_or_create_database_at, new_experiment
+from qcodes.dataset.sqlite.database import connect
+from qcodes.parameters import ManualParameter
+from qcodes.station import Station
 
 from qplot import testdata as testdata_module
 from qplot.datahandling.file_identity import (
@@ -20,6 +25,7 @@ from qplot.windows import _test_database as test_database_module
 from qplot.windows._database_actions import DatabaseActionsMixin
 from qplot.windows._file_manager import reveal_file_in_file_manager
 from qplot.windows._test_database import SyntheticDatabaseActionsMixin
+from tests.support.generation.database_generation import complete_artifact_state
 
 
 @pytest.fixture(autouse=True)
@@ -423,6 +429,71 @@ def test_generation_completion_force_reloads_replaced_current_database(tmp_path)
 
         quarantine.assert_called_once_with(str(database_path))
         harness._reload_replaced_database.assert_called_once_with(str(database_path))
+    finally:
+        harness.deleteLater()
+
+
+@pytest.mark.parametrize("phase", ["confirmation", "reader-release", "after-download", "new-file"])
+def test_generation_does_not_replace_data_acquired_since_review(tmp_path, monkeypatch, phase):
+    harness = GuiHarness(tmp_path)
+    csv_path = tmp_path / "runs.csv"
+    write_small_specification(csv_path)
+    target = tmp_path / "owner.db"
+    if phase != "new-file":
+        initialise_or_create_database_at(str(target), journal_mode="DELETE")
+    owner_changes = []
+
+    def acquire():
+        # Only this independent private fixture writer records an acquisition.
+        if phase == "new-file":
+            initialise_or_create_database_at(str(target), journal_mode="DELETE")
+        with closing(connect(str(target))) as connection:
+            experiment = new_experiment("test", sample_name="owner", conn=connection)
+            measurement = Measurement(exp=experiment, name="later", station=Station(default=False))
+            gate, signal = ManualParameter("gate"), ManualParameter("signal")
+            measurement.register_parameter(gate)
+            measurement.register_parameter(signal, setpoints=(gate,))
+            with measurement.run(write_in_background=False) as data:
+                data.add_result((gate, 1.0), (signal, 42.0))
+        owner_changes.append(complete_artifact_state(target))
+
+    def confirm(*args, **kwargs):
+        if phase == "confirmation":
+            acquire()
+        return True
+
+    def start(worker):
+        if phase == "reader-release":
+            worker._read_services = (SimpleNamespace(wait_closed=lambda timeout: acquire() or True),)
+        elif phase == "new-file":
+            acquire()
+        elif phase == "after-download":
+            worker.signals.status.connect(lambda message: acquire())
+        worker.run()
+
+    monkeypatch.setattr(qtw.QFileDialog, "getOpenFileName", lambda *a, **kw: (str(csv_path), ""))
+    monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *a, **kw: (str(target), ""))
+    prompt = Mock(side_effect=confirm)
+    monkeypatch.setattr("qplot.windows._generation_dialog.confirm_action", prompt)
+    monkeypatch.setattr(harness.testDatabaseGenerationThreadPool, "start", start)
+    monkeypatch.setattr(test_database_module, "database_is_likely_cloud_placeholder",
+                        lambda path: phase == "after-download")
+    download = Mock()
+    monkeypatch.setattr(test_database_module, "prefetch_database_file_with_timeout", download)
+    replace = Mock(side_effect=AssertionError("No replacement is authorised"))
+    monkeypatch.setattr(testdata_module, "_replace_database_file", replace)
+    try:
+        assert harness.generate_test_database_from_csv()
+        assert len(owner_changes) == 1
+        assert prompt.call_count == int(phase != "new-file")
+        assert download.call_count == int(phase == "after-download")
+        replace.assert_not_called()
+        assert complete_artifact_state(target) == owner_changes[0]
+        assert set(tmp_path.iterdir()) == {csv_path, target}
+        assert not harness._test_database_generation_active
+        assert len(harness.errors) == 1
+        expected = "already exists" if phase == "new-file" else "changed since"
+        assert expected in harness.errors[0][2]
     finally:
         harness.deleteLater()
 
