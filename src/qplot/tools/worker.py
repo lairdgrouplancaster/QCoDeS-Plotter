@@ -40,6 +40,10 @@ from qplot.datahandling.readonly import (
     qcodes_read_only_connection,
     sqlite_read_only_connection,
 )
+from qplot.datahandling.trusted_heatmap import (
+    COORDINATE_PRECISION_ERROR,
+    coordinate_rounding_sql,
+)
 from qplot.datahandling.trusted_live import TrustedLiveSourceChangedError
 from qplot.diagnostics import log_exception
 from qplot.tools.operation_registry import OperationExecutionError
@@ -1135,7 +1139,7 @@ class loader(QtCore.QRunnable):
         row_count = selected_count
         if row_count is None:
             row_count = rowid_max - rowid_min + 1
-        columns = f"{x_column}, {y_column}, {z_column}"
+        columns = f"{x_column}, {y_column}, {z_column}, {coordinate_rounding_sql(x_column, y_column)}"
         axis_ranges = self._normalised_heatmap_axis_ranges(self.heatmap_axis_ranges)
         self.total_point_count_estimate = row_count
         self._heatmap_source_info = {
@@ -1180,7 +1184,8 @@ class loader(QtCore.QRunnable):
                     ),
                 parameters,
                 )
-            return self._arrays_from_cursor(cursor)
+            with closing(cursor):
+                return self._arrays_from_cursor(cursor)
 
         if row_count <= MAX_SQL_HEATMAP_SOURCE_ROWS:
             self.sampled_heatmap_source = False
@@ -1191,7 +1196,8 @@ class loader(QtCore.QRunnable):
                     f"WHERE {finite_where_sql} ORDER BY id"
                     ),
                 )
-            arrays = self._arrays_from_cursor(cursor)
+            with closing(cursor):
+                arrays = self._arrays_from_cursor(cursor)
             self._heatmap_source_info["estimated_range_rows"] = int(arrays[2].size)
             return arrays
 
@@ -1464,13 +1470,16 @@ class loader(QtCore.QRunnable):
             (
                 f"SELECT COUNT(*), MIN({x_column}), MAX({x_column}), "
                 f"COUNT(DISTINCT {x_column}), MIN({y_column}), "
-                f"MAX({y_column}), COUNT(DISTINCT {y_column}) "
+                f"MAX({y_column}), COUNT(DISTINCT {y_column}), "
+                f"MAX({coordinate_rounding_sql(x_column, y_column)}) "
                 f"FROM {table} WHERE {where_sql}"
                 ),
             parameters,
             ).fetchone()
         if row is None or row[0] is None:
             return _HeatmapSpatialSummary(0, None, None, 0, None, None, 0)
+        if row[7]:
+            raise ValueError(COORDINATE_PRECISION_ERROR)
 
         return _HeatmapSpatialSummary(
             int(row[0]),
@@ -1718,9 +1727,11 @@ class loader(QtCore.QRunnable):
         z_values = []
         z_types = set()
 
-        for row_number, (x_value, y_value, z_value) in enumerate(cursor):
+        for row_number, (x_value, y_value, z_value, rounded) in enumerate(cursor):
             if row_number % 1024 == 0:
                 self._check_cancelled()
+            if rounded:
+                raise ValueError(COORDINATE_PRECISION_ERROR)
             x_values.append(x_value)
             y_values.append(y_value)
             z_values.append(z_value)
