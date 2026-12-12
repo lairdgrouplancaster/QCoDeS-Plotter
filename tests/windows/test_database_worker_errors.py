@@ -2,11 +2,19 @@
 
 import sqlite3
 import sys
+import threading
 import time
+from contextlib import closing
 from unittest.mock import patch
 
 import pytest
 from PyQt6 import QtTest, QtWidgets
+from qcodes.dataset import (
+    Measurement,
+    initialise_or_create_database_at,
+    load_or_create_experiment,
+)
+from qcodes.dataset.sqlite.database import connect
 
 from qplot import diagnostics
 from qplot.datahandling import database as database_module
@@ -31,6 +39,7 @@ from qplot.windows import main as main_window
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._error_dialog import ErrorDialog
 from tests._window_lifecycle import close_main_window
+from tests.support.windows.plot_integration import force_snapshot_fallback
 
 pytestmark = pytest.mark.timeout(90)
 
@@ -491,6 +500,80 @@ def test_refresh_and_detail_workers_present_sanitized_errors(
     _wait_idle(window)
     assert len(errors) == 1
     assert _artifacts(path) == before
+
+
+@pytest.mark.parametrize("delay", ["none", "basic", "shape"])
+def test_snapshot_refresh_keeps_completed_grid_after_initial_details(
+    tmp_path, error_window, monkeypatch, delay,
+):
+    window, errors, _ = error_window
+    force_snapshot_fallback(monkeypatch)
+    captured, release = threading.Event(), threading.Event()
+    if delay != "none":
+        worker = (detail_ui.DatabaseDetailWorker if delay == "basic"
+                  else detail_ui.DatabaseExpensiveDetailWorker)
+        emit = worker._emit_batch_ready
+
+        def hold_first_batch(self, batch):
+            if not captured.is_set():
+                assert batch[1]["result_count"] == 2 and not batch[1]["is_completed"]
+                captured.set()
+                assert release.wait(30)
+            emit(self, batch)
+
+        monkeypatch.setattr(worker, "_emit_batch_ready", hold_first_batch)
+
+    path = tmp_path / "grid.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    with closing(connect(str(path))) as writer:
+        experiment = load_or_create_experiment("grid", "sample", conn=writer)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter("x")
+        measurement.register_custom_parameter("y")
+        measurement.register_custom_parameter("z", setpoints=("x", "y"))
+        measurement.set_shapes({"z": (2, 3)})
+        try:
+            with measurement.run(write_in_background=False) as saver:
+                def append(start, stop):
+                    for index in range(start, stop):
+                        saver.add_result(("x", index // 3), ("y", index % 3), ("z", 10 + index))
+                    saver.flush_data_to_database(block=True)
+
+                append(0, 2)
+                before = _artifacts(path)
+                assert window.load_file(str(path))
+                if delay == "none":
+                    _wait_idle(window)
+                else:
+                    _process_until(lambda: captured.is_set() and
+                                   not detail_channel(window, delay == "basic").active)
+                preview = window.infoBox.preview
+                _process_until(lambda: not preview.active and not preview.queue)
+                item = window.RunList._item_for_guid(saver.dataset.guid)
+                assert item in window.RunList.watching
+                if delay != "basic":
+                    assert item.run_metadata["read_setpoint_count"] == 2
+                assert _artifacts(path) == before
+                append(2, 6)
+            before = _artifacts(path)
+            window.refreshMain()
+            _process_until(lambda: not window._database_refresh_active)
+            assert item.run_metadata["result_count"] == 6 and item.run_metadata["is_completed"]
+        finally:
+            release.set()
+        _wait_idle(window)
+        assert not errors
+        assert item not in window.RunList.watching
+        assert item.run_metadata["result_count"] == 6
+        assert item.run_metadata.get("read_setpoint_count") in (None, 6)
+        assert item.text(window.RunList.cols.index("Setpoints")) == "6 = 2 × 3"
+        assert item.text(window.RunList.cols.index("Status")) == "Completed"
+        details = window.infoBox
+        assert details.overview.item(details._overview_row("Status"), 1).text() == "Completed"
+        row = details._overview_row("Data points")
+        if row is not None:
+            assert details.overview.item(row, 1).text() == "6 = 2 × 3"
+        assert _artifacts(path) == before
 
 
 @pytest.mark.parametrize("boundary", ["create_worker", "connect_worker", "submit_worker"])

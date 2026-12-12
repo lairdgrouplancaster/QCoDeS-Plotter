@@ -1078,6 +1078,12 @@ class DatabaseActionsMixin:
                     str(error),
                     )
                 return
+            # A trusted page has already advanced maxRunId. A retry after a
+            # later status failure cannot rediscover those published runs.
+            if (session.staged_runs and session.publication_error is None
+                    and self._database_access_mode == TRUSTED_LIVE_MODE
+                    and self.autoPlotBox.isChecked()):
+                enqueue_auto_plot(self, [run["guid"] for run in session.staged_runs.values()])
             self.show_error(
                 "Refresh Failed",
                 "Could not refresh the run list.",
