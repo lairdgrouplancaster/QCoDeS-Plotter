@@ -171,11 +171,11 @@ class NativePlotDataItem(pg.PlotDataItem):
             return np.array([], dtype=float), np.array([], dtype=float)
         return x, y
 
-    def _fourierTransform(self, x, y):
+    def _fourierTransform(self, x, y, *, subtract_mean=False):
         """Share the exact native FFT arithmetic with numeric exports."""
         self._qplot_fft_error = None
         try:
-            return native_fourier_transform(x, y)
+            return native_fourier_transform(x, y, subtract_mean=subtract_mean)
         except _FFTCoordinatesError as error:
             self._qplot_fft_error = str(error)
             return np.array([], dtype=float), np.array([], dtype=float)
@@ -250,20 +250,17 @@ class NativePlotDataItem(pg.PlotDataItem):
                 # discard its first sample.
                 x = source.y[:-1] if self.opts["phasemapMode"] else source.x[:-1]
                 y = _safe_secant(source.x, source.y)
+            elif (self.opts["subtractMeanMode"] and self.opts["fftMode"]
+                  and source.y.dtype.kind in "iufO"):
+                x, y = self._fourierTransform(source.x, source.y, subtract_mean=True)
+                if self.opts["logMode"][0]:
+                    x, y = x[1:], y[1:]
             elif self.opts["subtractMeanMode"] and source.y.dtype.kind in "iu":
                 x = source.x
                 y = _center_integer_samples(source.y)
-                if self.opts["fftMode"]:
-                    x, y = self._fourierTransform(x, y)
-                    if self.opts["logMode"][0]:
-                        x, y = x[1:], y[1:]
             elif self.opts["subtractMeanMode"] and source.y.dtype.kind == "f":
                 x = source.x
                 y = _center_float_samples(source.y)
-                if self.opts["fftMode"]:
-                    x, y = self._fourierTransform(x, y)
-                    if self.opts["logMode"][0]:
-                        x, y = x[1:], y[1:]
             elif source.y.dtype.kind == "O" or source.x.dtype.kind == "O":
                 # PyQtGraph's painter cannot call isfinite on object cells.
                 # Keep the original dataset exact for CSV/cursor access and

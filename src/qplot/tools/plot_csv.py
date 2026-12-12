@@ -121,16 +121,16 @@ class TransformedTrace:
             x = y[:-1] if self.phase else x[:-1]
             y = _safe_secant(self.x, self.y, cancelled_callback=cancelled)
         else:
-            if self.subtract_mean:
+            if self.fft:
+                x, y = native_fourier_transform(x, y, subtract_mean=self.subtract_mean,
+                                                cancelled_callback=cancelled)
+            elif self.subtract_mean:
                 if y.dtype.kind in "iu":
                     y = _center_integer_samples(y, cancelled_callback=cancelled)
                 elif y.dtype.kind == "O":
                     y = _center_object_samples(y, cancelled_callback=cancelled)
                 else:
                     y = _center_float_samples(y, cancelled_callback=cancelled)
-            _check(cancelled)
-            if self.fft and x.size:
-                x, y = native_fourier_transform(x, y, cancelled_callback=cancelled)
         _check(cancelled)
         return x, y
 
