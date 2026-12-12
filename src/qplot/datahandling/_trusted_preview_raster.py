@@ -47,7 +47,7 @@ class _UnsupportedNumericData(TrustedDerivedRenderingError):
 
 
 def _finite_number(value: object) -> int | float | Fraction | None:
-    # Array previews construct exact finite ratios internally. These never
+    # Previews construct exact finite ratios internally. These never
     # enter the captured source or exported primitive/PNG payload format.
     if isinstance(value, Fraction):
         return value
@@ -138,9 +138,9 @@ def _normalised_position(value, low, high):
 
 
 def _viridis_rgba(
-    value: float,
-    low: float,
-    high: float,
+    value: float | Fraction,
+    low: float | Fraction,
+    high: float | Fraction,
 ) -> tuple[int, int, int, int]:
     fraction = 0.5 if high == low else _normalised_position(value, low, high)
     fraction = max(0.0, min(1.0, fraction))

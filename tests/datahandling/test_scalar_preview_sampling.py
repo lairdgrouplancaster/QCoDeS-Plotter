@@ -1,6 +1,7 @@
-"""Dense scalar traces must not acquire gaps from preview sampling."""
+"""Scalar previews retain the sampled trace coverage and heatmap contrasts."""
 
 import math
+from contextlib import closing
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from qcodes.dataset import (
     initialise_or_create_database_at,
     load_or_create_experiment,
 )
+from qcodes.dataset.sqlite.database import connect
 
 from qplot.datahandling.trusted_derived_rendering import render_trusted_derived_payload
 from qplot.datahandling.trusted_live_service import TrustedLiveReadService
@@ -16,6 +18,46 @@ from qplot.datahandling.trusted_query_types import TRUSTED_DERIVED_MAX_SAMPLE_RO
 from qplot.datahandling.trusted_work_scheduler import RenderingOptions, TrustedWorkKind
 from tests.support.datahandling.trusted_derived_rendering import _decode_png_rgba
 from tests.support.datahandling.trusted_plot import protected_state
+
+
+def test_numeric_heatmap_previews_retain_adjacent_counter_values(tmp_path):
+    path = tmp_path / "counters.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    with closing(connect(str(path))) as writer:
+        experiment = load_or_create_experiment("counters", "synthetic", conn=writer)
+        measurement = Measurement(exp=experiment)
+        for axis in ("bias", "gate"):
+            measurement.register_custom_parameter(axis)
+        for name in ("relative", "absolute"):
+            measurement.register_custom_parameter(name, setpoints=("bias", "gate"))
+        with measurement.run(write_in_background=False, in_memory_cache=False) as saver:
+            # Numeric vectors produce separate SQLite INTEGER rows for each
+            # output. Only the baseline differs between the two surfaces.
+            gate = np.arange(3, dtype=np.int64)
+            for bias in range(2):
+                counts = 3 * bias + gate
+                saver.add_result(
+                    ("bias", np.full_like(gate, bias)), ("gate", gate),
+                    ("relative", counts), ("absolute", 2**60 + counts),
+                )
+            run_id = saver.run_id
+
+    before = protected_state(path)
+    with closing(TrustedLiveReadService(path)) as service:
+        service.submit_bootstrap().wait()
+        service.submit_basic_page(0, run_id).wait()
+        observation = service.submit_derived_source(run_id).wait()
+    assert protected_state(path) == before
+    column = observation.sample_columns.index("absolute")
+    assert [row[column] for row in observation.sample_rows if row[column] is not None] == [
+        2**60 + i for i in range(6)
+    ]
+    for kind in (TrustedWorkKind.THUMBNAIL, TrustedWorkKind.PREVIEW):
+        payload = render_trusted_derived_payload(observation, kind)
+        images = {dict(im)["dependent"]: dict(im)["bytes"] for im in payload["images"]}
+        _, _, rgba = _decode_png_rgba(images["relative"])
+        assert np.unique(np.frombuffer(rgba, dtype=np.uint32)).size == 6
+        assert images["absolute"] == images["relative"]
 
 
 @pytest.mark.parametrize("output_count", [2, 3])
