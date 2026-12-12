@@ -251,6 +251,8 @@ def test_opening_width_fits_drawing_controls_and_measurement_names(
         assert datasets.width() <= max(datasets.sizeHint().width(), list_width) + allowance
         viewport = dialog.controls_scroll.viewport()
         drawing = dialog.marker_enable.parentWidget()
+        line_controls = (dialog.line_color, dialog.line_width, dialog.line_style)
+        marker_controls = (dialog.marker_color, dialog.marker_size, dialog.marker_symbol)
         for extra_width in (0, 160):
             if extra_width:
                 datasets_width, properties_width = splitter.sizes()
@@ -259,20 +261,22 @@ def test_opening_width_fits_drawing_controls_and_measurement_names(
             for checked in (True, False):
                 dialog.marker_enable.setChecked(checked)
                 qapplication.processEvents()
-                _assert_drawing_row_fits(viewport, dialog.line_enable, dialog.line_color,
-                                         dialog.line_width, dialog.line_style)
-                _assert_drawing_row_fits(viewport, dialog.marker_enable, dialog.marker_color,
-                                         dialog.marker_size, dialog.marker_symbol)
-                for line, marker in ((dialog.line_color, dialog.marker_color), (dialog.line_width, dialog.marker_size),
-                                     (dialog.line_style, dialog.marker_symbol)):
+                _assert_drawing_row_fits(viewport, dialog.line_enable, *line_controls)
+                _assert_drawing_row_fits(viewport, dialog.marker_enable, *marker_controls)
+                for line, marker in zip(line_controls, marker_controls, strict=True):
                     assert line.width() == marker.width()
                     assert line.mapTo(drawing, QtCore.QPoint()).x() == marker.mapTo(drawing, QtCore.QPoint()).x()
                 assert dialog.line_color.width() == dialog.line_style.width()
                 assert dialog.line_width.width() >= dialog.line_color.width()
                 assert dialog.controls_scroll.verticalScrollBar().maximum() == 0
                 vertical_right = dialog.y_axis.mapTo(viewport, dialog.y_axis.rect().topRight()).x()
+                # With small fonts the compact axes row can be narrower than three equal drawing cells.
+                row = dialog.line_color.parentWidget()
+                cell_width = max(control.sizeHint().width() for control in line_controls + marker_controls)
+                natural_width = 3 * cell_width + 2 * row.layout().spacing()
+                natural_right = row.mapTo(viewport, QtCore.QPoint()).x() + natural_width - 1
                 for control in (dialog.line_style, dialog.marker_symbol):
-                    assert control.mapTo(viewport, control.rect().topRight()).x() == vertical_right
+                    assert control.mapTo(viewport, control.rect().topRight()).x() == max(vertical_right, natural_right)
                 line_bottom = dialog.line_width.mapTo(viewport, dialog.line_width.rect().bottomLeft()).y()
                 assert dialog.marker_size.mapTo(viewport, QtCore.QPoint()).y() > line_bottom
         dialog.reject()
