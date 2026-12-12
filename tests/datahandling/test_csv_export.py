@@ -50,6 +50,26 @@ def contents(path):
 
 
 @pytest.mark.parametrize("trusted", [False, True], ids=["snapshot", "trusted"])
+def test_raw_complex_csv_preserves_each_available_component(tmp_path, trusted):
+    values = [3-4j, complex(np.nan, 42), complex(37, np.nan), complex(np.nan, np.nan)]
+    parameters = [("scalar", "complex", (), ()), ("block", "array", (), ())]
+    records = [{"scalar": value} for value in values]
+    records.append({"block": np.array(values, dtype=np.complex64)})
+    with source(tmp_path, parameters, records, trusted=trusted) as (path, saver, service, before):
+        target = tmp_path / "complex.csv"
+        export_raw_csv(target, database_path=path, guid=saver.dataset.guid, service=service)
+        rows = contents(target)
+        for name in ("scalar.scalar", "block.block"):
+            cells = [row[name] for row in rows]
+            assert len(cells) == 4 and cells[-1] == ""
+            # Complex NaNs can compare equal even when a different component is missing.
+            samples = [complex(cell) for cell in cells[:-1]]
+            np.testing.assert_array_equal([z.real for z in samples], [3, np.nan, 37])
+            np.testing.assert_array_equal([z.imag for z in samples], [-4, 42, np.nan])
+        assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("trusted", [False, True], ids=["snapshot", "trusted"])
 def test_numbered_exports_follow_recorded_measurement_order(tmp_path, trusted):
     names = ("shield", "mixing", "plate", "helium", "absorber", "cooling")
     values = {name: 100 + index for index, name in enumerate(names)}

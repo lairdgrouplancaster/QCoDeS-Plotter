@@ -43,18 +43,18 @@ def menu_action(plot, label):
     return next(action for action in plot.vbMenu.actions() if action.text() == label)
 
 
-def write_volume(path):
+def write_volume(path, *, names=("field", "bias", "delay", "signal")):
     initialise_or_create_database_at(str(path), journal_mode="WAL")
     experiment = load_or_create_experiment("slice CSV", "sample")
     try:
         measurement = Measurement(exp=experiment)
-        for name, unit in (("field", "T"), ("bias", "mV"), ("delay", "s")):
+        for name, unit in zip(names[:3], ("T", "mV", "s"), strict=True):
             measurement.register_custom_parameter(name, unit=unit)
-        measurement.register_custom_parameter("signal", unit="nA", setpoints=("field", "bias", "delay"))
+        measurement.register_custom_parameter(names[3], unit="nA", setpoints=names[:3])
         with measurement.run(write_in_background=False) as saver:
             for field, bias, delay in product((2., 7.), BIASES, DELAYS):
-                saver.add_result(("field", field), ("bias", bias), ("delay", delay),
-                                 ("signal", signal(field, bias, delay)))
+                values = (field, bias, delay, signal(field, bias, delay))
+                saver.add_result(*zip(names, values, strict=True))
         guid = saver.dataset.guid
         saver.dataset.conn.close()
     finally:
@@ -113,6 +113,25 @@ def swap_axes(plot):
     dialog.swap_axes.click()
     dialog.appearance_buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).click()
     wait_for(lambda: plot._qplot_display_synchronized and plot.axis_param["x"].name == "bias")
+
+
+def test_slice_csv_keeps_measurement_names_when_provenance_headers_collide(main, tmp_path, monkeypatch):
+    path = tmp_path / "names.db"
+    guid = write_volume(path, names=("field", "slice_index", "run_guid_2", "run_guid"))
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    live = next_plot(window, window.plotRunButton.click)
+    frozen = next_plot(window, live.freeze_slice)
+    for plot, filename in ((live, "live.csv"), (frozen, "frozen.csv")):
+        rows = export_csv(plot, tmp_path / filename, monkeypatch)
+        assert {(r["run_guid_3"], r["slice_index_2"]) for r in rows} == {(guid, "0")}
+        assert [(float(r["run_guid_2"]), float(r["slice_index"]), float(r["run_guid"])) for r in rows] == [
+            (delay, bias, signal(2., bias, delay)) for bias, delay in product(BIASES, DELAYS)
+        ]
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+    assert not errors
 
 
 def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, monkeypatch):
