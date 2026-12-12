@@ -39,7 +39,7 @@ def csv_measurements(owner: Any) -> dict[str, CsvMeasurement]:
             label = f"Run {run} — {name}" if run is not None else str(name)
             sweep = getattr(key, "sweep_id", None)
             if sweep is not None:
-                label += f" · sweep {sweep}"
+                label += f" · cut {sweep + 1}"
             label += f" ({kind})"
             if label in labels:
                 dataset_key = getattr(key, "dataset_key", None) or getattr(source, "_dataset_key", None)

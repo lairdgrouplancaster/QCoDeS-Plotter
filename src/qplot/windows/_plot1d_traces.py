@@ -755,7 +755,13 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         request = self.__dict__.get("_trace_add_request")
         dataset_key = getattr(trace_key, "dataset_key", None)
         parameter_name = getattr(trace_key, "parameter_name", None)
-        if callable(request) and dataset_key is not None and parameter_name:
+        if getattr(trace_key, "sweep_id", None) is not None:
+            # A cut is an open, linked source, not its parent measurement.
+            # Recheck compatibility after changes in the modeless dialogue.
+            self.get_mergables.emit()
+            if not any(self._window_trace_key(item) == trace_key for item in self.mergable):
+                raise ValueError("This cut is no longer available on the selected axis.")
+        elif callable(request) and dataset_key is not None and parameter_name:
             request(dataset_key, parameter_name)
             return
 
@@ -785,11 +791,17 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         self.add_line(label, trace_key)
 
     def available_trace_candidates(self) -> list[tuple[str, Any]]:
-        """Return database-backed traces eligible for Trace appearance."""
+        """Offer database traces and compatible open cuts on line plots."""
 
         provider = self.__dict__.get("_trace_candidate_provider")
         if callable(provider):
-            return list(provider())
+            candidates = list(provider())
+            if getattr(self, "operation_kind", "plot1d") == "plot1d":
+                candidates.extend(
+                    (source.label, self._window_trace_key(source))
+                    for source in self.mergable if source.operation_kind == "sweeper"
+                )
+            return candidates
         return [
             (source.label, self._window_trace_key(source))
             for source in getattr(self, "mergable", [])

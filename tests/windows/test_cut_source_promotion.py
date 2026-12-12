@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows._plot_csv_selection import csv_measurements
 from qplot.windows._plot_drop_axes import plan_drop_axes
 from tests.support.windows import mixed_plot_drops as mixed_helpers
 
@@ -18,6 +19,42 @@ def _add_cut(main, target):
     _wait_for(lambda: hasattr(cut, "axis_data") and not cut.worker.running)
     assert target.add_preview_trace(cut, plan_drop_axes(target, cut))
     return cut
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_add_matching_open_cut_from_datasets(mixed_plot):
+    main, target, runs = mixed_plot
+    main.openPlot(guid=runs["heatmap"].guid)
+    _wait_for(lambda: len(main.windows) == 2 and hasattr(main.windows[-1], "dataGrid"))
+    plane = main.windows[-1]
+    cuts = []
+    for side in ("h", "v"):
+        plane.z_index = [1, 0]
+        plane.openSweep(side)
+        cut = main.windows[-1]
+        _wait_for(lambda cut=cut: hasattr(cut, "axis_data") and not cut.worker.running)
+        cuts.append(cut)
+    matching, other = cuts
+    for keep in (False, True):
+        dialog = target.open_plot_appearance_dialog()
+        combo = dialog.add_item_combo
+        available = {entry[1]: i for i in range(combo.count()) if (entry := combo.itemData(i))}
+        assert matching._trace_key in available and other._trace_key not in available
+        combo.setCurrentIndex(available[matching._trace_key])
+        dialog.add_item_button.click()
+        assert target.lines[matching._trace_key].from_win is matching
+        if keep:
+            dialog.accept()
+        else:
+            dialog.reject()
+            assert matching._trace_key not in target.lines
+            assert matching._merged_trace_users == 0
+    matching.picker.slider.setValue(1)
+    entry = next(item for item in csv_measurements(target).values() if item.source is matching)
+    assert f"cut {matching.sweep_id + 1} " in entry.label
+    x, y = target.lines[matching._trace_key].getOriginalDataset()
+    np.testing.assert_array_equal(x, [0, 1, 2])
+    np.testing.assert_array_equal(y, [20, 21, 22])
 
 
 @pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
