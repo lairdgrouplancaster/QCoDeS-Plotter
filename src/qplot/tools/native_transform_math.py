@@ -18,7 +18,11 @@ from qplot.tools.plot_tools import (
     _integer_differences,
     _integer_samples,
 )
-from qplot.tools.sample_statistics import finite_mean, sample_fraction
+from qplot.tools.sample_statistics import (
+    exact_finite_mean,
+    finite_mean,
+    sample_fraction,
+)
 
 
 def _checked_items(values, cancelled_callback):
@@ -494,7 +498,10 @@ def native_fourier_transform(
     # Subtracting the acquired mean before interpolation can round distinct
     # small samples to the same large residual. Linear interpolation preserves
     # constants, so carry this shift exactly into the resampled DC bin.
-    if subtract_mean and not (resampled and (y.dtype.kind in "iu" or exact_objects)):
+    acquired_mean = None
+    if subtract_mean and resampled and y.dtype.kind == "f" and np.all(np.isfinite(y)):
+        acquired_mean = exact_finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
+    elif subtract_mean and not (resampled and (y.dtype.kind in "iu" or exact_objects)):
         if y.dtype.kind in "iu":
             y = _center_integer_samples(y, cancelled_callback=cancelled_callback)
         elif y.dtype.kind == "O":
@@ -561,6 +568,8 @@ def native_fourier_transform(
                 and np.max(absolute) / 2. <= abs(anchor)):
             float_anchor = Fraction(anchor)
             y = y - anchor
+    if acquired_mean is not None:
+        dc_offset = (float_anchor or Fraction()) - acquired_mean
     # Match PyQtGraph's uniformity tolerance and normalized real FFT.
     if resampled:
         y = _resample_fft_samples(x, y, recorded_coordinates, cancelled_callback=cancelled_callback)
@@ -584,10 +593,8 @@ def native_fourier_transform(
         # Resampling may change the centered mean. Restore its signed
         # value before taking the magnitude, retaining the exact offset.
         if resampled:
-            resampled_mean = sum((Fraction(float(value))
-                                 for value in _checked_items(y, cancelled_callback)), Fraction()) / len(y)
-            dc_offset += resampled_mean
-        magnitudes[0] = abs(float(dc_offset))
+            dc_offset += exact_finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
+        magnitudes[0] = abs(_fraction_as_float(dc_offset))
     elif float_dc is not None:
         magnitudes[0] = abs(float_dc)
     frequencies = np.arange(len(magnitudes), dtype=float) * frequency_step

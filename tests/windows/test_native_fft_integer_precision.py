@@ -141,9 +141,9 @@ def test_integer_fft_dc_is_exact_original_mean(fft_plots, no_callback_errors):
 
 
 @pytest.mark.parametrize("fft_plots", [
-    {"x": np.array([0, 1, 2, 6]), "y": np.array([1, 2**60, 2, 4]), "heatmap": heatmap}
-    for heatmap in (False, True)
-], indirect=True, ids=["integer-line", "object-cut"])
+    {"x": np.array([0, 1, 2, 6]), "y": np.array([1, 2**60, 2, 4], dtype=dtype), "heatmap": heatmap}
+    for dtype, heatmap in ((int, False), (int, True), (float, False))
+], indirect=True, ids=["integer-line", "object-cut", "float-line"])
 def test_fft_skipped_spike_preserves_display_and_export(fft_plots, no_callback_errors, tmp_path):
     _, plots, _, _ = fft_plots
     # The uniform grid [0, 2, 4, 6] samples [1, 2, 3, 4]. The discarded
