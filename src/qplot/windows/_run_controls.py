@@ -300,12 +300,14 @@ class RunControlsMixin:
 
         # Selecting a row updates the ID with textChanged blocked. Keep the
         # announced target in step with both table selection and typed edits.
-        run = self.run_idBox.text().strip()
-        scope = "all measurements" if measurement in ("", "*") else f"measurement {measurement}"
-        description = (f"Export {scope} from run {run} as CSV (raw values)."
-                       if run else "Select or enter a run to export raw values as CSV.")
-        self.exportCsvButton.setToolTip(description)
-        self.exportCsvButton.setAccessibleDescription(description)
+        export_button = getattr(self, "exportCsvButton", None)
+        if export_button is not None:
+            run = self.run_idBox.text().strip()
+            scope = "all measurements" if measurement in ("", "*") else f"measurement {measurement}"
+            description = (f"Export {scope} from run {run} as CSV (raw values)."
+                           if run else "Select or enter a run to export raw values as CSV.")
+            export_button.setToolTip(description)
+            export_button.setAccessibleDescription(description)
 
         def enable(names, enabled):
             for name in names:
