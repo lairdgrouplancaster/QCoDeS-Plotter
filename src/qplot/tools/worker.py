@@ -15,6 +15,7 @@ from qplot.datahandling._sqlite_identifiers import (
 )
 from qplot.datahandling.complex_data import (
     ComplexSamples,
+    promote_complex_samples,
 )
 from qplot.datahandling.dimensions import ensure_supported_plot_dimensions
 from qplot.datahandling.file_identity import (
@@ -178,6 +179,7 @@ class loader(QtCore.QRunnable):
         self.deadline = deadline
         self.database_replaced = False
         self.loaded_from_sql_heatmap = False
+        self._complex_heatmap_dtype: np.dtype | None = None
         
     
     # Numerical state belongs to the processor; these accessors retain the
@@ -1006,6 +1008,8 @@ class loader(QtCore.QRunnable):
             self.heatmap_source_grid_shape = (
                 self._heatmap_source_grid_shape_from_metadata()
                 )
+            if self.param.type == "array":
+                self._complex_heatmap_dtype = self._array_heatmap_complex_dtype(conn)
             if (
                 getattr(self, "_variable_multidimensional_array_records", False)
                 and self.total_point_count_estimate <= self.max_full_heatmap_points
@@ -1273,6 +1277,24 @@ class loader(QtCore.QRunnable):
             last_rowid = rows[-1][0]
 
 
+    def _array_heatmap_complex_dtype(self, conn):
+        """Choose one projection for the entire captured measurement.
+
+        The point-count preflight may stop before the first complex record.
+        Inspect only headers on the same private snapshot used for decoding,
+        before viewport filtering, binning or replay. Retain just the distinct
+        numeric dtypes so real-only acquisitions keep their original samples.
+        """
+        dtypes = set()
+        with closing(self._array_heatmap_records(conn)) as records:
+            for values, _size in records:
+                self._check_cancelled()
+                dtypes.add(values[2].dtype)
+        if not any(dtype.kind == "c" for dtype in dtypes):
+            return None
+        return np.result_type(*dtypes)
+
+
     def _array_heatmap_chunks(self, conn):
         chunk_size = max(1, min(CANCELLATION_CHUNK_SIZE, MAX_SQL_HEATMAP_SOURCE_ROWS))
         with closing(self._array_heatmap_records(conn)) as records:
@@ -1287,6 +1309,10 @@ class loader(QtCore.QRunnable):
                         if isinstance(value, NumericArrayReader) else value
                         for value in values
                     ]
+                    if self._complex_heatmap_dtype is not None:
+                        decoded[2] = promote_complex_samples(
+                            decoded[2], self._complex_heatmap_dtype, self._check_cancelled,
+                        )
                     yield stop - start, self.processing._arrays_from_values(*decoded)
 
 

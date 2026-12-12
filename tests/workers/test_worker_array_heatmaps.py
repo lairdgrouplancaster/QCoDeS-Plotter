@@ -745,12 +745,12 @@ def test_array_heatmap_chunks_align_different_numpy_storage_orders(tmp_path, mon
         np.testing.assert_array_equal(worker.dataGrid, [np.arange(6), np.arange(6) + 10])
 
 
-@pytest.mark.parametrize("phase", ["count", "decode", "aggregate"])
+@pytest.mark.parametrize("phase", ["count", "classification", "decode", "aggregate"])
 def test_array_heatmap_cancellation_closes_blob_readers_without_publication(tmp_path, monkeypatch, phase):
     monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 3)
     monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", 2)
     with heatmap_dataset(tmp_path, shaped=False) as dataset:
-        worker = make_worker(dataset, max_full_heatmap_points=4)
+        worker = make_worker(dataset, max_full_heatmap_points=4, force_sql_heatmap=phase == "classification")
         blobs = []
         init = NumericArrayReader.__init__
         read = NumericArrayReader.read
@@ -760,7 +760,7 @@ def test_array_heatmap_cancellation_closes_blob_readers_without_publication(tmp_
         def record_blob(reader, blob):
             init(reader, blob)
             blobs.append(blob)
-            if phase == "count":
+            if phase in ("count", "classification"):
                 worker.cancel()
 
         def cancel_decode(reader, *args):
@@ -790,6 +790,8 @@ def test_array_heatmap_cancellation_closes_blob_readers_without_publication(tmp_
         assert not hasattr(worker, "dataGrid")
         assert not hasattr(worker, "cache_data")
         assert blobs
+        if phase == "classification":
+            assert not passes  # Header cancellation stopped the first payload pass.
         for blob in blobs:
             with pytest.raises(Exception, match="closed"):
                 blob.read(1)
@@ -810,6 +812,44 @@ def test_complex_array_heatmap_is_projected_without_losing_imaginary_values(tmp_
         assert worker.complex_samples.mode == "magnitude"
         if limit == 100:
             np.testing.assert_allclose(worker.dataGrid, np.abs(recorded).reshape(2, 3))
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["real-first", "complex-first"])
+@pytest.mark.parametrize("limit,buffer", [(6, 6), (5, 6), (5, 2)], ids=["cache", "buffered", "streamed"])
+def test_mixed_heatmap_projects_every_record_before_aggregation(
+    tmp_path, monkeypatch, reverse, limit, buffer,
+):
+    records = [(0, [0, 1, 2], [-4, 8, -10]), (1, [2, 1, 0], [1+1j, -3j, 1j])]
+    if reverse:
+        records.reverse()
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=limit, complex_mode="phase")
+        run_worker(worker)
+        assert worker.loaded_from_sql_heatmap == (limit < 6)
+        assert worker.aggregated_heatmap_source == (buffer < 6)
+        np.testing.assert_allclose(worker.dataGrid, [[180, 0, 180], [90, -90, 45]])
+        samples = worker.complex_samples
+        np.testing.assert_array_equal(samples.values, [v for _, _, values in records for v in values])
+        np.testing.assert_array_equal(samples.coordinates[0], [x for _, xs, _ in records for x in xs])
+        np.testing.assert_array_equal(samples.coordinates[1], [y for y, xs, _ in records for _ in xs])
+
+
+@pytest.mark.parametrize("limit", [4, 3], ids=["cache", "bounded"])
+def test_complex_heatmap_refuses_integer_precision_loss(tmp_path, limit):
+    records = [
+        (0, [0, 1], np.array([2**63, 2**63 + 1], dtype=np.uint64)),
+        (1, [0, 1], [1j, -1j]),
+    ]
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=limit, complex_mode="real")
+        errors, finished = [], []
+        worker.emitter.errorOccurred.connect(errors.append)
+        worker.emitter.finished.connect(finished.append)
+        worker.run()
+        assert finished == [False]
+        assert len(errors) == 1 and "integer cannot be represented exactly" in str(errors[0])
+        assert worker.result is None and worker._sql_connection is None
 
 
 @pytest.mark.parametrize("shaped", [False, True], ids=["unshaped", "shaped"])

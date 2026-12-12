@@ -490,7 +490,7 @@ class PlotProcessor:
         self._check_cancelled()
         complex_measurement = contains_complex(z_values, check=self._check_cancelled)
         z_values = (
-            complex_values(z_values)
+            complex_values(z_values, check=self._check_cancelled)
             if complex_measurement
             else self._real_heatmap_values(
                 z_values,
@@ -1155,7 +1155,7 @@ class PlotProcessor:
         if contains_complex(data[self.param.name], check=self._check_cancelled):
             setpoint_name = self.param.depends_on_[0]
             setpoints = self._real_line_values(data[setpoint_name], setpoint_name)
-            values = complex_values(data[self.param.name])
+            values = complex_values(data[self.param.name], check=self._check_cancelled)
             if setpoints.shape != values.shape:
                 raise ValueError("1D setpoint and measurement shapes do not match")
             valid = (
@@ -1208,7 +1208,7 @@ class PlotProcessor:
 
     def _project_heatmap_data(self, data, values, acquired):
         """Project private display data while retaining acquired source samples."""
-        values = complex_values(values)
+        values = complex_values(values, check=self._check_cancelled)
         names = tuple(self.axes_dict[axis] for axis in ("x", "y"))
         coordinates = tuple(
             self._real_heatmap_values(data[name], name, coordinate=True)

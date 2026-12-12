@@ -30,10 +30,29 @@ def contains_complex(values, *, check=lambda: None):
     return False
 
 
-def complex_values(values):
+def promote_complex_samples(samples, dtype, check):
+    """Promote real records of a complex measurement without rounding integers."""
+    if samples.dtype.kind not in "iuO":
+        return samples.astype(dtype, copy=False)
+    result = np.empty(samples.shape, dtype=dtype)
+    for start in range(0, samples.size, 4096):
+        check()
+        batch = slice(start, start + 4096)
+        original = samples.flat[batch]
+        promoted = result.reshape(-1)[batch]
+        promoted[:] = original
+        if samples.dtype.kind in "iu" and samples.dtype.itemsize < 8:
+            continue
+        for value, sample in zip(original, promoted, strict=True):
+            if isinstance(value, (int, np.integer)) and int(value) != int(sample.real):
+                raise ValueError("A recorded integer cannot be represented exactly in this complex measurement.")
+    return result
+
+
+def complex_values(values, *, check=lambda: None):
     """Convert numeric object cells only when an explicit projection is needed."""
     values = np.asarray(values)
-    return values.astype(complex) if values.dtype.kind == "O" else values
+    return promote_complex_samples(values, complex, check) if values.dtype.kind == "O" else values
 
 
 def project_complex(values, mode):
