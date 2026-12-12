@@ -96,8 +96,10 @@ from qplot.datahandling.trusted_snapshot import (
     normalize_trusted_snapshot,
 )
 
-TRUSTED_RUN_PAGE_SIZE = 1_000
-TRUSTED_RUN_PAGE_SIZE_MAX = TRUSTED_RUN_PAGE_SIZE
+# Reading the preview descriptions of 1,000 runs can exhaust the five-second
+# transaction on a deep Windows path. Yield between smaller pages by default.
+TRUSTED_RUN_PAGE_SIZE = 256
+TRUSTED_RUN_PAGE_SIZE_MAX = 1_000
 
 _TRUSTED_AGGREGATE_BATCH_SIZE = 4
 _TRUSTED_SETPOINT_EDGE_PAGE_ROWS = 4_096

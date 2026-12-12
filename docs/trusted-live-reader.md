@@ -566,8 +566,10 @@ run's result table. It does not use `PRAGMA table_info`, `PRAGMA database_list`,
 or a DB-API cursor. Several dependent results use `query_batch()` when they
 must share a repeatable-read transaction. Basic-run pages advance by `run_id`;
 selected-run layout pages advance through a captured `layout_id` watermark.
-The at-most-1,000-row basic page omits `parameters` and `run_description` and
-caps its six display-text fields before returning them. Per-run enrichment uses
+Basic pages default to 256 rows so that reading preview descriptions can yield
+between short transactions even in deeply nested folders. The explicit maximum
+is 1,000 rows. A page omits `parameters` and `run_description` and caps its six
+display-text fields before returning them. Per-run enrichment uses
 `octet_length` preflight plus type/length-guarded statement groups, with one
 4 MiB raw budget for the complete public detail. Selected layouts cap displayed
 text, total accepted bytes, and rows; omitted oversized fields are named in the
