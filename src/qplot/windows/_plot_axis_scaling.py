@@ -857,10 +857,16 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     ) -> Iterator[None]:
         """Hold other windows at their current range until their target has moved."""
         followers = []
+        editors = []
         for window in qtw.QApplication.topLevelWidgets():
             if (window is self or not isinstance(window, PlotAxisScalingMixin)
                     or "vb" not in window.__dict__ or window.__dict__.get("_closed")):
                 continue
+            # A modeless editor can have temporarily detached its link.
+            # Cancel must still find the plot after a source promotion.
+            dialog = window.__dict__.get("_plot_appearance_dialog")
+            if replacement is not None and dialog is not None and dialog._session_active:
+                editors.append(dialog)
             for axis in _TRANSPOSED_AXIS:
                 if not window._axis_scale_axis_is_used(axis):
                     continue
@@ -872,18 +878,23 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 window._apply_range_link(axis, None)
             yield
         finally:
+            destinations: dict[_RangeLink, _RangeLink | None] = {}
+            if replacement is not None and self.__dict__.get("_closed"):
+                # Match displayed sides across windows with different original
+                # orientations. Do not restore links to a removed axis.
+                for side in _TRANSPOSED_AXIS:
+                    old = _RangeLink(ref(self), self._axis_in_original_orientation(side))
+                    destinations[old] = (
+                        _RangeLink(ref(replacement), replacement._axis_in_original_orientation(side))
+                        if replacement._axis_scale_axis_is_used(side) else None
+                    )
+                for dialog in editors:
+                    if not sip.isdeleted(dialog) and dialog._session_active:
+                        dialog.retarget_saved_links(destinations)
             for window, axis, link in followers:
                 if sip.isdeleted(window) or window.__dict__.get("_closed"):
                     continue
-                destination: _RangeLink | None = link
-                if replacement is not None and self.__dict__.get("_closed"):
-                    # A promoted source has its own original orientation.
-                    # Keep links on surviving displayed sides only.
-                    side = self._axis_in_original_orientation(link.axis)
-                    if window is replacement or not replacement._axis_scale_axis_is_used(side):
-                        destination = None
-                    else:
-                        destination = _RangeLink(ref(replacement), replacement._axis_in_original_orientation(side))
+                destination = None if destinations and window is replacement else destinations.get(link, link)
                 window._apply_range_link(axis, destination)
                 controls = window.__dict__.get("_axis_scale_controls", {}).get(axis)
                 if controls is not None:
@@ -1341,18 +1352,29 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 or axis not in dialog._edited_axes or axis in self._paused_axis_links):
             yield
             return
+        # A linked target can itself follow another plot. Restoring only the
+        # nearest target would make it snap back to the last one's preview.
+        seen = {(id(self), axis)}
+        peers = []
         link = self._range_link(axis)
-        target = link.owner() if link is not None else None
-        if not isinstance(target, PlotAxisScalingMixin) or link is None or link.endpoint() is None:
-            yield
-            return
-        side = target._axis_in_original_orientation(link.axis)
-        before = target._capture_axis_settings(side)
+        while link is not None:
+            target = link.owner()
+            endpoint = link.endpoint()
+            if not isinstance(target, PlotAxisScalingMixin) or endpoint is None:
+                break
+            _, side = endpoint
+            if (id(target), side) in seen:
+                break
+            seen.add((id(target), side))
+            before = target._capture_axis_settings(side)
+            peers.append((link, target, side, before))
+            link = None if side in target._paused_axis_links else before.linked
         yield
-        if link.endpoint() is not None:
-            after = target._capture_axis_settings(side)
-            if before != after:
-                dialog.remember_linked_preview(link, before, after)
+        for peer_link, target, side, before in peers:
+            if peer_link.endpoint() is not None:
+                after = target._capture_axis_settings(side)
+                if before != after:
+                    dialog.remember_linked_preview(peer_link, before, after)
 
     def _apply_axis_scale_manual_limits(
             self,

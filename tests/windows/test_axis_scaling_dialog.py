@@ -8,6 +8,7 @@ from PyQt6 import QtWidgets as qtw
 from PyQt6.QtTest import QTest
 
 from tests.support.windows.axis_limit_precision import AxisLimitWindow
+from tests.support.windows.merged_trace_metadata import merged_plots as merged_plots
 from tests.support.windows.mixed_plot_drops import _added, _drop
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 from tests.support.windows.plot_dialog_lifecycle import dialog_plot as dialog_plot
@@ -225,6 +226,28 @@ def test_swap_moves_a_lone_secondary_scale_to_its_new_view(mixed_plot):
     wait_for(lambda: not plot.worker.running)
     assert plot.top_vb.viewRange()[0] == [11, 19]
     assert plot.vb.viewRange()[1] == [-4, -2]
+
+
+@pytest.mark.parametrize("navigate", [False, True])
+def test_cancel_restores_a_chain_of_linked_ranges(merged_plots, qapplication, navigate):
+    _main, (first, second, third), _x, _y = merged_plots
+    for plot in (first, second, third):
+        plot.vb.setXRange(1, 5, padding=0)
+    for follower, target in ((second, third), (first, second)):
+        follower.open_axis_scale_dialog("x")
+        combo = follower._axis_scale_controls["x"].linkCombo
+        combo.setCurrentIndex(combo.findData(ref(target.vb)))
+        follower._plot_appearance_dialog.accept()
+        assert follower.vb.linkedView(0) is target.vb
+    first.open_axis_scale_dialog("x")
+    _enter(first._axis_scale_controls["x"].rangeEntry.fields["max"], 17)
+    assert third.vb.viewRange()[0] == [1, 17]
+    if navigate:
+        third.vb.setXRange(3, 7, padding=0)
+    first._plot_appearance_dialog.reject()
+    qapplication.processEvents()
+    for plot in (first, second, third):
+        assert plot.vb.viewRange()[0] == ([3, 7] if navigate else [1, 5])
 
 
 @pytest.mark.parametrize("dialog_plot", ["line"], indirect=True)

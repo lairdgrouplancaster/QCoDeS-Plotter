@@ -1,5 +1,6 @@
 """One appearance list with controls for the selected renderer type."""
 
+from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +25,7 @@ from ._window_controls import pending_plot_export_message
 
 if TYPE_CHECKING:
     from ._mixed_plots import MixedPlotMixin
+    from ._plot_axis_scaling import _AxisSettings, _RangeLink
 
 _KIND_ROLE = int(QtCore.Qt.ItemDataRole.UserRole) + 1
 _COMMON_PROPERTIES = ("visible", "opacity", "x_axis", "y_axis")
@@ -251,6 +253,23 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         # change in the other plot instead establishes a new starting point.
         opening, previous = self._linked_previews.get(link, (before, before))
         self._linked_previews[link] = (opening if previous == before else before, after)
+
+    def retarget_saved_links(self, destinations: dict["_RangeLink", "_RangeLink | None"]) -> None:
+        """Keep both the opening link and any linked previews on the promoted plot."""
+        def retarget(settings: "_AxisSettings") -> "_AxisSettings":
+            # A different plot may already have closed. Its weak reference
+            # cannot be hashed for the first time after collection.
+            if settings.linked is None or settings.linked.owner() is None:
+                return settings
+            target = destinations.get(settings.linked, settings.linked)
+            return settings if target is settings.linked else replace(settings, linked=target)
+
+        self._opening_axes = {axis: retarget(saved) for axis, saved in self._opening_axes.items()}
+        self._linked_previews = {
+            target: (retarget(opening), retarget(preview))
+            for link, (opening, preview) in self._linked_previews.items()
+            if (target := destinations.get(link, link)) is not None
+        }
 
     def _revert_linked_previews(self):
         for link, (opening, preview) in self._linked_previews.items():
