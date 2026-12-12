@@ -814,6 +814,23 @@ def test_complex_array_heatmap_is_projected_without_losing_imaginary_values(tmp_
             np.testing.assert_allclose(worker.dataGrid, np.abs(recorded).reshape(2, 3))
 
 
+@pytest.mark.parametrize("limit,buffer", [(4, 4), (3, 4), (3, 1)], ids=["cache", "buffered", "streamed"])
+def test_complex64_magnitude_can_exceed_float32_range(tmp_path, monkeypatch, limit, buffer):
+    signal = np.array([3e38 + 3e38j, 3 + 4j], dtype=np.complex64)
+    records = [(0, [0, 1], signal), (1, [0, 1], -signal)]
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=limit)
+        run_worker(worker)
+        assert worker.loaded_from_sql_heatmap == (limit < 4)
+        assert worker.aggregated_heatmap_source == (buffer < 4)
+        # Python complex takes the norm in double precision. Both components
+        # fit in single precision, but their magnitude does not.
+        expected = abs(complex(signal[0]))
+        np.testing.assert_allclose(worker.dataGrid, [[expected, 5.]] * 2, rtol=1e-14)
+        np.testing.assert_array_equal(worker.complex_samples.values, np.r_[signal, -signal])
+
+
 def test_binned_complex_cursor_prefers_nearest_then_latest_sample(tmp_path):
     records = [(0, [0, 1, 1, 2, 3.75, 4], [3j, 5j, -7j, 11j, -13j, 15j])]
     with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:

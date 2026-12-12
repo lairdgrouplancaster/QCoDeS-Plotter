@@ -58,7 +58,9 @@ def complex_values(values, *, check=lambda: None):
 def project_complex(values, mode):
     values = complex_values(values)
     if mode == "magnitude":
-        result = np.abs(values)
+        # The norm of two finite complex64 components can overflow float32.
+        # Widen the calculation without changing the acquired cursor samples.
+        result = np.abs(values, dtype=np.result_type(values.real.dtype, np.float64))
     elif mode == "phase":
         result = np.angle(values, deg=True)
     elif mode == "real":
