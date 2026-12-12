@@ -572,6 +572,9 @@ def get_snapshot_selected_run_detail(
         presentation = build_selected_run_presentation(
             run_fields={**materialized, "run_id": run_id},
             metadata_fields=metadata,
+            metadata_omitted=any(
+                name not in _SNAPSHOT_STANDARD_RUN_COLUMNS for name in unavailable
+            ),
             parameters=tuple(
                 {
                     "name": parameter.name,

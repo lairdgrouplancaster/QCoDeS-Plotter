@@ -126,6 +126,28 @@ def test_genuine_container_cycles_remain_bounded(indirect: bool) -> None:
     _assert_view_bounded(view)
 
 
+def test_raw_and_metadata_numbers_round_trip_without_merging_calibrations() -> None:
+    calibrations = {"cal_a": 12.345678912, "cal_b": 12.345678123}
+    timestamps = {"run_timestamp": 1_760_000_011.125, "completed_timestamp": 1_760_000_012.5}
+    presentation = build_selected_run_presentation(
+        run_fields=timestamps,
+        metadata_fields=calibrations,
+        parameters=(),
+        snapshot_summary={},
+        setpoint_summaries=(),
+        unavailable_fields=(),
+    )
+
+    for view in (presentation.metadata, presentation.raw):
+        for key, expected in calibrations.items():
+            node = _node_with_key(view, key)
+            assert float(node.value) == expected
+            assert node.tooltip == node.value
+        _assert_view_bounded(view)
+    for key, expected in timestamps.items():
+        assert float(_node_with_key(presentation.raw, key).value) == expected
+
+
 def test_scalar_display_shortening_is_local_and_retains_exact_backing_values() -> None:
     run_description = _ascii_value(
         1_258,

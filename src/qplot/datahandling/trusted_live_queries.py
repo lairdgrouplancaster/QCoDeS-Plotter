@@ -1487,6 +1487,9 @@ class TrustedMetadataQueryAdapter:
         presentation = build_selected_run_presentation(
             run_fields={**merged, "run_id": run_id},
             metadata_fields=metadata,
+            metadata_omitted=any(
+                name not in _STANDARD_RUN_COLUMNS for name in loaded.unavailable_fields
+            ),
             parameters=tuple(
                 {
                     "name": parameter.name,
