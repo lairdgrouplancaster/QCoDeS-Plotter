@@ -93,11 +93,14 @@ QCoDeS-Plotter uses the next available numbered backup, such as
 `config.invalid.1.json`.
 
 If backup or replacement fails, startup continues with defaults in memory and a
-warning that recovery could not be saved. A failed backup prevents replacement
-of the original. Unreadable settings are also left untouched while defaults are
-used for that session. Check the diagnostic log and access permissions on the
-settings file and directory before retrying; starting successfully does not
-mean recovered settings were persisted.
+warning that recovery could not be saved. After a failed backup, the next save
+must back up the unchanged original before replacing it. If the original has
+changed, restart qPlot to load the newer settings.
+
+If qPlot could not read your settings at startup, it leaves the file untouched
+for the entire session, including when you open a database. Check the diagnostic
+log and access permissions on the settings file and directory, then restart
+qPlot to load and save your settings.
 
 Config keys use dotted paths in code and in `qplot-cfg`, for example
 `user_preference.default_refresh_rate`.

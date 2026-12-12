@@ -53,6 +53,12 @@ def _reject_json_constant(value):
         0,
         )
 
+
+def _settings_signature(filename):
+    status = os.stat(filename)
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
 class config:
     """
     Class for reading and writing to the config.json file.
@@ -72,6 +78,8 @@ class config:
         )
     default_file = path.join(default_path, config_file_name)
     default__schema_file = str(files("qplot.configuration") / schema_file_name)
+    _unreadable_settings = False
+    _invalid_settings_signature = None
     
     def __init__(self):
         self.schema = self.load_config(self.default__schema_file)
@@ -280,6 +288,18 @@ class config:
 
         """
         ensure_safe_auxiliary_path(path)
+        saving_defaults_path = (
+            os.path.normcase(os.path.realpath(path))
+            == os.path.normcase(os.path.realpath(self.default_file))
+        )
+        if saving_defaults_path:
+            if self._unreadable_settings:
+                raise PermissionError(
+                    "The original settings could not be read. Check file access "
+                    "and restart qPlot before saving settings."
+                )
+            if self._invalid_settings_signature is not None:
+                self._ensure_recovery_backup()
         directory = os.path.dirname(os.path.abspath(path))
         makedirs(directory, exist_ok=True)
         file_mode = None
@@ -308,7 +328,11 @@ class config:
                     file_mode |= stat.S_IWRITE
                 os.chmod(temporary_path, file_mode)
             ensure_safe_auxiliary_path(path)
+            if saving_defaults_path and self._invalid_settings_signature is not None:
+                self._check_invalid_settings_unchanged()
             os.replace(temporary_path, path)
+            if saving_defaults_path:
+                self._invalid_settings_signature = None
             self._sync_config_directory(directory)
         except Exception:
             try:
@@ -395,8 +419,12 @@ class config:
             "settings were backed up."
             )
         try:
-            self.invalid_config_backup_file = self.backup_invalid_config()
+            self._invalid_settings_signature = _settings_signature(self.default_file)
+            self._ensure_recovery_backup()
         except OSError as error:
+            if self._invalid_settings_signature is None:
+                self._recover_unreadable_config(error)
+                return
             self._record_startup_persistence_failure(
                 "Could not back up invalid configuration at "
                 f"{self.default_file}",
@@ -414,6 +442,18 @@ class config:
                 )
 
 
+    def _check_invalid_settings_unchanged(self):
+        if _settings_signature(self.default_file) != self._invalid_settings_signature:
+            raise OSError("The original settings changed. Restart qPlot before saving settings.")
+
+
+    def _ensure_recovery_backup(self):
+        """A failed backup must be retried before even incidental settings saves."""
+        self._check_invalid_settings_unchanged()
+        if not hasattr(self, "invalid_config_backup_file"):
+            self.invalid_config_backup_file = self.backup_invalid_config()
+
+
     def _recover_unreadable_config(self, original_error):
         """Use defaults without changing a settings file that could not be read."""
 
@@ -422,10 +462,11 @@ class config:
             original_error,
             __name__,
             )
+        self._unreadable_settings = True
         self.config = self.build_default_config()
         self.startup_warning = (
-            "Could not read configuration; using defaults for this session. "
-            "The original settings were left untouched."
+            "Could not read configuration. Using defaults and preserving the "
+            "original settings. Check file access and restart qPlot to save changes."
             )
 
 
@@ -485,8 +526,8 @@ class config:
 
         try:
             with (
-                open(self.default_file, "rb") as source,
                 os.fdopen(descriptor, "wb") as destination,
+                open(self.default_file, "rb") as source,
                 ):
                 copyfileobj(source, destination)
                 destination.flush()
