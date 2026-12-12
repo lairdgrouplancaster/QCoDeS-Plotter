@@ -37,13 +37,20 @@ def _spectrum(x, y, subtract_mean=False):
     if x[0] > x[-1]:
         x, y = x[::-1], y[::-1]
     samples = y.astype(np.float64)
+    resample = np.any(np.abs(np.diff(x) - np.diff(x)[0]) > abs(np.diff(x)[0]) / 1000)
+    shift = Fraction()
     if subtract_mean:
         exact = [Fraction(float(value)) for value in samples]
         mean = sum(exact, Fraction()) / len(exact)
-        samples = np.array([float(value - mean) for value in exact])
-    if np.any(np.abs(np.diff(x) - np.diff(x)[0]) > abs(np.diff(x)[0]) / 1000):
+        if resample:
+            # Linear interpolation preserves a constant. Rounding each
+            # centred source sample first can fabricate a DC residual.
+            shift = mean
+        else:
+            samples = np.array([float(value - mean) for value in exact])
+    if resample:
         samples = np.interp(np.linspace(x[0], x[-1], len(x)), x, samples)
-    dc = abs(float(sum((Fraction(float(v)) for v in samples), Fraction()) / len(samples)))
+    dc = abs(float(sum((Fraction(float(v)) for v in samples), Fraction()) / len(samples) - shift))
     scale = max(float(np.max(np.abs(samples))), 1.)
     magnitudes = np.abs(np.fft.rfft(samples / scale) / len(samples)) * scale
     magnitudes[0] = dc
