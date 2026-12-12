@@ -12,7 +12,7 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.windows import _database_actions
 from qplot.windows._export_tasks import start_export_task
-from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
+from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES, CSV_UNDERLYING_VALUES
 from tests.support.windows.mixed_plot_drops import _added, _drop, _wait_for
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 
@@ -304,6 +304,47 @@ def test_missing_trace_samples_cannot_replace_csv(mixed_plot, tmp_path, monkeypa
     _select(dialog, line)
     _, data, _ = _save(target, dialog, tmp_path / "restored.csv", monkeypatch)
     np.testing.assert_array_equal(data, [[4., 16.], [5., 25.]])
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("mode", ["derivative", "phase map"])
+def test_single_sample_secant_cannot_replace_csv(mixed_plot, tmp_path, monkeypatch, mode):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_line"])
+    line = _added(target, runs["other_line"])
+    line.setData(x=[4.], y=[16.])
+    if mode == "derivative":
+        line.setDerivativeMode(True)
+    else:
+        line.setPhasemapMode(True)
+    dialog = _dialog(target)
+    assert dialog.currentExporter.params["measurements"] == "all_traces"
+    dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
+    errors = []
+    monkeypatch.setattr(target, "show_error", lambda *args: errors.append(args))
+    monkeypatch.setattr("qplot.windows._export_paths.confirm_action", lambda *args, **kwargs: True)
+    destination = tmp_path / "samples.csv"
+    original = b"x,y\r\n1,2\r\n"
+    destination.write_bytes(original)
+
+    # A populated companion trace must not hide an empty transformed one.
+    monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(destination), ""))
+    for individual in (False, True):
+        if individual:
+            _select(dialog, line)
+        dialog.ui.exportBtn.click()
+        _wait_for(lambda: not target.__dict__.get("_export_tasks"))
+        assert destination.read_bytes() == original
+        assert errors and "two samples" in errors.pop()[-1]
+
+    dialog.currentExporter.params["values"] = CSV_UNDERLYING_VALUES
+    _, data, _ = _save(target, dialog, destination, monkeypatch)
+    np.testing.assert_array_equal(data, [[4., 16.]])
+    line.setData(x=[4., 5.], y=[16., 25.])
+    dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
+    _, data, _ = _save(target, dialog, destination, monkeypatch)
+    np.testing.assert_array_equal(data, [[4. if mode == "derivative" else 16., 9.]])
+    assert not errors
 
 
 def test_removed_selection_does_not_export_another_measurement(mixed_plot, tmp_path, monkeypatch):

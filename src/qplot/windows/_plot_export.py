@@ -46,6 +46,9 @@ from ._export_paths import (
     write_export_atomically,
 )
 from ._plot_csv_selection import (
+    CSV_HEATMAP_VALUES,
+    CSV_TRANSFORMED_VALUES,
+    CSV_UNDERLYING_VALUES,
     configure_csv_measurements,
     csv_exports_heatmap,
     csv_selection_description,
@@ -79,9 +82,6 @@ _UnsafePrintDestinationError = UnsafeExportDestinationError
 _PrintPdfDestination = ExportDestinationTransaction
 _SAFE_PYQTGRAPH_FILE_EXPORTERS = (ImageExporter, CSVExporter, SVGExporter)
 _SAFE_PYQTGRAPH_COPY_EXPORTERS = (ImageExporter, SVGExporter)
-CSV_UNDERLYING_VALUES = "After Operations-panel processing"
-CSV_TRANSFORMED_VALUES = "After operations and plot transforms"
-CSV_HEATMAP_VALUES = "Current heatmap grid"
 
 
 def _without_hover_highlight(window: Any):
