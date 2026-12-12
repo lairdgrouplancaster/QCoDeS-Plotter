@@ -102,6 +102,11 @@ for the entire session, including when you open a database. Check the diagnostic
 log and access permissions on the settings file and directory, then restart
 qPlot to load and save your settings.
 
+When several qPlot sessions are open, each settings update preserves unrelated
+changes already saved by another session. Restart to pick up the other session's
+changes in an open window. If qPlot detects a concurrent save during an update,
+it leaves the newer settings in place and asks you to retry.
+
 Config keys use dotted paths in code and in `qplot-cfg`, for example
 `user_preference.default_refresh_rate`.
 

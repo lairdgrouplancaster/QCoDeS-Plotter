@@ -52,6 +52,38 @@ class TemporaryConfigTestCase(unittest.TestCase):
         self.assertEqual(config().get("user_preference.theme"), "dark")
         self.assertIs(config().theme, dark)
 
+    def test_consecutive_updates_from_independent_sessions_preserve_other_settings(self):
+        first, second = config(), config()
+        first.update("user_preference.theme", "dark")
+        second.update_many({"updates.check_on_launch": False, "updates.include_prereleases": True})
+        # An incidental save should not switch a running window's active theme.
+        self.assertEqual(second.get("user_preference.theme"), "light")
+        self.assertEqual(config().get("user_preference.theme"), "dark")
+        first.update("user_preference.default_refresh_rate", 130.)
+        saved = config()
+        self.assertEqual(saved.get("user_preference.theme"), "dark")
+        self.assertEqual(saved.get("user_preference.default_refresh_rate"), 130.)
+        self.assertFalse(saved.get("updates.check_on_launch"))
+        self.assertTrue(saved.get("updates.include_prereleases"))
+
+    def test_settings_changed_during_staging_are_preserved_on_retry(self):
+        first, second = config(), config()
+        fsync = os.fsync
+
+        def intervene(fd):
+            with patch("qplot.configuration.config.os.fsync", fsync):
+                second.update("updates.include_prereleases", True)
+            fsync(fd)
+
+        with patch("qplot.configuration.config.os.fsync", intervene):
+            with self.assertRaisesRegex(OSError, "changed"):
+                first.update("user_preference.theme", "dark")
+        self.assertEqual(first.get("user_preference.theme"), "light")
+        self.assertTrue(config().get("updates.include_prereleases"))
+        first.update("user_preference.theme", "dark")
+        self.assertEqual(config().get("user_preference.theme"), "dark")
+        self.assertTrue(config().get("updates.include_prereleases"))
+
     def test_refresh_interval_accepts_maximum_and_rejects_larger_values(self):
         cfg = config()
         cfg.update("user_preference.default_refresh_rate", 10_000.0)

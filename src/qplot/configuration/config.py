@@ -80,6 +80,7 @@ class config:
     default__schema_file = str(files("qplot.configuration") / schema_file_name)
     _unreadable_settings = False
     _invalid_settings_signature = None
+    _update_signature = None
     
     def __init__(self):
         self.schema = self.load_config(self.default__schema_file)
@@ -220,7 +221,38 @@ class config:
     def update_many(self, values):
         """Validate and persist several values as one configuration update."""
 
-        updated_config = deepcopy(self.config)
+        updated_config = self._with_updates(self.config, values)
+        # A second running viewer may have saved unrelated preferences since
+        # this session started. Only publish the keys edited by this action.
+        if self._unreadable_settings or self._invalid_settings_signature is not None:
+            self._commit_config(updated_config)
+            return
+        try:
+            signature = _settings_signature(self.default_file)
+        except FileNotFoundError:
+            if os.path.lexists(self.default_file):
+                raise
+            self._commit_config(updated_config)
+            return
+
+        latest = self.load_config(self.default_file)
+        if latest == self.config:
+            candidate = updated_config
+        else:
+            self.validate(latest)
+            candidate = self._with_updates(latest, values)
+        self._update_signature = signature
+        try:
+            self._commit_config(candidate)
+        finally:
+            self._update_signature = None
+        # Other windows' changes take effect on restart, just as they would
+        # have done without this session's incidental settings save.
+        self.config = updated_config
+
+
+    def _with_updates(self, settings, values):
+        updated_config = deepcopy(settings)
         for key, value in values.items():
             keys = key.split(".")
             target = updated_config
@@ -244,7 +276,7 @@ class config:
             target[keys[-1]] = value
 
         self.validate(updated_config)
-        self._commit_config(updated_config)
+        return updated_config
     
     
     def load_config(self, path: str):
@@ -330,6 +362,9 @@ class config:
             ensure_safe_auxiliary_path(path)
             if saving_defaults_path and self._invalid_settings_signature is not None:
                 self._check_invalid_settings_unchanged()
+            if (saving_defaults_path and self._update_signature is not None
+                    and _settings_signature(path) != self._update_signature):
+                raise OSError("Settings changed while saving. Please try again.")
             os.replace(temporary_path, path)
             if saving_defaults_path:
                 self._invalid_settings_signature = None
