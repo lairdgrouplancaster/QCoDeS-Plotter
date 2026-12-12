@@ -914,7 +914,7 @@ watermark. Repeated active-run invalidations are coalesced, including source
 changes observed during final rendering and terminal failures.
 
 Payloads contain only bounded primitive structures and deterministic PNG bytes.
-Renderer version 3 is Qt- and Matplotlib-independent. For heatmaps, declared
+The renderer is independent of Qt and Matplotlib. For heatmaps, declared
 dependency 0 is vertical and dependency 1 horizontal regardless of the
 physical fast axis; reversed and serpentine acquisition is restored to
 scientific orientation. Representative source-domain bins preserve both full
