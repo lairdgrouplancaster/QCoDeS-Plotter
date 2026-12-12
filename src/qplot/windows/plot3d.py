@@ -927,7 +927,7 @@ class plot3d(plot2d):
         if not self._can_freeze_slice():
             return
         from ._volume_cut import FrozenSlice
-        self.open_subplot.emit(FrozenSlice, self._dataset_key, (self.param, self))
+        self.open_subplot.emit(FrozenSlice, self._dataset_key, FrozenSlice.capture_snapshot(self.param, self))
 
     def closeEvent(self, event):
         if self._range_task is not None:

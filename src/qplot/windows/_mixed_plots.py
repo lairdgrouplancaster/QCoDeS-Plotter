@@ -12,7 +12,10 @@ from ._plot2d_layers import Plot2DLayerMixin
 from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
 from ._plot_drop_axes import plot_axis_entries, window_display_unit
 from ._plot_host import PlotHost
-from ._plot_source_promotion import source_promotion_operation_error
+from ._plot_source_promotion import (
+    can_promote_plot_source,
+    source_promotion_operation_error,
+)
 
 if TYPE_CHECKING:
     from ._plot_axis_scaling import PlotAxisScalingMixin
@@ -128,7 +131,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                     continue
                 item = self.lines[key] if kind == "trace" else self.heatmaps[key]
                 source = item.from_win
-                if source.operation_kind in {"plot1d", "plot2d"}:
+                if can_promote_plot_source(source):
                     return source_promotion_operation_error(source, item.source_axis_order())
             return "Keep a full line or heatmap dataset in this plot; cuts cannot be its primary source."
         return None

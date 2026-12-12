@@ -5,7 +5,7 @@ from itertools import product
 
 import numpy as np
 import pytest
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 from pyqtgraph.exporters import CSVExporter
 from qcodes.dataset import (
     Measurement,
@@ -14,6 +14,8 @@ from qcodes.dataset import (
 )
 
 from qplot.windows._dataset_handle import TraceKey
+from qplot.windows._plot_drop_axes import DropAxisPlan
+from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
@@ -41,9 +43,7 @@ def menu_action(plot, label):
     return next(action for action in plot.vbMenu.actions() if action.text() == label)
 
 
-@pytest.fixture
-def slices(main, tmp_path):
-    path = tmp_path / "measurement.db"
+def write_volume(path):
     initialise_or_create_database_at(str(path), journal_mode="WAL")
     experiment = load_or_create_experiment("slice CSV", "sample")
     try:
@@ -59,6 +59,13 @@ def slices(main, tmp_path):
         saver.dataset.conn.close()
     finally:
         experiment.conn.close()
+    return guid
+
+
+@pytest.fixture
+def slices(main, tmp_path):
+    path = tmp_path / "measurement.db"
+    guid = write_volume(path)
     protected = trusted_database_artifact_state(path)
     window, errors = main
     assert window.load_file(str(path))
@@ -70,8 +77,15 @@ def slices(main, tmp_path):
     assert not errors
 
 
-def export_csv(plot, path, monkeypatch):
+def export_csv(plot, path, monkeypatch, *, source_guid=None, transformed=False):
     dialog = select_exporter(plot, CSVExporter)
+    if source_guid:
+        choices = dialog.currentExporter._qplot_csv_measurements
+        token = next(key for key, entry in choices.items() if entry.source._dataset_key.guid == source_guid)
+        combo = dialog.controls.fields["measurements"]
+        combo.setCurrentIndex(combo.findData(token))
+    if transformed:
+        dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(path), ""))
     dialog.ui.exportBtn.click()
     wait_for(lambda: path.exists() and not plot._export_tasks)
@@ -205,3 +219,90 @@ def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(s
     np.testing.assert_allclose([[float(r[key]) for key in columns] for r in rows], [
         [bias, signal(2., bias, -3.), bias, ref] for bias, ref in zip(BIASES, (30., 35., 50.), strict=True)
     ])
+
+
+@pytest.mark.parametrize("kind", ["frozen-plane", "frozen-cut", "mean-cut"])
+def test_selected_overlay_keeps_its_own_csv_metadata_after_adding_volume(main, tmp_path, monkeypatch, kind):
+    path = tmp_path / "comparison.db"
+    guid = write_volume(path)
+    other = write_volume(path)
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *_args: True)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    live = next_plot(window, lambda: window.openPlot(guid))
+    if kind == "mean-cut":
+        live.set_marquee_rect(QtCore.QRectF(-3, 1, 6, 8))
+        source = next_plot(window, lambda: live.openSweep("mean"))
+        assert source.set_plot_axes_swapped(True)
+        wait_for(lambda: source._qplot_display_synchronized and source.axis_param["y"].name == "field")
+    else:
+        frozen = next_plot(window, live.freeze_slice)
+        if kind == "frozen-plane":
+            swap_axes(frozen)
+            apply_operation(frozen, "column_mean")
+            source = frozen
+        else:
+            apply_operation(frozen, "row_mean")
+            frozen.show_hover_pixel_outline(1, 1)
+            source = next_plot(window, menu_action(frozen, "Horizontal cut").trigger)
+
+    original = export_csv(source, tmp_path / "original.csv", monkeypatch)
+    dialog = source.open_plot_appearance_dialog()
+    combo = dialog.add_item_combo
+    combo.setCurrentIndex(next(i for i in range(combo.count()) if (entry := combo.itemData(i))
+                               and entry[1].dataset_key.guid == other))
+    dialog.add_item_button.click()
+    wait_for(lambda: errors or (dialog.owner is not source and dialog.owner._qplot_display_synchronized))
+    assert not errors
+    host = dialog.owner
+    dialog.accept()
+    wait_for(lambda: source._closed and host._qplot_display_synchronized)
+    primary = export_csv(host, tmp_path / "host.csv", monkeypatch, source_guid=other)
+    assert {row["run_guid"] for row in primary} == {other}
+    assert {"frozen_operations", "cut", "finite_cells"}.isdisjoint(primary[0])
+    rows = export_csv(host, tmp_path / "overlay.csv", monkeypatch, source_guid=guid)
+    assert {row["run_guid"] for row in rows} == {guid}
+    assert rows == original
+    x, y = tuple(rows[0])[:2]
+    if kind == "frozen-plane":
+        assert (x, y, rows[0]["x_unit"], rows[0]["y_unit"]) == ("bias", "delay", "mV", "s")
+        np.testing.assert_allclose([float(row["signal"]) for row in rows],
+                                   [bias * (delay**2 - 6) for delay, bias in product(DELAYS, BIASES)])
+    elif kind == "mean-cut":
+        assert [int(row["finite_cells"]) for row in rows] == [9, 9]
+        assert (rows[0]["x_unit"], rows[0]["value_unit"]) == ("nA", "T")
+        np.testing.assert_allclose([[float(row[x]), float(row[y])] for row in rows],
+                                   [[200 + 112/3, 2], [700 + 112/3, 7]])
+    else:
+        assert "row_mean" in rows[0]["frozen_operations"]
+        assert (float(rows[0]["bias (mV)"]), float(rows[0]["field (T)"])) == (4, 2)
+        host.plot.ctrl.phasemapCheck.setChecked(True)
+        mapped = export_csv(host, tmp_path / "phase.csv", monkeypatch, source_guid=guid, transformed=True)
+        x, y = tuple(mapped[0])[:2]
+        assert (mapped[0]["x_unit"], mapped[0]["value_unit"]) == ("nA", "nA/s")
+        np.testing.assert_allclose([[float(row[x]), float(row[y])] for row in mapped],
+                                   [[12, -12], [-24, 12]])
+        host.plot.ctrl.phasemapCheck.setChecked(False)
+
+    # Only detached plots can take over the window. They must be rebuilt
+    # from the snapshot even if the original volume moves to another plane.
+    live.select_slice(1)
+    wait_for(lambda: live._qplot_display_synchronized and live.slice_frame.index == 1)
+    dialog = host.open_plot_appearance_dialog()
+    dialog.select_heatmap(host._primary_heatmap_key)
+    if kind == "mean-cut":
+        assert not dialog.remove_item_button.isEnabled()
+        assert "cuts cannot be its primary source" in dialog.remove_item_button.toolTip()
+        dialog.reject()
+    else:
+        assert dialog.remove_item_button.isEnabled()
+        dialog.remove_item_button.click()
+        dialog.accept()
+        wait_for(lambda: host not in window.windows and window.windows[-1]._qplot_display_synchronized)
+        restored = window.windows[-1]
+        assert type(restored) is type(source)
+        assert export_csv(restored, tmp_path / "restored.csv", monkeypatch) == original
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)

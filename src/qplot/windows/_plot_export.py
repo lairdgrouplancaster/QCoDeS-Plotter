@@ -90,6 +90,21 @@ def _without_hover_highlight(window: Any):
     return highlight.suspended() if highlight is not None else nullcontext()
 
 
+def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | TransformedCsv,
+                           quantities: dict[str, Any] | None = None) -> CsvColumns | TransformedCsv:
+    """Only one exported trace can supply row-wide cut provenance."""
+    if len(items) != 1:
+        return capture
+    trace = items[0]
+    source = owner if trace is owner.__dict__.get("line") else getattr(trace, "from_win", None)
+    attach = getattr(source, "_add_cut_csv_metadata", None)
+    if not callable(attach):
+        return capture
+    if quantities is None:
+        quantities = {axis: owner._trace_input_axis_parameter(trace, axis) for axis in ("x", "y")}
+    return attach(capture, quantities["x"], quantities["y"])
+
+
 def _csv_shared_coordinates_match(reference: Any, candidate: Any) -> bool:
     """Keep the existing validation seam backed by the shared CSV writer."""
     return shared_coordinates_match(reference, candidate)
@@ -1073,17 +1088,18 @@ class PlotExportMixin(_PlotExportBase):
             if exporter.params["measurements"] == "all_traces" or len(exporter._qplot_csv_measurements) == 1:
                 selected_items.extend(item for item in items if isinstance(item, ErrorBarItem))
             items = selected_items
+        items = [item for item in items if isinstance(item, ErrorBarItem)
+                 or (hasattr(item, "implements") and item.implements("plotData"))]
         shared_x = exporter.params["columnMode"] == "(x,y,y,y) for all plots"
         if transformed:
             traces: list[TransformedTrace] = []
+            quantities = None
             for item in items:
                 if isinstance(item, ErrorBarItem):
                     raise ValueError(
                         "Transformed export does not transform error bars. "
                         f"Choose {CSV_UNDERLYING_VALUES} to retain their original values."
                     )
-                if not (hasattr(item, "implements") and item.implements("plotData")):
-                    continue
                 x, y = (item.getOriginalDataset() if hasattr(item, "getOriginalDataset")
                         else item.getData())
                 if x is None:
@@ -1112,7 +1128,7 @@ class PlotExportMixin(_PlotExportBase):
                     phase=bool(options.get("phasemapMode")),
                     subtract_mean=bool(options.get("subtractMeanMode")),
                 ))
-            return TransformedCsv(tuple(traces), shared_x)
+            return _with_cut_csv_metadata(self, items, TransformedCsv(tuple(traces), shared_x), quantities)
 
         collector = CSVExporter(exporter.item)
         collector.params.restoreState(exporter.params.saveState())
@@ -1120,7 +1136,7 @@ class PlotExportMixin(_PlotExportBase):
         for item in items:
             if isinstance(item, ErrorBarItem):
                 collector._exportErrorBarItem(item)
-            elif hasattr(item, "implements") and item.implements("plotData"):
+            else:
                 dataset = (item.getOriginalDataset() if hasattr(item, "getOriginalDataset")
                            else item.getData())
                 if dataset[0] is not None:
@@ -1130,7 +1146,8 @@ class PlotExportMixin(_PlotExportBase):
         if shared_x and collector.data:
             # Error bars can supply the first coordinate column too.
             coordinates.insert(0, frozen_array(collector.data[0][0]))
-        return CsvColumns(tuple(collector.header), columns, tuple(coordinates), shared_x)
+        capture = CsvColumns(tuple(collector.header), columns, tuple(coordinates), shared_x)
+        return _with_cut_csv_metadata(self, items, capture)
 
 
     def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
@@ -1152,6 +1169,8 @@ class PlotExportMixin(_PlotExportBase):
         if grid.size == 0:
             raise ValueError("The currently plotted heatmap is empty.")
         names = self._heatmap_csv_column_names()
+        source: Any = self
+        order = ("x", "y")
         if target is not self:
             source = target.from_win
             order = target.source_axis_order()
@@ -1162,8 +1181,9 @@ class PlotExportMixin(_PlotExportBase):
             names = (self._export_parameter_name(parameters.get(order[0]), "x"),
                      self._export_parameter_name(parameters.get(order[1]), "y"),
                      self._export_parameter_name(value, "value"))
-        return HeatmapCsv(names, frozen_array(x), frozen_array(y),
-                          frozen_array(grid))
+        metadata = getattr(source, "_heatmap_csv_metadata", None)
+        constants = metadata(order) if callable(metadata) else ()
+        return HeatmapCsv(names, frozen_array(x), frozen_array(y), frozen_array(grid), constants)
 
 
     def _export_pyqtgraph_exporter(self, exporter: Any) -> bool:

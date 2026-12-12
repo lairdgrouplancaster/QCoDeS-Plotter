@@ -14,25 +14,17 @@ from qcodes.dataset.descriptions.param_spec import ParamSpec
 
 from qplot.datahandling.complex_data import ComplexSamples
 from qplot.datahandling.plot_progress import PlotProgress
-from qplot.tools.plot_csv import CsvColumns, HeatmapCsv
+from qplot.tools.plot_csv import CsvColumns
 from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
 from qplot.tools.volume_cuts import extract_cut
 from qplot.tools.worker import loader
 
-from ._plot_csv_selection import selected_csv_measurements
 from ._plot_host import PlotHost
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
 from ._widgets import CopyableTableWidget
 from .plot1d import plot1d
 from .plot2d import plot2d
-
-
-def _exports_only_cut(cut, exporter):
-    """Row-wide cut metadata belongs only to exports of that trace alone."""
-    selected = selected_csv_measurements(cut, exporter)
-    items = cut.lines.values() if selected is None else (entry.item for entry in selected)
-    return all(item is cut.line for item in items)
 
 
 class CutLoader(loader):
@@ -111,6 +103,7 @@ class _CutTargetItem(pg.TargetItem):
 
 
 class VolumeCut(plot1d):
+    _requires_volume_source = True
     _extra_publication_fields = (
         "_displayed_cut_metadata", "_displayed_description", "_coverage_counts", "_coverage_depths",
         "_coverage_sizes", "_coverage_selection",
@@ -436,20 +429,15 @@ class VolumeCut(plot1d):
         if self.__dict__.get("raw_data") is not None:
             _append_annotation(self, self._displayed_description or self._requested_description())
 
-    def _capture_line_csv(self, exporter, *, transformed=False):
-        capture = super()._capture_line_csv(exporter, transformed=transformed)
-        if not _exports_only_cut(self, exporter):
-            return capture
+    def _add_cut_csv_metadata(self, capture, x_param, y_param):
         if (self.selection.kind == "mean" and isinstance(capture, CsvColumns)
                 and len(capture.columns) == 2
-                and np.array_equal(capture.columns[1 if self._depth_dimension() == "y" else 0],
+                and np.array_equal(capture.columns[1 if y_param.name == self.selection.depth else 0],
                                    self.__dict__.get("_coverage_depths", []))):
             capture = replace(capture, headers=(*capture.headers, "finite_cells"),
                               columns=(*capture.columns, self._coverage_counts.copy()))
-        parameter = self._trace_axis_parameter if transformed else self._trace_input_axis_parameter
         return replace(capture, constants=(*self._displayed_cut_metadata,
-                                          ("x_unit", parameter(self.line, "x").unit),
-                                          ("value_unit", parameter(self.line, "y").unit)))
+                                          ("x_unit", x_param.unit), ("value_unit", y_param.unit)))
 
     def show_coverage(self):
         if "_coverage_counts" not in self.__dict__:
@@ -616,24 +604,32 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
     _uses_heatmap_viewport = False
     _operation_column = "frozen_operations"
 
-    def __init__(self, dataset_key, param, source, config, threadPool, dataset_holder, **kwargs):
+    @staticmethod
+    def capture_snapshot(param, source):
         axes = source.axis_options
         synthetic = ParamSpec(param.name, "numeric", label=source.display_param.label,
                               unit=source.display_param.unit, depends_on=[axes["y"], axes["x"]])
-        self._frozen_result = replace(source._displayed_result, dataset_completed=True, slice_volume=None,
-                                      slice_frame=None, axis_data={k: v.copy() for k, v in source.axis_data.items()},
-                                      dataGrid=source.dataGrid.copy())
-        self._frozen_description = "Frozen · " + source._slice_description()
-        self._frozen_metadata = source._slice_export_metadata()
-        self._frozen_levels = tuple(source.bar.levels()) if "bar" in source.__dict__ else None
-        super().__init__(dataset_key, synthetic, config, threadPool, dataset_holder, **kwargs)
+        result = replace(source._displayed_result, dataset_completed=True, slice_volume=None,
+                         slice_frame=None, axis_data={k: v.copy() for k, v in source.axis_data.items()},
+                         dataGrid=source.dataGrid.copy())
+        levels = tuple(source.bar.levels()) if "bar" in source.__dict__ else None
+        return synthetic, result, "Frozen · " + source._slice_description(), source._slice_export_metadata(), levels
+
+    def _frozen_plot_args(self):
+        return self.param, self._frozen_result, self._frozen_description, self._frozen_metadata, self._frozen_levels
+
+    def __init__(self, dataset_key, param, result, description, metadata, levels, config,
+                 threadPool, dataset_holder, **kwargs):
+        self._frozen_result = result
+        self._frozen_description = description
+        self._frozen_metadata = metadata
+        self._frozen_levels = levels
+        super().__init__(dataset_key, param, config, threadPool, dataset_holder, **kwargs)
         self._colorbar_manual_levels = self._frozen_levels
 
-    def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
-        capture = super()._capture_heatmap_csv(layer)
-        if layer is not None and layer is not self:
-            return capture
-        return replace(capture, constants=(*self._displayed_frozen_metadata, *self._heatmap_csv_units()))
+    def _heatmap_csv_metadata(self, order):
+        return (*self._displayed_frozen_metadata, ("x_unit", self.axis_param[order[0]].unit),
+                ("y_unit", self.axis_param[order[1]].unit), ("value_unit", self.display_param.unit))
 
     def _cut_complex_samples(self, role, fixed_index):
         samples = self.complex_samples
@@ -673,6 +669,9 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
 class FrozenLine(_FrozenPlotMixin, plot1d):
     _operation_column = "cut_operations"
 
+    def _frozen_plot_args(self):
+        return self.param, self._frozen_result, self._frozen_description, self._frozen_metadata
+
     def __init__(self, dataset_key, param, result, description, metadata, config,
                  threadPool, dataset_holder, **kwargs):
         self._frozen_result = result
@@ -684,12 +683,6 @@ class FrozenLine(_FrozenPlotMixin, plot1d):
         super().initFrame()
         self.line.setData(connect="finite")
 
-    def _capture_line_csv(self, exporter, *, transformed=False):
-        capture = super()._capture_line_csv(exporter, transformed=transformed)
-        if not _exports_only_cut(self, exporter):
-            return capture
-        parameter = self._trace_axis_parameter if transformed else self._trace_input_axis_parameter
-        x_unit = parameter(self.line, "x").unit
-        y_unit = parameter(self.line, "y").unit
-        return replace(capture, constants=(*self._displayed_frozen_metadata, ("x_unit", x_unit),
-                                          ("y_unit", y_unit), ("value_unit", y_unit)))
+    def _add_cut_csv_metadata(self, capture, x_param, y_param):
+        return replace(capture, constants=(*self._displayed_frozen_metadata, ("x_unit", x_param.unit),
+                                          ("y_unit", y_param.unit), ("value_unit", y_param.unit)))
