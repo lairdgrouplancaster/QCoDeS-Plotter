@@ -99,6 +99,18 @@ def selected_csv_measurements(owner: Any, exporter: Any, *, validate=False) -> l
             id(entry.item) for entry in current.values() if entry.kind == "trace"
         }:
             raise ValueError("The plot's traces changed. Reopen Export plot to update the measurement list.")
+        # A waiting plot or a cut with a changed axis can still be listed
+        # while it has no data. Never replace a file with a blank or partial
+        # export. Hidden traces with loaded samples remain exportable.
+        for entry in selected:
+            if entry.kind != "trace":
+                continue
+            trace = entry.item
+            x, y = trace.getOriginalDataset() if hasattr(trace, "getOriginalDataset") else trace.getData()
+            if x is None or y is None or not len(x) or not len(y):
+                raise ValueError(
+                    f"{entry.label} has no samples to export. Refresh the plot or select another measurement."
+                )
     return selected
 
 

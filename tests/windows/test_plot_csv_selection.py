@@ -188,6 +188,44 @@ def test_all_traces_option_and_hidden_individual_trace(mixed_plot, tmp_path, mon
     np.testing.assert_allclose(data, [[4., 40.], [5., 50.], [6., 60.]])
 
 
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("scope", ["individual", "all", "during save"])
+def test_missing_trace_samples_cannot_replace_csv(mixed_plot, tmp_path, monkeypatch, scope):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_line"])
+    line = _added(target, runs["other_line"])
+    dialog = _dialog(target)
+    if scope != "all":
+        _select(dialog, line)
+    else:
+        assert dialog.currentExporter.params["measurements"] == "all_traces"
+        dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
+    errors, choices = [], []
+    monkeypatch.setattr(target, "show_error", lambda *args: errors.append(args))
+    destination = tmp_path / "samples.csv"
+    original = b"x,y\r\n1,2\r\n"
+    destination.write_bytes(original)
+
+    def choose(*args, **kwargs):
+        choices.append(args)
+        line.clear()
+        return str(destination), "CSV files (*.csv)"
+
+    monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", choose)
+    monkeypatch.setattr("qplot.windows._export_paths.confirm_action", lambda *args, **kwargs: True)
+    if scope != "during save":
+        line.clear()
+    dialog.ui.exportBtn.click()
+    _wait_for(lambda: not target.__dict__.get("_export_tasks"))
+    assert destination.read_bytes() == original
+    assert len(choices) == int(scope == "during save")
+    assert errors and "no samples" in errors[-1][-1].lower()
+    line.setData(x=[4., 5.], y=[16., 25.])
+    _select(dialog, line)
+    _, data, _ = _save(target, dialog, tmp_path / "restored.csv", monkeypatch)
+    np.testing.assert_array_equal(data, [[4., 16.], [5., 25.]])
+
+
 def test_removed_selection_does_not_export_another_measurement(mixed_plot, tmp_path, monkeypatch):
     _window, target, runs = mixed_plot
     _drop(target, runs["other_line"])
