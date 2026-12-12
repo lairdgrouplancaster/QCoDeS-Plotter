@@ -16,6 +16,7 @@ from qplot.tools.plot_csv import HeatmapCsv
 from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 
 from ._commands import command_spec, create_action
+from ._complex_plots import set_cursor_value
 from ._plot_transform_labels import statistics_row
 from ._widgets.operations import OperationsState
 from .plot2d import plot2d
@@ -210,6 +211,11 @@ class plot3d(plot2d):
         super().initLabels()
         self._update_cursor_tooltip()
 
+    def update_theme(self, config):
+        super().update_theme(config)
+        if "_cursor_values" in self.__dict__:
+            self._update_cursor_tooltip()
+
     def _plot_layout_controls(self):
         return super()._plot_layout_controls() + tuple(
             control for name in ("slice_toolbar", "volume_status")
@@ -255,8 +261,10 @@ class plot3d(plot2d):
         depth_label.setVisible(visible)
         self._cursor_depth_separator.setVisible(visible)
         value = self.slice_frame.depth if self.slice_frame is not None else None
-        depth_label.setText(self.format_cursor_number(value)
-                           if visible and value is not None else "")
+        if visible and value is not None:
+            set_cursor_value(self, "depth", value)
+        else:
+            depth_label.setText("")
 
     def mouseMoved(self, pos):
         super().mouseMoved(pos)
@@ -836,6 +844,12 @@ class plot3d(plot2d):
         action = super()._add_marquee_color_context_action(menu)
         self._add_marquee_context_action(menu, "Mean within selection versus depth", lambda: self.openSweep("mean"))
         return action
+
+    def _primary_heatmap_axis_items(self) -> list[Any]:
+        """Move live probes with the slice, including hidden pinned cuts."""
+        items = super()._primary_heatmap_axis_items()
+        items.extend(cut.marker for cut in self.__dict__.get("_cuts", ()) if cut.marker is not None)
+        return items
 
     def openSweep(self, side):
         if self.volume is None or self.slice_frame is None or self._refresh_controller().busy:

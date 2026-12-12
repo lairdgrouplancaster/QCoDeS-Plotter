@@ -44,6 +44,21 @@ def format_complex_cursor(window: Any, value: complex) -> str:
     return f"{real} {sign} {imaginary}i"
 
 
+def set_cursor_value(window: Any, role: str, value: Any, *, as_complex: bool = False) -> None:
+    """Keep each displayed scalar at its original precision when the pointer leaves."""
+    text = format_complex_cursor(window, value) if as_complex else window.format_cursor_number(value)
+    window.pos_labels[role].setText(text)
+    window.__dict__.setdefault("_cursor_values", {})[role] = (value, as_complex, text)
+
+
+def reformat_cursor_values(window: Any) -> None:
+    """Update the last readout without replaying pointer events or restoring hover."""
+    for role, (value, as_complex, previous) in window.__dict__.get("_cursor_values", {}).items():
+        # A redraw or a missing sample may have cleared or replaced this field.
+        if window.pos_labels[role].text() == previous:
+            set_cursor_value(window, role, value, as_complex=as_complex)
+
+
 def sync_complex_axes(window: Any) -> None:
     samples = window.__dict__.get("complex_samples")
     if samples is None or len(samples.coordinates) != 1:
@@ -80,8 +95,8 @@ def show_complex_line_readout(window: Any, line: Any, index: int) -> bool:
         window.pos_labels["x"].setText("—")
         window.pos_labels["y"].setText("—")
     else:
-        window.pos_labels["x"].setText(window.format_cursor_number(samples.coordinates[0][index]))
-        window.pos_labels["y"].setText(format_complex_cursor(window, samples.values[index]))
+        set_cursor_value(window, "x", samples.coordinates[0][index])
+        set_cursor_value(window, "y", samples.values[index], as_complex=True)
     window.cursor_readout.setToolTip(
         f"Original {samples.parameters[0].label} and recorded complex value.\n"
         "The real and imaginary components are shown regardless of the display projection."

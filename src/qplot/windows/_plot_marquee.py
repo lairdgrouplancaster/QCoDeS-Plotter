@@ -158,6 +158,13 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
         viewbox.addItem(item, ignoreBounds=True)
         self.__dict__.setdefault("_plot_overlay_viewboxes", {})[id(item)] = viewbox
 
+    def _remove_plot_overlay(self, item: Any) -> None:
+        """Detach a decoration directly from the ViewBox that owns it."""
+
+        owner = self.__dict__.get("_plot_overlay_viewboxes", {}).pop(id(item), None)
+        if owner is not None:
+            owner.removeItem(item)
+
     def _marquee_viewbox(self) -> Any:
         """Return the coordinate owner for marquee graphics and navigation."""
 

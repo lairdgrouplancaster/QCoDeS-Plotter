@@ -11,7 +11,13 @@ from PyQt6 import QtWidgets as qtw
 from qplot.configuration.config import config
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._preferences import CURSOR_SIGNIFICANT_FIGURES_KEY, PreferencesDialog
+from qplot.windows._window_controls import main_window_for
 from qplot.windows.plot2d import plot2d
+from tests.support.windows.complex_plots import complex_window as complex_window
+from tests.support.windows.complex_plots import open_plot
+from tests.support.windows.native_transform_labels import (
+    no_callback_errors as no_callback_errors,
+)
 from tests.support.windows.plot_overlay_integration import loaded_plot as loaded_plot
 
 
@@ -92,9 +98,67 @@ def test_existing_plot_updates_when_precision_is_applied(loaded_plot, snapped):
     assert window.pos_labels["y"].text() == " 1.23e+00"
 
 
+@pytest.mark.parametrize("snapped", [False, True])
+@pytest.mark.parametrize("origin", ["main", "plot"])
+def test_modal_preferences_reformat_retained_coordinates_without_hover(
+    loaded_plot, no_callback_errors, snapped, origin,
+):
+    plot = loaded_plot
+    plot.resize(900, 600)
+    plot.show()
+    plot.snap_to_trace_action.setChecked(snapped)
+    plot.line.setData(x=[1.23456789, 2.0], y=[1.23456789, 2.0])
+    view = plot.line.getViewBox()
+    view.setRange(xRange=(1, 3), yRange=(1, 3), padding=0)
+    qtw.QApplication.processEvents()
+    plot.plot.scene().sigMouseMoved.emit(view.mapViewToScene(QtCore.QPointF(1.23456789, 1.23456789)))
+    assert plot.pos_labels["x"].text() == " 1.23457e+00"
+    assert plot._hover_highlight.active_item is (plot.line if snapped else None)
+    qtw.QApplication.sendEvent(plot.widget.viewport(), QtCore.QEvent(QtCore.QEvent.Type.Leave))
+    owner = main_window_for(plot) if origin == "main" else plot
+
+    for figures, expected in ((3, " 1.23e+00"), (9, " 1.23456789e+00")):
+        def apply_and_close(figures=figures):
+            dialog = qtw.QApplication.activeModalWidget()
+            try:
+                dialog.cursorSignificantFiguresSpin.setValue(figures)
+                dialog.apply_button.click()
+            finally:
+                dialog.reject()
+
+        QtCore.QTimer.singleShot(0, apply_and_close)
+        owner.show_preferences_dialog()
+        qtw.QApplication.processEvents()
+        assert config().get(CURSOR_SIGNIFICANT_FIGURES_KEY) == figures
+        for role in ("x", "y"):
+            assert plot.pos_labels[role].text() == expected
+        assert plot._hover_highlight.active_item is None
+        assert plot.snap_marker is None or plot.snap_marker.scene() is None
+
+
+def test_complex_slice_reformats_depth_and_value_but_leaves_cleared_fields_empty(
+    complex_window, no_callback_errors,
+):
+    main, guid, params, _values = complex_window
+    plot = open_plot(main, guid, params["S12"])
+    plot.mouseMoved(plot.vb.mapViewToScene(QtCore.QPointF(5., 1.)))
+    qtw.QApplication.sendEvent(plot.widget.viewport(), QtCore.QEvent(QtCore.QEvent.Type.Leave))
+    main.config.update(CURSOR_SIGNIFICANT_FIGURES_KEY, 3)
+    main.apply_current_settings()
+    assert plot.pos_labels["depth"].text().strip() == "0.00e+00"
+    assert plot.pos_labels["z"].text() == "7.00e+00 + 4.00e+00i"
+    assert "0.00e+00, 7.00e+00 + 4.00e+00i" in plot.cursor_readout.toolTip()
+    plot._reset_heatmap_hover()
+    assert plot.pos_labels["z"].text() == ""
+    main.config.update(CURSOR_SIGNIFICANT_FIGURES_KEY, 5)
+    main.apply_current_settings()
+    assert plot.pos_labels["z"].text() == ""
+    assert plot.pos_labels["depth"].text().strip() == "0.0000e+00"
+
+
 @pytest.mark.parametrize("window_type", [plotWidget, plot2d])
 @pytest.mark.parametrize("point_count", [101, 10_000_000])
-def test_coordinate_fields_have_equal_stable_fixed_widths(cfg, window_type, point_count):
+def test_coordinate_fields_have_equal_stable_fixed_widths(cfg, no_callback_errors, window_type, point_count):
     window = window_type.__new__(window_type)
     qtw.QMainWindow.__init__(window)
     widget = pg.PlotWidget()
@@ -154,16 +218,17 @@ def test_coordinate_fields_have_equal_stable_fixed_widths(cfg, window_type, poin
                 assert all(label.fontMetrics().horizontalAdvance(label.text()) <= label.width()
                            for label in labels)
     finally:
+        window.hide()
         sip.delete(window)
 
 
-def test_index_space_includes_overlays_and_grows_with_live_data(loaded_plot):
+def test_index_space_includes_overlays_and_grows_with_live_data(loaded_plot, no_callback_errors):
     window = loaded_plot
     window.show()
     # A retained overlay may be much longer than the primary trace. Its full
     # sample count must reserve space even while the cursor is on the primary.
     samples = range(10_001)
-    window.lines["long_overlay"] = SimpleNamespace(getOriginalDataset=lambda: (samples, samples))
+    window.lines["long_overlay"] = SimpleNamespace(from_win=window, getOriginalDataset=lambda: (samples, samples))
     try:
         positions = []
         for index in ("[0]", "[10000]", "[1]", ""):

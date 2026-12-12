@@ -22,7 +22,11 @@ from ._commands import (
     create_action,
     toolbar_toggle_command_spec,
 )
-from ._complex_plots import apply_complex_preference, format_complex_cursor
+from ._complex_plots import (
+    apply_complex_preference,
+    reformat_cursor_values,
+    set_cursor_value,
+)
 from ._dataset_handle import DatasetKey, TraceKey
 from ._dragdrop import (
     preview_drop_is_compatible,
@@ -1554,6 +1558,7 @@ class plotWidget(
         self.setStyleSheet(self.config.theme.main)
         self.config.theme.style_plotItem(self)
         plotWidget.apply_cursor_label_widths(self)
+        reformat_cursor_values(self)
 
 
     def apply_current_settings(self):
@@ -1567,9 +1572,6 @@ class plotWidget(
         apply_colorbar_width = getattr(self, "apply_colorbar_width_preference", None)
         if callable(apply_colorbar_width):
             apply_colorbar_width()
-        cursor_pos = self.__dict__.get("_last_cursor_scene_pos")
-        if cursor_pos is not None:
-            self.mouseMoved(cursor_pos)
 
 
     def apply_axis_major_tick_count_preference(self):
@@ -1838,10 +1840,7 @@ class plotWidget(
         physical_x = cast(float, self.view_to_data(semantic_x, mousePoint.x()))
         physical_y = cast(float, self.view_to_data(semantic_y, mousePoint.y()))
         
-        # Format text into a easy to read format
         index_txt = ""
-        x_txt = self.format_cursor_number(physical_x)
-        y_txt = self.format_cursor_number(physical_y)
         
         if "_cursor_z_separator" in self.__dict__:
             self._cursor_z_separator.show()
@@ -1858,11 +1857,10 @@ class plotWidget(
                 self._highlight_cursor_heatmap()
                 i, j, x, y, z = sample
                 index_txt = f"[{i},{j}]"
-                x_txt = self.format_cursor_number(x)
-                y_txt = self.format_cursor_number(y)
-                self.pos_labels["z"].setText(
-                    format_complex_cursor(self, z) if self.__dict__.get("complex_samples") is not None or isinstance(z, complex)
-                    else self.format_cursor_number(z)
+                physical_x, physical_y = x, y
+                set_cursor_value(
+                    self, "z", z,
+                    as_complex=self.__dict__.get("complex_samples") is not None or isinstance(z, complex),
                 )
                 if hasattr(self, "show_hover_pixel_outline"):
                     self.show_hover_pixel_outline(i, j)
@@ -1883,8 +1881,8 @@ class plotWidget(
 
         # Update text
         self._set_cursor_index_label(index_txt)
-        self.pos_labels["x"].setText(x_txt)
-        self.pos_labels["y"].setText(y_txt)
+        set_cursor_value(self, "x", physical_x)
+        set_cursor_value(self, "y", physical_y)
         
             
     @QtCore.pyqtSlot(float)

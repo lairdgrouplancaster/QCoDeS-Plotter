@@ -513,8 +513,10 @@ class VolumeCut(plot1d):
     def closeEvent(self, event):
         if self in self.source._cuts:
             self.source._cuts.remove(self)
+        if self.source.__dict__.get("_active_volume_cut") is self:
+            self.source._active_volume_cut = None
         if self.marker is not None:
-            self.source.plot.removeItem(self.marker)
+            self.source._remove_plot_overlay(self.marker)
             self.marker = None
         remaining = self._registration.release()
         try:

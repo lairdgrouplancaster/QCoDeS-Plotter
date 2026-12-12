@@ -573,6 +573,9 @@ def test_volume_probe_double_click_closes_profiles_without_opening_appearance(
     wait_for(lambda: len(window.windows) == 3)
     other = window.windows[-1]
     wait_for(lambda: loaded(other))
+    target_marker, other_marker = target.marker, other.marker
+    scene = plot.plot.scene()
+    assert target_marker in scene.items() and other_marker in scene.items()
     opened = []
     monkeypatch.setattr(plot, "open_heatmap_appearance_dialog", opened.append)
     plot.activateWindow()
@@ -598,6 +601,75 @@ def test_volume_probe_double_click_closes_profiles_without_opening_appearance(
     assert target._closed and target not in plot._cuts
     assert other._closed == all_cuts
     assert len(plot._cuts) == (0 if all_cuts else 1)
+    assert target_marker not in scene.items()
+    assert (other_marker in scene.items()) == (not all_cuts)
+    assert not errors
+
+
+def test_live_probes_follow_slice_axes_and_retire_on_close(tmp_path, main, qapplication):
+    window, errors = main
+    path = tmp_path / "probe-axes.db"
+    guid = build_volume(path)
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: bool(window.windows) and loaded(window.windows[0]))
+    volume = window.windows[0]
+
+    def probe(kind):
+        # The writer acquired gate=0, bias=3 on every plane.
+        volume.show_hover_pixel_outline(1, 1)
+        count = len(window.windows)
+        volume._context_menu_action(f"{kind} cut").trigger()
+        wait_for(lambda: len(window.windows) == count + 1 and loaded(window.windows[-1]))
+        return window.windows[-1]
+
+    horizontal, vertical, depth = (probe(kind) for kind in ("Horizontal", "Vertical", "Depth"))
+    markers = [cut.marker for cut in (horizontal, vertical, depth)]
+
+    def check_positions(owner, *, swapped=False):
+        qapplication.processEvents()
+        expected = owner.mapViewToScene(QtCore.QPointF(3, 0) if swapped else QtCore.QPointF(0, 3))
+        for marker in markers:
+            assert marker.isVisible() and marker.getViewBox() is owner
+            point = marker.mapToScene(QtCore.QPointF())
+            if marker is depth.marker or marker.angle == 90:
+                assert point.x() == pytest.approx(expected.x(), abs=0.5)
+            if marker is depth.marker or marker.angle == 0:
+                assert point.y() == pytest.approx(expected.y(), abs=0.5)
+
+    check_positions(volume.vb)
+    for keep in (False, True):
+        volume.appearance_action.trigger()
+        dialog = volume._plot_appearance_dialog
+        dialog.table.selectRow(0)
+        dialog.heatmap_controls.x_axis.setCurrentText("Top")
+        dialog.heatmap_controls.y_axis.setCurrentText("Right")
+        volume.top_right_vb.setRange(xRange=(-1, 4), yRange=(1, 4), padding=0)
+        check_positions(volume.top_right_vb)
+        if keep:
+            dialog.accept()
+        else:
+            dialog.reject()
+            check_positions(volume.vb)
+
+    volume.axis_dropdown["x"].setCurrentText("bias")
+    wait_for(lambda: loaded(volume) and volume.axis_param["x"].name == "bias"
+             and all(loaded(cut) for cut in (horizontal, vertical, depth)))
+    check_positions(volume.top_right_vb, swapped=True)
+    np.testing.assert_array_equal(horizontal.line.getOriginalDataset()[1], [134, 130, 155])
+    np.testing.assert_array_equal(vertical.line.getOriginalDataset()[1], [100, 130])
+    np.testing.assert_array_equal(depth.line.getOriginalDataset()[1], [130, 280, 430])
+    for cut in (horizontal, vertical, depth):
+        cut.close()
+    wait_for(lambda: not volume._cuts)
+    volume.slice_index.setValue(2)
+    wait_for(lambda: loaded(volume) and volume.slice_frame.depth == 4)
+    replacement = probe("Depth")
+    assert replacement.marker.getViewBox() is volume.top_right_vb
+    assert all(marker not in volume.plot.scene().items() for marker in markers)
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
     assert not errors
 
 

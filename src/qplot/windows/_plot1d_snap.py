@@ -8,7 +8,7 @@ from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
 from ._commands import command_spec, command_with_status, create_action
-from ._complex_plots import show_complex_line_readout
+from ._complex_plots import set_cursor_value, show_complex_line_readout
 from ._native_transforms import NativePlotDataItem
 from ._plot_host import PlotHost
 from ._trace_snap_geometry import TraceSnapGeometry
@@ -340,8 +340,8 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
             self.pos_labels["z"].hide()
             self._cursor_z_separator.hide()
         self._set_cursor_index_label(f"[{nearest.point_number - 1}]")
-        self.pos_labels["x"].setText(self.format_cursor_number(nearest.x_value))
-        self.pos_labels["y"].setText(self.format_cursor_number(nearest.y_value))
+        set_cursor_value(self, "x", nearest.x_value)
+        set_cursor_value(self, "y", nearest.y_value)
         line = self.__dict__.get("lines", {}).get(nearest.label, self.__dict__.get("line"))
         is_complex = show_complex_line_readout(self, line, nearest.point_number - 1)
         if not snapping and not is_complex:
