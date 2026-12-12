@@ -581,6 +581,8 @@ def test_blocked_diagnostic_io_cannot_delay_external_launcher_kill(
     )
 
     output = completed.stdout + completed.stderr
+    # Preserve the child, launcher and observation clocks for timing runs.
+    print(output, f"OBSERVED at={completed_at:.9f} delay={observation_delay}")
     assert completed.returncode == process_shutdown.FORCED_SHUTDOWN_EXIT_CODE, (
         output
     )
@@ -599,7 +601,7 @@ def test_blocked_diagnostic_io_cannot_delay_external_launcher_kill(
         completed, completed_at, launcher_pid, hard_deadline,
     )
     assert completed_at - terminated_at >= observation_delay
-    assert "DIAGNOSTIC_IO_BLOCKED" in completed.stdout
+    assert "DIAGNOSTIC_IO_BLOCKED" in completed.stdout, "Blocked diagnostic was never observed"
     assert "CHILD_EXITING_WITHOUT_LAUNCHER" not in completed.stdout
 
 

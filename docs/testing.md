@@ -116,9 +116,63 @@ with **full-validation** enabled as well. That includes the complete Python
 matrix, Linux checks, combined coverage and source-distribution validation.
 A local Windows run cannot substitute for those platform results.
 
+## Extended scientific and interaction checks
+
+The normal suite includes a small scan with an independent reference
+calculation in `tests/support/workers/measurement_routes.py`. Real QCoDeS
+rows revisit some positions and leave others empty. The reference uses
+physical pairs, exact sums and explicit bin boundaries. Check a failure's
+route, coordinates, actual and expected values before changing a tolerance.
+Raw CSV preserves acquisition order. Plot CSV follows the displayed grid
+after processing.
+The finite visit count has its own check. Give each coordinate one unit
+pulse and zero for every subsequent visit. The mean in each cell must equal
+the reciprocal of its finite visit count, even when only the overall count
+is available in plot metadata.
+
+The extended workflow runs nightly at 03:23 UTC and supports manual replay
+with an integer seed. Each job has its own Ubuntu runner and a 20-minute
+limit. With the project environment active, reproduce a job locally using
+the command in its `summary.json`. For example, these commands use a fixed
+seed and run in separate temporary profiles.
+
+```console
+python scripts/extended_checks.py sequences --seed 20261212 --scale 1.5
+python scripts/extended_checks.py timing --seed 20261212
+python scripts/extended_checks.py mutations --seed 20261212
+```
+
+- **Sequences** checks six storage layouts, different read boundaries,
+  measured and missing cells, cursor labels, units, CSV exports, cancellation
+  and all 24 completion orders of four overlapping refreshes. The seed
+  changes scan order, return visits,
+  chunk sizes and linked plot edits. A failing edit sequence reports the
+  shortest subsequence that fails the same assertion. CI runs at display
+  scales 1.5 and 2. The ordinary suite uses fixed examples.
+- **Timing** runs without parallel pytest workers. A fresh process measures
+  the first two heatmap launches and the largest gap between Qt timer events.
+  Compare like platforms. Keep these measurements separate from functional
+  tests that prepare Matplotlib before timing a refresh. Shutdown and
+  cancellation checks retain their own deadlines. The logs distinguish
+  when the child reached the injected fault, when the launcher stopped it
+  and when the parent observed termination.
+- **Mutations** checks the unchanged source first, then changes one expression
+  at a time in a disposable source copy. A detection requires the intended
+  assertion to fail. A different error, missing source expression, skipped
+  control or surviving change fails the job. Review the named test and
+  mutation together when refactoring.
+
+Reports are written under `other/extended-checks` by default. Every invocation
+creates a new directory with package versions, replay command, logs and
+JUnit reports. The workflow retains each attempt for 14 days. Inspect the
+first failing log even when a retry passes. Use only synthetic measurements.
+The export audit collects native counters from the actual backup process.
+During cancellation it captures them after a real backup step and checks
+file protection, cleanup and writer checkpoint progress after termination.
+
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 185 of the 220 application
+The explicit mypy targets in `pyproject.toml` cover 188 of the 223 application
 modules. The other 35 have individual reasons in `[tool.qplot.typing.deferred]`.
 `follow_imports = "silent"` allows mypy to use imported types while suppressing
 diagnostics from modules outside the explicit targets; this is partial coverage,

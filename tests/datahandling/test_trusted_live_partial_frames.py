@@ -194,7 +194,9 @@ def test_explicit_cancel_of_partial_job_reply_is_bounded(
 
     started = time.monotonic()
     assert supervisor.cancel(job, grace_timeout=0.15)
-    assert time.monotonic() - started < 3.0
+    elapsed = time.monotonic() - started
+    print(f"Partial reply observed, cancellation elapsed={elapsed:.6f}s")
+    assert elapsed < 3.0
     with pytest.raises(TrustedLiveHelperForcedTerminationError):
         supervisor.wait(job, timeout=0.0)
 
