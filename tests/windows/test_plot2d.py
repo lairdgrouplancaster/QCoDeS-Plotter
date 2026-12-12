@@ -30,6 +30,45 @@ from tests._plot_results import capture_fake_plot_result
 from tests.support.heatmap_resolution import publish_resolution, set_resolution
 from tests.support.heatmap_viewport import set_viewport, stage_viewport
 from tests.support.plot_refresh import set_plot_worker
+from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_colour_scale_fits_precise_ticks_and_large_title_on_open_plot(mixed_plot, qapplication):
+    main, plot, _runs = mixed_plot
+    plot.resize(1100, 720)
+    plot.show()
+    axis = plot.bar.axis
+    widths = []
+    for size, limits in (
+        (10, (10, 22)),
+        (10, (1, 1.000000108)),
+        (36, (10, 22)),
+        (10, (10, 22)),
+    ):
+        main.config.update("user_preference.font_size", size)
+        main.apply_current_settings()
+        assert plot.setColorbarManualRange(*limits)
+        # The first paint measures the new text and schedules a layout pass.
+        qapplication.processEvents()
+        plot.widget.grab()
+        qapplication.processEvents()
+        image = plot.widget.grab().toImage()
+        painter = QtGui.QPainter(image)
+        try:
+            _spine, _ticks, labels = axis.generateDrawSpecs(painter)
+        finally:
+            painter.end()
+        title = axis.label.sceneBoundingRect()
+        assert axis.label.isVisible() and axis.label.font().pointSize() == size
+        assert len({text for _, _, text in labels}) >= 2
+        assert all(axis.mapRectToScene(rect).right() <= title.left() for rect, _, _ in labels)
+        assert plot.widget.sceneRect().contains(title)
+        assert plot.bar.levels() == limits
+        widths.append(axis.width())
+    # PyQtGraph can keep a few pixels of spare width on small text changes.
+    # Both compact layouts must still be narrower than either expanded one.
+    assert max(widths[0], widths[3]) < min(widths[1], widths[2])
 
 
 def test_heatmap_resolution_dialog_details_resize_and_preferences(qapplication):
@@ -1612,7 +1651,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
     class Axis:
         def __init__(self):
-            self.width = None
+            self.width = 45  # PyQtGraph's initial fixed colour-bar axis width.
             self.style = {}
             self.picture = object()
             self.updated = False
@@ -3395,7 +3434,6 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window._set_colorbar_tick_formatter()
 
         self.assertNotIn("tickStrings", vars(window.bar.axis))
-        self.assertEqual(window.bar.axis.width, 70)
-        self.assertEqual(window.bar.axis.style["tickTextWidth"], 60)
+        self.assertIsNone(window.bar.axis.width)
         self.assertIsNone(window.bar.axis.picture)
         self.assertTrue(window.bar.axis.updated)

@@ -343,8 +343,9 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         self._restore_colorbar_default_tick_formatter(axis)
         axis.autoSIPrefix = False
-        axis.setWidth(70)
-        axis.setStyle(tickTextWidth=60)
+        # Release ColorBarItem's fixed width. AxisItem measures the actual tick
+        # strings and rotated label as the range and plot font change.
+        axis.setWidth(None)
         self._set_colorbar_label_direction(bar)
         self._install_colorbar_axis_scale_sync(bar)
         self._install_colorbar_mirrored_ticks(bar)
@@ -490,23 +491,29 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
             def resize_event(event=None, previous_handler=previous_resize_event):
                 if previous_handler is not None:
                     previous_handler(event)
-                self._position_downward_colorbar_label(axis)
+                self._position_downward_colorbar_label(bar)
 
             axis.resizeEvent = resize_event
             axis._qplot_downward_colorbar_label_installed = True
 
-        self._position_downward_colorbar_label(axis)
+        self._position_downward_colorbar_label(bar)
 
-    def _position_downward_colorbar_label(self, axis):
+    def _position_downward_colorbar_label(self, bar):
+        axis = bar.axis
         label = getattr(axis, "label", None)
         if label is None or not all(
                 hasattr(label, name) for name in ("boundingRect", "setPos")
                 ):
             return
 
-        nudge = 5
         bounds = label.boundingRect()
         size = axis.size()
+        # AxisItem reserves 80% of the label height beside its tick text.
+        # Keep the rest of the rotated title inside the colour bar as well.
+        nudge = math.ceil(bounds.height() * 0.2) + 1
+        left, top, right, bottom = bar.layout.getContentsMargins()
+        if right != nudge:
+            bar.layout.setContentsMargins(left, top, nudge, bottom)
         position = QtCore.QPointF(
             int(size.width() + nudge),
             int(size.height() / 2 - bounds.width() / 2),
