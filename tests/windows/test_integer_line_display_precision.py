@@ -1,19 +1,67 @@
 """Do not paint distinct integer measurements as identical float coordinates."""
 
 import csv
+from contextlib import closing
 
 import numpy as np
 import pytest
 from pyqtgraph.exporters import CSVExporter
+from qcodes.dataset import (
+    Measurement,
+    initialise_or_create_database_at,
+    load_or_create_experiment,
+)
+from qcodes.dataset.sqlite.database import connect
 
 from qplot.windows._native_transforms import NativePlotDataItem
 from qplot.windows._plot1d_snap import _line_snap_data
+from tests.support.windows.export_tasks import export_window as export_window
 from tests.support.windows.native_integer_transforms import (
     integer_plots as _integer_plots_fixture,
 )
 from tests.support.windows.native_transform_labels import click_control
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    trusted_database_artifact_state,
+    wait_for,
+)
 
 integer_plots = _integer_plots_fixture
+
+
+def test_numeric_integer_readings_trigger_display_guard_and_export_exactly(tmp_path, export_window):
+    window, errors = export_window
+    source = tmp_path / "counts.db"
+    initialise_or_create_database_at(str(source), journal_mode="WAL")
+    counts = [2**60 + index for index in range(4)]
+    with closing(connect(str(source))) as writer:
+        experiment = load_or_create_experiment("integer counts", "test", conn=writer)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter("x")
+        measurement.register_custom_parameter("signal", setpoints=("x",))
+        with measurement.run(write_in_background=False) as saver:
+            saver.add_result(("x", np.arange(4)), ("signal", np.array(counts, dtype=np.int64)))
+        guid = saver.dataset.guid
+        before = trusted_database_artifact_state(source)
+        try:
+            assert window.load_file(str(source))
+            wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+            window.openPlot(guid=guid, show=True)
+            wait_for(lambda: len(window.windows) == 1)
+            plot = window.windows[0]
+            wait_for(lambda: hasattr(plot, "axis_data") and not plot.worker.running)
+            plot.monitor.stop()
+            assert not errors
+            assert plot.line.getData()[0].size == 0
+            assert "display precision" in plot.plot_state_overlay.detail_label.text()
+            target = tmp_path / "original.csv"
+            assert plot._write_line_csv_stage(str(target), CSVExporter(plot.plot))
+            with target.open(newline="") as stream:
+                assert [row[1] for row in list(csv.reader(stream))[1:]] == list(map(str, counts))
+            click_control(plot, "subtractMeanCheck")
+            np.testing.assert_array_equal(plot.line.getData()[1], [-1.5, -.5, .5, 1.5])
+        finally:
+            assert_database_artifacts_unchanged_except_trusted_shm(source, before)
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])

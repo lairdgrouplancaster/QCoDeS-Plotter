@@ -33,6 +33,22 @@ def _check_noop():
     pass
 
 
+def _large_integer_columns(records, specs, check_cancelled):
+    """Keep the usual float64 representation unless a column needs exact integers."""
+    numeric = [i for i, spec in enumerate(specs) if spec.type == "numeric"]
+    exact = set()
+    if not numeric:
+        return exact
+    for row, record in enumerate(records):
+        if row % 1024 == 0:
+            check_cancelled()
+        for index in numeric:
+            value = record[index]
+            if isinstance(value, int) and abs(value) >= 2**53:
+                exact.add(specs[index].name)
+    return exact
+
+
 def _record_column(values, dtype, check_cancelled, *, preserve_integers=True):
     """Keep equal shapes dense and unequal shapes in separate object cells."""
     shapes = set()
@@ -48,6 +64,9 @@ def _record_column(values, dtype, check_cancelled, *, preserve_integers=True):
         check_cancelled()
         if preserve_integers:
             dtype = integer_preserving_dtype(dtypes)
+            if dtype.kind == "O" and shapes == {()}:
+                # Extract Python numbers from zero-dimensional arrays.
+                return np.array([array.item() for array in arrays], dtype=object)
         return np.array(arrays, dtype=dtype)
 
     column = np.empty(len(values), dtype=object)
@@ -77,10 +96,15 @@ def _restore_missing_record_fields(record, specs, expanded, check_cancelled):
     return tuple(restored)
 
 
-def _project_record_expansion(record, specs, check_cancelled):
+def _project_record_expansion(record, specs, check_cancelled, exact_columns):
     """Apply QCoDeS' broadcast shapes and dtypes using allocation-free views."""
-    present = [(value, spec) for value, spec in zip(record, specs, strict=True)
-               if value is not None]
+    present = []
+    for value, spec in zip(record, specs, strict=True):
+        if value is None:
+            continue
+        if spec.type == "numeric" and not (spec.name in exact_columns and isinstance(value, int)):
+            value = np.float64(value)
+        present.append((value, spec))
     array_shapes = [np.shape(value) for value, spec in present if spec.type == "array"]
     if not array_shapes:
         projected = [value for value, _spec in present]
@@ -94,7 +118,7 @@ def _project_record_expansion(record, specs, check_cancelled):
             if spec.type == "array":
                 projected.append(np.asarray(value))
             else:
-                dtype = (np.float64 if spec.type == "numeric" else
+                dtype = (None if spec.type == "numeric" else
                          np.complex128 if spec.type == "complex" else f"U{len(value)}")
                 projected.append(np.broadcast_to(np.asarray(value, dtype=dtype), array_shapes[0]))
         largest = max(projected, key=lambda value: value.size)
@@ -175,9 +199,6 @@ def _check_materialization_budget(
         count, dtypes, text_bytes = _column_layout(
             (record[index] for record in records), check_cancelled,
         )
-        if spec.type == "numeric":
-            # The decoder always converts SQL numeric columns to float64.
-            dtypes, text_bytes = {np.dtype(np.float64)}, 0
         previous = existing_data.get(spec.name)
         prior_count = 0
         if previous is not None and previous.size:
@@ -215,7 +236,7 @@ def get_parameter_data_for_one_paramtree(
     start/end and the returned count refer to non-NULL storage records, not
     flattened samples. No connections, transactions or cache writes are added.
     Errors from reading, expansion or dtype conversion propagate unchanged.
-    Plotting and CSV both retain the precision of stored array samples.
+    Plotting and CSV retain the precision of arrays and stored integers.
     """
     check_cancelled()
     interdeps = rundescriber.interdeps
@@ -226,7 +247,13 @@ def get_parameter_data_for_one_paramtree(
         raise ValueError("The output parameter must be first in its parameter tree.")
     specs = (output, *dependencies, *inferences)
     names = tuple(spec.name for spec in specs)
-    columns = ", ".join(f"result.{quote_identifier(name)}" for name in names)
+    # Select numeric cells as expressions to bypass QCoDeS' declared-type
+    # converter, which parses even SQLite INTEGER values through float.
+    columns = ", ".join(
+        f"+result.{quote_identifier(spec.name)} AS {quote_identifier(spec.name)}"
+        if spec.type == "numeric" else f"result.{quote_identifier(spec.name)}"
+        for spec in specs
+    )
     offset = max(start - 1, 0) if start is not None else 0
     limit = max(end - offset, 0) if end is not None else -1
     # QCoDeS's tree query leaves the output name bare in its non-NULL filter.
@@ -244,29 +271,33 @@ def get_parameter_data_for_one_paramtree(
     # Scalar text and one-element arrays can expand far beyond their stored
     # size. Check the complete projected tree before QCoDeS allocates any of
     # those broadcasts, including retained cache data and planned padding.
-    if max_decode_bytes is not None:
+    exact_columns = _large_integer_columns(records, specs, check_cancelled)
+    if max_decode_bytes is not None or exact_columns:
         projected = []
         for record in records:
             check_cancelled()
-            projected.append(_project_record_expansion(record, specs, check_cancelled))
+            projected.append(_project_record_expansion(record, specs, check_cancelled, exact_columns))
         _check_materialization_budget(
             projected, specs, rundescriber, output_param, existing_data, written_count,
             max_decode_bytes, check_cancelled,
         )
+        if exact_columns:
+            # QCoDeS expands scalars through float64. These views already
+            # implement its broadcast rules without rounding integer cells.
+            records = projected
         del projected
 
     # Expand within each acquisition record, never across record boundaries.
-    for index, record in enumerate(records):
-        check_cancelled()
-        records[index] = _expand_record(record, specs, check_cancelled)
+    if not exact_columns:
+        for index, record in enumerate(records):
+            check_cancelled()
+            records[index] = _expand_record(record, specs, check_cancelled)
 
     data = {}
     for index, spec in enumerate(specs):
         check_cancelled()
         values = [record[index] for record in records]
-        # Match QCoDeS' numeric SQL-column convention. Array dtypes retain
-        # their precision, including integers and complex values for export.
-        dtype = np.float64 if spec.type == "numeric" else None
+        dtype = np.float64 if spec.type == "numeric" and spec.name not in exact_columns else None
         data[spec.name] = _record_column(
             values, dtype, check_cancelled, preserve_integers=preserve_integers,
         )
