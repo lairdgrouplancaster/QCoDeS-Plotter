@@ -112,7 +112,10 @@ def _scalar(value, kind, *, has_array):
     if value is None:
         return None if kind == "text" else complex(np.nan, np.nan) if kind == "complex" else np.nan
     if kind == "numeric":
-        # Match the existing QCoDeS numeric-column decoding convention.
+        # QCoDeS can unroll integer vectors into SQLite INTEGER cells.
+        # Keep adjacent values distinct beyond binary64's exact integer range.
+        if isinstance(value, int) and abs(value) >= 2**53:
+            return value
         return np.float64(value)
     if kind == "complex" and has_array:
         # QCoDeS expands scalar complex storage to complex128 array cells.

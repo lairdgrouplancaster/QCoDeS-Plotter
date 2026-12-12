@@ -4,6 +4,7 @@ import csv
 import threading
 import time
 from contextlib import closing, contextmanager
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -47,6 +48,27 @@ def source(tmp_path, parameters, records, *, trusted=True, complete=True):
 def contents(path):
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
+
+
+@pytest.mark.parametrize("trusted", [False, True], ids=["snapshot", "trusted"])
+def test_raw_numeric_columns_keep_large_integer_setpoints_and_readings(tmp_path, trusted):
+    parameters = [("tick", "numeric", (), ()), ("signal", "numeric", ("tick",), ())]
+    ticks = [7, 2**53 - 1, 2**53, 2**53 + 1, 2**60, 2**60 + 1, 2**63 - 1]
+    signals = [-tick for tick in ticks[:-1]] + [-(2**63)]
+    with source(tmp_path, parameters, [], trusted=trusted, complete=False) as data:
+        path, saver, service, _ = data
+        # QCoDeS unrolls vectors into individual SQLite integers in numeric columns.
+        saver.add_result(("tick", np.array(ticks, dtype=np.int64)),
+                         ("signal", np.array(signals, dtype=np.int64)))
+        saver.flush_data_to_database(block=True)
+        before = protected_state(path)
+        target = tmp_path / "ticks.csv"
+        export_raw_csv(target, database_path=path, guid=saver.dataset.guid, service=service)
+        assert protected_state(path) == before
+        rows = contents(target)
+        assert [Decimal(row["tick"]) for row in rows] == ticks
+        assert [Decimal(row["signal"]) for row in rows] == signals
+        assert rows[0] == {"tick": "7.0", "signal": "-7.0"}
 
 
 @pytest.mark.parametrize("trusted", [False, True], ids=["snapshot", "trusted"])
