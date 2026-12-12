@@ -38,6 +38,7 @@ class CutLoader(loader):
         self.source_param = source_param
         self.source_params = source_params
         self.source_complex_mode = source_complex_mode
+        self.source_signature: tuple[Any, ...] = ()
         self.cut_description = ""
         self.cut_metadata: tuple[tuple[str, object], ...] = ()
 
@@ -106,7 +107,7 @@ class VolumeCut(plot1d):
     _requires_volume_source = True
     _extra_publication_fields = (
         "_displayed_cut_metadata", "_displayed_description", "_coverage_counts", "_coverage_depths",
-        "_coverage_sizes", "_coverage_selection",
+        "_coverage_sizes", "_coverage_selection", "_displayed_cut_generation",
     )
 
     def __init__(self, dataset_key, param, source, selection, config, threadPool,
@@ -118,7 +119,7 @@ class VolumeCut(plot1d):
         self.slice_operations = source._applied_operations
         self.slice_operation_state = source._applied_operation_state
         self._registration = SourceConsumerRegistration(source)
-        self._source_signature = None
+        self._displayed_cut_generation = None
         self._displayed_cut_metadata = ()
         self._displayed_description = None
         self.marker = None
@@ -126,6 +127,7 @@ class VolumeCut(plot1d):
         synthetic = ParamSpec(param.name, "numeric", label=param.label, unit=param.unit,
                               depends_on=[selection.varying])
         super().__init__(dataset_key, synthetic, config, threadPool, dataset_holder, **kwargs)
+        self.end_wait.connect(self._cut_settled)
         self.cut_id = source._reserve_sweep_id()
         self.cut_color = pg.intColor(self.cut_id, hues=12)
         self._plot_source_info = (dataset_key.database_path, self.ds.run_id, f"{param.label or param.name} · cut {self.cut_id + 1}")
@@ -249,8 +251,8 @@ class VolumeCut(plot1d):
             entry.setText(repr(s.x_value if name == s.x else s.y_value))
         if self.marker is None:
             return
-        same_plane = self.source.axis_options == {"x": s.x, "y": s.y}
-        visible = same_plane and (s.kind == "d" or self.source._depth_value == s.depth_value)
+        same_plane = self.source._displayed_axes() == {"x": s.x, "y": s.y}
+        visible = same_plane and (s.kind == "d" or self.source.slice_frame.depth == s.depth_value)
         self.marker.setVisible(visible and not self._closed)
         with QtCore.QSignalBlocker(self.marker):
             if s.kind == "d":
@@ -317,7 +319,7 @@ class VolumeCut(plot1d):
             self._add_plot_overlay(marker, target)
         dimension = self._depth_dimension()
         axis = self._axis_scale_axis_for_line(self.line, dimension)
-        depth = self.source._depth_value
+        depth = self.source.slice_frame.depth
         position = self.data_to_view(axis, depth) if depth is not None else np.nan
         visible = self._depth_navigation_available() and isfinite(position)
         marker.setVisible(visible)
@@ -349,25 +351,41 @@ class VolumeCut(plot1d):
             return
         self.volume = self.source.volume
         s = self.selection
-        if self.source.axis_options == {"x": s.y, "y": s.x}:
+        axes = self.source._displayed_axes()
+        if axes == {"x": s.y, "y": s.x}:
             self.selection = replace(s, x=s.y, y=s.x, x_value=s.y_value, y_value=s.x_value,
                                      kind={"h": "v", "v": "h"}.get(s.kind, s.kind),
                                      bounds=None if s.bounds is None else (*s.bounds[2:], *s.bounds[:2]))
             if self.marker is not None and s.kind in ("h", "v"):
                 self.marker.setAngle(90 if self.selection.kind == "v" else 0)
-        same_plane = self.source.axis_options == {"x": self.selection.x, "y": self.selection.y}
+        same_plane = axes == {"x": self.selection.x, "y": self.selection.y}
         if same_plane:
             self.slice_operations = self.source._applied_operations
             self.slice_operation_state = self.source._applied_operation_state
             if self.selection.kind in ("h", "v") and not self.pin_slice.isChecked():
-                self.selection = replace(self.selection, depth_value=self.source._depth_value)
+                self.selection = replace(self.selection, depth_value=self.source.slice_frame.depth)
         self._sync_depth_marker()
         self._sync_marker()
-        signature = (self.volume, self.selection, self.slice_operation_state.entries,
-                     self.source.worker.complex_mode)
-        if signature != self._source_signature:
-            self._source_signature = signature
+        # Coalesce a matching in-flight cut, but only reuse a settled request
+        # if its publication succeeded. A failed request must remain retryable.
+        controller = self._refresh_controller()
+        worker = controller.worker
+        if (worker is None or worker.source_signature != self._requested_source_signature()
+                or not controller.busy and self._displayed_cut_generation != controller.generation):
             self._reload_cut()
+
+    def _requested_source_signature(self):
+        return (self.volume, self.selection, self.slice_operation_state.entries,
+                self.source._applied_complex_mode, self.raw_data.isChecked())
+
+    def _cut_settled(self):
+        controller = self._refresh_controller()
+        if self._closed or self.marker is None or controller.busy:
+            return
+        if self._displayed_cut_generation != controller.generation:
+            self.marker.hide()
+        elif not self.marker.isVisible():
+            self._sync_marker()
 
     def _reload_cut(self):
         if not self._plot_setup_complete or self._closed:
@@ -378,7 +396,8 @@ class VolumeCut(plot1d):
         worker = CutLoader(*args, volume=self.volume, selection=self.selection,
                            slice_operations=() if self.raw_data.isChecked() else self.slice_operations,
                            source_param=self.source_param, source_params=self.source.param_dict,
-                           source_complex_mode=self.source.worker.complex_mode, **kwargs)
+                           source_complex_mode=self.source._applied_complex_mode, **kwargs)
+        worker.source_signature = self._requested_source_signature()
         worker.cut_description = self._requested_description()
         worker.cut_metadata = (
             ("cut", worker.cut_description), ("database", self._dataset_key.database_path),
@@ -389,6 +408,7 @@ class VolumeCut(plot1d):
         return worker
 
     def _prepare_plot_publication(self, worker, result):
+        self._displayed_cut_generation = self._refresh_controller().generation
         self._displayed_cut_metadata = worker.cut_metadata
         self._displayed_description = worker.cut_description
 
@@ -606,7 +626,7 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
 
     @staticmethod
     def capture_snapshot(param, source):
-        axes = source.axis_options
+        axes = source._displayed_axes()
         synthetic = ParamSpec(param.name, "numeric", label=source.display_param.label,
                               unit=source.display_param.unit, depends_on=[axes["y"], axes["x"]])
         result = replace(source._displayed_result, dataset_completed=True, slice_volume=None,

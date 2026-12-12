@@ -116,6 +116,50 @@ def test_projection_change_updates_live_cut_but_preserves_frozen_snapshot(main, 
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
+@pytest.mark.parametrize("stage", ["create_worker", "submit_worker"])
+def test_failed_projection_keeps_colour_range_and_cuts_on_displayed_component(main, tmp_path, monkeypatch, stage):
+    path = tmp_path / "projection.db"
+    guid, readings = write_volume(path, None, False)
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    window.config.update(COMPLEX_ND_KEY, "real")
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and window.windows[0]._range_complete)
+    volume = window.windows[0]
+    volume.spinBox.setValue(0.)
+    volume.show_hover_pixel_outline(1, 1)
+    recorded = np.array([readings[FIELDS[0], BIASES[1], delay] for delay in DELAYS])
+    all_values = np.array(list(readings.values()))
+
+    def fail(_request):
+        raise RuntimeError("injected projection startup failure")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(volume._refresh_controller().host, stage, fail)
+        window.config.update(COMPLEX_ND_KEY, "imag")
+        window.apply_current_settings()
+    assert volume.plot_state_overlay.title_label.text() == "Plot could not start"
+    np.testing.assert_array_equal(volume.dataGrid[1], recorded.real)
+    volume.autoscale_color()
+    wait_for(lambda: volume._range_complete)
+    assert tuple(volume.bar.levels()) == (all_values.real.min(), all_values.real.max())
+    volume.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    cut = window.windows[-1]
+    np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], recorded.real)
+
+    volume.refresh_plot_data()
+    wait_for(lambda: volume._range_complete and not any(
+        plot._refresh_controller().busy for plot in (volume, cut)))
+    assert tuple(volume.bar.levels()) == (all_values.imag.min(), all_values.imag.max())
+    np.testing.assert_array_equal(volume.dataGrid[1], recorded.imag)
+    np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], recorded.imag)
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
 def cursor_value(plot, role):
     return complex(plot.pos_labels[role].text().replace(" ", "").replace("−", "-").replace("i", "j"))
 

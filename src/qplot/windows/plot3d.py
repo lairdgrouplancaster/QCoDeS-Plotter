@@ -33,7 +33,7 @@ class plot3d(plot2d):
     _extra_publication_fields = (
         "volume", "slice_frame", "_depth_index", "_depth_value", "_applied_operations",
         "_applied_operation_state", "_shared_levels", "_range_complete", "_range_key",
-        "_displayed_result",
+        "_displayed_result", "_applied_complex_mode",
     )
 
     def __init__(self, *args, **kwargs):
@@ -41,6 +41,7 @@ class plot3d(plot2d):
         self.volume = None
         self.slice_frame = None
         self._displayed_result = None
+        self._applied_complex_mode = None
         self._depth_value = None
         self._depth_index = 0
         self._navigation_only = False
@@ -440,6 +441,7 @@ class plot3d(plot2d):
             self.volume = result.slice_volume
             self.slice_frame = result.slice_frame
             self._displayed_result = result
+            self._applied_complex_mode = worker.complex_mode
             self._depth_index, self._depth_value = self.slice_frame.index, self.slice_frame.depth
             self._applied_operations = tuple(worker.operations)
             self._applied_operation_state = worker.operation_state
@@ -734,8 +736,9 @@ class plot3d(plot2d):
             self.stop_range.setVisible(False)
             self._set_range_status("")
             return
-        key = (self.volume, tuple(self.axis_options.items()), self._applied_operation_state.entries,
-               self.worker.complex_mode)
+        axes = self._displayed_axes()
+        complex_mode = self._applied_complex_mode
+        key = (self.volume, tuple(axes.items()), self._applied_operation_state.entries, complex_mode)
         if self._range_key == key:
             return
         if self._range_task is not None:
@@ -743,9 +746,8 @@ class plot3d(plot2d):
         self._range_key = key
         self._range_complete = False
         self._set_range_status("Provisional colour range; scanning volume…")
-        volume, axes, operations = self.volume, dict(self.axis_options), self._applied_operations
+        volume, operations = self.volume, self._applied_operations
         param = self.param
-        complex_mode = self.worker.complex_mode
         params = {role: self.param_dict[name] for role, name in axes.items()}
         def scan(task):
             lower = upper = None
@@ -804,17 +806,22 @@ class plot3d(plot2d):
         name = self._displayed_depth_name()
         return f"{name} = {self._depth_text(self.slice_frame.depth, name)} {self.param_dict[name].unit} · slice index {self.slice_frame.index}"
 
-    def _displayed_depth_name(self):
+    def _displayed_axes(self):
+        """Controls and the newest worker can already target an unpublished plane."""
         if self._displayed_result is None:
-            return self._depth_name()
-        displayed = {param.name for param in self._displayed_result.axis_param.values()}
+            return self.axis_options
+        return {role: param.name for role, param in self._displayed_result.axis_param.items()}
+
+    def _displayed_depth_name(self):
+        displayed = self._displayed_axes().values()
         return next(name for name in self.param.depends_on_ if name not in displayed)
 
     def show_hover_pixel_outline(self, i, j):
         super().show_hover_pixel_outline(i, j)
         if self.slice_frame is not None:
-            self._selected_coordinates[self.axis_options["x"]] = float(self.slice_frame.x[i])
-            self._selected_coordinates[self.axis_options["y"]] = float(self.slice_frame.y[j])
+            axes = self._displayed_axes()
+            self._selected_coordinates[axes["x"]] = float(self.slice_frame.x[i])
+            self._selected_coordinates[axes["y"]] = float(self.slice_frame.y[j])
 
     def _set_cursor_index_label(self, text):
         if text and self.slice_frame is not None:
@@ -831,12 +838,13 @@ class plot3d(plot2d):
         return action
 
     def openSweep(self, side):
-        if self.volume is None or self.slice_frame is None or self.worker.running:
+        if self.volume is None or self.slice_frame is None or self._refresh_controller().busy:
             return
         from qplot.tools.volume_cuts import CutSelection
 
         from ._volume_cut import VolumeCut
-        x, y = self.axis_options["x"], self.axis_options["y"]
+        axes = self._displayed_axes()
+        x, y = axes["x"], axes["y"]
         if not self.volume.axes[x].size or not self.volume.axes[y].size:
             return
         x_value = self._selected_coordinates.get(x, float(self.volume.axes[x][0]))
@@ -844,7 +852,7 @@ class plot3d(plot2d):
         rect = self.marquee.normalized() if side == "mean" and self.marquee is not None else None
         if side == "mean" and rect is None:
             return
-        selection = CutSelection(side, x, y, self._depth_name(), x_value, y_value,
+        selection = CutSelection(side, x, y, self._displayed_depth_name(), x_value, y_value,
                                  self.slice_frame.depth,
                                  None if rect is None else (rect.left(), rect.right(), rect.top(), rect.bottom()))
         self.open_subplot.emit(VolumeCut, self._dataset_key, (self.param, self, selection))
