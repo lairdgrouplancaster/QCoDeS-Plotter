@@ -890,7 +890,9 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             self.formatNum(self.fixed_indep_data[self.fixed_index])
             )
         
-        self.update_sweep(emit = False)
+        # An independently refreshed heatmap may offer a coordinate this
+        # cut has not loaded. Return the actual nearest sample to its marker.
+        self.update_sweep(emit=float(self.fixed_indep_data[self.fixed_index]) != self.fixed_value)
 
 
     def _fixed_index_for_value(self, value: float) -> int:

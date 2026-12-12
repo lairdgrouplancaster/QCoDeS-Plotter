@@ -2423,6 +2423,29 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertFalse(line.visible)
         self.assertEqual(window.sweep_moved.calls, [])
 
+    def test_missing_interior_cut_coordinate_is_not_reassigned_to_a_neighbour(self):
+        window = plot2d.__new__(plot2d)
+        # Both neighbours would pass a default relative tolerance at this offset.
+        fixed = 1_000_001.
+        line = self.SweepLine(sweep_id=5, angle=90, value=fixed)
+        line.sweep_index = 1
+        window.sweep_lines = {5: line}
+        window.active_sweep_line_id = 5
+        window.sweep_moved = self.SignalCatcher()
+        self.configure_geometry(window, [fixed - 1., fixed + 1.], [0., 1.])
+        window._snap_sweep_lines_to_pixel_centres()
+        window.move_sweep_with_arrow_key(QtCore.Qt.Key.Key_Left)
+        self.assertFalse(line.visible)
+        self.assertIsNone(line.sweep_index)
+        self.assertEqual(line.value(), fixed)
+
+        self.configure_geometry(window, [fixed - 1., fixed, fixed + 1.], [0., 1.])
+        window._snap_sweep_lines_to_pixel_centres()
+        self.assertTrue(line.visible)
+        self.assertEqual(line.sweep_index, 1)
+        self.assertEqual(line.value(), fixed)
+        self.assertEqual(window.sweep_moved.calls, [])
+
     def test_sweep_events_are_noops_without_geometry(self):
         window = plot2d.__new__(plot2d)
         window.__dict__["sweep_moved"] = self.SignalCatcher()

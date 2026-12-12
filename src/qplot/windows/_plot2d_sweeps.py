@@ -1,7 +1,6 @@
 from itertools import count
 from typing import TYPE_CHECKING, Any, Literal
 
-import numpy as np
 import numpy.typing as npt
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
@@ -190,8 +189,6 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
 
 
         """
-        if self._heatmap_geometry() is None:
-            return
         # Check if display is possible on current axes
         if sweep_param not in self.axis_options.values() or fixed_param not in self.axis_options.values():
             return
@@ -203,24 +200,10 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
             return
         axis: _SweepAxis = "x" if axis_name == "x" else "y"
 
-        fixed_index = self.sweep_index_at_value(axis, fixed_value, clamp=False)
-        if fixed_index is None:
-            line = self.sweep_lines.get(sweep_id)
-            if line is not None:
-                line.sweep_index = None
-                set_visible = getattr(line, "setVisible", None)
-                if callable(set_visible):
-                    set_visible(False)
-            return
-
-        at_value = self.sweep_pixel_centre(axis, fixed_index)
         is_new = sweep_id not in self.sweep_lines
     
-        if self.sweep_lines.get(sweep_id, None) is not None:
+        if not is_new:
             line = self.sweep_lines[sweep_id]
-            set_visible = getattr(line, "setVisible", None)
-            if callable(set_visible):
-                set_visible(True)
             
             # Update line data
             line.angle = (90 if axis == "x" else 0)
@@ -231,8 +214,6 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
             # refresh
             line.resetTransform()
             line.setRotation(line.angle)
-            line.setPos(at_value)
-            self.set_sweep_line_cursor(line)
             
     
         # Set up new line
@@ -240,13 +221,13 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
             # Produce line
             if axis == "x":
                 line = self.plot.addLine(
-                    x=at_value, 
+                    x=fixed_value,
                     pen=line_col, 
                     movable=True
                     )
             else:
                 line = self.plot.addLine(
-                    y=at_value, 
+                    y=fixed_value,
                     pen=line_col, 
                     movable=True
                     )
@@ -261,11 +242,11 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
             move_item = getattr(self, "_move_heatmap_item_to_viewbox", None)
             if callable(primary_viewbox) and callable(move_item):
                 move_item(line, primary_viewbox())
-            self.set_sweep_line_cursor(line)
         
         line.sweep_fixed_param = fixed_param
-        self.set_sweep_line_index(line, fixed_index, emit=False)
-        if is_new:
+        self._place_cut_marker(line, fixed_value)
+        self.set_sweep_line_cursor(line)
+        if is_new and line.sweep_index is not None:
             self.activate_sweep_line(line)
     
     
@@ -633,32 +614,28 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
             self.sweep_moved.emit(line.sweep_id, float(line.value()))
 
 
+    def _place_cut_marker(self, line: Any, fixed_value: float) -> None:
+        """Show a cut only on the physical coordinate its samples represent."""
+        axis = self.line_sweep_axis(line)
+        index = self.sweep_index_at_value(axis, fixed_value, clamp=False)
+        if index is None or self.sweep_pixel_centre(axis, index) != fixed_value:
+            # A separately refreshed cut can be ahead of this grid. Release
+            # the old drag bounds so the hidden line retains its new position
+            # until that exact coordinate appears, even inside an old cell.
+            line.setVisible(False)
+            line.sweep_index = None
+            line.setBounds((None, None))
+            line.setPos(fixed_value)
+            return
+        self.set_sweep_line_index(line, index, emit=False)
+        line.setVisible(True)
+
+
     def _snap_sweep_lines_to_pixel_centres(self) -> None:
         if self._heatmap_geometry() is None:
             return
         for line in self.__dict__.get("sweep_lines", {}).values():
-            axis = self.line_sweep_axis(line)
-            previous_value = float(line.value())
-            index = self.sweep_index_at_value(
-                axis,
-                previous_value,
-                clamp=False,
-                )
-            set_visible = getattr(line, "setVisible", None)
-            if index is None:
-                line.sweep_index = None
-                if callable(set_visible):
-                    set_visible(False)
-                continue
-
-            if callable(set_visible):
-                set_visible(True)
-            snapped_value = self.sweep_pixel_centre(axis, index)
-            self.set_sweep_line_index(
-                line,
-                index,
-                emit=not np.isclose(snapped_value, previous_value),
-                )
+            self._place_cut_marker(line, float(line.value()))
 
 
     def move_sweep_with_arrow_key(self, key: QtCore.Qt.Key) -> None:
@@ -699,7 +676,7 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
     def sweep_line_for_keyboard_move(self, axis: _SweepAxis) -> Any | None:
         matching_lines = [
             line for line in self.sweep_lines.values()
-            if self.line_sweep_axis(line) == axis
+            if self.line_sweep_axis(line) == axis and line.sweep_index is not None
             ]
         if not matching_lines:
             return None
@@ -736,7 +713,7 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
         try:
             group_lines = [
                 line for line in self.sweep_lines.values()
-                if self.line_sweep_axis(line) == axis
+                if self.line_sweep_axis(line) == axis and line.sweep_index is not None
                 ]
         except (AttributeError, RuntimeError):
             # A drag can arrive while a plot is still being initialised or torn
