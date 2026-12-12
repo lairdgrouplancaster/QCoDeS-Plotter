@@ -115,9 +115,13 @@ class VolumeCut(plot1d):
         self.source = source
         self.source_param = param
         self.selection = selection
-        self.volume = source.volume
-        self.slice_operations = source._applied_operations
-        self.slice_operation_state = source._applied_operation_state
+        plane = source._planes.accepted
+        if plane is None:
+            raise ValueError("No slice is ready for a cut.")
+        self.volume = plane.volume
+        self.slice_operations = plane.operations
+        self.slice_operation_state = plane.operation_state
+        self.source_complex_mode = plane.complex_mode
         self._registration = SourceConsumerRegistration(source)
         self._displayed_cut_generation = None
         self._displayed_cut_metadata = ()
@@ -251,8 +255,9 @@ class VolumeCut(plot1d):
             entry.setText(repr(s.x_value if name == s.x else s.y_value))
         if self.marker is None:
             return
-        same_plane = self.source._displayed_axes() == {"x": s.x, "y": s.y}
-        visible = same_plane and (s.kind == "d" or self.source.slice_frame.depth == s.depth_value)
+        plane = self.source._planes.accepted
+        visible = (plane is not None and plane.axes == {"x": s.x, "y": s.y}
+                   and (s.kind == "d" or plane.frame.depth == s.depth_value))
         self.marker.setVisible(visible and not self._closed)
         with QtCore.QSignalBlocker(self.marker):
             if s.kind == "d":
@@ -289,12 +294,14 @@ class VolumeCut(plot1d):
         mapped_vertical_depth = self._depth_dimension() == "y" and (
             self.line.opts.get("derivativeMode") or self.line.opts.get("subtractMeanMode")
         )
-        return (self.source._depth_name() == self.selection.depth
+        plane = self.source._planes.accepted
+        return (plane is not None and plane.depth_parameter.name == self.selection.depth
                 and not self.line.opts.get("fftMode") and not self.line.opts.get("phasemapMode")
                 and not mapped_vertical_depth)
 
     def _select_depth_at(self, position):
-        if self._closed or self.source._closed or not self._depth_navigation_available():
+        if (self._closed or self.source._closed or not self._depth_navigation_available()
+                or self.source._depth_name() != self.selection.depth):
             return
         axis = self._axis_scale_axis_for_line(self.line, self._depth_dimension())
         physical = self.view_to_data(axis, position)
@@ -319,7 +326,8 @@ class VolumeCut(plot1d):
             self._add_plot_overlay(marker, target)
         dimension = self._depth_dimension()
         axis = self._axis_scale_axis_for_line(self.line, dimension)
-        depth = self.source.slice_frame.depth
+        plane = self.source._planes.accepted
+        depth = plane.frame.depth if plane is not None else None
         position = self.data_to_view(axis, depth) if depth is not None else np.nan
         visible = self._depth_navigation_available() and isfinite(position)
         marker.setVisible(visible)
@@ -347,11 +355,13 @@ class VolumeCut(plot1d):
             self.pin_slice.setChecked(True)
 
     def source_updated(self):
-        if self._closed or self.source.volume is None:
+        plane = self.source._planes.accepted
+        if self._closed or plane is None:
             return
-        self.volume = self.source.volume
+        self.volume = plane.volume
+        self.source_complex_mode = plane.complex_mode
         s = self.selection
-        axes = self.source._displayed_axes()
+        axes = plane.axes
         if axes == {"x": s.y, "y": s.x}:
             self.selection = replace(s, x=s.y, y=s.x, x_value=s.y_value, y_value=s.x_value,
                                      kind={"h": "v", "v": "h"}.get(s.kind, s.kind),
@@ -360,10 +370,10 @@ class VolumeCut(plot1d):
                 self.marker.setAngle(90 if self.selection.kind == "v" else 0)
         same_plane = axes == {"x": self.selection.x, "y": self.selection.y}
         if same_plane:
-            self.slice_operations = self.source._applied_operations
-            self.slice_operation_state = self.source._applied_operation_state
+            self.slice_operations = plane.operations
+            self.slice_operation_state = plane.operation_state
             if self.selection.kind in ("h", "v") and not self.pin_slice.isChecked():
-                self.selection = replace(self.selection, depth_value=self.source.slice_frame.depth)
+                self.selection = replace(self.selection, depth_value=plane.frame.depth)
         self._sync_depth_marker()
         self._sync_marker()
         # Coalesce a matching in-flight cut, but only reuse a settled request
@@ -376,7 +386,7 @@ class VolumeCut(plot1d):
 
     def _requested_source_signature(self):
         return (self.volume, self.selection, self.slice_operation_state.entries,
-                self.source._applied_complex_mode, self.raw_data.isChecked())
+                self.source_complex_mode, self.raw_data.isChecked())
 
     def _cut_settled(self):
         controller = self._refresh_controller()
@@ -396,7 +406,7 @@ class VolumeCut(plot1d):
         worker = CutLoader(*args, volume=self.volume, selection=self.selection,
                            slice_operations=() if self.raw_data.isChecked() else self.slice_operations,
                            source_param=self.source_param, source_params=self.source.param_dict,
-                           source_complex_mode=self.source._applied_complex_mode, **kwargs)
+                           source_complex_mode=self.source_complex_mode, **kwargs)
         worker.source_signature = self._requested_source_signature()
         worker.cut_description = self._requested_description()
         worker.cut_metadata = (
@@ -628,14 +638,15 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
 
     @staticmethod
     def capture_snapshot(param, source):
-        axes = source._displayed_axes()
-        synthetic = ParamSpec(param.name, "numeric", label=source.display_param.label,
-                              unit=source.display_param.unit, depends_on=[axes["y"], axes["x"]])
-        result = replace(source._displayed_result, dataset_completed=True, slice_volume=None,
-                         slice_frame=None, axis_data={k: v.copy() for k, v in source.axis_data.items()},
-                         dataGrid=source.dataGrid.copy())
+        plane = source._planes.accepted
+        if plane is None:
+            raise ValueError("No slice is ready to freeze.")
+        axes = plane.axes
+        result = plane.detached_result()
+        synthetic = ParamSpec(param.name, "numeric", label=result.display_param.label,
+                              unit=result.display_param.unit, depends_on=[axes["y"], axes["x"]])
         levels = tuple(source.bar.levels()) if "bar" in source.__dict__ else None
-        return synthetic, result, "Frozen · " + source._slice_description(), source._slice_export_metadata(), levels
+        return synthetic, result, "Frozen · " + source._slice_description(), plane.metadata(), levels
 
     def _frozen_plot_args(self):
         return self.param, self._frozen_result, self._frozen_description, self._frozen_metadata, self._frozen_levels

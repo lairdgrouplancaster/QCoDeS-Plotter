@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from qplot.windows._plot_publication import PlotPublicationOwner, PublicationOutcome
+from qplot.windows._volume_publication import VolumePublication
 
 
 @pytest.fixture
@@ -128,3 +129,31 @@ def test_replacement_job_without_publication_prevents_old_rollback(publication):
     assert not owner.rollback(worker, object(), state)
     assert state["axis_data"] is current
     assert record.outcome is PublicationOutcome.DISCARDED
+
+
+def test_staged_volume_tracks_nested_publication_outcomes(publication):
+    owner, worker, record, state, cache = publication
+    planes = VolumePublication()
+    original = SimpleNamespace(generation=record.generation)
+    planes.stage(record, original)
+    assert planes.rendering is original and planes.accepted is None
+    assert owner.commit(record, worker)
+
+    def stage():
+        candidate = owner.begin(object(), state, cache=cache, parameter_name="signal")
+        plane = SimpleNamespace(generation=candidate.generation)
+        planes.stage(candidate, plane)
+        assert planes.rendering is plane and planes.accepted is original
+        return candidate
+
+    # Another publication may start before any observer reads the first commit.
+    skipped = stage()
+    assert owner.rollback(skipped.worker, skipped.worker, state)
+    assert planes.rendering is planes.accepted is original
+    stale = stage()
+    latest = stage()
+    assert not owner.commit(stale, latest.worker)
+    assert planes.rendering.generation == latest.generation
+    assert planes.accepted is original
+    assert owner.render_failed(latest.worker, latest.worker, state)
+    assert planes.accepted is planes.rendering is None

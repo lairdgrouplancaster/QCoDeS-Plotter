@@ -407,7 +407,8 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
                     samples.parameters[0].label or samples.parameters[0].name,
                     str(getattr(source, "label", "")))
 
-        host_options = self.__dict__.get("_axis_selection", {})
+        displayed_axes = getattr(type(self), "_displayed_axes", None)
+        host_options = displayed_axes(self) if callable(displayed_axes) else self.__dict__.get("_axis_selection", {})
         if not host_options:
             try:
                 host_options = self.axis_options

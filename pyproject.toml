@@ -272,6 +272,7 @@ files = [
     "src/qplot/windows/_heatmap_viewport_ui.py",
     "src/qplot/windows/_plot_refresh.py",
     "src/qplot/windows/_plot_publication.py",
+    "src/qplot/windows/_volume_publication.py",
     "src/qplot/windows/_plot_refresh_controller.py",
     "src/qplot/windows/_plot_refresh_ui.py",
     "src/qplot/windows/_plot_state.py",

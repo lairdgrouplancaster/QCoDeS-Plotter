@@ -1451,7 +1451,11 @@ class plotWidget(
         label = labels.get("index")
         if label is None:
             return
+        # A slice resolves its volume from the displayed plane. A cut keeps
+        # its own volume reference even when its source window is closed.
         volume = self.__dict__.get("volume")
+        if "depth" in labels:
+            volume = getattr(self, "volume", None)
         if volume is not None:
             sizes = [tuple(len(axis) for axis in volume.axes.values())]
         elif "z" in labels:

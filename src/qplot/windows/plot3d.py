@@ -1,7 +1,6 @@
 """A coordinate-preserving 3D slice viewer built on the normal heatmap UI."""
 
 from contextlib import nullcontext
-from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -18,6 +17,7 @@ from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 from ._commands import command_spec, create_action
 from ._complex_plots import set_cursor_value
 from ._plot_transform_labels import statistics_row
+from ._volume_publication import DisplayedPlane, VolumePublication
 from ._widgets.operations import OperationsState
 from .plot2d import plot2d
 
@@ -31,20 +31,12 @@ class plot3d(plot2d):
     _uses_heatmap_viewport = False
     plane_changed = QtCore.pyqtSignal()
     _initial_load_message = "3D viewer ready; indexing recorded coordinates..."
-    _extra_publication_fields = (
-        "volume", "slice_frame", "_depth_index", "_depth_value", "_applied_operations",
-        "_applied_operation_state", "_shared_levels", "_range_complete", "_range_key",
-        "_displayed_result", "_applied_complex_mode",
-    )
+    _extra_publication_fields = ("_shared_levels", "_range_complete", "_range_key")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.volume = None
-        self.slice_frame = None
-        self._displayed_result = None
-        self._applied_complex_mode = None
-        self._depth_value = None
-        self._depth_index = 0
+        self._planes = VolumePublication()
+        self._requested_depth: tuple[int, float | None] | None = None
         self._navigation_only = False
         self._selected_coordinates = {}
         self._plane_states = {}
@@ -53,12 +45,39 @@ class plot3d(plot2d):
         self._range_key = None
         self._range_complete = False
         self._shared_levels = None
-        self._applied_operations = ()
-        self._applied_operation_state = OperationsState((), 0)
         self._cuts = []
         self._color_mode = "volume"
         self._last_auto_mode = "volume"
         self._frozen = False
+
+    @property
+    def volume(self):
+        plane = self._planes.rendering
+        return plane.volume if plane is not None else None
+
+    @property
+    def slice_frame(self):
+        plane = self._planes.rendering
+        return plane.frame if plane is not None else None
+
+    @property
+    def _applied_operation_state(self):
+        plane = self._planes.rendering
+        return plane.operation_state if plane is not None else OperationsState((), 0)
+
+    @property
+    def _depth_index(self):
+        if self._requested_depth is not None:
+            return self._requested_depth[0]
+        frame = self.slice_frame
+        return frame.index if frame is not None else 0
+
+    @property
+    def _depth_value(self):
+        if self._requested_depth is not None:
+            return self._requested_depth[1]
+        frame = self.slice_frame
+        return frame.depth if frame is not None else None
 
     def initAxes(self):
         super().initAxes()
@@ -203,8 +222,7 @@ class plot3d(plot2d):
         self._range_timer.setInterval(100)
         self._range_timer.timeout.connect(self._range_progress)
         self.slice_slider.installEventFilter(self)
-        self.slice_index.setEnabled(False)
-        self.slice_slider.setEnabled(False)
+        self._sync_depth_controls()
         self._update_depth_label()
 
     def initLabels(self):
@@ -230,11 +248,12 @@ class plot3d(plot2d):
     def _update_cursor_tooltip(self):
         if "cursor_readout" not in self.__dict__:
             return
-        axes = (self._displayed_result.axis_param if self._displayed_result is not None else
+        plane = self._planes.rendering
+        axes = (plane.result.axis_param if plane is not None else
                 {role: self.param_dict[name] for role, name in self.axis_options.items()})
         parameters = (("X", axes["x"]), ("Y", axes["y"]),
-                      ("Depth", self.param_dict[self._displayed_depth_name()]),
-                      ("Value", self.__dict__.get("display_param", self.param)))
+                      ("Depth", plane.depth_parameter if plane is not None else self.param_dict[self._depth_name()]),
+                      ("Value", plane.result.display_param if plane is not None else self.param))
         lines = ["Indices: [X, Y, depth] (zero-based).", "Values: (X, Y, depth, value).",
                  "— means no finite value is available at this position."]
         for role, parameter in parameters:
@@ -305,7 +324,7 @@ class plot3d(plot2d):
         return next(name for name in self.param.depends_on_ if name not in self.axis_options.values())
 
     def _update_depth_label(self):
-        name = self._depth_name()
+        name = self._displayed_depth_name()
         self.depth_label.setText(f"  {name}: ")
         self.depth_label.setToolTip(f"Depth: {self.param_dict[name].label or name}")
         self.depth_unit.setText(f" {self.param_dict[name].unit} ")
@@ -346,24 +365,39 @@ class plot3d(plot2d):
         finally:
             self._navigation_only = False
 
+    def _navigation_plane(self):
+        # While changing axes, a coordinate typed under the previous depth
+        # label must never be interpreted in the requested axis's units.
+        plane = self._planes.accepted
+        if plane is None or self._frozen or plane.depth_parameter.name != self._depth_name():
+            return None
+        return plane
+
+    def _sync_depth_controls(self):
+        plane = self._navigation_plane()
+        enabled = plane is not None and bool(plane.volume.axes[plane.depth_parameter.name].size)
+        for widget in (self.slice_slider, self.slice_index, self.depth_entry):
+            widget.setEnabled(enabled)
+
     def select_slice(self, index):
-        if self.volume is None:
+        plane = self._navigation_plane()
+        if plane is None:
             return
-        values = self.volume.axes[self._depth_name()]
+        values = plane.volume.axes[plane.depth_parameter.name]
         if not values.size:
             return
         index = min(max(0, int(index)), len(values) - 1)
         with QtCore.QSignalBlocker(self.follow_latest):
             self.follow_latest.setChecked(False)
-        self._depth_index, self._depth_value = index, float(values[index])
-        self._selected_coordinates[self._depth_name()] = self._depth_value
+        self._requested_depth = index, float(values[index])
         self._navigate()
 
     def step_slice(self, delta):
         self.select_slice(self._depth_index + delta)
 
     def _select_coordinate(self):
-        if self.volume is None:
+        plane = self._navigation_plane()
+        if plane is None:
             return
         try:
             value = float(self.depth_entry.text())
@@ -372,7 +406,7 @@ class plot3d(plot2d):
         except ValueError:
             self.show_status("Enter a finite depth coordinate.", 5000)
             return
-        self.select_slice(self.volume.nearest_index(self._depth_name(), value))
+        self.select_slice(plane.volume.nearest_index(plane.depth_parameter.name, value))
 
     def _follow_latest_changed(self, enabled):
         if enabled:
@@ -418,6 +452,7 @@ class plot3d(plot2d):
         self.oper_widget.restore_state(state)
         self._update_operation_labels()
         self._axis_selection = self.axis_options
+        self._sync_depth_controls()
         self.clear_marquee()
         if rect is not None:
             # The previous plane's grid is still displayed until navigation completes.
@@ -429,12 +464,11 @@ class plot3d(plot2d):
             self.vb.setRange(xRange=ranges[0], yRange=ranges[1], padding=0)
         else:
             self.vb.enableAutoRange()
-        self._depth_value = self._selected_coordinates.get(self._depth_name())
-        if self._depth_value is None and self.volume is not None:
+        depth = self._selected_coordinates.get(self._depth_name())
+        if depth is None and self.volume is not None:
             depths = self.volume.axes[self._depth_name()]
-            self._depth_value = float(depths[len(depths)//2]) if depths.size else None
-        self._depth_index = 0
-        self._update_depth_label()
+            depth = float(depths[len(depths)//2]) if depths.size else None
+        self._requested_depth = 0, depth
         self._invalidate_volume_range()
         self._navigate()
 
@@ -448,21 +482,20 @@ class plot3d(plot2d):
             self.axis_dropdown["x"].setCurrentText(self.axis_options["y"])
         return True
 
+    def _set_param_axis_labels(self) -> None:
+        # The base loader installs its candidate fields before rendering. A
+        # skipped refresh must keep the old axes on the still-visible plane.
+        publication = self._refresh_publication
+        if publication is None or publication.completing:
+            super()._set_param_axis_labels()
+
     def _prepare_plot_publication(self, worker, result):
         if result.slice_volume is not None:
-            old_unit = getattr(self.__dict__.get("display_param"), "unit", None)
-            old_state = self._applied_operation_state.entries
-            old_volume = self.volume
-            self.volume = result.slice_volume
-            self.slice_frame = result.slice_frame
-            self._displayed_result = result
-            self._applied_complex_mode = worker.complex_mode
-            self._depth_index, self._depth_value = self.slice_frame.index, self.slice_frame.depth
-            self._applied_operations = tuple(worker.operations)
-            self._applied_operation_state = worker.operation_state
-            if old_state != worker.operation_state.entries:
+            previous = self._planes.accepted
+            old_unit = previous.result.display_param.unit if previous is not None else None
+            if previous is None or previous.operation_state.entries != worker.operation_state.entries:
                 self._invalidate_volume_range()
-            elif old_volume is not self.volume:
+            elif previous.volume is not result.slice_volume:
                 self._range_key = None
                 self._range_complete = False
             if old_unit is not None and old_unit != result.display_param.unit:
@@ -471,15 +504,22 @@ class plot3d(plot2d):
                     self.color_mode.setCurrentIndex(0)
             if self._color_mode != "locked":
                 self._colorbar_manual_levels = None
-            self._update_navigator()
 
     def _complete_plot_publication(self, worker):
         result = worker.result
-        if (self.volume is not result.slice_volume or self.slice_frame is None
+        publication = self._refresh_publication_for(worker)
+        if (publication is None or result.slice_volume is None or result.slice_frame is None
                 or not self._can_process_refresh()):
             return
+        depth = result.slice_volume.depth_name(result.axis_param["x"].name, result.axis_param["y"].name)
+        plane = DisplayedPlane(
+            publication.generation, result, self._heatmap_geometry(), tuple(worker.operations),
+            worker.operation_state, worker.complex_mode, self.param_dict[depth], self._guid,
+        )
+        self._planes.stage(publication, plane)
         # Finish the slice's dependent views while rollback state is retained.
-        for update in (self._update_plot_annotation, self.apply_cursor_label_widths,
+        for update in (self._set_param_axis_labels, self._update_coordinate_context,
+                       self._update_navigator, self._update_plot_annotation, self.apply_cursor_label_widths,
                        self._update_depth_readout, self._update_cursor_tooltip):
             if not self._publication_step(worker, update):
                 return
@@ -487,38 +527,50 @@ class plot3d(plot2d):
         if position is not None:
             if not self._publication_step(worker, lambda: self.mouseMoved(position)):
                 return
-        if self.slice_frame.values.size and not np.any(numeric_isfinite(self.slice_frame.values)):
+        if plane.frame.values.size and not np.any(numeric_isfinite(plane.frame.values)):
             if not self._publication_step(worker, lambda: self.show_plot_state(
                     "No finite data in this slice", self._slice_description(), kind="empty")):
                 return
-        for update in (self._start_volume_range, self._prefetch_neighbours):
+
+    def _commit_refresh_publication(self, worker, *, preview_ready=False, clear_display=None):
+        publication = self._refresh_publication_for(worker)
+        super()._commit_refresh_publication(worker, preview_ready=preview_ready, clear_display=clear_display)
+        plane = self._planes.accepted
+        if publication is None or plane is None or plane.generation != publication.generation:
+            return
+        # Never launch work for a plane that a dependent view rejected. A
+        # callback can synchronously start a newer refresh or close this plot.
+        if not self._refresh_controller().current_worker(worker):
+            return
+        self._requested_depth = None
+        self._sync_depth_controls()
+        self._selected_coordinates[plane.depth_parameter.name] = plane.frame.depth
+        updates = (self._start_volume_range, self._prefetch_neighbours,
+                   *(cut.source_updated for cut in self._cuts))
+        for update in updates:
             if not self._publication_step(worker, update):
-                return
-        for cut in tuple(self._cuts):
-            if not self._publication_step(worker, cut.source_updated):
                 return
 
     def _update_navigator(self):
-        frame = self.slice_frame
-        assert frame is not None and self.volume is not None
-        depths = self.volume.axes[self._depth_name()]
+        plane = self._planes.rendering
+        assert plane is not None
+        frame = plane.frame
+        depth = plane.depth_parameter
+        depths = plane.volume.axes[depth.name]
         for widget in (self.slice_slider, self.slice_index):
             with QtCore.QSignalBlocker(widget):
                 widget.setRange(0, max(0, len(depths) - 1))
                 widget.setValue(frame.index)
-            widget.setEnabled(bool(depths.size) and not self._frozen)
         index_range = f"Slice index: 0-{len(depths) - 1}" if depths.size else "No recorded slices"
         self.slice_slider.setToolTip(index_range)
         self.slice_index.setToolTip(index_range)
-        self.depth_entry.setText(self._depth_text(frame.depth, self._depth_name()))
+        self.depth_entry.setText(self._depth_text(frame.depth, depth.name))
         self.depth_entry.setToolTip(
-            f"Depth: {self.param_dict[self._depth_name()].label or self._depth_name()}\n"
-            f"Recorded coordinate: {frame.depth!r} {self.param_dict[self._depth_name()].unit}\n"
+            f"Depth: {depth.label or depth.name}\n"
+            f"Recorded coordinate: {frame.depth!r} {depth.unit}\n"
             "Enter a coordinate to select the nearest recorded plane.")
-        self._selected_coordinates[self._depth_name()] = frame.depth
-        for role in ("x", "y"):
-            name = self.axis_options[role]
-            values = self.volume.axes[name]
+        for name in plane.axes.values():
+            values = plane.volume.axes[name]
             if values.size:
                 self._selected_coordinates.setdefault(name, float(values[len(values)//2]))
         filled = int(np.count_nonzero(frame.counts))
@@ -529,10 +581,10 @@ class plot3d(plot2d):
             details.append(f"{missing:,} {'cell' if missing == 1 else 'cells'} missing")
         if repeats:
             details.append(f"{repeats:,} repeats (finite mean)")
-        if self.volume.invalid_coordinates:
-            details.append(f"{self.volume.invalid_coordinates:,} samples lack finite coordinates")
-        if self.volume.planned_shape:
-            planned = self.volume.planned_shape[self.volume.names.index(self._depth_name())]
+        if plane.volume.invalid_coordinates:
+            details.append(f"{plane.volume.invalid_coordinates:,} samples lack finite coordinates")
+        if plane.volume.planned_shape:
+            planned = plane.volume.planned_shape[plane.volume.names.index(depth.name)]
             details.append(f"{planned} slices planned")
         self.slice_status.setText(" · ".join(details))
         self.slice_status.setToolTip(f"{filled:,} of {frame.counts.size:,} cells contain finite measured data.")
@@ -550,7 +602,19 @@ class plot3d(plot2d):
 
     def _invalidate_heatmap_geometry(self):
         rect = self.__dict__.get("marquee")
+        failed = self._refresh_publication is None
+        if failed:
+            # The renderer clears a failed publication after rolling back
+            # its data fields. No old image remains to export or freeze.
+            self._planes.clear()
         super()._invalidate_heatmap_geometry()
+        if failed:
+            self._sync_depth_controls()
+            self._update_depth_readout()
+            self._update_cursor_tooltip()
+            for cut in self._cuts:
+                cut._sync_marker()
+                cut._sync_depth_marker()
         if rect is not None and self.slice_frame is not None:
             self.set_marquee_rect(rect)
 
@@ -564,11 +628,12 @@ class plot3d(plot2d):
     def _prefetch_neighbours(self):
         if self._prefetch_task is not None:
             self._prefetch_task.cancel()
-        if self.volume is None or self._closed:
+        plane = self._planes.accepted
+        if plane is None or self._closed:
             return
-        volume = self.volume
-        x, y = self.axis_options["x"], self.axis_options["y"]
-        indices = (self._depth_index - 1, self._depth_index + 1)
+        volume = plane.volume
+        x, y = plane.axes["x"], plane.axes["y"]
+        indices = (plane.frame.index - 1, plane.frame.index + 1)
         def prefetch(task):
             for index in indices:
                 if 0 <= index < len(volume.depths(x, y)):
@@ -738,7 +803,8 @@ class plot3d(plot2d):
         self._color_mode_changed()
 
     def _start_volume_range(self):
-        if self.volume is None or self._closed:
+        plane = self._planes.accepted
+        if plane is None or self._closed:
             return
         if self._effective_colour_scope() != "volume":
             # Only a completed scan can be reused after leaving this scope.
@@ -751,9 +817,9 @@ class plot3d(plot2d):
             self.stop_range.setVisible(False)
             self._set_range_status("")
             return
-        axes = self._displayed_axes()
-        complex_mode = self._applied_complex_mode
-        key = (self.volume, tuple(axes.items()), self._applied_operation_state.entries, complex_mode)
+        axes = plane.axes
+        complex_mode = plane.complex_mode
+        key = (plane.volume, tuple(axes.items()), plane.operation_state.entries, complex_mode)
         if self._range_key == key:
             return
         if self._range_task is not None:
@@ -761,7 +827,7 @@ class plot3d(plot2d):
         self._range_key = key
         self._range_complete = False
         self._set_range_status("Provisional colour range; scanning volume…")
-        volume, operations = self.volume, self._applied_operations
+        volume, operations = plane.volume, plane.operations
         param = self.param
         params = {role: self.param_dict[name] for role, name in axes.items()}
         def scan(task):
@@ -816,20 +882,29 @@ class plot3d(plot2d):
         self.threadPool.start(task, -1)
 
     def _slice_description(self):
-        if self.slice_frame is None:
+        plane = self._planes.rendering
+        if plane is None:
             return "3D slice"
-        name = self._displayed_depth_name()
-        return f"{name} = {self._depth_text(self.slice_frame.depth, name)} {self.param_dict[name].unit} · slice index {self.slice_frame.index}"
+        depth = plane.depth_parameter
+        value = self._depth_text(plane.frame.depth, depth.name)
+        return f"{depth.name} = {value} {depth.unit} · slice index {plane.frame.index}"
 
     def _displayed_axes(self):
         """Controls and the newest worker can already target an unpublished plane."""
-        if self._displayed_result is None:
-            return self.axis_options
-        return {role: param.name for role, param in self._displayed_result.axis_param.items()}
+        plane = self._planes.rendering
+        return plane.axes if plane is not None else self.axis_options
 
     def _displayed_depth_name(self):
-        displayed = self._displayed_axes().values()
-        return next(name for name in self.param.depends_on_ if name not in displayed)
+        plane = self._planes.rendering
+        return plane.depth_parameter.name if plane is not None else self._depth_name()
+
+    def heatmap_sample_at(self, x_value, y_value):
+        plane = self._planes.rendering
+        if plane is None:
+            return None
+        return self._sample_heatmap(
+            plane.geometry, plane.result.complex_samples, plane.frame.values, x_value, y_value,
+        )
 
     def show_hover_pixel_outline(self, i, j):
         super().show_hover_pixel_outline(i, j)
@@ -859,22 +934,23 @@ class plot3d(plot2d):
         return items
 
     def openSweep(self, side):
-        if self.volume is None or self.slice_frame is None or self._refresh_controller().busy:
+        plane = self._planes.accepted
+        if plane is None or self._refresh_controller().busy:
             return
         from qplot.tools.volume_cuts import CutSelection
 
         from ._volume_cut import VolumeCut
-        axes = self._displayed_axes()
+        axes = plane.axes
         x, y = axes["x"], axes["y"]
-        if not self.volume.axes[x].size or not self.volume.axes[y].size:
+        if not plane.volume.axes[x].size or not plane.volume.axes[y].size:
             return
-        x_value = self._selected_coordinates.get(x, float(self.volume.axes[x][0]))
-        y_value = self._selected_coordinates.get(y, float(self.volume.axes[y][0]))
+        x_value = self._selected_coordinates.get(x, float(plane.volume.axes[x][0]))
+        y_value = self._selected_coordinates.get(y, float(plane.volume.axes[y][0]))
         rect = self.marquee.normalized() if side == "mean" and self.marquee is not None else None
         if side == "mean" and rect is None:
             return
-        selection = CutSelection(side, x, y, self._displayed_depth_name(), x_value, y_value,
-                                 self.slice_frame.depth,
+        selection = CutSelection(side, x, y, plane.depth_parameter.name, x_value, y_value,
+                                 plane.frame.depth,
                                  None if rect is None else (rect.left(), rect.right(), rect.top(), rect.bottom()))
         self.open_subplot.emit(VolumeCut, self._dataset_key, (self.param, self, selection))
 
@@ -922,26 +998,16 @@ class plot3d(plot2d):
         return True
 
     def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
-        capture = super()._capture_heatmap_csv(layer)
         if layer is not None and layer is not self:
-            return capture
-        metadata = self._slice_export_metadata(units=self._heatmap_csv_units())
-        return replace(capture, constants=metadata)
-
-    def _slice_export_metadata(self, *, units=()):
-        """Capture the published plane's provenance. Detached plots supply their own units."""
-        if self.slice_frame is None or self.volume is None:
+            return super()._capture_heatmap_csv(layer)
+        plane = self._planes.accepted
+        if plane is None:
             raise ValueError("No slice is ready to export.")
-        name = self._displayed_depth_name()
-        return ((f"{name} ({self.param_dict[name].unit})", self.slice_frame.depth),
-                ("slice_index", self.slice_frame.index), ("database", self._dataset_key.database_path),
-                ("run_guid", self._guid), ("source_revision", self.volume.revision),
-                ("slice_operations", str(self._applied_operation_state.entries)),
-                *units, ("repeated_coordinate_policy", "finite mean"))
+        return plane.csv()
 
     def _can_freeze_slice(self):
-        frame = self.slice_frame
-        return (not self._closed and frame is not None and frame.values.size > 0
+        plane = self._planes.accepted
+        return (not self._closed and plane is not None and plane.frame.values.size > 0
                 and not self._refresh_controller().busy)
 
     def _refresh_worker_will_start(self, worker):
@@ -970,6 +1036,7 @@ class plot3d(plot2d):
             self._release_volume()
 
     def _release_volume(self):
-        for name in ("worker", "volume", "slice_frame", "_displayed_result",
-                     "_range_task", "_range_key", "_prefetch_task"):
+        self._planes.clear()
+        self._refresh_controller().forget_worker()
+        for name in ("_range_task", "_range_key", "_prefetch_task"):
             self.__dict__[name] = None

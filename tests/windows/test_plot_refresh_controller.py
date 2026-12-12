@@ -1,5 +1,7 @@
 """Faults and nested callbacks must leave one explicit plot owner."""
 
+import os
+from itertools import permutations
 from types import SimpleNamespace
 
 import pytest
@@ -195,6 +197,28 @@ def test_duplicate_completion_and_late_messages_do_not_republish(job):
     assert job.host.publications == [(session.worker, True)]
     assert len(job.host.settlements) == 1
     assert job.host.messages == job.host.errors == []
+
+
+_ORDERS = list(permutations(range(4 if "QPLOT_STRESS_SEED" in os.environ else 2)))
+
+
+@pytest.mark.parametrize("order", _ORDERS, ids=lambda order: "-".join(map(str, order)))
+def test_superseded_completion_cannot_replace_a_newer_presentation(job, order):
+    sessions = []
+    for _ in order:
+        assert job.start()
+        sessions.append(job.controller.session)
+    current = sessions[-1]
+    assert all(previous.worker.cancelled == 1 for previous in sessions[:-1])
+    published = False
+    for index in order:
+        job.controller.finish(sessions[index], True)
+        published |= sessions[index] is current
+        assert job.host.publications == ([(current.worker, True)] if published else []), order
+        assert job.controller.busy == (not published), order
+    assert job.host.settlements == [current]
+    assert not job.host.registered
+    assert job.controller.session is current
 
 
 def test_queued_refresh_waits_through_concrete_rendering(job):
