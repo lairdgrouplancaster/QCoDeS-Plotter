@@ -3,6 +3,7 @@
 import itertools
 
 import numpy as np
+import pyqtgraph as pg
 import pytest
 from qcodes.dataset import (
     Measurement,
@@ -52,6 +53,9 @@ def build_volume(path, array=False, *, gate_points=None):
 @pytest.fixture
 def main(tmp_path, monkeypatch):
     configure_temp_qplot(monkeypatch, tmp_path)
+    # The first heatmap builds Matplotlib's font cache on the GUI thread while
+    # constructing its colour menu. Prepare it before timing plot publication.
+    pg.colormap.listMaps(source="matplotlib")
     errors = []
     monkeypatch.setattr(plotWidget, "show_error", lambda self, *args: errors.append(args))
     window = MainWindow()
