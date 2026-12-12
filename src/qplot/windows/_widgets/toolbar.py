@@ -1,6 +1,6 @@
 from typing import Any
 
-from PyQt6 import QtCore
+from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
 _NO_ALIGNMENT = QtCore.Qt.AlignmentFlag(0)
@@ -106,6 +106,10 @@ class contextMenuFilter(QtCore.QObject):
                 menu.addAction(dock.toggleViewAction())
 
             # Display context menu
-            menu.exec(event.globalPos())
+            try:
+                menu.exec(event.globalPos())
+            finally:
+                if not sip.isdeleted(menu):
+                    menu.deleteLater()
             return True
         return False

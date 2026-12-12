@@ -11,13 +11,18 @@ import numpy as np
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.plot_tools import (
+    _center_float_samples,
     _check_cancelled,
     _fraction_as_extended_float,
     _fraction_as_float,
     _integer_differences,
     _integer_samples,
 )
-from qplot.tools.sample_statistics import finite_mean, sample_fraction
+from qplot.tools.sample_statistics import (
+    exact_finite_mean,
+    finite_mean,
+    sample_fraction,
+)
 
 
 def _checked_items(values, cancelled_callback):
@@ -468,11 +473,70 @@ def native_fft_coordinate_error(x: np.ndarray | None) -> str | None:
     return None
 
 
-def native_fourier_transform(x: np.ndarray, y: np.ndarray, *, cancelled_callback=None):
+def _resampling_reference(first, last):
+    """Use a retained endpoint for a large common offset, never a skipped sample."""
+    # Both endpoints belong to the uniform grid. For endpoints far apart or
+    # of opposite sign, translating by either can erase small contributions.
+    if first * last > 0 and abs(first) <= 2 * abs(last) and abs(last) <= 2 * abs(first):
+        return first
+    return 0
+
+
+def _resample_wide_integers(x, y, anchor, *, cancelled_callback=None):
+    """Interpolate before narrowing when no shared offset preserves all bits."""
+    count = len(x)
+    first = sample_fraction(x[0])
+    step = (sample_fraction(x[-1]) - first) / (count - 1)
+    result = np.empty(count)
+    total = Fraction()
+    segment = 0
+    left, right = first, sample_fraction(x[1])
+    before, after = sample_fraction(y[0]) - anchor, sample_fraction(y[1]) - anchor
+    for index in _checked_items(range(count), cancelled_callback):
+        target = first + index * step
+        while target > right:
+            segment += 1
+            if segment % 1024 == 0:
+                _check_cancelled(cancelled_callback)
+            left, right = right, sample_fraction(x[segment + 1])
+            before, after = after, sample_fraction(y[segment + 1]) - anchor
+        value = before + (after - before) * (target - left) / (right - left)
+        result[index] = float(value)
+        total += value
+        # Unrelated segment widths can cause unbounded denominator growth.
+        # Retain exact ties for ordinary grids. For very large denominators,
+        # bound the mean error well below the smallest binary64 (2**-1074).
+        if total.denominator.bit_length() > 2048:
+            total = Fraction((total.numerator << 1100) // total.denominator, 1 << 1100)
+    return result, total / count
+
+
+def native_fourier_transform(
+    x: np.ndarray, y: np.ndarray, *, subtract_mean=False, cancelled_callback=None,
+):
     """Return the full normalized spectrum in physical frequency coordinates."""
     recorded_coordinates = x
     _check_cancelled(cancelled_callback)
     x, dx, frequency_step, reverse = _prepare_fft_coordinates(x, cancelled_callback=cancelled_callback)
+    resampled = len(x) > 1 and np.any(np.abs(dx - dx[0]) > abs(dx[0]) / 1000)
+    exact_objects = False
+    if y.dtype.kind == "O":
+        numeric: np.ndarray = y.astype(np.float64)
+        exact_objects = bool(np.all(np.isfinite(numeric))
+                             and np.max(np.abs(numeric)) <= np.finfo(float).max / 2.)
+    # Subtracting the acquired mean before interpolation can round distinct
+    # small samples to the same large residual. Linear interpolation preserves
+    # constants, so carry this shift exactly into the resampled DC bin.
+    acquired_mean = None
+    if subtract_mean and resampled and y.dtype.kind == "f" and np.all(np.isfinite(y)):
+        acquired_mean = exact_finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
+    elif subtract_mean and not (resampled and (y.dtype.kind in "iu" or exact_objects)):
+        if y.dtype.kind in "iu":
+            y = _center_integer_samples(y, cancelled_callback=cancelled_callback)
+        elif y.dtype.kind == "O":
+            y = _center_object_samples(y, cancelled_callback=cancelled_callback)
+        else:
+            y = _center_float_samples(y, cancelled_callback=cancelled_callback)
     if len(x) == 1:
         # abs(minimum signed integer) wraps in the recorded dtype.
         # The FFT spectrum uses floating magnitudes, including its DC bin.
@@ -485,26 +549,37 @@ def native_fourier_transform(x: np.ndarray, y: np.ndarray, *, cancelled_callback
         # unnormalized sum can overflow, not just before normalization.
         y = y.astype(np.float64)
     dc_offset = None
+    recorded_samples = y
+    resampling_anchor = Fraction()
     if y.dtype.kind in "iu":
-        dc_offset = Fraction(sum(map(int, _checked_items(y, cancelled_callback))), len(y))
-        y = _center_integer_samples(y, cancelled_callback=cancelled_callback)
+        if resampled:
+            anchor = _resampling_reference(int(y[0]), int(y[-1]))
+            resampling_anchor = dc_offset = Fraction(anchor)
+            if subtract_mean:
+                dc_offset -= Fraction(sum(map(int, _checked_items(y, cancelled_callback))), len(y))
+            y = np.fromiter((int(value) - anchor for value in _checked_items(y, cancelled_callback)),
+                            dtype=np.float64, count=len(y))
+        else:
+            dc_offset = Fraction(sum(map(int, _checked_items(y, cancelled_callback))), len(y))
+            y = _center_integer_samples(y, cancelled_callback=cancelled_callback)
     elif y.dtype.kind == "O":
-        numeric = y.astype(np.float64)
-        if (np.all(np.isfinite(numeric))
-                and np.max(np.abs(numeric)) <= np.finfo(float).max / 2.):
+        if exact_objects:
             # FFT converts integer/object arrays to float. Remove their
             # exact offset first so adjacent recorded integers survive;
             # restore only DC after any nonuniform interpolation.
             exact = [sample_fraction(value)
                      for value in _checked_items(y, cancelled_callback)]
-            dc_offset = sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact)
-            y = np.array([float(value - dc_offset)
+            offset = (_resampling_reference(exact[0], exact[-1]) if resampled else
+                      sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact))
+            resampling_anchor = dc_offset = Fraction(offset)
+            if subtract_mean:
+                dc_offset -= sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact)
+            y = np.array([float(value - offset)
                           for value in _checked_items(exact, cancelled_callback)])
         else:
             y = numeric
     # Keep the ordinary interpolation semantics: nonuniform sweeps have
     # the mean of the resampled signal, not the acquired sample mean.
-    resampled = np.any(np.abs(dx - dx[0]) > abs(dx[0]) / 1000)
     float_dc = None
     if dc_offset is None and np.all(np.isfinite(y)) and not resampled:
         # FFT accumulation can erase a measured cancellation residual.
@@ -524,9 +599,18 @@ def native_fourier_transform(x: np.ndarray, y: np.ndarray, *, cancelled_callback
                 and np.max(absolute) / 2. <= abs(anchor)):
             float_anchor = Fraction(anchor)
             y = y - anchor
+    if acquired_mean is not None:
+        dc_offset = (float_anchor or Fraction()) - acquired_mean
     # Match PyQtGraph's uniformity tolerance and normalized real FFT.
+    resampled_mean = None
     if resampled:
-        y = _resample_fft_samples(x, y, recorded_coordinates, cancelled_callback=cancelled_callback)
+        if (recorded_samples.dtype.kind in "iu" or exact_objects) and np.max(np.abs(y)) >= 2**53:
+            y, resampled_mean = _resample_wide_integers(
+                recorded_coordinates, recorded_samples, resampling_anchor,
+                cancelled_callback=cancelled_callback,
+            )
+        else:
+            y = _resample_fft_samples(x, y, recorded_coordinates, cancelled_callback=cancelled_callback)
         if dc_offset is None and np.all(np.isfinite(y)):
             if float_anchor is None:
                 float_dc = finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
@@ -546,11 +630,11 @@ def native_fourier_transform(x: np.ndarray, y: np.ndarray, *, cancelled_callback
     if dc_offset is not None:
         # Resampling may change the centered mean. Restore its signed
         # value before taking the magnitude, retaining the exact offset.
-        if resampled:
-            resampled_mean = sum((Fraction(float(value))
-                                 for value in _checked_items(y, cancelled_callback)), Fraction()) / len(y)
+        if resampled_mean is not None:
             dc_offset += resampled_mean
-        magnitudes[0] = abs(float(dc_offset))
+        elif resampled:
+            dc_offset += exact_finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
+        magnitudes[0] = abs(_fraction_as_float(dc_offset))
     elif float_dc is not None:
         magnitudes[0] = abs(float_dc)
     frequencies = np.arange(len(magnitudes), dtype=float) * frequency_step

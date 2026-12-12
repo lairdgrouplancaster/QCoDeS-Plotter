@@ -100,10 +100,10 @@ def _choose(menu, text, keyboard=False):
                                pos=menu.actionGeometry(action).center())
 
 
-def _retired(menu):
+def _retired(widget):
     qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
     qtw.QApplication.processEvents()
-    return sip.isdeleted(menu)
+    return sip.isdeleted(widget)
 
 
 @pytest.mark.parametrize("menu_plot", ["line", "heatmap", "cut"], indirect=True)
@@ -149,6 +149,29 @@ def test_live_menu_accept_and_dismiss_retire_popup(menu_plot, keyboard, action):
             [state["rect"].left(), state["rect"].right()])
     assert (plot.marquee is not None) == (action == "dismiss")
 
+
+@pytest.mark.parametrize("menu_plot", ["line", "heatmap"], indirect=True)
+def test_closing_one_selection_report_retires_only_its_widgets(menu_plot):
+    _main, plot = menu_plot
+    reports = []
+    for _ in range(3):
+        _marquee_popup(plot, lambda menu, _state: _choose(menu, "Selection statistics…", True))
+        reports.append(plot._marquee_stats_dialog)
+    first, second, third = reports
+    assert all(report.isVisible() for report in reports)
+    table = second.findChild(qtw.QTableWidget, "statisticsTable")
+    average = table.item(0, 1).text()
+
+    first.findChild(qtw.QDialogButtonBox).button(qtw.QDialogButtonBox.StandardButton.Close).click()
+    assert _retired(first)
+    assert plot._marquee_stats_dialog is third
+    QtTest.QTest.keyClick(third, QtCore.Qt.Key.Key_Escape)
+    assert _retired(third)
+    assert plot._marquee_stats_dialog is None
+    assert second.isVisible() and table.item(0, 1).text() == average
+    second.close()
+    assert _retired(second)
+    assert not plot.findChildren(qtw.QTableWidget, "statisticsTable")
 
 
 def test_queued_marquee_action_cannot_open_dialog_after_close(menu_plot):

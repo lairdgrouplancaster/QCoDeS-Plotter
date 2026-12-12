@@ -263,6 +263,9 @@ class RunListTooltipTestCase(unittest.TestCase):
             self.assertEqual(non_single, [True, True])
         finally:
             if "run_list" in locals():
+                # QTest.mouseClick leaves the synthetic Ctrl modifier on
+                # QApplication, affecting later ExtendedSelection widgets.
+                QTest.keyRelease(run_list, QtCore.Qt.Key.Key_Control)
                 run_list.hide()
                 run_list.deleteLater()
                 qtw.QApplication.sendPostedEvents(
@@ -1820,6 +1823,32 @@ class RunListTooltipTestCase(unittest.TestCase):
             )
         finally:
             treeWidgets.isfile = old_isfile
+
+    def test_acquired_grid_progress_tracks_only_the_latest_prefix(self):
+        run_list = treeWidgets.RunList()
+        self.addCleanup(run_list.deleteLater)
+        initial = {
+            "guid": "grid", "is_completed": False,
+            "setpoint_shape_source": "planned", "setpoint_shape": [2, 3],
+            "setpoint_count": 6, "read_setpoint_count": 2, "result_count": 4,
+        }
+        run_list.addRuns({1: initial})
+        item = run_list._item_for_guid("grid")
+        points = run_list.cols.index("Setpoints")
+        # Two dependents contribute two physical rows per acquired point.
+        current = {**initial, "result_count": 8, "read_setpoint_count": 4}
+        run_list.checkWatching({"grid": current})
+        self.assertEqual(item.text(points), "4 / 6 = 2 × 3")
+        self.assertFalse(run_list.updateRuns({1: initial}))
+        self.assertFalse(run_list.checkWatching({"grid": initial}))
+        self.assertEqual(item.text(points), "4 / 6 = 2 × 3")
+
+        # Finishing without another append preserves the verified count.
+        run_list.checkWatching({"grid": {"result_count": 8, "is_completed": True}})
+        self.assertFalse(run_list.updateRuns({1: current}))
+        self.assertTrue(item.run_metadata["is_completed"])
+        self.assertEqual(item.run_metadata["read_setpoint_count"], 4)
+        self.assertEqual(run_list.watching, [])
 
     def test_check_watching_replaces_stale_observed_live_shape(self):
         old_isfile = getattr(treeWidgets, "isfile", None)

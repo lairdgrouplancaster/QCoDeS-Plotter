@@ -1534,7 +1534,9 @@ class Plot2DLayerMixin(PlotHost):
         if "_hover_highlight" in self.__dict__:
             self._refresh_cursor_hover()
 
-    def _set_layer_axes(self, layer: Any, x_axis: str, y_axis: str) -> None:
+    def _set_layer_axes(
+        self, layer: Any, x_axis: str, y_axis: str, *, auto_range: bool = True,
+    ) -> None:
         """Assign one heatmap to any of the four displayed axis pairs."""
 
         key = self._heatmap_key_for_layer(layer)
@@ -1548,7 +1550,7 @@ class Plot2DLayerMixin(PlotHost):
         if assignments.get(key) == assignment:
             return
         assignments[key] = assignment
-        self._apply_heatmap_axis_assignment(layer)
+        self._apply_heatmap_axis_assignment(layer, auto_range=auto_range)
 
     def _heatmap_axis_parameter(self, display_axis: str) -> Any:
         parameters = self.__dict__.get("axis_param", {})

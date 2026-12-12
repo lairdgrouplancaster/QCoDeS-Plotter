@@ -46,6 +46,9 @@ from ._export_paths import (
     write_export_atomically,
 )
 from ._plot_csv_selection import (
+    CSV_HEATMAP_VALUES,
+    CSV_TRANSFORMED_VALUES,
+    CSV_UNDERLYING_VALUES,
     configure_csv_measurements,
     csv_exports_heatmap,
     csv_selection_description,
@@ -63,7 +66,7 @@ from ._preferences import (
     COPY_PLOT_IMAGE_RESOLUTION_SCREEN,
     COPY_PLOT_IMAGE_RESOLUTION_SVG,
 )
-from ._svg_export import svg_bytes, write_svg_stage
+from ._svg_export import svg_bytes, svg_plot_geometry, write_svg_stage
 from ._window_controls import _window_is_retired
 
 if TYPE_CHECKING:
@@ -79,15 +82,27 @@ _UnsafePrintDestinationError = UnsafeExportDestinationError
 _PrintPdfDestination = ExportDestinationTransaction
 _SAFE_PYQTGRAPH_FILE_EXPORTERS = (ImageExporter, CSVExporter, SVGExporter)
 _SAFE_PYQTGRAPH_COPY_EXPORTERS = (ImageExporter, SVGExporter)
-CSV_UNDERLYING_VALUES = "After Operations-panel processing"
-CSV_TRANSFORMED_VALUES = "After operations and plot transforms"
-CSV_HEATMAP_VALUES = "Current heatmap grid"
 
 
 def _without_hover_highlight(window: Any):
     """Keep transient inspection cues out of published plot graphics."""
     highlight = window.__dict__.get("_hover_highlight")
     return highlight.suspended() if highlight is not None else nullcontext()
+
+
+def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | TransformedCsv,
+                           quantities: dict[str, Any] | None = None) -> CsvColumns | TransformedCsv:
+    """Only one exported trace can supply row-wide cut provenance."""
+    if len(items) != 1:
+        return capture
+    trace = items[0]
+    source = owner if trace is owner.__dict__.get("line") else getattr(trace, "from_win", None)
+    attach = getattr(source, "_add_cut_csv_metadata", None)
+    if not callable(attach):
+        return capture
+    if quantities is None:
+        quantities = {axis: owner._trace_input_axis_parameter(trace, axis) for axis in ("x", "y")}
+    return attach(capture, quantities["x"], quantities["y"])
 
 
 def _csv_shared_coordinates_match(reference: Any, candidate: Any) -> bool:
@@ -121,6 +136,7 @@ if (
         def __init__(self, scene: Any, owner: Any):
             self._qplot_owner_ref = weakref.ref(owner)
             self._format_settings: dict[type, dict[str, Any]] = {}
+            self._csv_connections: list[QtCore.QMetaObject.Connection] = []
             self._opening_height = 0
             super().__init__(scene)
             self.setParent(owner, QtCore.Qt.WindowType.Window)
@@ -269,6 +285,7 @@ if (
 
         def exportFormatChanged(self, item: Any, previous: Any) -> None:
             """Instantiate only an exact allowlisted exporter class."""
+            self._disconnect_csv_scope()
             self._remember_format_settings()
             exporter_class = getattr(item, "expClass", None)
             scope = getattr(self, "csv_scope", None)
@@ -359,7 +376,7 @@ if (
             self.feedback.hide()
             self.controls.set_exporter(self.currentExporter, size_axis="height" if "height" in saved else "width")
             if exporter_type is CSVExporter:
-                self._update_csv_scope()
+                self._watch_csv_scope()
 
         def _configure_csv_data_options(self) -> None:
             exporter = self.currentExporter
@@ -397,9 +414,48 @@ if (
         def _csv_measurement_changed(self, *_args) -> None:
             self.controls.clear_bindings()
             self._configure_csv_data_options()
-            self._update_csv_scope()
+            self._disconnect_csv_scope()
+            self._watch_csv_scope()
             self.feedback.hide()
             self.controls.set_exporter(self.currentExporter)
+
+        def _disconnect_csv_scope(self) -> None:
+            for connection in self._csv_connections:
+                QtCore.QObject.disconnect(connection)
+            self._csv_connections.clear()
+
+        def _watch_csv_scope(self) -> None:
+            # The modeless Data tab describes the current plot, including
+            # independently refreshing overlays. Keep the selected items and
+            # options intact when a new plane or grid is published.
+            owner = self._qplot_owner
+            sources = {owner}
+            for entry in selected_csv_measurements(owner, self.currentExporter) or ():
+                if entry.kind == "heatmap":
+                    sources.add(entry.source)
+                    items = (getattr(entry.item, "image", None), getattr(entry.item, "heatmap_mesh", None))
+                else:
+                    items = (entry.item,)
+                for item in items:
+                    signal = getattr(item, "visibleChanged", None)
+                    if signal is not None:
+                        self._csv_connections.append(signal.connect(self._refresh_csv_scope))
+            for source in sources:
+                signal = getattr(source, "end_wait", None)
+                if signal is not None:
+                    self._csv_connections.append(signal.connect(self._refresh_csv_scope))
+            self._update_csv_scope()
+
+        @QtCore.pyqtSlot()
+        def _refresh_csv_scope(self) -> None:
+            if not self.csv_scope.isVisible():
+                return
+            try:
+                selected_csv_measurements(self._qplot_owner, self.currentExporter, validate=True)
+            except ValueError:
+                # Save reports a removed measurement without retargeting it.
+                return
+            self._update_csv_scope()
 
         def _update_csv_scope(self, *_args) -> None:
             scope = getattr(self, "csv_scope", None)
@@ -1032,17 +1088,18 @@ class PlotExportMixin(_PlotExportBase):
             if exporter.params["measurements"] == "all_traces" or len(exporter._qplot_csv_measurements) == 1:
                 selected_items.extend(item for item in items if isinstance(item, ErrorBarItem))
             items = selected_items
+        items = [item for item in items if isinstance(item, ErrorBarItem)
+                 or (hasattr(item, "implements") and item.implements("plotData"))]
         shared_x = exporter.params["columnMode"] == "(x,y,y,y) for all plots"
         if transformed:
             traces: list[TransformedTrace] = []
+            quantities = None
             for item in items:
                 if isinstance(item, ErrorBarItem):
                     raise ValueError(
                         "Transformed export does not transform error bars. "
                         f"Choose {CSV_UNDERLYING_VALUES} to retain their original values."
                     )
-                if not (hasattr(item, "implements") and item.implements("plotData")):
-                    continue
                 x, y = (item.getOriginalDataset() if hasattr(item, "getOriginalDataset")
                         else item.getData())
                 if x is None:
@@ -1071,7 +1128,7 @@ class PlotExportMixin(_PlotExportBase):
                     phase=bool(options.get("phasemapMode")),
                     subtract_mean=bool(options.get("subtractMeanMode")),
                 ))
-            return TransformedCsv(tuple(traces), shared_x)
+            return _with_cut_csv_metadata(self, items, TransformedCsv(tuple(traces), shared_x), quantities)
 
         collector = CSVExporter(exporter.item)
         collector.params.restoreState(exporter.params.saveState())
@@ -1079,7 +1136,7 @@ class PlotExportMixin(_PlotExportBase):
         for item in items:
             if isinstance(item, ErrorBarItem):
                 collector._exportErrorBarItem(item)
-            elif hasattr(item, "implements") and item.implements("plotData"):
+            else:
                 dataset = (item.getOriginalDataset() if hasattr(item, "getOriginalDataset")
                            else item.getData())
                 if dataset[0] is not None:
@@ -1089,7 +1146,8 @@ class PlotExportMixin(_PlotExportBase):
         if shared_x and collector.data:
             # Error bars can supply the first coordinate column too.
             coordinates.insert(0, frozen_array(collector.data[0][0]))
-        return CsvColumns(tuple(collector.header), columns, tuple(coordinates), shared_x)
+        capture = CsvColumns(tuple(collector.header), columns, tuple(coordinates), shared_x)
+        return _with_cut_csv_metadata(self, items, capture)
 
 
     def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
@@ -1111,6 +1169,8 @@ class PlotExportMixin(_PlotExportBase):
         if grid.size == 0:
             raise ValueError("The currently plotted heatmap is empty.")
         names = self._heatmap_csv_column_names()
+        source: Any = self
+        order = ("x", "y")
         if target is not self:
             source = target.from_win
             order = target.source_axis_order()
@@ -1121,8 +1181,9 @@ class PlotExportMixin(_PlotExportBase):
             names = (self._export_parameter_name(parameters.get(order[0]), "x"),
                      self._export_parameter_name(parameters.get(order[1]), "y"),
                      self._export_parameter_name(value, "value"))
-        return HeatmapCsv(names, frozen_array(x), frozen_array(y),
-                          frozen_array(grid))
+        metadata = getattr(source, "_heatmap_csv_metadata", None)
+        constants = metadata(order) if callable(metadata) else ()
+        return HeatmapCsv(names, frozen_array(x), frozen_array(y), frozen_array(grid), constants)
 
 
     def _export_pyqtgraph_exporter(self, exporter: Any) -> bool:
@@ -1607,12 +1668,13 @@ class PlotExportMixin(_PlotExportBase):
         generator.setOutputDevice(buffer)
         generator.setSize(size)
         generator.setViewBox(QtCore.QRect(0, 0, size.width(), size.height()))
+        generator.setResolution(96)  # match the file export's CSS pixel size
         generator.setTitle("qPlot plot")
         generator.setDescription("Copied from qPlot")
 
         painter = QtGui.QPainter(generator)
         try:
-            with _without_hover_highlight(self):
+            with _without_hover_highlight(self), svg_plot_geometry(scene, generator):
                 scene.render(
                     painter,
                     QtCore.QRectF(0, 0, size.width(), size.height()),

@@ -294,10 +294,10 @@ def test_single_finite_1d_point_is_visibly_rendered() -> None:
     assert rgba.count(b"\xff\xff\xff\xff") == width * height - 1
 
 
-def test_independent_grid_renderer_invalidates_v4_cache_entries() -> None:
+def test_counter_contrast_fix_invalidates_older_renderer_cache_entries() -> None:
     renderer_prefix = "trusted-derived-renderer-v"
     assert TRUSTED_DERIVED_RENDERER_VERSION.startswith(renderer_prefix)
-    assert int(TRUSTED_DERIVED_RENDERER_VERSION.removeprefix(renderer_prefix)) > 4
+    assert int(TRUSTED_DERIVED_RENDERER_VERSION.removeprefix(renderer_prefix)) > 11
 
 
 def test_2d_rendering_uses_two_dependencies() -> None:
@@ -681,6 +681,27 @@ def test_extreme_edge_anchors_use_source_domain_not_equal_rank_widths() -> None:
     # incorrectly paint roughly four pixels with this single-cell anchor.
     assert _rgba_at(rgba, width, 0, 0) == _viridis_rgba(0.0, 0.0, 1.0)
     assert _rgba_at(rgba, width, 1, 0) != _rgba_at(rgba, width, 0, 0)
+
+
+def test_binned_integer_samples_keep_fractional_mean_contrast() -> None:
+    full = _observation(dimensions=2)
+    # A mixed observation may include extra source rows in the same
+    # representative bin. Columns 0..2 average to 1/3, 2/3, 1 or 4/3
+    # above the baseline. The last column has a single sample at baseline + 2.
+    layout = replace(full.validated_2d_layouts[0], sample_slow_indexes=(0, 3))
+    rows = tuple(
+        (row_id, x, y, 2**60 + (0, 0, int(x) + 1, 2)[int(y)])
+        for row_id, x, y, _ in full.sample_rows
+    )
+    observation = replace(full, validated_2d_layouts=(layout,), sample_rows=rows)
+    payload = render_trusted_derived_payload(
+        observation, TrustedWorkKind.THUMBNAIL,
+        RenderingOptions.from_mapping({"width": 2, "height": 4}),
+    )
+    width, height, rgba = _decode_png_rgba(dict(payload["images"][0])["bytes"])
+    assert _rgba_at(rgba, width, 0, height - 1) == (68, 1, 84, 255)
+    assert _rgba_at(rgba, width, 0, height - 2) == (64, 67, 135, 255)
+    assert _rgba_at(rgba, width, 1, height - 1) == (253, 231, 36, 255)
 
 
 def test_thumbnail_and_preview_share_the_same_grid_structure() -> None:

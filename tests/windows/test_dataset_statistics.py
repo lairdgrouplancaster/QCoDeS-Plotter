@@ -379,6 +379,62 @@ def test_whole_measurement_report_uses_trusted_reader_and_copies_context(typed_r
     dialog.close()
 
 
+def test_multiline_metadata_cannot_create_statistics_rows(tmp_path, typed_run_window, qapplication):
+    from qcodes.dataset import (
+        Measurement,
+        initialise_or_create_database_at,
+        load_or_create_experiment,
+    )
+
+    from tests.support.windows.plot_integration import (
+        assert_database_artifacts_unchanged_except_trusted_shm,
+        trusted_database_artifact_state,
+        wait_for,
+    )
+
+    window, _ = typed_run_window
+    path = tmp_path / "multiline.db"
+    initialise_or_create_database_at(str(path), journal_mode="WAL")
+    experiment = load_or_create_experiment("Multiline metadata", "test")
+    try:
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter("time", unit="s\u2028Min: -5")
+        measurement.register_custom_parameter(
+            "signal", label="Current\r\nMax: 50", unit="A", setpoints=("time",),
+        )
+        with measurement.run(write_in_background=False) as saver:
+            for i in range(1, 4):
+                saver.add_result(("time", i), ("signal", i))
+        guid = saver.dataset.guid
+        saver.dataset.conn.close()
+    finally:
+        experiment.conn.close()
+    before = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.show_run_preview_stats(guid, "signal")
+    wait_for(lambda: window.findChild(qtw.QTableWidget, "statisticsTable"))
+    whole = window.findChild(qtw.QTableWidget, "statisticsTable").window()
+    window.openPlot(guid)
+    wait_for(lambda: bool(window.windows) and not window.windows[-1].worker.running)
+    plot = window.windows[-1]
+    plot.set_marquee_rect(QtCore.QRectF(0., 0., 4., 4.))
+    assert plot.show_marquee_stats_dialog()
+    for dialog in (whole, plot._marquee_stats_dialog):
+        table = dialog.findChild(qtw.QTableWidget, "statisticsTable")
+        fields = [table.item(row, 0).text() for row in range(table.rowCount())]
+        assert fields[:5] == ["Average", "Standard deviation", "Max", "Min", "Selection and source"]
+        assert table.item(2, 1).text() == "3.00" and table.item(3, 1).text() == "1.00"
+        buttons = dialog.findChild(qtw.QDialogButtonBox)
+        next(b for b in buttons.buttons() if b.text() == "Copy full report").click()
+        text = qapplication.clipboard().text()
+        assert "Measurement: Current Max: 50 (signal) [A]" in text
+        assert "X quantity: time [s Min: -5]" in text
+        assert text.splitlines()[-2:] == ["Max: 3.00", "Min: 1.00"]
+        dialog.close()
+    assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+
+
 @pytest.mark.parametrize("cancel_at", ["button", "database close", "database switch", "window close"])
 def test_statistics_cancel_during_calculation_retires_publication(typed_run_window, monkeypatch, tmp_path, cancel_at):
     import threading

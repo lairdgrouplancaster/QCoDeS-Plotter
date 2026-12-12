@@ -112,7 +112,10 @@ def _scalar(value, kind, *, has_array):
     if value is None:
         return None if kind == "text" else complex(np.nan, np.nan) if kind == "complex" else np.nan
     if kind == "numeric":
-        # Match the existing QCoDeS numeric-column decoding convention.
+        # QCoDeS can unroll integer vectors into SQLite INTEGER cells.
+        # Keep adjacent values distinct beyond binary64's exact integer range.
+        if isinstance(value, int) and abs(value) >= 2**53:
+            return value
         return np.float64(value)
     if kind == "complex" and has_array:
         # QCoDeS expands scalar complex storage to complex128 array cells.
@@ -212,9 +215,12 @@ def csv_sample_text(value: Any) -> str:
     """Retain exact integers/extended floats; missing values remain blank."""
     if value is None:
         return ""
-    if isinstance(value, (float, complex, np.inexact)):
-        if np.isnan(value):
+    if isinstance(value, (complex, np.complexfloating)):
+        # np.isnan(complex) also matches a single missing component.
+        if np.isnan(value.real) and np.isnan(value.imag):
             return ""
+    elif isinstance(value, (float, np.floating)) and np.isnan(value):
+        return ""
     if isinstance(value, np.floating):
         if value.dtype.itemsize > 8:
             return np.format_float_scientific(value, unique=True, trim="-")

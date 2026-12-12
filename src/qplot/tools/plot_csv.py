@@ -66,6 +66,23 @@ def frozen_array(values) -> np.ndarray:
     return result
 
 
+def _plot_csv_headers(
+    headers: tuple[str, ...], constants: tuple[tuple[str, object], ...],
+) -> list[str]:
+    """Keep the measured names and disambiguate conflicting metadata columns."""
+    result = list(headers)
+    reserved = set(headers).union(name for name, _ in constants)
+    for name, _ in constants:
+        if name in result:
+            suffix = 2
+            while f"{name}_{suffix}" in reserved:
+                suffix += 1
+            name = f"{name}_{suffix}"
+            reserved.add(name)
+        result.append(name)
+    return result
+
+
 @dataclass(frozen=True)
 class CsvColumns:
     headers: tuple[str, ...]
@@ -89,7 +106,7 @@ class CsvColumns:
         progress("Writing plot values", 0, total)
         with open(filename, "w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter=separator, quoting=csv.QUOTE_MINIMAL)
-            writer.writerow((*self.headers, *(name for name, _ in self.constants)))
+            writer.writerow(_plot_csv_headers(self.headers, self.constants))
             for index, row in enumerate(zip_longest(*self.columns, fillvalue="")):
                 if index % 1024 == 0:
                     _check(cancelled)
@@ -121,16 +138,16 @@ class TransformedTrace:
             x = y[:-1] if self.phase else x[:-1]
             y = _safe_secant(self.x, self.y, cancelled_callback=cancelled)
         else:
-            if self.subtract_mean:
+            if self.fft:
+                x, y = native_fourier_transform(x, y, subtract_mean=self.subtract_mean,
+                                                cancelled_callback=cancelled)
+            elif self.subtract_mean:
                 if y.dtype.kind in "iu":
                     y = _center_integer_samples(y, cancelled_callback=cancelled)
                 elif y.dtype.kind == "O":
                     y = _center_object_samples(y, cancelled_callback=cancelled)
                 else:
                     y = _center_float_samples(y, cancelled_callback=cancelled)
-            _check(cancelled)
-            if self.fft and x.size:
-                x, y = native_fourier_transform(x, y, cancelled_callback=cancelled)
         _check(cancelled)
         return x, y
 
@@ -174,7 +191,7 @@ class HeatmapCsv:
         with open(filename, "w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter=separator, quoting=csv.QUOTE_MINIMAL,
                                 lineterminator="\n")
-            writer.writerow((*self.headers, *(name for name, _ in self.constants)))
+            writer.writerow(_plot_csv_headers(self.headers, self.constants))
             count = 0
             for j, y in enumerate(self.y):
                 for i, x in enumerate(self.x):

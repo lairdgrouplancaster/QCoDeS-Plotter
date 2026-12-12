@@ -2474,15 +2474,35 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         self.assertEqual(list(preview.cache), ["guid-1", "guid-3"])
         self.assertEqual(preview.cache_bytes, image.sizeInBytes() * 2)
 
+    def test_preview_sampling_uses_record_ids_even_when_setpoints_shadow_sql_names(self):
+        conn = sqlite3.connect(":memory:")
+        try:
+            cursor = conn.cursor()
+            cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, RowID REAL, qplot_preview_row_number REAL)")
+            cursor.executemany(
+                "INSERT INTO results (RowID, qplot_preview_row_number) VALUES (?, ?)",
+                [(3, 30), (1, 10), (2, 20)],
+            )
+            columns = ["RowID", "qplot_preview_row_number"]
+            for options in ({}, {"sampling": "stratified"}, {"eligible_columns": columns}):
+                with self.subTest(options=options):
+                    x, y = preview_module._select_arrays(
+                        cursor, "results", columns, {}, max_rows=2, **options,
+                    )
+                    self.assertEqual(x.tolist(), [3, 2])
+                    self.assertEqual(y.tolist(), [30, 20])
+        finally:
+            conn.close()
+
     def test_preview_sampling_is_limited_without_result_count(self):
         old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
         preview_module.MAX_PREVIEW_ROWS = 3
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
-            cursor.execute("CREATE TABLE results (x REAL, signal REAL)")
+            cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, x REAL, signal REAL)")
             cursor.executemany(
-                "INSERT INTO results VALUES (?, ?)",
+                "INSERT INTO results (x, signal) VALUES (?, ?)",
                 [(float(index), float(index * 10)) for index in range(10)],
             )
 
@@ -2506,7 +2526,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
-            cursor.execute("CREATE TABLE results (x REAL, signal REAL, other REAL)")
+            cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, x REAL, signal REAL, other REAL)")
             values = []
             for index in range(6):
                 values.extend(
@@ -2515,7 +2535,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                         (float(index), float(index * 10), None),
                     ]
                 )
-            cursor.executemany("INSERT INTO results VALUES (?, ?, ?)", values)
+            cursor.executemany("INSERT INTO results (x, signal, other) VALUES (?, ?, ?)", values)
 
             with patch.object(
                 preview_module,
@@ -2547,9 +2567,9 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
-            cursor.execute("CREATE TABLE results (x REAL, y REAL, signal REAL)")
+            cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, x REAL, y REAL, signal REAL)")
             cursor.executemany(
-                "INSERT INTO results VALUES (?, ?, ?)",
+                "INSERT INTO results (x, y, signal) VALUES (?, ?, ?)",
                 [
                     (0.0, 0.0, 1.0),
                     (1.0, 0.0, 2.0),
@@ -3034,6 +3054,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 cursor = conn.cursor()
                 cursor.execute("""
                   CREATE TABLE results (
+                      id INTEGER PRIMARY KEY,
                       x REAL,
                       y REAL,
                       signal_1d REAL,
@@ -3041,7 +3062,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                   )
                 """)
                 cursor.executemany(
-                    "INSERT INTO results VALUES (?, ?, ?, ?)",
+                    "INSERT INTO results (x, y, signal_1d, signal_2d) VALUES (?, ?, ?, ?)",
                     [
                         (0.0, 0.0, 1.0, 1.0),
                         (1.0, 0.0, 2.0, 2.0),

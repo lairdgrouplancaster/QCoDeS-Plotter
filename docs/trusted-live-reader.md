@@ -566,8 +566,10 @@ run's result table. It does not use `PRAGMA table_info`, `PRAGMA database_list`,
 or a DB-API cursor. Several dependent results use `query_batch()` when they
 must share a repeatable-read transaction. Basic-run pages advance by `run_id`;
 selected-run layout pages advance through a captured `layout_id` watermark.
-The at-most-1,000-row basic page omits `parameters` and `run_description` and
-caps its six display-text fields before returning them. Per-run enrichment uses
+Basic pages default to 256 rows so that reading preview descriptions can yield
+between short transactions even in deeply nested folders. The explicit maximum
+is 1,000 rows. A page omits `parameters` and `run_description` and caps its six
+display-text fields before returning them. Per-run enrichment uses
 `octet_length` preflight plus type/length-guarded statement groups, with one
 4 MiB raw budget for the complete public detail. Selected layouts cap displayed
 text, total accepted bytes, and rows; omitted oversized fields are named in the
@@ -912,7 +914,7 @@ watermark. Repeated active-run invalidations are coalesced, including source
 changes observed during final rendering and terminal failures.
 
 Payloads contain only bounded primitive structures and deterministic PNG bytes.
-Renderer version 3 is Qt- and Matplotlib-independent. For heatmaps, declared
+The renderer is independent of Qt and Matplotlib. For heatmaps, declared
 dependency 0 is vertical and dependency 1 horizontal regardless of the
 physical fast axis; reversed and serpentine acquisition is restored to
 scientific orientation. Representative source-domain bins preserve both full

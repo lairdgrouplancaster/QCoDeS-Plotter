@@ -1,6 +1,6 @@
 """Shared layout and keyboard conventions for informational dialogs."""
 
-from PyQt6 import QtCore, QtGui
+from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
 
@@ -35,8 +35,12 @@ def confirm_action(parent, title: str, message: str, *, affirmative: str) -> boo
     action = box.addButton(affirmative, qtw.QMessageBox.ButtonRole.AcceptRole)
     box.setDefaultButton(qtw.QMessageBox.StandardButton.Cancel)
     box.setEscapeButton(qtw.QMessageBox.StandardButton.Cancel)
-    box.exec()
-    return box.clickedButton() is action
+    try:
+        box.exec()
+        return not sip.isdeleted(box) and box.clickedButton() is action
+    finally:
+        if not sip.isdeleted(box):
+            box.deleteLater()
 
 
 def dialog_layout(dialog: qtw.QDialog) -> qtw.QVBoxLayout:

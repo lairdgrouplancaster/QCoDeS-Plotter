@@ -1,6 +1,7 @@
-"""Finite opposite-sign ranges must retain the Qt sparkline geometry."""
+"""Qt preview geometry and colours survive extreme ranges and integer offsets."""
 
 import warnings
+from contextlib import closing
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from qcodes.dataset import (
     initialise_or_create_database_at,
     load_or_create_experiment,
 )
+from qcodes.dataset.sqlite.database import connect
 
 from qplot.datahandling.readSQL import get_runs_via_sql
 from qplot.windows._widgets.preview import (
@@ -20,6 +22,42 @@ from tests.support.datahandling.array_record_metadata import (
     _artifact_state,
     _protect_source,
 )
+
+
+@pytest.mark.parametrize("heatmap", [False, True], ids=["line", "heatmap"])
+@pytest.mark.parametrize("offset", [2**60, -(2**60)])
+def test_snapshot_preview_retains_integer_steps(tmp_path, monkeypatch, heatmap, offset):
+    path = tmp_path / "counters.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    with closing(connect(str(path))) as writer:
+        experiment = load_or_create_experiment("counters", "synthetic", conn=writer)
+        measurement = Measurement(exp=experiment)
+        axes = ("bias", "gate") if heatmap else ("gate",)
+        for axis in axes:
+            measurement.register_custom_parameter(axis)
+        for name in ("relative", "absolute"):
+            measurement.register_custom_parameter(name, setpoints=axes)
+        gate = np.arange(3, dtype=np.int64)
+        with measurement.run(write_in_background=False, in_memory_cache=False) as saver:
+            for bias in range(2 if heatmap else 1):
+                counts = 3 * bias + gate
+                # The sibling sweeps the same named axis in a different range.
+                for name, baseline in (("relative", 0), ("absolute", offset)):
+                    columns = {"gate": gate + baseline, name: counts + baseline}
+                    if heatmap:
+                        columns["bias"] = np.full_like(gate, bias)
+                    saver.add_result(*columns.items())
+            run_id = saver.run_id
+
+    before = _artifact_state(path)
+    _protect_source(monkeypatch, path)
+    metadata = get_runs_via_sql(path)[run_id]
+    previews = generate_run_previews(path, metadata, size=64)
+    images = {preview["parameter"]: preview["image"] for preview in previews}
+    expected = (render_heatmap_grid_preview(np.arange(6).reshape(2, 3), size=64)
+                if heatmap else render_sparkline_preview(gate, gate, size=64))
+    assert images == {"relative": expected, "absolute": expected}
+    assert _artifact_state(path) == before
 
 
 @pytest.mark.parametrize('wide_axis', ['x', 'signal'])

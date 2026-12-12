@@ -1,7 +1,7 @@
 """Bounded loading of real QCoDeS array-valued heatmaps."""
 
 import hashlib
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 
 import numpy as np
 import pytest
@@ -15,8 +15,10 @@ import qplot.tools.worker as worker_module
 from qplot.datahandling._numeric_arrays import NumericArrayReader
 from qplot.datahandling.qcodes_cache import update_cache_parameter_data
 from qplot.datahandling.readonly import load_by_id_read_only
+from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 from qplot.tools.operation_registry import OperationCall
 from qplot.tools.plot_tools import differentiate, fill_heatmap
+from tests.support.datahandling.trusted_plot import protected_state
 from tests.support.workers.worker_array_heatmaps import (
     heatmap_dataset as heatmap_dataset,
 )
@@ -366,6 +368,50 @@ def test_heatmap_above_and_below_full_resolution_threshold(tmp_path, arrays, sha
             assert worker.total_point_count_estimate == 6
 
 
+@pytest.mark.parametrize("trusted", [False, True], ids=["snapshot", "trusted"])
+@pytest.mark.parametrize("slow, signal", [("RowId", "signal"), ("slow", "rowid")])
+def test_sql_heatmap_uses_result_id_when_parameter_shadows_rowid(tmp_path, trusted, slow, signal):
+    path = tmp_path / "named_columns.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    with ExitStack() as writers:
+        experiment = load_or_create_experiment("named_columns", sample_name="test")
+        writers.callback(experiment.conn.close)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter(slow)
+        measurement.register_custom_parameter("fast", paramtype="array")
+        measurement.register_custom_parameter(signal, setpoints=(slow, "fast"), paramtype="array")
+        with measurement.run(write_in_background=False) as saver:
+            writers.callback(saver.dataset.conn.close)
+            # Neither descending setpoints nor a zero coordinate should
+            # change which physical record supplies the BLOB.
+            for y in (2., 1., 0.):
+                saver.add_result((slow, y), ("fast", np.arange(3.)), (signal, 10 * y + np.arange(3.)))
+            run_id, guid = saver.run_id, saver.dataset.guid
+
+    before = protected_state(path)
+    try:
+        with ExitStack() as readers:
+            if trusted:
+                service = TrustedLiveReadService(path)
+                readers.callback(service.close, timeout=15)
+                dataset = service.submit_plot_dataset(guid).wait(15)
+            else:
+                dataset = load_by_id_read_only(run_id, str(path))
+                readers.callback(dataset.conn.close)
+            params = {param.name: param for param in dataset.get_parameters()}
+            worker = worker_module.loader(
+                dataset.cache, params[signal], params, {"x": "fast", "y": slow},
+                max_full_heatmap_points=4,
+            )
+            run_worker(worker)
+            assert worker.loaded_from_sql_heatmap
+            np.testing.assert_array_equal(worker.axis_data["y"], [0., 1., 2.])
+            np.testing.assert_array_equal(worker.axis_data["x"], [0., 1., 2.])
+            np.testing.assert_array_equal(worker.dataGrid, [[0, 1, 2], [10, 11, 12], [20, 21, 22]])
+    finally:
+        assert protected_state(path) == before
+
+
 @pytest.mark.parametrize("limit", [None, 4], ids=["default", "bounded"])
 @pytest.mark.parametrize("swapped", [False, True])
 @pytest.mark.parametrize("missing", [False, True])
@@ -699,12 +745,12 @@ def test_array_heatmap_chunks_align_different_numpy_storage_orders(tmp_path, mon
         np.testing.assert_array_equal(worker.dataGrid, [np.arange(6), np.arange(6) + 10])
 
 
-@pytest.mark.parametrize("phase", ["count", "decode", "aggregate"])
+@pytest.mark.parametrize("phase", ["count", "classification", "decode", "aggregate"])
 def test_array_heatmap_cancellation_closes_blob_readers_without_publication(tmp_path, monkeypatch, phase):
     monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 3)
     monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", 2)
     with heatmap_dataset(tmp_path, shaped=False) as dataset:
-        worker = make_worker(dataset, max_full_heatmap_points=4)
+        worker = make_worker(dataset, max_full_heatmap_points=4, force_sql_heatmap=phase == "classification")
         blobs = []
         init = NumericArrayReader.__init__
         read = NumericArrayReader.read
@@ -714,7 +760,7 @@ def test_array_heatmap_cancellation_closes_blob_readers_without_publication(tmp_
         def record_blob(reader, blob):
             init(reader, blob)
             blobs.append(blob)
-            if phase == "count":
+            if phase in ("count", "classification"):
                 worker.cancel()
 
         def cancel_decode(reader, *args):
@@ -744,6 +790,8 @@ def test_array_heatmap_cancellation_closes_blob_readers_without_publication(tmp_
         assert not hasattr(worker, "dataGrid")
         assert not hasattr(worker, "cache_data")
         assert blobs
+        if phase == "classification":
+            assert not passes  # Header cancellation stopped the first payload pass.
         for blob in blobs:
             with pytest.raises(Exception, match="closed"):
                 blob.read(1)
@@ -764,6 +812,75 @@ def test_complex_array_heatmap_is_projected_without_losing_imaginary_values(tmp_
         assert worker.complex_samples.mode == "magnitude"
         if limit == 100:
             np.testing.assert_allclose(worker.dataGrid, np.abs(recorded).reshape(2, 3))
+
+
+@pytest.mark.parametrize("limit,buffer", [(4, 4), (3, 4), (3, 1)], ids=["cache", "buffered", "streamed"])
+def test_complex64_magnitude_can_exceed_float32_range(tmp_path, monkeypatch, limit, buffer):
+    signal = np.array([3e38 + 3e38j, 3 + 4j], dtype=np.complex64)
+    records = [(0, [0, 1], signal), (1, [0, 1], -signal)]
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=limit)
+        run_worker(worker)
+        assert worker.loaded_from_sql_heatmap == (limit < 4)
+        assert worker.aggregated_heatmap_source == (buffer < 4)
+        # Python complex takes the norm in double precision. Both components
+        # fit in single precision, but their magnitude does not.
+        expected = abs(complex(signal[0]))
+        np.testing.assert_allclose(worker.dataGrid, [[expected, 5.]] * 2, rtol=1e-14)
+        np.testing.assert_array_equal(worker.complex_samples.values, np.r_[signal, -signal])
+
+
+def test_binned_complex_cursor_prefers_nearest_then_latest_sample(tmp_path):
+    records = [(0, [0, 1, 1, 2, 3.75, 4], [3j, 5j, -7j, 11j, -13j, 15j])]
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_cells=2)
+        run_worker(worker)
+        np.testing.assert_array_equal(worker.axis_data["x"], [1, 3])
+        np.testing.assert_array_equal(worker.dataGrid, [[5, 13]])
+        samples = worker.complex_samples
+        # The first bin contains two exact hits. The second has none and
+        # the sample nearest its centre was acquired before its last sample.
+        assert samples.cell_index(0, 0) == 2
+        assert samples.cell_index(1, 0) == 4
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["real-first", "complex-first"])
+@pytest.mark.parametrize("limit,buffer", [(6, 6), (5, 6), (5, 2)], ids=["cache", "buffered", "streamed"])
+def test_mixed_heatmap_projects_every_record_before_aggregation(
+    tmp_path, monkeypatch, reverse, limit, buffer,
+):
+    records = [(0, [0, 1, 2], [-4, 8, -10]), (1, [2, 1, 0], [1+1j, -3j, 1j])]
+    if reverse:
+        records.reverse()
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=limit, complex_mode="phase")
+        run_worker(worker)
+        assert worker.loaded_from_sql_heatmap == (limit < 6)
+        assert worker.aggregated_heatmap_source == (buffer < 6)
+        np.testing.assert_allclose(worker.dataGrid, [[180, 0, 180], [90, -90, 45]])
+        samples = worker.complex_samples
+        np.testing.assert_array_equal(samples.values, [v for _, _, values in records for v in values])
+        np.testing.assert_array_equal(samples.coordinates[0], [x for _, xs, _ in records for x in xs])
+        np.testing.assert_array_equal(samples.coordinates[1], [y for y, xs, _ in records for _ in xs])
+
+
+@pytest.mark.parametrize("limit", [4, 3], ids=["cache", "bounded"])
+def test_complex_heatmap_refuses_integer_precision_loss(tmp_path, limit):
+    records = [
+        (0, [0, 1], np.array([2**63, 2**63 + 1], dtype=np.uint64)),
+        (1, [0, 1], [1j, -1j]),
+    ]
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=limit, complex_mode="real")
+        errors, finished = [], []
+        worker.emitter.errorOccurred.connect(errors.append)
+        worker.emitter.finished.connect(finished.append)
+        worker.run()
+        assert finished == [False]
+        assert len(errors) == 1 and "integer cannot be represented exactly" in str(errors[0])
+        assert worker.result is None and worker._sql_connection is None
 
 
 @pytest.mark.parametrize("shaped", [False, True], ids=["unshaped", "shaped"])

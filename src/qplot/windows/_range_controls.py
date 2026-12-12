@@ -469,6 +469,17 @@ class RangeControls(qtw.QWidget):
         self._invalid.clear()
         self._end_draft()
 
+    def invalid_edits(self) -> dict[str, tuple[str, str]]:
+        """Keep rejected text with its quantity when the axes change places."""
+        return {key: (self.fields[key].text(), message) for key, message in self._invalid.items()}
+
+    def restore_invalid_edits(self, edits: dict[str, tuple[str, str]]) -> None:
+        for key, (text, message) in edits.items():
+            self._invalid[key] = message
+            self.fields[key].setText(text)
+            self.fields[key].setModified(True)  # Escape can still discard the edit.
+        self._sync()
+
     def _end_draft(self) -> None:
         self._draft = None
         self._origin = None

@@ -2,6 +2,7 @@
 
 import threading
 from copy import deepcopy
+from weakref import ref
 
 import pytest
 from PyQt6 import QtCore, QtTest
@@ -9,6 +10,10 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.windows._export_tasks import start_export_task
 from qplot.windows._preferences import PreferencesDialog
+from tests.support.windows.heatmap_layer_integration import (
+    _assert_reader_artifact_invariant,
+    _database_artifact_state,
+)
 from tests.support.windows.mixed_plot_drops import _added, _wait_for
 from tests.support.windows.mixed_plot_drops import mixed_plot as _mixed_plot
 from tests.support.windows.plot3d import build_mixed_volume, loaded
@@ -178,6 +183,113 @@ def add(dialog, run, kind):
     dialog.add_item_button.click()
 
 
+def _enter_limit(field, value):
+    field.setFocus()
+    field.selectAll()
+    QtTest.QTest.keyClicks(field, str(value))
+    QtTest.QTest.keyClick(field, QtCore.Qt.Key.Key_Return)
+
+
+def _link_bottom(plot, peer):
+    plot.open_axis_scale_dialog("x")
+    combo = plot._axis_scale_controls["x"].linkCombo
+    combo.setCurrentIndex(combo.findData(ref(peer.vb)))
+    assert plot.vb.linkedView(0) is peer.vb
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+@pytest.mark.parametrize("action", ["cancel", "move-back", "navigate-peer"])
+def test_cancel_heatmap_axis_move_preserves_linked_zoom_and_lock(mixed_plot, action):
+    main, plot, runs = mixed_plot
+    main.openPlot(guid=runs["line"].guid)
+    _wait_for(lambda: len(main.windows) == 2 and loaded(main.windows[-1]))
+    peer = main.windows[-1]
+    peer.vb.setXRange(1, 7, padding=0)
+    peer.open_axis_scale_dialog("x")
+    entry = peer._axis_scale_controls["x"].rangeEntry
+    entry.locks["max"].click()
+    peer._plot_appearance_dialog.accept()
+    _link_bottom(plot, peer)
+    plot._plot_appearance_dialog.accept()
+    assert peer.vb.viewRange()[0] == [1, 7] and entry.state.held == 7
+
+    dialog = plot.open_plot_appearance_dialog()
+    dialog.table.selectRow(0)
+    dialog.heatmap_controls.x_axis.setCurrentText("Top")
+    assert plot._axis_scale_axis_is_used("x2")
+    if action == "move-back":
+        dialog.heatmap_controls.x_axis.setCurrentText("Bottom")
+    if action == "navigate-peer":
+        peer.vb.setXRange(2, 5, padding=0)
+    dialog.reject()
+    qtw.QApplication.processEvents()
+    assert plot._axis_scale_axis_is_used("x") and not plot._axis_scale_axis_is_used("x2")
+    assert plot.vb.linkedView(0) is peer.vb
+    expected = [2, 5] if action == "navigate-peer" else [1, 7]
+    assert peer.vb.viewRange()[0] == expected
+    assert entry.state.lock == "max" and entry.state.held == expected[1]
+
+
+def test_cancel_restores_axes_changed_by_a_heatmap_preview(mixed_plot):
+    _main, plot, runs = mixed_plot
+    line = plot.operation_kind == "plot1d"
+    plot.open_axis_scale_dialog("x")
+    dialog = plot._plot_appearance_dialog
+    controls = plot._axis_scale_controls["x"]
+    if line:
+        controls.logCheck.click()
+    _enter_limit(controls.maxText, 10)
+    _enter_limit(controls.minText, 0.5)
+    controls.rangeEntry.locks["min"].click()
+    dialog.accept()
+    assert plot._axis_range_state("x").limits == pytest.approx((0.5, 10))
+    assert plot._axis_scale_log_mode("x") == line
+
+    plot.open_plot_appearance_dialog()
+    if line:
+        add(dialog, runs["heatmap"], "heatmap")
+        _added(plot, runs["heatmap"])
+        assert not plot.line.opts["logMode"][0]
+    else:
+        dialog.table.selectRow(0)
+        dialog.heatmap_controls.x_axis.setCurrentText("Top")
+        assert plot._axis_scale_axis_is_used("x2")
+    dialog.reject()
+
+    assert plot._axis_scale_axis_is_used("x")
+    assert not plot._axis_scale_axis_is_used("x2")
+    state = plot._axis_range_state("x")
+    assert state.limits == pytest.approx((0.5, 10))
+    assert not state.automatic and state.lock == "min" and state.held == 0.5
+    assert plot._axis_scale_log_mode("x") == line
+    if line:
+        assert not plot.heatmaps and plot.line.opts["logMode"][0]
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_cancel_discards_colour_limits_created_with_first_heatmap(mixed_plot):
+    _main, plot, runs = mixed_plot
+    dialog = plot.open_plot_appearance_dialog()
+    add(dialog, runs["heatmap"], "heatmap")
+    _added(plot, runs["heatmap"])
+    plot.colorbar_scale_action.trigger()
+    entry = plot.colorbar_range_entry
+    entry.percent.setValue(72)
+    _enter_limit(entry.fields["max"], 200)
+    _enter_limit(entry.fields["min"], 100)
+    assert plot._current_colorbar_levels() == (100, 200)
+    dialog.reject()
+    assert not plot.heatmaps and not plot.colorbar_scale_action.isVisible()
+
+    plot.open_plot_appearance_dialog()
+    add(dialog, runs["heatmap"], "heatmap")
+    _added(plot, runs["heatmap"])
+    plot.colorbar_scale_action.trigger()
+    assert entry.state.automatic and entry.percent.value() == 100
+    assert plot._current_colorbar_levels() == pytest.approx((10, 22))
+    dialog.accept()
+
+
 @pytest.mark.parametrize("exit_action", ["cancel", "escape", "close"])
 def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatch, exit_action):
     _main, target, runs = mixed_plot
@@ -280,6 +392,58 @@ def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
     _wait_for(lambda: main.windows[-1] is not target and not main.windows[-1].worker.running)
     assert main.windows[-1]._current_colorbar_colormap_name() == "plasma"
     preferences.close()
+
+
+@pytest.mark.parametrize("action", ["inherited", "new-link", "navigate-peer", "keep"])
+def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeypatch, action):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "linked-volume.db"
+    runs = build_mixed_volume(path)
+    original_files = _database_artifact_state(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[1][0])
+    _wait_for(lambda: len(window.windows) == 1 and loaded(window.windows[0]))
+    window.openPlot(runs[2][0])
+    _wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+    original, peer = window.windows
+    for plot in (original, peer):
+        plot.vb.setXRange(1, 5, padding=0)
+    if action != "new-link":
+        _link_bottom(original, peer)
+        original._plot_appearance_dialog.accept()
+    dialog = original.open_plot_appearance_dialog()
+    add(dialog, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: dialog.owner is not original and loaded(dialog.owner))
+    preview = dialog.owner
+    if action == "new-link":
+        _link_bottom(preview, peer)
+    preview.open_axis_scale_dialog("x")
+    assert preview.vb.linkedView(0) is peer.vb
+    assert peer.vb.viewRange()[0] == [1, 5]
+    _enter_limit(preview._axis_scale_controls["x"].maxText, 22)
+    qtw.QApplication.processEvents()
+    # PyQtGraph aligns positions on screen, so unequal plot widths need
+    # not produce identical limits on the two linked axes.
+    changed = peer.vb.viewRange()[0]
+    assert changed != [1, 5]
+    if action == "navigate-peer":
+        peer.vb.setXRange(3, 7, padding=0)
+    if action == "keep":
+        dialog.accept()
+        assert original._closed and preview.vb.linkedView(0) is peer.vb
+    else:
+        dialog.reject()
+        assert preview._closed and original.isVisible()
+        assert original.vb.linkedView(0) is (None if action == "new-link" else peer.vb)
+    qtw.QApplication.processEvents()
+    assert not errors
+    _assert_reader_artifact_invariant(path, original_files)
+    expected = [3, 7] if action == "navigate-peer" else [1, 5]
+    assert peer.vb.viewRange()[0] == (changed if action == "keep" else expected)
 
 
 @pytest.mark.parametrize("commit", [False, True])

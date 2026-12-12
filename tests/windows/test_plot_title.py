@@ -5,6 +5,22 @@ from types import SimpleNamespace
 from PyQt6 import QtWidgets as qtw
 
 from qplot.windows._plot_title import assign_plot_title, inherit_plot_title
+from tests.support.windows.mixed_plot_drops import _added, _drop
+from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
+
+
+def test_reused_settings_title_tracks_a_dropped_measurement(mixed_plot):
+    _main, plot, runs = mixed_plot
+    dialog = plot.open_plot_appearance_dialog()
+    original = plot.windowTitle()
+    assert dialog.windowTitle() == f"{original} — Plot settings"
+    dialog.reject()
+    added = runs["heatmap" if plot.operation_kind == "plot1d" else "line"]
+    _drop(plot, added)
+    _added(plot, added)
+    assert plot.windowTitle() != original
+    reopened = plot.open_plot_appearance_dialog()
+    assert reopened.windowTitle() == f"{plot.windowTitle()} — Plot settings"
 
 
 def test_shared_title_counts_runs_by_database_and_lists_every_source(qapplication):

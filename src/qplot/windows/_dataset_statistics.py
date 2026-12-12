@@ -13,7 +13,7 @@ from qplot.tools.sample_statistics import (
     finite_sum_is_zero,
 )
 
-from ._plot_transform_labels import quantity_text
+from ._plot_transform_labels import quantity_text, statistics_row
 
 
 def _finite_chunk(values, parameter_name):
@@ -114,7 +114,7 @@ def dataset_statistics_text(columns, parameter_name, *, setpoint_names, dataset=
         f"Max: {format_number(float(values.max()))}",
         f"Min: {format_number(float(values.min()))}",
     ))
-    return "\n".join(lines)
+    return "\n".join(map(statistics_row, lines))
 
 
 def read_measurement_statistics(key, parameter_name, service, cancelled):

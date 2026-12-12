@@ -78,6 +78,44 @@ def test_integral_floating_records_keep_vectorized_accumulation():
     np.testing.assert_array_equal(means.means(), [[1.5, 2.5, 3.5]])
 
 
+@pytest.mark.parametrize("offsets", [[0, 0, 1, 1, 1], [1, 1, .5]], ids=["integer", "fractional"])
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("grouped", [True, False], ids=["sql-aggregate", "sql-buffer"])
+def test_snapshot_scalar_mean_rounds_after_division(tmp_path, monkeypatch, offsets, sign, grouped):
+    if grouped:
+        monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 1)
+    values = [sign * (2**51 + offset) for offset in offsets]
+    records = [(0, [0] * len(values), values), (1, [1, 1], [3, 7])]
+    with heatmap_dataset(tmp_path, arrays=False, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=1, max_heatmap_grid_cells=4)
+        run_worker(worker)
+        assert worker.aggregated_heatmap_source == grouped
+        expected = float(sum(map(Fraction, values)) / len(values))
+        np.testing.assert_array_equal(worker.dataGrid, [[expected, np.nan], [np.nan, 5.]])
+
+
+def test_snapshot_sql_only_replays_risky_multiple_sample_bins(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 1)
+    replayed = []
+
+    def counted_fraction(*args):
+        replayed.extend(args)
+        return Fraction(*args)
+
+    monkeypatch.setattr(worker_module, "Fraction", counted_fraction)
+    values = [2**51 + 1, 2**51 + 1, 2**51 + .5]
+    # Include an ordinary integer group, a pure fractional group and a lone
+    # large integer. None can need recovery of an integer total before division.
+    records = [(0, [0, 0, 0], values), (0, [1, 1], [2, 8]),
+               (1, [0, 0], [.125, .375]), (1, [1], [2**53])]
+    with heatmap_dataset(tmp_path, arrays=False, shaped=False, records=records) as dataset:
+        loader = make_worker(dataset, max_full_heatmap_points=1, max_heatmap_grid_cells=4)
+        run_worker(loader)
+        expected = float(sum(map(Fraction, values)) / len(values))
+        np.testing.assert_array_equal(loader.dataGrid, [[expected, 5.], [.25, 2**53]])
+        assert sorted(replayed) == sorted(values)
+
+
 @pytest.mark.parametrize("page_size", [1, 2, 100])
 @pytest.mark.parametrize("integer_position", [0, 1, 2])
 @pytest.mark.parametrize("sign", [1, -1])

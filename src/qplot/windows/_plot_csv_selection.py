@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from os.path import basename
 from typing import Any
 
+CSV_UNDERLYING_VALUES = "After Operations-panel processing"
+CSV_TRANSFORMED_VALUES = "After operations and plot transforms"
+CSV_HEATMAP_VALUES = "Current heatmap grid"
+
 
 @dataclass(frozen=True)
 class CsvMeasurement:
@@ -39,7 +43,7 @@ def csv_measurements(owner: Any) -> dict[str, CsvMeasurement]:
             label = f"Run {run} — {name}" if run is not None else str(name)
             sweep = getattr(key, "sweep_id", None)
             if sweep is not None:
-                label += f" · sweep {sweep}"
+                label += f" · cut {sweep + 1}"
             label += f" ({kind})"
             if label in labels:
                 dataset_key = getattr(key, "dataset_key", None) or getattr(source, "_dataset_key", None)
@@ -99,6 +103,27 @@ def selected_csv_measurements(owner: Any, exporter: Any, *, validate=False) -> l
             id(entry.item) for entry in current.values() if entry.kind == "trace"
         }:
             raise ValueError("The plot's traces changed. Reopen Export plot to update the measurement list.")
+        # A waiting plot or a cut with a changed axis can still be listed
+        # while it has no data. Never replace a file with a blank or partial
+        # export. Hidden traces with loaded samples remain exportable.
+        values = exporter.params.names.get("values")
+        transformed = values is not None and values.value() == CSV_TRANSFORMED_VALUES
+        for entry in selected:
+            if entry.kind != "trace":
+                continue
+            trace = entry.item
+            x, y = trace.getOriginalDataset() if hasattr(trace, "getOriginalDataset") else trace.getData()
+            if x is None or y is None or not len(x) or not len(y):
+                raise ValueError(
+                    f"{entry.label} has no samples to export. Refresh the plot or select another measurement."
+                )
+            # Both transforms yield one sample per adjacent pair.
+            options = getattr(trace, "opts", {})
+            if transformed and len(x) < 2 and (options.get("derivativeMode") or options.get("phasemapMode")):
+                raise ValueError(
+                    f"{entry.label} needs at least two samples for differentiation or a phase map. "
+                    f"Choose {CSV_UNDERLYING_VALUES} to export the single sample."
+                )
     return selected
 
 

@@ -39,6 +39,7 @@ from ._mixed_plots import MixedPlotMixin
 from ._plot1d_snap import Plot1DSnapMixin
 from ._plot2d_sweeps import Plot2DSweepMixin
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
+from ._plot_marquee import _snapped_span
 from ._plot_publication import PublicationOutcome
 from ._plotWin import plotWidget
 
@@ -1046,7 +1047,7 @@ class plot2d(
         except ValueError:
             return rect
 
-        return QtCore.QRectF(left, bottom, right - left, top - bottom)
+        return QtCore.QRectF(left, bottom, _snapped_span(left, right), _snapped_span(bottom, top))
 
 
     def _snap_translated_marquee_rect(
@@ -1076,7 +1077,7 @@ class plot2d(
                     anchor_low="w" in handle,
                     )
                 adjusted.setLeft(left)
-                adjusted.setRight(right)
+                adjusted.setWidth(_snapped_span(left, right))
             if "n" in handle or "s" in handle:
                 bottom, top = self._translated_marquee_axis_bounds(
                     geometry.y,
@@ -1087,7 +1088,7 @@ class plot2d(
                     anchor_low="s" in handle,
                     )
                 adjusted.setTop(bottom)
-                adjusted.setBottom(top)
+                adjusted.setHeight(_snapped_span(bottom, top))
         except ValueError:
             super()._snap_translated_marquee_rect(rect, original, handle)
             return

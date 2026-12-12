@@ -43,6 +43,7 @@ from ._preferences import (
     create_preferences_action,
 )
 from ._run_controls import AUTO_PLOT_KEY, RunControlsMixin
+from ._shared_refresh import iter_plot_sources
 from ._shutdown_coordinator import ShutdownCoordinator
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import confirm_action
@@ -864,8 +865,9 @@ class MainWindow(
             bridge.update_complex_preferences()
         if complex_changed:
             self._prioritize_preview_runs()
-        for win in self.windows:
-            apply_complex_preference(win)
+        # A live cut still depends on its volume after the viewer closes.
+        for win in iter_plot_sources(self):
+            apply_complex_preference(win, include_sources=False)
 
 
     def _sync_theme_actions(self):

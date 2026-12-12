@@ -170,6 +170,50 @@ def test_manual_refresh_does_not_recurse_through_mutual_overlays(tmp_path, monke
         np.testing.assert_array_equal(reverse.getOriginalDataset()[1], [1, 2, 3, 4])
 
 
+@pytest.mark.parametrize("side", ["h", "v"])
+@pytest.mark.parametrize("first", ["cut", "heatmap"])
+def test_separate_refresh_keeps_marker_on_the_loaded_cut(tmp_path, monkeypatch, side, first):
+    with _live_mixed_plot(tmp_path, monkeypatch, True, True) as (window, plot, layer, append):
+        if side == "v":
+            assert plot.set_plot_axes_swapped(True)
+            _wait_for(lambda: _idle(plot) and plot.axis_param["x"].name == "y")
+        plot.z_index = [0, 0]
+        plot.openSweep(side)
+        cut = window.windows[-1]
+        _wait_for(lambda: _idle(cut) and cut.sweep_id in plot.sweep_lines)
+        marker = plot.sweep_lines[cut.sweep_id]
+
+        def check(row):
+            assert marker.isVisible()
+            assert marker.value() == cut.fixed_value == row
+            assert marker.sweep_index == cut.picker.slider.value() == row
+            np.testing.assert_array_equal(_values(cut), [2 * row + 1, 2 * row + 2])
+
+        check(0)
+        append(2, 4)
+        if first == "cut":
+            _manual_refresh(cut)
+            _wait_for(lambda: _idle(cut) and cut.picker.slider.maximum() == 1)
+            cut.picker.slider.setValue(1)
+            np.testing.assert_array_equal(_values(cut), [3, 4])
+            assert not marker.isVisible()
+            _manual_refresh(plot)
+            _wait_for(lambda: _idle(plot) and _idle(layer.from_win))
+        else:
+            _manual_refresh(plot)
+            _wait_for(lambda: _idle(plot) and _idle(layer.from_win))
+            marker.setPos(1.)
+            marker.sigDragged.emit(marker)
+            # The cut still has only the original row.
+            check(0)
+            _manual_refresh(cut)
+            _wait_for(lambda: _idle(cut) and cut.picker.slider.maximum() == 1)
+            marker.setPos(1.)
+            marker.sigDragged.emit(marker)
+        check(1)
+        assert not plot.monitor.isActive() and not cut.monitor.isActive()
+
+
 def test_manual_refresh_updates_cut_and_heatmap_from_same_dataset(tmp_path, monkeypatch):
     with _live_mixed_plot(tmp_path, monkeypatch, False, True, visible=True) as (
         window, host, layer, append,

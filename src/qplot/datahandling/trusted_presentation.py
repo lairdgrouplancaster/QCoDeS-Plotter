@@ -640,9 +640,9 @@ def _scalar_text(value: object) -> str:
         return f"[binary value omitted: {len(value)} bytes]"
     if isinstance(value, str):
         return value.replace("\r", " ").replace("\n", " ")
-    if isinstance(value, float):
-        return f"{value:.6g}"
-    if isinstance(value, (bool, int)):
+    # Raw and Metadata cells have no separate full-value viewer for numbers.
+    # Keep the round-trip text, including fractional seconds in timestamps.
+    if isinstance(value, (bool, int, float)):
         return str(value)
     return f"[{type(value).__name__} value unavailable]"
 
@@ -991,6 +991,7 @@ def build_selected_run_presentation(
     setpoint_summaries: Sequence[Mapping[str, object]],
     unavailable_fields: Sequence[str],
     parameters_truncated: bool = False,
+    metadata_omitted: bool = False,
 ) -> TrustedSelectedRunPresentation:
     """Build every non-snapshot tree/table input before crossing into Qt."""
 
@@ -1013,6 +1014,10 @@ def build_selected_run_presentation(
         metadata_fields,
         full_values=full_values,
         path_prefix="Metadata",
+        initial_reasons=(
+            ("One or more metadata fields could not be loaded.",)
+            if metadata_omitted else ()
+        ),
     ).normalize()
     initial_reasons: list[str] = []
     presentation_omissions = parameters_truncated or any(

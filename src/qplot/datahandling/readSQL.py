@@ -572,6 +572,9 @@ def get_snapshot_selected_run_detail(
         presentation = build_selected_run_presentation(
             run_fields={**materialized, "run_id": run_id},
             metadata_fields=metadata,
+            metadata_omitted=any(
+                name not in _SNAPSHOT_STANDARD_RUN_COLUMNS for name in unavailable
+            ),
             parameters=tuple(
                 {
                     "name": parameter.name,
@@ -857,7 +860,7 @@ def _selected_run_setpoint_summary(cursor, quoted_table, parameter):
     try:
         cursor.execute(f"""
           WITH distinct_values(value, first_rowid) AS (
-              SELECT {column}, MIN(rowid)
+              SELECT {column}, MIN(id)
               FROM {quoted_table}
               WHERE {column} IS NOT NULL
               GROUP BY {column}

@@ -15,6 +15,7 @@ from qplot.datahandling._sqlite_identifiers import (
 )
 from qplot.datahandling.complex_data import (
     ComplexSamples,
+    promote_complex_samples,
 )
 from qplot.datahandling.dimensions import ensure_supported_plot_dimensions
 from qplot.datahandling.file_identity import (
@@ -38,6 +39,10 @@ from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     qcodes_read_only_connection,
     sqlite_read_only_connection,
+)
+from qplot.datahandling.trusted_heatmap import (
+    COORDINATE_PRECISION_ERROR,
+    coordinate_rounding_sql,
 )
 from qplot.datahandling.trusted_live import TrustedLiveSourceChangedError
 from qplot.diagnostics import log_exception
@@ -178,6 +183,7 @@ class loader(QtCore.QRunnable):
         self.deadline = deadline
         self.database_replaced = False
         self.loaded_from_sql_heatmap = False
+        self._complex_heatmap_dtype: np.dtype | None = None
         
     
     # Numerical state belongs to the processor; these accessors retain the
@@ -1006,6 +1012,8 @@ class loader(QtCore.QRunnable):
             self.heatmap_source_grid_shape = (
                 self._heatmap_source_grid_shape_from_metadata()
                 )
+            if self.param.type == "array":
+                self._complex_heatmap_dtype = self._array_heatmap_complex_dtype(conn)
             if (
                 getattr(self, "_variable_multidimensional_array_records", False)
                 and self.total_point_count_estimate <= self.max_full_heatmap_points
@@ -1078,7 +1086,9 @@ class loader(QtCore.QRunnable):
     def _rowid_span(self, conn):
         self._check_cancelled()
         table = _sqlite_identifier(self.table_name)
-        row = conn.execute(f"SELECT MIN(rowid), MAX(rowid) FROM {table}").fetchone()
+        # QCoDeS result tables and trusted plot prefixes use id INTEGER
+        # PRIMARY KEY. A measurement named rowid shadows SQLite's alias.
+        row = conn.execute(f"SELECT MIN(id), MAX(id) FROM {table}").fetchone()
         if row is None or row[0] is None or row[1] is None:
             return None, None
 
@@ -1129,7 +1139,7 @@ class loader(QtCore.QRunnable):
         row_count = selected_count
         if row_count is None:
             row_count = rowid_max - rowid_min + 1
-        columns = f"{x_column}, {y_column}, {z_column}"
+        columns = f"{x_column}, {y_column}, {z_column}, {coordinate_rounding_sql(x_column, y_column)}"
         axis_ranges = self._normalised_heatmap_axis_ranges(self.heatmap_axis_ranges)
         self.total_point_count_estimate = row_count
         self._heatmap_source_info = {
@@ -1170,11 +1180,12 @@ class loader(QtCore.QRunnable):
             cursor = conn.execute(
                 (
                     f"SELECT {columns} FROM {table} "
-                    f"WHERE {where_sql} ORDER BY rowid"
+                    f"WHERE {where_sql} ORDER BY id"
                     ),
                 parameters,
                 )
-            return self._arrays_from_cursor(cursor)
+            with closing(cursor):
+                return self._arrays_from_cursor(cursor)
 
         if row_count <= MAX_SQL_HEATMAP_SOURCE_ROWS:
             self.sampled_heatmap_source = False
@@ -1182,10 +1193,11 @@ class loader(QtCore.QRunnable):
             cursor = conn.execute(
                 (
                     f"SELECT {columns} FROM {table} "
-                    f"WHERE {finite_where_sql} ORDER BY rowid"
+                    f"WHERE {finite_where_sql} ORDER BY id"
                     ),
                 )
-            arrays = self._arrays_from_cursor(cursor)
+            with closing(cursor):
+                arrays = self._arrays_from_cursor(cursor)
             self._heatmap_source_info["estimated_range_rows"] = int(arrays[2].size)
             return arrays
 
@@ -1228,8 +1240,8 @@ class loader(QtCore.QRunnable):
             # Finish each bounded row query before decoding. Array payloads
             # are opened separately and always with readonly=True.
             rows = conn.execute(
-                f"SELECT rowid, {columns} FROM {table} "
-                f"WHERE rowid > ? AND {selected} ORDER BY rowid LIMIT 128",
+                f"SELECT id, {columns} FROM {table} "
+                f"WHERE id > ? AND {selected} ORDER BY id LIMIT 128",
                 (last_rowid,),
             ).fetchall()
             if not rows:
@@ -1271,6 +1283,24 @@ class loader(QtCore.QRunnable):
             last_rowid = rows[-1][0]
 
 
+    def _array_heatmap_complex_dtype(self, conn):
+        """Choose one projection for the entire captured measurement.
+
+        The point-count preflight may stop before the first complex record.
+        Inspect only headers on the same private snapshot used for decoding,
+        before viewport filtering, binning or replay. Retain just the distinct
+        numeric dtypes so real-only acquisitions keep their original samples.
+        """
+        dtypes = set()
+        with closing(self._array_heatmap_records(conn)) as records:
+            for values, _size in records:
+                self._check_cancelled()
+                dtypes.add(values[2].dtype)
+        if not any(dtype.kind == "c" for dtype in dtypes):
+            return None
+        return np.result_type(*dtypes)
+
+
     def _array_heatmap_chunks(self, conn):
         chunk_size = max(1, min(CANCELLATION_CHUNK_SIZE, MAX_SQL_HEATMAP_SOURCE_ROWS))
         with closing(self._array_heatmap_records(conn)) as records:
@@ -1285,6 +1315,10 @@ class loader(QtCore.QRunnable):
                         if isinstance(value, NumericArrayReader) else value
                         for value in values
                     ]
+                    if self._complex_heatmap_dtype is not None:
+                        decoded[2] = promote_complex_samples(
+                            decoded[2], self._complex_heatmap_dtype, self._check_cancelled,
+                        )
                     yield stop - start, self.processing._arrays_from_values(*decoded)
 
 
@@ -1436,13 +1470,16 @@ class loader(QtCore.QRunnable):
             (
                 f"SELECT COUNT(*), MIN({x_column}), MAX({x_column}), "
                 f"COUNT(DISTINCT {x_column}), MIN({y_column}), "
-                f"MAX({y_column}), COUNT(DISTINCT {y_column}) "
+                f"MAX({y_column}), COUNT(DISTINCT {y_column}), "
+                f"MAX({coordinate_rounding_sql(x_column, y_column)}) "
                 f"FROM {table} WHERE {where_sql}"
                 ),
             parameters,
             ).fetchone()
         if row is None or row[0] is None:
             return _HeatmapSpatialSummary(0, None, None, 0, None, None, 0)
+        if row[7]:
+            raise ValueError(COORDINATE_PRECISION_ERROR)
 
         return _HeatmapSpatialSummary(
             int(row[0]),
@@ -1523,7 +1560,8 @@ class loader(QtCore.QRunnable):
         cursor = conn.execute(
             (
                 "SELECT x_group, y_group, AVG(z_value), COUNT(*), "
-                "MIN(z_value), MAX(z_value) FROM ("
+                "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
+                "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
                 + grouped_source_sql +
                 ") GROUP BY x_group, y_group ORDER BY y_group, x_group"
                 ),
@@ -1534,13 +1572,17 @@ class loader(QtCore.QRunnable):
         z_values: list[float | None] = []
         failed_means = {}
         aggregated_source_rows = 0
-        for row_number, (x_group, y_group, z_value, bin_rows, z_min, z_max) in enumerate(cursor):
+        for row_number, row in enumerate(cursor):
             if row_number % 1024 == 0:
                 self._check_cancelled()
+            x_group, y_group, z_value, bin_rows, z_min, z_max, integer, fractional = row
             largest = max(abs(float(z_min)), abs(float(z_max)))
             safe_sample = (np.finfo(float).max / 2) / int(bin_rows)
+            # Match the trusted reader. Even a compensated AVG can round a
+            # large integer or mixed fractional total before the division.
+            integer_risk = integer and (largest * bin_rows >= 2**53 or fractional)
             if (z_value is None or not math.isfinite(z_value) or largest > safe_sample
-                    or z_min < 0 < z_max):
+                    or z_min < 0 < z_max or (bin_rows > 1 and integer_risk)):
                 failed_means[(x_group, y_group)] = (len(z_values), int(bin_rows))
             x_groups.append(x_group)
             y_groups.append(y_group)
@@ -1683,15 +1725,23 @@ class loader(QtCore.QRunnable):
         x_values = []
         y_values = []
         z_values = []
+        z_types = set()
 
-        for row_number, (x_value, y_value, z_value) in enumerate(cursor):
+        for row_number, (x_value, y_value, z_value, rounded) in enumerate(cursor):
             if row_number % 1024 == 0:
                 self._check_cancelled()
+            if rounded:
+                raise ValueError(COORDINATE_PRECISION_ERROR)
             x_values.append(x_value)
             y_values.append(y_value)
             z_values.append(z_value)
+            z_types.add(type(z_value))
 
-        return self.processing._arrays_from_values(x_values, y_values, z_values)
+        # SQLite returns Python ints and floats for the same NUMERIC column.
+        # Preserve both in the bounded row buffer so the mean calculation can
+        # replay the originals. Homogeneous records keep their dense dtype.
+        signal = np.asarray(z_values, dtype=object if len(z_types) > 1 else None)
+        return self.processing._arrays_from_values(x_values, y_values, signal)
 
 
         

@@ -103,6 +103,16 @@ class RunSizeTestCase(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_setpoint_named_rowid_preserves_order_of_first_acquisition(self):
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, rowid REAL)")
+            conn.executemany("INSERT INTO results (rowid) VALUES (?)", [(3,), (1,), (2,), (1,)])
+            summary = readSQL._selected_run_setpoint_summary(conn.cursor(), '"results"', "rowid")
+            self.assertEqual(summary, {"from": 3, "to": 2, "steps": 3})
+        finally:
+            conn.close()
+
     def test_selected_run_setpoint_summaries_are_computed_in_data_layer(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             database_path = os.path.join(temp_dir, "details.db")
@@ -322,6 +332,7 @@ class RunSizeTestCase(unittest.TestCase):
 
                     self.assertEqual(detail.snapshot.status, expected_status)
                     self.assertIn(message_fragment, detail.snapshot.message)
+                    self.assertEqual(detail.presentation.metadata.status, "empty")
                     if label == "valid":
                         raw_summary = {
                             (node.key, node.value)
@@ -426,7 +437,7 @@ class RunSizeTestCase(unittest.TestCase):
                     "CREATE TABLE runs ("
                     "run_id INTEGER PRIMARY KEY, guid TEXT, name TEXT, "
                     "result_table_name TEXT, parameters TEXT, "
-                    "run_description TEXT, snapshot TEXT, operator TEXT)"
+                    "run_description TEXT, snapshot TEXT, operator TEXT, notes TEXT)"
                 )
                 conn.execute(
                     "CREATE TABLE layouts ("
@@ -438,8 +449,8 @@ class RunSizeTestCase(unittest.TestCase):
                 )
                 conn.execute(
                     "INSERT INTO runs VALUES "
-                    "(7, 'guid-7', 'large', 'results-7', 'gate', ?, '{}', ?)",
-                    (description, huge_metadata),
+                    "(7, 'guid-7', 'large', 'results-7', 'gate', ?, '{}', ?, ?)",
+                    (description, huge_metadata, "x" * (readSQL.MAX_SNAPSHOT_SELECTED_RUN_SCALAR_BYTES + 1)),
                 )
                 conn.execute('INSERT INTO "results-7" VALUES (1, 1.0)')
                 conn.commit()
@@ -463,6 +474,9 @@ class RunSizeTestCase(unittest.TestCase):
                 )
 
         self.assertNotIn("run_description", detail.run.as_dict())
+        self.assertIn("notes", detail.unavailable_fields)
+        self.assertEqual(detail.presentation.metadata.status, "truncated")
+        self.assertIn("[truncated]", [node.key for node in detail.presentation.metadata.nodes])
         self.assertLessEqual(
             len(dict(detail.metadata)["operator"].encode("utf-8")),
             TRUSTED_PRESENTATION_MAX_FIELD_VALUE_BYTES,

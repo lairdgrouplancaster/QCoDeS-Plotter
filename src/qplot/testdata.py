@@ -16,6 +16,7 @@ from datetime import datetime
 from importlib import resources
 from pathlib import Path
 from time import perf_counter
+from typing import NamedTuple
 
 import numpy as np
 import qcodes
@@ -633,6 +634,17 @@ def _remove_owned_temporary_artifacts(temporary_path, *, include_database=True):
         ) from failures[0][1]
 
 
+class GenerationDestinationState(NamedTuple):
+    """The file version covered by a synthetic generation overwrite decision."""
+
+    device: int
+    inode: int
+    mode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
 def _destination_entry_state(database_path):
     """Return a race-sensitive identity for the selected directory entry."""
     try:
@@ -641,7 +653,7 @@ def _destination_entry_state(database_path):
         return None
     except OSError as error:
         raise _destination_access_error(database_path, error, "inspect") from error
-    return (
+    return GenerationDestinationState(
         status.st_dev,
         status.st_ino,
         status.st_mode,
@@ -649,6 +661,20 @@ def _destination_entry_state(database_path):
         status.st_mtime_ns,
         status.st_ctime_ns,
     )
+
+
+def generation_destination_state(
+    database_path: Path, *, confirmed: GenerationDestinationState | None = None,
+) -> GenerationDestinationState | None:
+    """Inspect a candidate or verify it against the version shown for confirmation."""
+    current = _destination_entry_state(database_path)
+    if confirmed is not None and current != confirmed:
+        raise SpecificationError(
+            f"The output database {database_path} changed since the replacement "
+            "prompt. Review the file again or choose another output path. "
+            "qPlot did not change the destination."
+        )
+    return current
 
 
 def _destination_sidecars(database_path):
@@ -1261,6 +1287,8 @@ def generate_database(
         cancelled_callback=None,
         publication_callback=None,
         run_started_callback=None,
+        *,
+        confirmed_destination: GenerationDestinationState | None = None,
         ):
     """Generate a database and optionally observe its publication boundary."""
     specifications = list(specifications)
@@ -1271,7 +1299,11 @@ def generate_database(
     database_path = Path(database_path)
     if database_path.suffix.lower() != ".db":
         raise SpecificationError("Database output path must end in .db")
-    expected_destination_state = _destination_entry_state(database_path)
+    # Check consent against the very same observation used for publication.
+    # A GUI worker may have waited for readers long after the user confirmed.
+    expected_destination_state = generation_destination_state(
+        database_path, confirmed=confirmed_destination,
+    )
     if expected_destination_state is not None and not overwrite:
         raise SpecificationError(
             f"{database_path} already exists; use --overwrite to replace it"

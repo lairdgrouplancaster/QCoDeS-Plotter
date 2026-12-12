@@ -8,6 +8,7 @@ import struct
 import zlib
 from bisect import bisect_left
 from collections.abc import Callable
+from fractions import Fraction
 from typing import Any, TypeAlias, cast
 
 from qplot.datahandling._trusted_preview_raster import (
@@ -28,7 +29,7 @@ from qplot.datahandling.trusted_work_scheduler import (
     TrustedWorkKind,
 )
 
-TRUSTED_DERIVED_RENDERER_VERSION = "trusted-derived-renderer-v11"
+TRUSTED_DERIVED_RENDERER_VERSION = "trusted-derived-renderer-v12"
 TRUSTED_DERIVED_MAX_IMAGES = 8
 TRUSTED_DERIVED_MAX_IMAGE_WIDTH = 2_048
 TRUSTED_DERIVED_MAX_IMAGE_HEIGHT = 2_048
@@ -350,7 +351,7 @@ def _render_2d(
         horizontal_count = fast_count
     grid_width = len(sampled_horizontal)
     grid_size = len(sampled_vertical) * grid_width
-    grid_sum = [0.0] * grid_size
+    grid_sum: list[int | float | Fraction] = [0] * grid_size
     grid_count = [0] * grid_size
     points = 0
     for index, row in enumerate(observation.sample_rows):
@@ -414,12 +415,13 @@ def _render_2d(
             horizontal_bin = scientific_fast_bin
         display_row = len(sampled_vertical) - 1 - vertical_bin
         target = display_row * grid_width + horizontal_bin
-        combined = grid_sum[target] + z
-        if not math.isfinite(combined):
-            raise _UnsupportedNumericData(
-                "The bounded numeric sample exceeds the supported finite range."
-            )
-        grid_sum[target] = combined
+        # Preserve SQLite integers until colour normalisation. Extra rows
+        # sharing a representative bin can also have a fractional mean at
+        # a baseline too large for binary64 to distinguish adjacent counts.
+        if grid_count[target]:
+            grid_sum[target] = Fraction(grid_sum[target]) + Fraction(z)
+        else:
+            grid_sum[target] = z
         grid_count[target] += 1
         points += 1
     rgba = bytearray(width * height * 4)
@@ -428,11 +430,19 @@ def _render_2d(
             rgba[offset : offset + 4] = bytes(_MISSING_CELL_RGBA)
         return rgba, 0
     grid = tuple(
-        grid_sum[index] / count if count else None
-        for index, count in enumerate(grid_count)
+        total / count if count > 1 else total if count else None
+        for total, count in zip(grid_sum, grid_count, strict=True)
     )
     finite = tuple(value for value in grid if value is not None)
     z_min, z_max = min(finite), max(finite)
+    # Normalise each sampled cell once, even when it covers many pixels.
+    colours = []
+    for index, value in enumerate(grid):
+        if index % 128 == 0:
+            cancel_check()
+        colours.append(
+            _MISSING_CELL_RGBA if value is None else _viridis_rgba(value, z_min, z_max)
+        )
     source_rows = _nearest_sample_bins(
         height,
         vertical_count,
@@ -448,13 +458,7 @@ def _render_2d(
             cancel_check()
         source_row = source_rows[py]
         for px, source_column in enumerate(source_columns):
-            value = grid[source_row * grid_width + source_column]
-            color = (
-                _MISSING_CELL_RGBA
-                if value is None
-                else _viridis_rgba(value, z_min, z_max)
-            )
-            _pixel(rgba, width, px, py, color)
+            _pixel(rgba, width, px, py, colours[source_row * grid_width + source_column])
     return rgba, points
 
 

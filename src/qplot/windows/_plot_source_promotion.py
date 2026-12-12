@@ -84,6 +84,8 @@ def _copy_view(owner: Any, replacement: Any) -> None:
             new.invertX(old.state["xInverted"])
         else:
             new.invertY(old.state["yInverted"])
+        if owner._axis_scale_axis_is_used(axis):
+            replacement._apply_range_link(axis, owner._range_link(axis))
     replacement._axis_scale_custom_auto_axes = set(owner._axis_scale_custom_auto_axes)
     replacement._axis_range_states = dict(owner._axis_range_states)
 
@@ -98,12 +100,18 @@ def _copy_window_layout(owner: Any, replacement: Any) -> None:
     inherit_plot_title(owner, replacement)
 
 
+def can_promote_plot_source(source: Any) -> bool:
+    """Live cuts require their original controls, even when rendered as lines."""
+    return (source.operation_kind in {"plot1d", "plot2d"}
+            and not getattr(source, "_requires_volume_source", False))
+
+
 def _promotion_primary(datasets: list[_DatasetAppearance]) -> _DatasetAppearance:
     """Validate the surviving source before constructing a replacement."""
     # Cuts have their own linked controls and cannot host a mixed plot. Keep
     # their overlays in place while choosing the bottom eligible full source.
     primary = next((dataset for dataset in reversed(datasets)
-                    if dataset.source.operation_kind in {"plot1d", "plot2d"}), None)
+                    if can_promote_plot_source(dataset.source)), None)
     if primary is None:
         raise ValueError("Keep a full line or heatmap dataset in this plot; cuts cannot be its primary source.")
     operation_error = source_promotion_operation_error(primary.source, primary.plan.axis_order)
@@ -220,11 +228,16 @@ def promote_plot_source(
     try:
         if volume is None:
             assert source is not None
-            widget, key, param = type(source), source._dataset_key, source.param
+            widget, key = type(source), source._dataset_key
+            # Detached plots must start with their original snapshot, before
+            # any later operations restored by _restore_source_controls.
+            frozen_args = getattr(source, "_frozen_plot_args", None)
+            args = frozen_args() if frozen_args is not None else (source.param,)
         else:
             from .plot3d import plot3d
             widget, (key, param) = plot3d, volume
-        main.openWin(widget, key, param,
+            args = (param,)
+        main.openWin(widget, key, *args,
                      refrate=refresh_interval_value(owner.spinBox), show=True)
         replacement = next(win for win in main.windows if win not in previous_windows)
         _copy_window_layout(owner, replacement)
@@ -262,9 +275,10 @@ def promote_plot_source(
         dialog.adopt_preview(replacement)
         replacement.show()
         return replacement
-    if not owner.close():
-        replacement.close()
-        return None
+    with owner._pause_following_range_links(replacement=replacement):
+        if not owner.close():
+            replacement.close()
+            return None
     owner._preview_drop_replacement = ref(replacement)
     if owner._merged_trace_users <= 0:
         owner.deleteLater()

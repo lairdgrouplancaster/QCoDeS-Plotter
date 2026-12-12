@@ -8,11 +8,121 @@ from PyQt6 import QtWidgets as qtw
 from PyQt6.QtTest import QTest
 
 from tests.support.windows.axis_limit_precision import AxisLimitWindow
+from tests.support.windows.merged_trace_metadata import merged_plots as merged_plots
 from tests.support.windows.mixed_plot_drops import _added, _drop
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 from tests.support.windows.plot_dialog_lifecycle import dialog_plot as dialog_plot
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.sql_heatmap import idle, sql_heatmap, subset, view
+
+
+def _enter(field, value):
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, str(value))
+    QTest.keyClick(field, QtCore.Qt.Key.Key_Return)
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("cause", ["nonpositive", "empty", "wide-span"])
+def test_log_toggle_rejects_impossible_held_fit_and_recovers(mixed_plot, qapplication, cause):
+    _main, plot, _runs = mixed_plot
+    plot.open_axis_scale_dialog("x")
+    controls = plot._axis_scale_controls["x"]
+    entry = controls.rangeEntry
+    if cause == "empty":
+        plot.line.setData([-2, -1, 0], [0, 1, 2])
+    if cause == "wide-span":
+        entry.locks["span"].click()
+        _enter(entry.fields["span"], 10)
+    else:
+        entry.use_buttons["min"].click()
+        entry.locks["min"].click()
+    qapplication.processEvents()
+    before = entry.state
+    samples = plot.line.getData()[0].copy()
+    controls.logCheck.click()
+    qapplication.processEvents()
+    assert not controls.logCheck.isChecked() and not plot._axis_scale_log_mode("x")
+    assert not plot.line.opts["logMode"][0]
+    assert plot.line.getData()[0] == pytest.approx(samples)
+    assert entry.state == before
+    assert plot.vb.viewRange()[0] == pytest.approx(before.limits)
+    assert entry.error_label.text()
+
+    if cause == "empty":
+        plot.line.setData([0, 1, 2], [0, 1, 2])
+        entry.use_buttons["max"].click()
+    if cause == "wide-span":
+        _enter(entry.fields["span"], 1)
+    else:
+        _enter(entry.fields["min"], 0.5)
+    controls.logCheck.click()
+    assert controls.logCheck.isChecked() and plot.line.opts["logMode"][0]
+    assert not entry.error_label.text()
+    low, high = (10 ** value for value in plot.vb.viewRange()[0])
+    assert entry.state.limits == pytest.approx((low, high))
+    if cause == "wide-span":
+        assert high - low == pytest.approx(1)
+    else:
+        assert low == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("merged_plots", [[1, 2, 3, 4]], indirect=True)
+@pytest.mark.parametrize("axis,side,original", [("x2", "Top", "Bottom"), ("y2", "Right", "Left")])
+def test_cancel_restores_limits_when_reusing_an_unassigned_axis(merged_plots, axis, side, original):
+    _main, (plot, *_others), x, y = merged_plots
+    dialog = plot.open_plot_appearance_dialog()
+    assignment = dialog.x_axis if axis == "x2" else dialog.y_axis
+    assignment.setCurrentText(side)
+    plot.open_axis_scale_dialog(axis)
+    controls = plot._axis_scale_controls[axis]
+    _enter(controls.maxText, 25)
+    dialog.show_page("Datasets")
+    assignment.setCurrentText(original)
+    dialog.accept()
+
+    plot.open_plot_appearance_dialog()
+    assignment.setCurrentText(side)
+    plot.open_axis_scale_dialog(axis)
+    assert controls.rangeEntry.state.limits[1] == 25
+    controls.logCheck.click()
+    controls.invertCheck.click()
+    _enter(controls.maxText, 987)
+    controls.rangeEntry.locks["max"].click()
+    assert controls.rangeEntry.state.held == pytest.approx(987)
+    dialog.reject()
+    assert not plot._axis_scale_axis_is_used(axis)
+
+    plot.open_plot_appearance_dialog()
+    assignment.setCurrentText(side)
+    plot.open_axis_scale_dialog(axis)
+    assert not controls.logCheck.isChecked() and not controls.invertCheck.isChecked()
+    assert controls.rangeEntry.state.lock is None
+    assert controls.rangeEntry.state.limits[1] == 25
+    assert plot.line.getData()[0] == pytest.approx(x)
+    assert plot.line.getData()[1] == pytest.approx(y)
+
+
+def test_invalid_axis_edit_follows_quantity_through_swap(mixed_plot, qapplication):
+    _main, plot, _runs = mixed_plot
+    plot.open_axis_scale_dialog("x")
+    dialog = plot._plot_appearance_dialog
+    dialog.activateWindow()
+    qapplication.processEvents()
+    _enter(plot._axis_scale_controls["x"].rangeEntry.fields["span"], "-3")
+    dialog.show_page("Datasets")
+    dialog.swap_axes.click()
+    wait_for(lambda: not plot.worker.running)
+    dialog.accept()
+    qapplication.processEvents()
+    entry = plot._axis_scale_controls["y"].rangeEntry
+    assert dialog.isVisible() and entry.isVisible()
+    assert entry.fields["span"].selectedText() == "-3"
+    assert "greater than zero" in entry.error_label.text()
+    QTest.keyClick(entry.fields["span"], QtCore.Qt.Key.Key_Escape)
+    dialog.accept()
+    assert not dialog.isVisible()
 
 
 def test_use_data_extrema_are_sample_coordinates_on_lines_and_heatmaps(mixed_plot):
@@ -152,6 +262,74 @@ def test_swap_moves_a_lone_secondary_scale_to_its_new_view(mixed_plot):
     wait_for(lambda: not plot.worker.running)
     assert plot.top_vb.viewRange()[0] == [11, 19]
     assert plot.vb.viewRange()[1] == [-4, -2]
+
+
+@pytest.mark.parametrize("navigate", [False, True])
+def test_cancel_restores_a_chain_of_linked_ranges(merged_plots, qapplication, navigate):
+    _main, (first, second, third), _x, _y = merged_plots
+    for plot in (first, second, third):
+        plot.vb.setXRange(1, 5, padding=0)
+    for follower, target in ((second, third), (first, second)):
+        follower.open_axis_scale_dialog("x")
+        combo = follower._axis_scale_controls["x"].linkCombo
+        combo.setCurrentIndex(combo.findData(ref(target.vb)))
+        follower._plot_appearance_dialog.accept()
+        assert follower.vb.linkedView(0) is target.vb
+    first.open_axis_scale_dialog("x")
+    _enter(first._axis_scale_controls["x"].rangeEntry.fields["max"], 17)
+    assert third.vb.viewRange()[0] == [1, 17]
+    if navigate:
+        third.vb.setXRange(3, 7, padding=0)
+    first._plot_appearance_dialog.reject()
+    qapplication.processEvents()
+    for plot in (first, second, third):
+        assert plot.vb.viewRange()[0] == ([3, 7] if navigate else [1, 5])
+
+
+@pytest.mark.parametrize("dialog_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("link", ["existing", "new", "paused", "later-navigation"])
+def test_cancel_reverts_only_previewed_linked_ranges(dialog_plot, link):
+    main, target, app, guids = dialog_plot
+    main.openPlot(guid=guids[1])
+    wait_for(lambda: len(main.windows) == 2 and not main.windows[-1].worker.running)
+    plot = main.windows[-1]
+    for window in (plot, target):
+        window.vb.setXRange(1, 3, padding=0)
+    plot.open_axis_scale_dialog("x")
+    controls = plot._axis_scale_controls["x"]
+    combo = controls.linkCombo
+    combo.setCurrentIndex(combo.findData(ref(target.vb)))
+    assert plot.vb.linkedView(0) is target.vb
+    dialog = plot._plot_appearance_dialog
+    if link != "new":
+        dialog.accept()
+        if link == "paused":
+            assert target.set_plot_axes_swapped(True)
+            wait_for(lambda: not target.worker.running)
+            assert "Paused" in combo.currentText()
+        plot.open_axis_scale_dialog("x")
+    app.processEvents()
+    before = tuple(plot.vb.viewRange()[0])
+    _enter(controls.rangeEntry.fields["max"], 5)
+    _enter(controls.rangeEntry.fields["max"], 6)
+    assert plot.vb.viewRange()[0][1] == 6
+    if link == "paused":
+        target.vb.setYRange(-1, 2, padding=0)
+    else:
+        assert tuple(target.vb.viewRange()[0]) != (1, 3)
+    if link == "later-navigation":
+        target.vb.setXRange(2, 4, padding=0)
+    target.vb.setYRange(7, 9, padding=0)
+    dialog.reject()
+    app.processEvents()
+    assert target.vb.viewRange()[1] == [7, 9]
+    if link == "paused":
+        assert "Paused" in combo.currentText() and plot.vb.linkedView(0) is None
+    else:
+        assert target.vb.viewRange()[0] == ([2, 4] if link == "later-navigation" else [1, 3])
+        assert plot.vb.linkedView(0) is (None if link == "new" else target.vb)
+    if link != "later-navigation":
+        assert plot.vb.viewRange()[0] == pytest.approx(before)
 
 
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)

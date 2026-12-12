@@ -110,6 +110,25 @@ RUN_TABLE_COLUMN_WIDTHS_KEY = "GUI.run_table_column_widths"
 RUN_TABLE_VISIBLE_COLUMNS_KEY = "GUI.run_table_visible_columns"
 
 
+def _run_progress_patch(current, incoming):
+    """Reconcile independent detail and refresh reads of one append-only run."""
+    completed = incoming.get("is_completed")
+    if completed is not None and not completed and run_is_complete(current):
+        return None
+    previous = current.get("result_count")
+    count = incoming.get("result_count")
+    if type(previous) is not int or type(count) is not int:
+        return incoming
+    if count < previous:
+        return None
+    # A completed snapshot status can omit the acquired count. The earlier
+    # prefix no longer proves it, and rows need not be points.
+    if (count > previous and current.get("read_setpoint_count") is not None
+            and "read_setpoint_count" not in incoming):
+        return {**incoming, "read_setpoint_count": None}
+    return incoming
+
+
 class RunList(qtw.QTreeWidget):
     """
     A modified PyQt6.QtWidgets.QTreeWidget, formated as a list which displays
@@ -374,9 +393,9 @@ class RunList(qtw.QTreeWidget):
             self,
             status_tip="Show run-list context menu",
         )
-        context_action.setShortcutContext(
-            QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut
-        )
+        # Focused measurement thumbnails handle Shift+F10 themselves. The
+        # current table row can belong to a different run.
+        context_action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
         context_action.triggered.connect(self.openKeyboardMenu)
         self.addAction(context_action)
 
@@ -654,7 +673,10 @@ class RunList(qtw.QTreeWidget):
             if item is None:
                 continue
 
-            merged_metadata = dict(metadata)
+            patch = _run_progress_patch(item.run_metadata, metadata)
+            if patch is None:
+                continue
+            merged_metadata = dict(patch)
             if (
                 item.run_metadata.get("storage_bytes") is not None
                 and item.run_metadata.get("storage_bytes_estimated") is False
@@ -1204,7 +1226,11 @@ class RunList(qtw.QTreeWidget):
         if header is None:
             return
         menu = self._build_header_menu()
-        menu.exec(header.mapToGlobal(pos))
+        try:
+            menu.exec(header.mapToGlobal(pos))
+        finally:
+            if not sip.isdeleted(menu):
+                menu.deleteLater()
 
     def _resize_columns(self, force=False):
         if self._manual_column_widths and not force:
@@ -1414,7 +1440,7 @@ class RunList(qtw.QTreeWidget):
         to_remove = []
         updated_runs = {}
         for run in self.watching:
-            status = statuses.get(run.guid, {})
+            status = _run_progress_patch(run.run_metadata, statuses.get(run.guid) or {})
             if not status:
                 continue
 
@@ -1431,6 +1457,7 @@ class RunList(qtw.QTreeWidget):
 
             shape_metadata_changed = False
             for field in (
+                "read_setpoint_count",
                 "point_shape",
                 "setpoint_shape",
                 "setpoint_shape_source",
@@ -1472,18 +1499,10 @@ class RunList(qtw.QTreeWidget):
                     time_taken_seconds(run.run_metadata),
                 )
 
-            completion_metadata_changed = False
-            if "read_setpoint_count" in status:
-                run.run_metadata["read_setpoint_count"] = status["read_setpoint_count"]
-                completion_metadata_changed = True
-
             if status.get("measurement_exception") is not None:
                 run.run_metadata["measurement_exception"] = status[
                     "measurement_exception"
                 ]
-                completion_metadata_changed = True
-
-            if completion_metadata_changed:
                 complete_col = self.cols.index("Status")
                 run.setText(complete_col, format_complete_cell(run.run_metadata))
                 run.setData(

@@ -387,7 +387,7 @@ The main window is the database and run-selection hub.
 Common actions:
 
 * `File -> Load database…` loads a QCoDeS database.
-* **File → Recent databases** reopens a recently used database. When filenames match, the menu includes enough parent folders to distinguish them. If qPlot cannot save the list, newly opened databases still appear here for this session. Choose **Details** in the notice to see the settings path and error. Opening a database again retries the save.
+* **File → Recent databases** reopens a recently used database. When filenames match, the menu includes enough parent folders to distinguish them. qPlot checks availability when you choose an entry. If a file is missing, qPlot leaves the current database open. You can try the same entry again after reconnecting the drive. If qPlot cannot save the list, newly opened databases still appear here for this session. Choose **Details** in the notice to see the settings path and error. Opening a database again retries the save.
 * **File → Refresh runs and live plots** checks the current database for new runs and refreshes all
   live plot windows once.
 * `File -> Open database folder` opens the folder containing the loaded
@@ -782,8 +782,13 @@ Colour-scale controls:
   orientation together.
 * Switch the cut and fixed parameters with the `x axis` and `fixed parameter`
   dropdowns.
-* Cut plots are live-data compatible.
-* Cut plots can be added to compatible 1D plots when their X axis matches the
+* Cuts and heatmaps can refresh independently. If the heatmap does not yet
+  contain the cut's selected coordinate, the cursor stays hidden until that
+  coordinate appears. If you move the cursor to a row or column the cut has
+  not loaded, the cut selects its nearest available coordinate. Refresh both
+  windows from the database window to pick up new data together.
+* To add an open cut to a compatible 1D plot, choose it under
+  **Plot settings → Datasets → Add**. The cut's X axis must match the
   1D plot's independent variable.
 
 ### 3D Slice Viewer
@@ -875,7 +880,14 @@ and index of the acquired run is required; live refresh rebuilds that index.
 
 Slice/cut CSV exports include the
 source GUID/revision, fixed coordinates, units and applied operations. The
-normal run CSV export continues to provide all recorded measurement samples.
+`slice_operations` column records the processing applied before freezing.
+Frozen slices and their cuts add `frozen_operations` for processing applied
+after freezing. A frozen cut also adds `cut_operations` for its own processing.
+These two extra columns appear only when the corresponding operations were applied.
+If a parameter name matches a metadata column such as `run_guid`, the parameter
+keeps its name. The metadata column takes the first available numbered suffix,
+starting with `_2` (for example, `run_guid_2`).
+The normal run CSV export continues to provide all recorded measurement samples.
 The first version uses one volume per viewer; use frozen slices for existing
 2D comparison workflows.
 
@@ -958,6 +970,9 @@ the table selection. Independent measurements are placed side by side, with
 parameter names prefixed when exporting several measurements; shorter columns
 have blank trailing cells. Array records are expanded into their individual
 samples without rounding stored integer or extended-precision values.
+If only one component of a complex sample is missing, the CSV retains the
+other component, for example `(nan+42j)`. If both components are NaN, the
+cell is blank.
 
 To export several runs, use Shift-click or Ctrl-click (Cmd-click on macOS) to
 select rows, then use the selected rows' context menu or

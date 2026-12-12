@@ -12,6 +12,7 @@ from qplot.windows import _run_csv_export as batch
 from qplot.windows._widgets.preview import PreviewImageLabel
 from tests._window_lifecycle import wait_for_exports
 from tests.support.windows.plot_integration import build_synthetic_database, wait_for
+from tests.support.windows.typed_run_keyboard_launch import _drain
 from tests.support.windows.typed_run_keyboard_launch import (
     typed_run_window as _typed_run_window,
 )
@@ -92,6 +93,42 @@ def _assert_measurement_files(window, runs, targets, folder):
             for gate in (-3, -1, 2, 4, 9)
         ]
     return paths
+
+
+@pytest.mark.parametrize("focus", ["thumbnail", "table"])
+def test_shift_f10_targets_focused_thumbnail_or_table(typed_run_window, monkeypatch, focus):
+    window, runs = typed_run_window
+    table = window.RunList
+    wait_for(lambda: all(table.run_preview_is_ready(guid) for _, guid, _ in runs))
+    label = _label(table.preview_cells[runs[0][1]], "reference")
+    QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.LeftButton,
+                            QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert label._selected
+    assert window._selected_run_guid == runs[1][1]
+    target = label if focus == "thumbnail" else table
+    target.setFocus()
+    assert target.hasFocus()
+    menus = []
+
+    def inspect_menu(menu, *_args):
+        menus.append([action.text().replace("&", "") for action in menu.actions()])
+        menu.actions()[0].trigger()
+
+    monkeypatch.setattr(qtw.QMenu, "exec", inspect_menu)
+    QtTest.QTest.keyClick(target, QtCore.Qt.Key.Key_F10,
+                          QtCore.Qt.KeyboardModifier.ShiftModifier)
+    assert len(menus) == 1
+    if focus == "thumbnail":
+        assert menus[0][0] == "Plot"
+        assert any("Export this measurement" in action for action in menus[0])
+    else:
+        assert menus[0][0] == "Plot all"
+        assert any("reference" in action for action in menus[0])
+    _drain(window)
+    guid = runs[0 if focus == "thumbnail" else 1][1]
+    expected = ["reference"] if focus == "thumbnail" else ["reference", "signal"]
+    assert sorted(plot.param.name for plot in window.windows) == expected
+    assert all(plot.ds.guid == guid for plot in window.windows)
 
 
 def test_thumbnail_context_exports_selected_measurements_across_runs(

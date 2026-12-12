@@ -1,10 +1,13 @@
 """Appearance removal retains native controls and surviving measured curves."""
 
 from fractions import Fraction
+from weakref import ref
 
 import numpy as np
 import pytest
+from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
+from PyQt6.QtTest import QTest
 from pyqtgraph.exporters import CSVExporter
 
 from tests.support.windows.merged_trace_metadata import merge
@@ -23,6 +26,88 @@ from tests.support.windows.plot_integration import wait_for
 
 merged_plots = _merged_plots
 no_callback_errors = _no_callback_errors
+
+
+@pytest.mark.parametrize("edit", ["detach", "maximum", "later-navigation"])
+def test_cancel_in_another_window_restores_link_to_promoted_plot(merged_plots, no_callback_errors, edit):
+    main, (host, source, follower), _x, _y = merged_plots
+    merge(main, host, source, x_axis="Bottom", y_axis="Left")
+    for plot in (host, follower):
+        plot.vb.setXRange(1, 3, padding=0)
+    follower.open_axis_scale_dialog("x")
+    controls = follower._axis_scale_controls["x"]
+    controls.linkCombo.setCurrentIndex(controls.linkCombo.findData(ref(host.vb)))
+    follower._plot_appearance_dialog.accept()
+    assert follower.vb.linkedView(0) is host.vb
+
+    follower.open_axis_scale_dialog("x")
+    if edit == "detach":
+        controls.linkCombo.setCurrentIndex(0)
+        assert follower.vb.linkedView(0) is None
+    else:
+        field = controls.rangeEntry.fields["max"]
+        field.setFocus()
+        field.selectAll()
+        QTest.keyClicks(field, "15")
+        QTest.keyClick(field, QtCore.Qt.Key.Key_Return)
+        assert host.vb.viewRange()[0] == [1, 15]
+
+    # Commit the target's removal while the follower still has an open editor.
+    dialog = host.open_plot_appearance_dialog()
+    assert dialog.select_trace(host.label)
+    dialog.remove_item_button.click()
+    dialog.accept()
+    replacement, = [plot for plot in main.windows if plot not in (source, follower)]
+    assert replacement is not host and replacement._dataset_key == source._dataset_key
+    wait_for(lambda: not replacement.worker.running and not replacement._refresh_pending)
+    if edit == "later-navigation":
+        replacement.vb.setXRange(6, 8, padding=0)
+    follower._plot_appearance_dialog.reject()
+    assert follower.vb.linkedView(0) is replacement.vb
+    assert replacement.vb.viewRange()[0] == ([6, 8] if edit == "later-navigation" else [1, 3])
+    before = follower.vb.viewRange()[0]
+    replacement.vb.setXRange(17, 29, padding=0)
+    assert follower.vb.viewRange()[0] != before
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["linked", "paused"])
+def test_promotion_retains_links_to_and_from_the_plot(merged_plots, no_callback_errors, swap):
+    main, (host, source, other), _x, _y = merged_plots
+    merge(main, host, source, x_axis="Bottom", y_axis="Left")
+    other.open_axis_scale_dialog("y")
+    incoming = other._axis_scale_controls["y"].linkCombo
+    incoming.setCurrentIndex(incoming.findData(ref(host.vb)))
+    other._plot_appearance_dialog.accept()
+    assert other.vb.linkedView(1) is host.vb
+
+    dialog = host.open_plot_appearance_dialog()
+    assert dialog.select_trace(host.label)
+    dialog.remove_item_button.click()
+    host.open_axis_scale_dialog("x")
+    outgoing = host._axis_scale_controls["x"].linkCombo
+    outgoing.setCurrentIndex(outgoing.findData(ref(other.vb)))
+    assert host.vb.linkedView(0) is other.vb
+    if swap:
+        dialog.show_page("Datasets")
+        dialog.swap_axes.click()
+        wait_for(lambda: not host.worker.running)
+        assert "Paused" in incoming.currentText()
+    dialog.accept()
+    replacement, = [plot for plot in main.windows if plot not in (other, source)]
+    assert replacement is not host and replacement._dataset_key == source._dataset_key
+    wait_for(lambda: not replacement.worker.running)
+    if swap:
+        assert "Paused" in incoming.currentText() and replacement.windowTitle() in incoming.currentText()
+        assert replacement.set_plot_axes_swapped(False)
+        wait_for(lambda: not replacement.worker.running)
+    assert other.vb.linkedView(1) is replacement.vb
+    assert replacement.vb.linkedView(0) is other.vb
+    assert replacement.windowTitle() in incoming.currentText()
+    before_x, before_y = replacement.vb.viewRange()[0], other.vb.viewRange()[1]
+    other.vb.setXRange(10, 20, padding=0)
+    replacement.vb.setYRange(30, 40, padding=0)
+    assert replacement.vb.viewRange()[0] != before_x
+    assert other.vb.viewRange()[1] != before_y
 
 
 def _control_state(plot):

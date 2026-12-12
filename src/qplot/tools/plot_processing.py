@@ -34,7 +34,11 @@ from qplot.tools.heatmap_geometry import (
     bounded_grid_shape,
     canonicalize_heatmap_data,
 )
-from qplot.tools.operation_registry import OperationCall, OperationExecutionError
+from qplot.tools.operation_registry import (
+    OperationCall,
+    OperationExecutionError,
+    quotient_unit,
+)
 
 MAX_FULL_HEATMAP_POINTS = 2_000_000
 MAX_SQL_HEATMAP_GRID_SIDE = None
@@ -289,7 +293,7 @@ class PlotProcessor:
         return False
 
     def _normalise_array_records(self, data):
-        """Flatten ragged QCoDeS records together, without touching the cache."""
+        """Align QCoDeS records for plotting without touching the cache."""
 
         heatmap = len(self.param.depends_on_) > 1
         setpoints = (
@@ -303,6 +307,18 @@ class PlotProcessor:
             column.dtype.kind == "O" and self._any_object_sample(column, np.ndim)
             for column in columns
         ):
+            # With one sample per record QCoDeS leaves singleton ranks intact.
+            # A scalar array setpoint can thus have shape (n, 1) alongside
+            # (n, 1, 1) readings. Align them before masking or broadcasting
+            # could pair samples from different records.
+            if len({column.shape for column in columns}) > 1 and all(
+                column.ndim and column.shape[0] == column.size == columns[0].size
+                for column in columns
+            ):
+                return {
+                    name: column.reshape(-1)
+                    for name, column in zip(names, columns, strict=True)
+                }
             return data
 
         # Nested object cells represent acquisition records. Dense numeric
@@ -474,7 +490,7 @@ class PlotProcessor:
         self._check_cancelled()
         complex_measurement = contains_complex(z_values, check=self._check_cancelled)
         z_values = (
-            complex_values(z_values)
+            complex_values(z_values, check=self._check_cancelled)
             if complex_measurement
             else self._real_heatmap_values(
                 z_values,
@@ -1139,7 +1155,7 @@ class PlotProcessor:
         if contains_complex(data[self.param.name], check=self._check_cancelled):
             setpoint_name = self.param.depends_on_[0]
             setpoints = self._real_line_values(data[setpoint_name], setpoint_name)
-            values = complex_values(data[self.param.name])
+            values = complex_values(data[self.param.name], check=self._check_cancelled)
             if setpoints.shape != values.shape:
                 raise ValueError("1D setpoint and measurement shapes do not match")
             valid = (
@@ -1192,7 +1208,7 @@ class PlotProcessor:
 
     def _project_heatmap_data(self, data, values, acquired):
         """Project private display data while retaining acquired source samples."""
-        values = complex_values(values)
+        values = complex_values(values, check=self._check_cancelled)
         names = tuple(self.axes_dict[axis] for axis in ("x", "y"))
         coordinates = tuple(
             self._real_heatmap_values(data[name], name, coordinate=True)
@@ -1350,51 +1366,10 @@ class PlotProcessor:
         shape[dimension] = values.size
         expected = np.broadcast_to(values.reshape(shape), param_data.shape)
         valid = np.isfinite(param_data) & np.isfinite(expected)
-        if not np.any(valid):
-            return True
-
-        # Compare positions relative to the sweep itself.  Using a relative
-        # tolerance on the raw coordinates makes the tolerance grow with an
-        # arbitrary offset (for example, a GHz carrier), and can therefore
-        # hide a genuine sub-Hz serpentine reversal.
-        finite_values = values[np.isfinite(values)]
-        # Normalize before subtraction: opposite finite extremes otherwise
-        # become inf, and isclose(inf, inf) can hide different coordinates.
-        magnitude = float(np.max(np.abs(finite_values)))
-        exponent = math.frexp(magnitude)[1] - 1 if magnitude else 0
-        coordinate_scale = math.ldexp(1.0, max(-1022, min(1023, exponent)))
-        normalized_values = finite_values / coordinate_scale
-        origin = normalized_values[0]
-        centred_values = normalized_values - origin
-        span = float(np.max(np.abs(centred_values)))
-        if span == 0:
-            # The old zero-span fallback compares differences in original
-            # units. Do not make its absolute tolerance grow with the offset.
-            with np.errstate(over="ignore", invalid="ignore"):
-                return bool(
-                    np.all(
-                        np.isclose(
-                            param_data[valid],
-                            expected[valid],
-                            rtol=0.0,
-                            atol=1e-12,
-                        )
-                    )
-                )
-
-        # A wildly different actual sample can overflow division by a tiny
-        # representative scale; it then correctly fails this finite reference.
-        with np.errstate(over="ignore", invalid="ignore"):
-            return bool(
-                np.all(
-                    np.isclose(
-                        (param_data[valid] / coordinate_scale - origin) / span,
-                        (expected[valid] / coordinate_scale - origin) / span,
-                        rtol=1e-10,
-                        atol=1e-12,
-                    )
-                )
-            )
+        # The shaped path assigns cells by index. Even a tiny difference can
+        # be a distinct or repeated channel in a nonuniform sweep, so defer to
+        # coordinate-based assembly unless every recorded position agrees.
+        return bool(np.all(param_data[valid] == expected[valid]))
 
     def _shaped_data_grid(self, data, depvarData, axis_dimension, valid):
         self._check_cancelled()
@@ -1586,10 +1561,7 @@ class PlotProcessor:
 
             value_unit = getattr(self.display_param, "unit", "")
             axis_unit = getattr(axis_param, "unit", "")
-            if value_unit and axis_unit:
-                self.display_param.unit = f"{value_unit}/{axis_unit}"
-            elif axis_unit:
-                self.display_param.unit = f"1/{axis_unit}"
+            self.display_param.unit = quotient_unit(value_unit, axis_unit)
 
         if is_line_plot:
             self.axis_param["y"] = self.display_param

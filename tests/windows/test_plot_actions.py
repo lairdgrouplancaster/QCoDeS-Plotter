@@ -215,7 +215,9 @@ def test_measurement_field_and_shortcut_follow_declared_output_order(tmp_path):
         dataset = saver.dataset
         harness = _ActionHarness(path, dataset)
         harness.measurementBox = _Field("1")
-        assert [p.name for p in harness._selected_measurement_params(dataset)] == ["reference"]
+        harness._dataset_for_plot_target = lambda: dataset
+        harness.openRun()
+        assert [p.name for p in harness.plot_calls.pop()[1]["params"]] == ["reference"]
         harness.open_param_by_index(0)
         assert [p.name for p in harness.plot_calls[-1][1]["params"]] == ["reference"]
     finally:
@@ -379,7 +381,6 @@ def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_pa
         harness.infoBox = InfoBox()
         harness.selected_run_id = 1
         harness._dataset_for_plot_target = lambda: first_dataset
-        harness._selected_measurement_params = lambda _dataset: []
         exported = []
         exported_batches = []
         harness.export_selected_runs_csv = lambda: exported_batches.append(

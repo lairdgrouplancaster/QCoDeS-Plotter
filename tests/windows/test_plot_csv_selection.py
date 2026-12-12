@@ -2,14 +2,17 @@
 
 import csv
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows import _database_actions
 from qplot.windows._export_tasks import start_export_task
-from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
+from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES, CSV_UNDERLYING_VALUES
 from tests.support.windows.mixed_plot_drops import _added, _drop, _wait_for
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 
@@ -74,6 +77,83 @@ def test_closing_warns_only_for_affected_unfinished_exports(mixed_plot, tmp_path
         _wait_for(lambda: plot_task.done and raw_task.done)
     assert raw_task.stage.published == (scope != "database")
     assert not plot_task.stage.published
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "confirm", "replacement"])
+def test_source_replacement_during_plot_export_confirmation(mixed_plot, tmp_path, monkeypatch, outcome):
+    main, plot, _runs = mixed_plot
+    entered, release = threading.Event(), threading.Event()
+    target = tmp_path / "pending.csv"
+    closed, dismissed, failures = [], [], []
+    plot.closed.connect(lambda owner: closed.append(owner._dataset_key in main.dataset_holder))
+
+    def writer(filename, *_args):
+        entered.set()
+        assert release.wait(30)
+        Path(filename).write_bytes(b"x,y\n1,2\n")
+
+    def respond():
+        box = qtw.QApplication.activeModalWidget()
+        if not isinstance(box, qtw.QMessageBox):
+            return
+        timer.stop()
+        try:
+            assert box.parent() is plot
+            if outcome == "replacement":
+                # Simulate just one changed identity during automatic refresh.
+                # The real reader reopens the untouched temporary database.
+                observe = _database_actions.database_instance
+
+                def changed(path):
+                    monkeypatch.setattr(_database_actions, "database_instance", observe)
+                    return replace(observe(path), identity=(999999, 8888888))
+
+                monkeypatch.setattr(_database_actions, "database_instance", changed)
+                main.refreshMain(automatic=True)
+                assert main._database_load_active
+            elif outcome == "confirm":
+                next(button for button in box.buttons() if button.text() == "Close plot").click()
+            else:
+                box.button(qtw.QMessageBox.StandardButton.Cancel).click()
+            dismissed.append(sip.isdeleted(box) or not box.isVisible())
+        except Exception as error:
+            failures.append(error)
+        finally:
+            if not sip.isdeleted(box) and box.isVisible():
+                box.reject()
+
+    def abort():
+        for box in plot.findChildren(qtw.QMessageBox):
+            if box.isVisible():
+                box.reject()
+
+    task = start_export_task(plot, title="Plot data", destination=target, writer=writer)
+    timer = QtCore.QTimer()
+    timer.timeout.connect(respond)
+    timeout = QtCore.QTimer()
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(abort)
+    try:
+        _wait_for(entered.is_set)
+        timer.start(10)
+        timeout.start(15_000)
+        plot.close()
+        assert timeout.isActive()
+    finally:
+        timer.stop()
+        timeout.stop()
+        release.set()
+        _wait_for(lambda: task.done and not main._database_load_active)
+    if failures:
+        raise failures[0]
+    assert dismissed == [True]
+    if outcome == "cancel":
+        assert not closed and plot in main.windows and plot.isVisible()
+        assert plot.ds.guid == plot._dataset_key.guid
+        assert task.stage.published and target.read_bytes() == b"x,y\n1,2\n"
+    else:
+        assert closed == [True] and plot not in main.windows
+        assert task.cancelled and not target.exists()
 
 
 def _select(dialog, item):
@@ -145,6 +225,11 @@ def test_select_secondary_heatmap_uses_its_grid_and_coordinate_names(
     label = _select(dialog, layer)
     assert f"Run {layer.from_win.ds.run_id}" in label and "q" in label and "heatmap" in label
     assert "columnMode" not in dialog.controls.fields
+    assert "Includes the hidden measurement." in dialog.csv_scope.text()
+    layer.set_visible(True)
+    assert "hidden" not in dialog.csv_scope.text()
+    layer.set_visible(False)
+    assert "Includes the hidden measurement." in dialog.csv_scope.text()
     headers, data, _choices = _save(target, dialog, tmp_path / "heatmap.csv", monkeypatch)
     assert headers == ["u", "v", "q"]
     x, y = np.meshgrid(layer.axis_data["x"], layer.axis_data["y"])
@@ -169,6 +254,10 @@ def test_all_traces_option_and_hidden_individual_trace(mixed_plot, tmp_path, mon
     assert "Run 1" in dialog.controls.fields["measurements"].toolTip()
     assert "Run 3" in dialog.controls.fields["measurements"].toolTip()
     assert "Run 3" in dialog.csv_scope.text() and "[hidden]" in dialog.csv_scope.text()
+    line.show()
+    assert "[hidden]" not in dialog.csv_scope.text()
+    line.hide()
+    assert "[hidden]" in dialog.csv_scope.text()
     headers, data, _choices = _save(target, dialog, tmp_path / "all.csv", monkeypatch)
     assert len(headers) == 4 and data.shape == (3, 4)
     _select(dialog, line)
@@ -177,6 +266,85 @@ def test_all_traces_option_and_hidden_individual_trace(mixed_plot, tmp_path, mon
     headers, data, _choices = _save(target, dialog, tmp_path / "hidden.csv", monkeypatch)
     assert len(headers) == 2
     np.testing.assert_allclose(data, [[4., 40.], [5., 50.], [6., 60.]])
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("scope", ["individual", "all", "during save"])
+def test_missing_trace_samples_cannot_replace_csv(mixed_plot, tmp_path, monkeypatch, scope):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_line"])
+    line = _added(target, runs["other_line"])
+    dialog = _dialog(target)
+    if scope != "all":
+        _select(dialog, line)
+    else:
+        assert dialog.currentExporter.params["measurements"] == "all_traces"
+        dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
+    errors, choices = [], []
+    monkeypatch.setattr(target, "show_error", lambda *args: errors.append(args))
+    destination = tmp_path / "samples.csv"
+    original = b"x,y\r\n1,2\r\n"
+    destination.write_bytes(original)
+
+    def choose(*args, **kwargs):
+        choices.append(args)
+        line.clear()
+        return str(destination), "CSV files (*.csv)"
+
+    monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", choose)
+    monkeypatch.setattr("qplot.windows._export_paths.confirm_action", lambda *args, **kwargs: True)
+    if scope != "during save":
+        line.clear()
+    dialog.ui.exportBtn.click()
+    _wait_for(lambda: not target.__dict__.get("_export_tasks"))
+    assert destination.read_bytes() == original
+    assert len(choices) == int(scope == "during save")
+    assert errors and "no samples" in errors[-1][-1].lower()
+    line.setData(x=[4., 5.], y=[16., 25.])
+    _select(dialog, line)
+    _, data, _ = _save(target, dialog, tmp_path / "restored.csv", monkeypatch)
+    np.testing.assert_array_equal(data, [[4., 16.], [5., 25.]])
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("mode", ["derivative", "phase map"])
+def test_single_sample_secant_cannot_replace_csv(mixed_plot, tmp_path, monkeypatch, mode):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_line"])
+    line = _added(target, runs["other_line"])
+    line.setData(x=[4.], y=[16.])
+    if mode == "derivative":
+        line.setDerivativeMode(True)
+    else:
+        line.setPhasemapMode(True)
+    dialog = _dialog(target)
+    assert dialog.currentExporter.params["measurements"] == "all_traces"
+    dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
+    errors = []
+    monkeypatch.setattr(target, "show_error", lambda *args: errors.append(args))
+    monkeypatch.setattr("qplot.windows._export_paths.confirm_action", lambda *args, **kwargs: True)
+    destination = tmp_path / "samples.csv"
+    original = b"x,y\r\n1,2\r\n"
+    destination.write_bytes(original)
+
+    # A populated companion trace must not hide an empty transformed one.
+    monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(destination), ""))
+    for individual in (False, True):
+        if individual:
+            _select(dialog, line)
+        dialog.ui.exportBtn.click()
+        _wait_for(lambda: not target.__dict__.get("_export_tasks"))
+        assert destination.read_bytes() == original
+        assert errors and "two samples" in errors.pop()[-1]
+
+    dialog.currentExporter.params["values"] = CSV_UNDERLYING_VALUES
+    _, data, _ = _save(target, dialog, destination, monkeypatch)
+    np.testing.assert_array_equal(data, [[4., 16.]])
+    line.setData(x=[4., 5.], y=[16., 25.])
+    dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
+    _, data, _ = _save(target, dialog, destination, monkeypatch)
+    np.testing.assert_array_equal(data, [[4. if mode == "derivative" else 16., 9.]])
+    assert not errors
 
 
 def test_removed_selection_does_not_export_another_measurement(mixed_plot, tmp_path, monkeypatch):

@@ -5,7 +5,7 @@ from itertools import product
 
 import numpy as np
 import pytest
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 from pyqtgraph.exporters import CSVExporter
 from qcodes.dataset import (
     Measurement,
@@ -14,8 +14,14 @@ from qcodes.dataset import (
 )
 
 from qplot.windows._dataset_handle import TraceKey
+from qplot.windows._plot_drop_axes import DropAxisPlan
+from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
 from tests.support.windows.plot3d import main as main
-from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    trusted_database_artifact_state,
+    wait_for,
+)
 from tests.support.windows.svg_export_integration import select_exporter
 
 DELAYS = (-3., 0., 3.)
@@ -37,41 +43,68 @@ def menu_action(plot, label):
     return next(action for action in plot.vbMenu.actions() if action.text() == label)
 
 
-@pytest.fixture
-def slices(main, tmp_path):
-    path = tmp_path / "measurement.db"
+def write_volume(path, *, names=("field", "bias", "delay", "signal")):
     initialise_or_create_database_at(str(path), journal_mode="WAL")
     experiment = load_or_create_experiment("slice CSV", "sample")
     try:
         measurement = Measurement(exp=experiment)
-        for name, unit in (("field", "T"), ("bias", "mV"), ("delay", "s")):
+        for name, unit in zip(names[:3], ("T", "mV", "s"), strict=True):
             measurement.register_custom_parameter(name, unit=unit)
-        measurement.register_custom_parameter("signal", unit="nA", setpoints=("field", "bias", "delay"))
+        measurement.register_custom_parameter(names[3], unit="nA", setpoints=names[:3])
         with measurement.run(write_in_background=False) as saver:
             for field, bias, delay in product((2., 7.), BIASES, DELAYS):
-                saver.add_result(("field", field), ("bias", bias), ("delay", delay),
-                                 ("signal", signal(field, bias, delay)))
+                values = (field, bias, delay, signal(field, bias, delay))
+                saver.add_result(*zip(names, values, strict=True))
         guid = saver.dataset.guid
         saver.dataset.conn.close()
     finally:
         experiment.conn.close()
+    return guid
+
+
+@pytest.fixture
+def slices(main, tmp_path):
+    path = tmp_path / "measurement.db"
+    guid = write_volume(path)
+    protected = trusted_database_artifact_state(path)
     window, errors = main
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
     live = next_plot(window, window.plotRunButton.click)
     frozen = next_plot(window, menu_action(live, "Freeze slice as 2D plot").trigger)
     yield window, live, frozen, guid
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
     assert not errors
 
 
-def export_csv(plot, path, monkeypatch):
+def export_csv(plot, path, monkeypatch, *, source_guid=None, transformed=False):
     dialog = select_exporter(plot, CSVExporter)
+    if source_guid:
+        choices = dialog.currentExporter._qplot_csv_measurements
+        token = next(key for key, entry in choices.items() if entry.source._dataset_key.guid == source_guid)
+        combo = dialog.controls.fields["measurements"]
+        combo.setCurrentIndex(combo.findData(token))
+    if transformed:
+        dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(path), ""))
     dialog.ui.exportBtn.click()
     wait_for(lambda: path.exists() and not plot._export_tasks)
     dialog.close()
     with path.open(encoding="utf-8", newline="") as stream:
-        return list(csv.DictReader(stream))
+        reader = csv.DictReader(stream)
+        assert len(reader.fieldnames) == len(set(reader.fieldnames))
+        return list(reader)
+
+
+def apply_operation(plot, key):
+    options = plot.oper_widget.list_options
+    option = next(options.item(i) for i in range(options.count())
+                  if options.item(i).operation_row.spec.key == key)
+    option.input.click()
+    old = plot.worker
+    plot.oper_widget.apply_but.click()
+    wait_for(lambda: plot.worker is not old and plot._qplot_display_synchronized)
+    return option
 
 
 def swap_axes(plot):
@@ -80,6 +113,25 @@ def swap_axes(plot):
     dialog.swap_axes.click()
     dialog.appearance_buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).click()
     wait_for(lambda: plot._qplot_display_synchronized and plot.axis_param["x"].name == "bias")
+
+
+def test_slice_csv_keeps_measurement_names_when_provenance_headers_collide(main, tmp_path, monkeypatch):
+    path = tmp_path / "names.db"
+    guid = write_volume(path, names=("field", "slice_index", "run_guid_2", "run_guid"))
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    live = next_plot(window, window.plotRunButton.click)
+    frozen = next_plot(window, live.freeze_slice)
+    for plot, filename in ((live, "live.csv"), (frozen, "frozen.csv")):
+        rows = export_csv(plot, tmp_path / filename, monkeypatch)
+        assert {(r["run_guid_3"], r["slice_index_2"]) for r in rows} == {(guid, "0")}
+        assert [(float(r["run_guid_2"]), float(r["slice_index"]), float(r["run_guid"])) for r in rows] == [
+            (delay, bias, signal(2., bias, delay)) for bias, delay in product(BIASES, DELAYS)
+        ]
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+    assert not errors
 
 
 def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, monkeypatch):
@@ -92,12 +144,7 @@ def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, m
     assert {(r["x_unit"], r["y_unit"], r["value_unit"]) for r in control} == {("s", "mV", "nA")}
 
     swap_axes(frozen)
-    options = frozen.oper_widget.list_options
-    derivative = next(options.item(i) for i in range(options.count())
-                      if options.item(i).operation_row.spec.key == "derivative_x")
-    derivative.input.click()
-    frozen.oper_widget.apply_but.click()
-    wait_for(lambda: frozen._qplot_display_synchronized and frozen.display_param.unit == "nA/mV")
+    apply_operation(frozen, "derivative_x")
 
     rows = export_csv(frozen, tmp_path / "derivative.csv", monkeypatch)
     expected = [(bias, delay, 2 + delay**2) for delay, bias in product(DELAYS, BIASES)]
@@ -109,9 +156,45 @@ def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, m
     units = (frozen.axis_param["x"].unit, frozen.axis_param["y"].unit, frozen.display_param.unit)
     assert units == ("mV", "s", "nA/mV")
     assert {(r["x_unit"], r["y_unit"], r["value_unit"]) for r in rows} == {units}
+    assert all("derivative_x" in r["frozen_operations"] and r["slice_operations"] == "()" for r in rows)
     assert {(float(r["field (T)"]), r["run_guid"], r["source_revision"]) for r in rows} == {
         (2., guid, control[0]["source_revision"]),
     }
+
+
+def test_frozen_csv_preserves_each_applied_stage_and_ignores_pending_edits(slices, tmp_path, monkeypatch):
+    window, live, original, guid = slices
+    before = export_csv(original, tmp_path / "plain.csv", monkeypatch)
+    assert {"frozen_operations", "cut_operations"}.isdisjoint(before[0])
+    apply_operation(live, "row_mean")
+    frozen = next_plot(window, menu_action(live, "Freeze slice as 2D plot").trigger)
+    column_mean = apply_operation(frozen, "column_mean")
+    column_mean.input.click()  # Pending removal must not change the exported calculation.
+    rows = export_csv(frozen, tmp_path / "centred.csv", monkeypatch)
+    # Subtracting row means leaves bias * (delay**2 - 6). Removing column
+    # means then replaces bias with bias - mean([1, 4, 9]).
+    expected = [(bias - 14/3) * (delay**2 - 6) for bias, delay in product(BIASES, DELAYS)]
+    np.testing.assert_allclose([float(row["signal"]) for row in rows], expected)
+    assert all("row_mean" in row["slice_operations"] and "column_mean" in row["frozen_operations"]
+               and "cut_operations" not in row for row in rows)
+
+    frozen.show_hover_pixel_outline(1, 0)
+    cut = next_plot(window, menu_action(frozen, "Horizontal cut").trigger)
+    apply_operation(cut, "line_derivative").input.click()
+    # Applying the pending removal to the parent must not rewrite the cut.
+    old = frozen.worker
+    frozen.oper_widget.apply_but.click()
+    wait_for(lambda: frozen.worker is not old and frozen._qplot_display_synchronized)
+    assert "frozen_operations" not in dict(frozen._capture_heatmap_csv().constants)
+    cut_rows = export_csv(cut, tmp_path / "profile.csv", monkeypatch)
+    x, y = tuple(cut_rows[0])[:2]
+    np.testing.assert_allclose([(float(row[x]), float(row[y])) for row in cut_rows],
+                               [(-3, 11), (0, 0), (3, -11)], atol=1e-12)
+    for row in cut_rows:
+        assert row["run_guid"] == guid and row["value_unit"] == "nA/s"
+        assert row["slice_operations"] == rows[0]["slice_operations"]
+        assert row["frozen_operations"] == rows[0]["frozen_operations"]
+        assert "line_derivative" in row["cut_operations"]
 
 
 @pytest.mark.parametrize("swapped", [False, True], ids=["vertical", "horizontal-after-swap"])
@@ -139,6 +222,7 @@ def test_equal_frozen_cuts_export_both_fixed_coordinates(slices, tmp_path, monke
         assert all(f"delay={delay} s" in r["cut"] and "field=2.0 T" in r["cut"] for r in live_rows)
         assert {(float(r["delay (s)"]), float(r["field (T)"])) for r in frozen_rows} == {(delay, 2.)}
         assert {(r["x_unit"], r["value_unit"]) for r in frozen_rows} == {("mV", "nA")}
+        assert {"frozen_operations", "cut_operations"}.isdisjoint(frozen_rows[0])
 
 
 def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(slices, tmp_path, monkeypatch):
@@ -154,3 +238,90 @@ def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(s
     np.testing.assert_allclose([[float(r[key]) for key in columns] for r in rows], [
         [bias, signal(2., bias, -3.), bias, ref] for bias, ref in zip(BIASES, (30., 35., 50.), strict=True)
     ])
+
+
+@pytest.mark.parametrize("kind", ["frozen-plane", "frozen-cut", "mean-cut"])
+def test_selected_overlay_keeps_its_own_csv_metadata_after_adding_volume(main, tmp_path, monkeypatch, kind):
+    path = tmp_path / "comparison.db"
+    guid = write_volume(path)
+    other = write_volume(path)
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *_args: True)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    live = next_plot(window, lambda: window.openPlot(guid))
+    if kind == "mean-cut":
+        live.set_marquee_rect(QtCore.QRectF(-3, 1, 6, 8))
+        source = next_plot(window, lambda: live.openSweep("mean"))
+        assert source.set_plot_axes_swapped(True)
+        wait_for(lambda: source._qplot_display_synchronized and source.axis_param["y"].name == "field")
+    else:
+        frozen = next_plot(window, live.freeze_slice)
+        if kind == "frozen-plane":
+            swap_axes(frozen)
+            apply_operation(frozen, "column_mean")
+            source = frozen
+        else:
+            apply_operation(frozen, "row_mean")
+            frozen.show_hover_pixel_outline(1, 1)
+            source = next_plot(window, menu_action(frozen, "Horizontal cut").trigger)
+
+    original = export_csv(source, tmp_path / "original.csv", monkeypatch)
+    dialog = source.open_plot_appearance_dialog()
+    combo = dialog.add_item_combo
+    combo.setCurrentIndex(next(i for i in range(combo.count()) if (entry := combo.itemData(i))
+                               and entry[1].dataset_key.guid == other))
+    dialog.add_item_button.click()
+    wait_for(lambda: errors or (dialog.owner is not source and dialog.owner._qplot_display_synchronized))
+    assert not errors
+    host = dialog.owner
+    dialog.accept()
+    wait_for(lambda: source._closed and host._qplot_display_synchronized)
+    primary = export_csv(host, tmp_path / "host.csv", monkeypatch, source_guid=other)
+    assert {row["run_guid"] for row in primary} == {other}
+    assert {"frozen_operations", "cut", "finite_cells"}.isdisjoint(primary[0])
+    rows = export_csv(host, tmp_path / "overlay.csv", monkeypatch, source_guid=guid)
+    assert {row["run_guid"] for row in rows} == {guid}
+    assert rows == original
+    x, y = tuple(rows[0])[:2]
+    if kind == "frozen-plane":
+        assert (x, y, rows[0]["x_unit"], rows[0]["y_unit"]) == ("bias", "delay", "mV", "s")
+        np.testing.assert_allclose([float(row["signal"]) for row in rows],
+                                   [bias * (delay**2 - 6) for delay, bias in product(DELAYS, BIASES)])
+    elif kind == "mean-cut":
+        assert [int(row["finite_cells"]) for row in rows] == [9, 9]
+        assert (rows[0]["x_unit"], rows[0]["value_unit"]) == ("nA", "T")
+        np.testing.assert_allclose([[float(row[x]), float(row[y])] for row in rows],
+                                   [[200 + 112/3, 2], [700 + 112/3, 7]])
+    else:
+        assert "row_mean" in rows[0]["frozen_operations"]
+        assert (float(rows[0]["bias (mV)"]), float(rows[0]["field (T)"])) == (4, 2)
+        host.plot.ctrl.phasemapCheck.setChecked(True)
+        mapped = export_csv(host, tmp_path / "phase.csv", monkeypatch, source_guid=guid, transformed=True)
+        x, y = tuple(mapped[0])[:2]
+        assert (mapped[0]["x_unit"], mapped[0]["value_unit"]) == ("nA", "nA/s")
+        np.testing.assert_allclose([[float(row[x]), float(row[y])] for row in mapped],
+                                   [[12, -12], [-24, 12]])
+        host.plot.ctrl.phasemapCheck.setChecked(False)
+
+    # Only detached plots can take over the window. They must be rebuilt
+    # from the snapshot even if the original volume moves to another plane.
+    live.select_slice(1)
+    wait_for(lambda: live._qplot_display_synchronized and live.slice_frame.index == 1)
+    dialog = host.open_plot_appearance_dialog()
+    dialog.select_heatmap(host._primary_heatmap_key)
+    if kind == "mean-cut":
+        assert not dialog.remove_item_button.isEnabled()
+        assert "cuts cannot be its primary source" in dialog.remove_item_button.toolTip()
+        dialog.reject()
+    else:
+        assert dialog.remove_item_button.isEnabled()
+        dialog.remove_item_button.click()
+        dialog.accept()
+        wait_for(lambda: host not in window.windows and window.windows[-1]._qplot_display_synchronized)
+        restored = window.windows[-1]
+        assert type(restored) is type(source)
+        assert export_csv(restored, tmp_path / "restored.csv", monkeypatch) == original
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)

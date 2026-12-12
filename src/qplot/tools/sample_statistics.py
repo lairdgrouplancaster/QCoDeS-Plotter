@@ -69,23 +69,30 @@ def _checked_samples(values, check_cancelled):
         yield value
 
 
+def exact_finite_mean(values, *, check_cancelled=lambda: None) -> Fraction:
+    """Keep a finite mean exact when it will be subtracted from another mean."""
+    values = np.asarray(values)
+    exact = _binary_total(values, check_cancelled)
+    if exact is not None:
+        total, denominator = exact
+        check_cancelled()
+        return Fraction(total, denominator * values.size)
+    return sum((sample_fraction(v) for v in _checked_samples(values, check_cancelled)), Fraction()) / values.size
+
+
 def finite_mean(values, *, check_cancelled=lambda: None):
     """Mean finite recorded samples, retaining integer and decimal precision."""
     values = np.asarray(values)
     # Extended floats also lose recorded residuals when math.fsum converts
     # each input to a Python float before summing. Reuse exact binary totals.
     if values.dtype.kind in "iuO" or (values.dtype.kind == "f" and values.dtype.itemsize > 8):
-        exact = _binary_total(values, check_cancelled)
-        if exact is not None:
-            total, denominator = exact
-            check_cancelled()
-            try:
-                return float(Fraction(total, denominator * values.size))
-            except OverflowError:
-                # A finite extended mean may exceed the display float range.
-                # Retain the ordinary float path's signed infinity result.
-                return math.inf if total > 0 else -math.inf
-        return float(sum((sample_fraction(v) for v in _checked_samples(values, check_cancelled)), Fraction()) / values.size)
+        mean = exact_finite_mean(values, check_cancelled=check_cancelled)
+        try:
+            return float(mean)
+        except OverflowError:
+            # A finite extended mean may exceed the display float range.
+            # Retain the ordinary float path's signed infinity result.
+            return math.inf if mean > 0 else -math.inf
     try:
         return math.fsum(_checked_samples(values, check_cancelled)) / values.size
     except OverflowError:

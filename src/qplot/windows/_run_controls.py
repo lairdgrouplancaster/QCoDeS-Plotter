@@ -184,16 +184,6 @@ class RunControlsMixin:
         self.exportCsvButton.setToolButtonStyle(
             QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon
             )
-        def update_export_scope():
-            run = self.run_idBox.text().strip()
-            measurement = self.measurementBox.text().strip()
-            scope = "all measurements" if measurement == "*" else f"measurement {measurement}"
-            description = f"Export {scope} from run {run} as CSV (raw values)."
-            self.exportCsvButton.setToolTip(description)
-            self.exportCsvButton.setAccessibleDescription(description)
-        self.run_idBox.textChanged.connect(update_export_scope)
-        self.measurementBox.textChanged.connect(update_export_scope)
-        update_export_scope()
         self.exportCsvButton.setAccessibleName("Export raw measurement values to CSV")
         self.exportCsvButton.setFixedHeight(26)
         self.exportCsvButton.clicked.connect(self.exportRunCsv)
@@ -307,6 +297,17 @@ class RunControlsMixin:
             valid_measurement = False
         can_plot = target_available and valid_measurement
         can_refresh = reads_enabled and (has_database or bool(getattr(self, "windows", ())))
+
+        # Selecting a row updates the ID with textChanged blocked. Keep the
+        # announced target in step with both table selection and typed edits.
+        export_button = getattr(self, "exportCsvButton", None)
+        if export_button is not None:
+            run = self.run_idBox.text().strip()
+            scope = "all measurements" if measurement in ("", "*") else f"measurement {measurement}"
+            description = (f"Export {scope} from run {run} as CSV (raw values)."
+                           if run else "Select or enter a run to export raw values as CSV.")
+            export_button.setToolTip(description)
+            export_button.setAccessibleDescription(description)
 
         def enable(names, enabled):
             for name in names:

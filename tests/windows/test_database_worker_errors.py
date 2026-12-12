@@ -2,11 +2,20 @@
 
 import sqlite3
 import sys
+import threading
 import time
+from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from PyQt6 import QtTest, QtWidgets
+from qcodes.dataset import (
+    Measurement,
+    initialise_or_create_database_at,
+    load_or_create_experiment,
+)
+from qcodes.dataset.sqlite.database import connect
 
 from qplot import diagnostics
 from qplot.datahandling import database as database_module
@@ -30,7 +39,9 @@ from qplot.windows import _database_refresh_ui as refresh_ui
 from qplot.windows import main as main_window
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._error_dialog import ErrorDialog
+from qplot.windows._export_tasks import start_export_task
 from tests._window_lifecycle import close_main_window
+from tests.support.windows.plot_integration import force_snapshot_fallback
 
 pytestmark = pytest.mark.timeout(90)
 
@@ -223,6 +234,94 @@ def test_load_startup_failure_preserves_view_and_allows_retry(
     assert not errors and not uncaught
     assert window.fileTextbox.text() == str(target)
     assert _artifacts(target) == before
+
+
+@pytest.mark.parametrize("rollback_fails", [False, True], ids=["restored", "closed"])
+def test_failed_publication_keeps_plots_only_if_rollback_succeeds(
+    tmp_path, error_window, monkeypatch, rollback_fails,
+):
+    window, errors, uncaught = error_window
+    previous, target = tmp_path / "previous.db", tmp_path / "target.db"
+    _create_database(previous, "previous_signal")
+    _create_database(target, "target_signal")
+    protected = {path: _artifacts(path) for path in (previous, target)}
+    assert window.load_file(str(previous))
+    _wait_published_metadata(window)
+    window.openPlot(window._selected_run_guid)
+    _process_until(lambda: window.windows and hasattr(window.windows[0], "axis_data")
+                   and not window.windows[0].worker.running)
+    plot, = window.windows
+    handle = window.dataset_holder[plot._dataset_key]
+    service = window._trusted_read_service
+    reloads, confirmations, closing = [], [], []
+    plot.make_ds.connect(reloads.append)
+    plot.closed.connect(lambda _plot: closing.append(service.closing or service.closed))
+
+    def decline(*args, **kwargs):
+        confirmations.append(args)
+        return False
+
+    monkeypatch.setattr("qplot.windows._plotWin.confirm_action", decline)
+    monkeypatch.setattr(main_window, "confirm_action", decline)
+    monkeypatch.setattr(main_window, "ask_confirmation_with_dont_ask_again", decline)
+
+    started, release = threading.Event(), threading.Event()
+    destination = tmp_path / "plot.csv"
+
+    def write_export(filename, *_args):
+        Path(filename).write_bytes(b"x,y\n1,2\n")
+        started.set()
+        assert release.wait(30)
+
+    add_runs = window.RunList.addRuns
+    attempts = 0
+
+    def fail_publication(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1 or rollback_fails:
+            raise RuntimeError("Run list insertion failed")
+        return add_runs(*args, **kwargs)
+
+    task = start_export_task(plot, title="Plot data", destination=destination, writer=write_export)
+    try:
+        _process_until(started.is_set)
+        stage = Path(task.stage.stage_path)
+        with monkeypatch.context() as failure:
+            failure.setattr(window.RunList, "addRuns", fail_publication)
+            assert window.load_file(str(target))
+            _process_until(lambda: errors or uncaught)
+        _wait_idle(window)
+        assert attempts == 2 and not uncaught and not confirmations and not reloads
+        assert window.loadDatabaseButton.isEnabled() and not window.databaseLoadFrame.isVisible()
+        assert task.cancelled == rollback_fails
+        if rollback_fails:
+            assert errors[0][0] == "Database Recovery Failed"
+            assert closing == [False]
+            assert not window.windows and not window.dataset_holder
+            assert window.fileTextbox.text() == ""
+            _process_until(lambda: service.wait_closed(0))
+        else:
+            assert errors[0][0] == "Database Load Failed"
+            assert window.windows == [plot] and plot.isVisible()
+            assert window.dataset_holder[plot._dataset_key] is handle
+            assert window._trusted_read_service is service
+            assert window.fileTextbox.text() == str(previous)
+    finally:
+        release.set()
+        _process_until(lambda: task.done)
+    assert task.stage.closed and not stage.exists() and not window._export_task_manager.tasks
+    if rollback_fails:
+        assert not destination.exists()
+    else:
+        assert destination.read_bytes() == b"x,y\n1,2\n"
+    errors.clear()
+    assert window.load_file(str(target))
+    _wait_published_metadata(window)
+    assert not errors and not uncaught
+    assert window.fileTextbox.text() == str(target)
+    for path, before in protected.items():
+        assert _artifacts(path) == before
 
 
 @pytest.mark.parametrize("prior_loaded", [False, True], ids=["initial", "switch"])
@@ -491,6 +590,80 @@ def test_refresh_and_detail_workers_present_sanitized_errors(
     _wait_idle(window)
     assert len(errors) == 1
     assert _artifacts(path) == before
+
+
+@pytest.mark.parametrize("delay", ["none", "basic", "shape"])
+def test_snapshot_refresh_keeps_completed_grid_after_initial_details(
+    tmp_path, error_window, monkeypatch, delay,
+):
+    window, errors, _ = error_window
+    force_snapshot_fallback(monkeypatch)
+    captured, release = threading.Event(), threading.Event()
+    if delay != "none":
+        worker = (detail_ui.DatabaseDetailWorker if delay == "basic"
+                  else detail_ui.DatabaseExpensiveDetailWorker)
+        emit = worker._emit_batch_ready
+
+        def hold_first_batch(self, batch):
+            if not captured.is_set():
+                assert batch[1]["result_count"] == 2 and not batch[1]["is_completed"]
+                captured.set()
+                assert release.wait(30)
+            emit(self, batch)
+
+        monkeypatch.setattr(worker, "_emit_batch_ready", hold_first_batch)
+
+    path = tmp_path / "grid.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    with closing(connect(str(path))) as writer:
+        experiment = load_or_create_experiment("grid", "sample", conn=writer)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter("x")
+        measurement.register_custom_parameter("y")
+        measurement.register_custom_parameter("z", setpoints=("x", "y"))
+        measurement.set_shapes({"z": (2, 3)})
+        try:
+            with measurement.run(write_in_background=False) as saver:
+                def append(start, stop):
+                    for index in range(start, stop):
+                        saver.add_result(("x", index // 3), ("y", index % 3), ("z", 10 + index))
+                    saver.flush_data_to_database(block=True)
+
+                append(0, 2)
+                before = _artifacts(path)
+                assert window.load_file(str(path))
+                if delay == "none":
+                    _wait_idle(window)
+                else:
+                    _process_until(lambda: captured.is_set() and
+                                   not detail_channel(window, delay == "basic").active)
+                preview = window.infoBox.preview
+                _process_until(lambda: not preview.active and not preview.queue)
+                item = window.RunList._item_for_guid(saver.dataset.guid)
+                assert item in window.RunList.watching
+                if delay != "basic":
+                    assert item.run_metadata["read_setpoint_count"] == 2
+                assert _artifacts(path) == before
+                append(2, 6)
+            before = _artifacts(path)
+            window.refreshMain()
+            _process_until(lambda: not window._database_refresh_active)
+            assert item.run_metadata["result_count"] == 6 and item.run_metadata["is_completed"]
+        finally:
+            release.set()
+        _wait_idle(window)
+        assert not errors
+        assert item not in window.RunList.watching
+        assert item.run_metadata["result_count"] == 6
+        assert item.run_metadata.get("read_setpoint_count") in (None, 6)
+        assert item.text(window.RunList.cols.index("Setpoints")) == "6 = 2 × 3"
+        assert item.text(window.RunList.cols.index("Status")) == "Completed"
+        details = window.infoBox
+        assert details.overview.item(details._overview_row("Status"), 1).text() == "Completed"
+        row = details._overview_row("Data points")
+        if row is not None:
+            assert details.overview.item(row, 1).text() == "6 = 2 × 3"
+        assert _artifacts(path) == before
 
 
 @pytest.mark.parametrize("boundary", ["create_worker", "connect_worker", "submit_worker"])

@@ -34,8 +34,10 @@ from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
 from qplot.diagnostics import log_exception
 from qplot.testdata import (
     GenerationCancelled,
+    GenerationDestinationState,
     example_csv_contents,
     generate_database,
+    generation_destination_state,
     instruction_collection_contents,
 )
 
@@ -86,6 +88,7 @@ class TestDatabaseGenerationWorker(QtCore.QRunnable):
         database_path,
         overwrite=False,
         *,
+        confirmed_destination: GenerationDestinationState | None = None,
         read_services=(),
         cloud_sync_timeout=DATABASE_CLOUD_SYNC_TIMEOUT_SECONDS,
     ):
@@ -93,11 +96,19 @@ class TestDatabaseGenerationWorker(QtCore.QRunnable):
         self.signals = TestDatabaseGenerationSignals()
         self.specifications = list(specifications)
         self.database_path = str(database_path)
-        self.overwrite = overwrite
+        # Direct worker callers grant overwrite permission at construction.
+        # The GUI has already pinned its approval before asking the user.
+        if overwrite and confirmed_destination is None:
+            confirmed_destination = generation_destination_state(Path(self.database_path))
+        self.confirmed_destination = confirmed_destination if overwrite else None
         self._read_services = tuple(read_services)
         self.cloud_sync_timeout = cloud_sync_timeout
         self._cancelled = threading.Event()
         self._publication_completed = threading.Event()
+
+    @property
+    def overwrite(self) -> bool:
+        return self.confirmed_destination is not None
 
     def cancel(self):
         """Request cooperative cancellation and temporary-file cleanup."""
@@ -107,11 +118,12 @@ class TestDatabaseGenerationWorker(QtCore.QRunnable):
         error: Exception | None = None
         try:
             self._wait_for_read_services()
-            self._prefetch_existing_output()
+            confirmed = self._prefetch_existing_output()
             generate_database(
                 self.specifications,
                 self.database_path,
                 overwrite=self.overwrite,
+                confirmed_destination=confirmed,
                 cancelled_callback=self._cancelled.is_set,
                 publication_callback=self._publication_completed.set,
                 run_started_callback=self.signals.run_started.emit,
@@ -137,14 +149,15 @@ class TestDatabaseGenerationWorker(QtCore.QRunnable):
         """Materialise an online-only replacement target using read-only I/O."""
         if self._cancelled.is_set():
             raise GenerationCancelled("Test-database generation was cancelled")
-        if not self.overwrite or not database_is_likely_cloud_placeholder(
+        confirmed = self.confirmed_destination
+        if confirmed is None or not database_is_likely_cloud_placeholder(
             self.database_path
         ):
-            return
+            return confirmed
         path = Path(self.database_path)
-        before = path.lstat()
-        if not stat.S_ISREG(before.st_mode):
-            return  # The generator rejects special files without opening them.
+        generation_destination_state(path, confirmed=confirmed)
+        if not stat.S_ISREG(confirmed.mode):
+            return confirmed  # The generator rejects special files without opening them.
         try:
             prefetch_database_file_with_timeout(
                 self.database_path,
@@ -156,16 +169,16 @@ class TestDatabaseGenerationWorker(QtCore.QRunnable):
             raise GenerationCancelled(
                 "Test-database generation was cancelled"
             ) from error
-        after = path.lstat()
+        after = generation_destination_state(path)
         # Hydration may change ctime and cloud flags, but must not silently
         # redirect overwrite consent to another file or another data version.
-        fields = ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns")
-        if any(getattr(before, field) != getattr(after, field) for field in fields):
+        if after is None or confirmed._replace(ctime_ns=after.ctime_ns) != after:
             raise RuntimeError(
                 "The existing output database changed while downloading from cloud "
                 "storage. No replacement was generated. Retry or choose another output path."
             )
         self.signals.status.emit(f"Generating test database {path.name}...")
+        return after
 
     def _wait_for_read_services(self):
         """Release qPlot's old file handles before generating their replacement."""
@@ -376,7 +389,7 @@ class SyntheticDatabaseActionsMixin:
                 return False
             specifications = review.specifications
             database_path = review.database_path
-            overwrite = review.overwrite
+            confirmed_destination = review.confirmed_destination
         finally:
             review.deleteLater()
         if (
@@ -390,7 +403,7 @@ class SyntheticDatabaseActionsMixin:
 
         try:
             self._start_test_database_generation(
-                specifications, database_path, overwrite
+                specifications, database_path, confirmed_destination
             )
         except Exception as error:
             # Construction, signal wiring and pool submission all precede a
@@ -409,7 +422,7 @@ class SyntheticDatabaseActionsMixin:
             return False
         return True
 
-    def _start_test_database_generation(self, specifications, database_path, overwrite):
+    def _start_test_database_generation(self, specifications, database_path, confirmed_destination):
         """Release matching readers and hand generation to the worker pool."""
         file_textbox = getattr(self, "fileTextbox", None)
         current_database = file_textbox.text() if file_textbox is not None else ""
@@ -440,7 +453,8 @@ class SyntheticDatabaseActionsMixin:
         worker = TestDatabaseGenerationWorker(
             specifications,
             database_path,
-            overwrite=overwrite,
+            overwrite=confirmed_destination is not None,
+            confirmed_destination=confirmed_destination,
             read_services=read_services,
             cloud_sync_timeout=(
                 self.config.get("runtime_settings.cloud_sync_timeout")

@@ -12,6 +12,7 @@ from ._mixed_plots import MixedPlotMixin
 from ._native_transforms import NativePlotDataItem
 from ._plot1d_snap import Plot1DSnapMixin, _line_snap_data
 from ._plot_data_viewbox import coordinate_viewbox
+from ._plot_marquee import _snapped_span
 from ._plotWin import plotWidget
 
 
@@ -100,7 +101,7 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
         return QtCore.QRectF(
             boundaries[left_index],
             rect.top(),
-            boundaries[right_index] - boundaries[left_index],
+            _snapped_span(boundaries[left_index], boundaries[right_index]),
             rect.height(),
             )
 

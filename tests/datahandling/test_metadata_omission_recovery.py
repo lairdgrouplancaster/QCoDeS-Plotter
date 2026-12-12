@@ -79,6 +79,11 @@ def test_live_metadata_recovery_removes_only_obsolete_raw_omissions(tmp_path, fi
         helper_pid = service.liveness().helper_pid
         assert set(original.unavailable_fields) == set(fields)
         assert original.presentation.raw.status == "truncated"
+        metadata_missing = bool(set(fields) - {"snapshot", "name"})
+        metadata = original.presentation.metadata
+        assert metadata.status == ("truncated" if metadata_missing else "empty")
+        if metadata_missing:
+            assert [node.key for node in metadata.nodes] == ["[truncated]"]
         _assert_protected_artifacts_unchanged(before, _artifact_state(database))
 
         remaining = set(fields)
@@ -107,6 +112,14 @@ def test_live_metadata_recovery_removes_only_obsolete_raw_omissions(tmp_path, fi
                 assert dict(detail.metadata)[name] == value
             assert set(detail.unavailable_fields) == remaining
             assert detail.run.unavailable_fields == detail.unavailable_fields
+            assert (detail.presentation.metadata.status == "truncated") == bool(
+                remaining - {"snapshot", "name"}
+            )
+            if "operator_note" in fields and "operator_note" not in remaining:
+                assert any(
+                    node.key == "operator_note" and node.value == "recovered operator_note"
+                    for node in detail.presentation.metadata.nodes
+                )
             assert detail.presentation.raw.status == (
                 "truncated" if remaining else "available"
             )

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from qplot.datahandling.complex_data import contains_complex
+from qplot.datahandling.complex_data import contains_complex, promote_complex_samples
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
     integer_preserving_dtype,
@@ -197,7 +197,7 @@ class VolumeStore:
             samples = concatenate_record_samples(parts)
             if any(np.dtype(name).kind == "c" for name in source_dtypes):
                 dtype = np.result_type(np.complex128, *(np.dtype(name) for name in source_dtypes))
-                samples = _complex_plane_samples(samples, dtype, check)
+                samples = promote_complex_samples(samples, dtype, check)
             finite = numeric_isfinite(samples)
             cells = (np.searchsorted(ys, y_values[finite]), np.searchsorted(xs, x_values[finite]))
             np.add.at(counts, cells, 1)
@@ -254,21 +254,3 @@ def _latest_reading_grid(samples, finite, cells, shape, repeated, check):
     present = latest >= 0
     grid[present] = samples[latest[present]]
     return grid
-
-
-def _complex_plane_samples(samples, dtype, check):
-    """Promote all records of a complex volume without rounding an integer reading."""
-    if samples.dtype.kind not in "iuO":
-        return samples.astype(dtype, copy=False)
-    result = np.empty(samples.shape, dtype=dtype)
-    for start in range(0, samples.size, 4096):
-        check()
-        batch = slice(start, start + 4096)
-        original = samples[batch]
-        result[batch] = original
-        if samples.dtype.kind in "iu" and samples.dtype.itemsize < 8:
-            continue
-        for value, promoted in zip(original, result[batch], strict=True):
-            if isinstance(value, (int, np.integer)) and int(value) != int(promoted.real):
-                raise ValueError("A recorded integer cannot be represented exactly in this complex volume.")
-    return result

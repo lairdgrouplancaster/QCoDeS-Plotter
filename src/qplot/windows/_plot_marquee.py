@@ -16,7 +16,11 @@ from qplot.tools.sample_statistics import (
 )
 
 from ._plot_host import PlotHost
-from ._plot_transform_labels import native_axis_quantities, quantity_text
+from ._plot_transform_labels import (
+    native_axis_quantities,
+    quantity_text,
+    statistics_row,
+)
 from ._small_dialogs import (
     close_default,
     dialog_layout,
@@ -36,6 +40,14 @@ def _nearest_position(count: int, position: Callable[[int], float], value: float
     if upper == 0 or upper == count:
         return min(upper, count - 1)
     return upper - 1 if value - position(upper - 1) <= position(upper) - value else upper
+
+
+def _snapped_span(low: float, high: float) -> float:
+    """Keep QRectF's reconstructed high edge inside the snapped interval."""
+    span = high - low
+    # Even one rounding step past a boundary adds the next sample when
+    # the rectangle is snapped again for statistics or after a refresh.
+    return nextafter(span, 0.) if low + span > high else span
 
 
 def _moved_interval(
@@ -59,10 +71,7 @@ def _moved_interval(
     # irregular axis. Their centres are ordered, so no full scan is required.
     index = _nearest_position(len(edges) - width, centre, low / 2 + high / 2 + delta)
     left, right = float(edges[index]), float(edges[index + width])
-    span = right - left
-    # QRectF reconstructs its high edge by addition. Do not let rounding
-    # include the next cell when the selection is used for statistics.
-    return left, nextafter(span, 0.) if left + span > right else span
+    return left, _snapped_span(left, right)
 
 
 class _MarqueeDragState(TypedDict):
@@ -80,7 +89,7 @@ if TYPE_CHECKING:
     class _PlotMarqueeBase(PlotHost, qtw.QMainWindow):
         _dataset_key: DatasetKey
         _marquee_drag_state: _MarqueeDragState | None
-        _marquee_stats_dialog: qtw.QDialog
+        _marquee_stats_dialog: qtw.QDialog | None
         marquee: QtCore.QRectF | None
         marquee_handles: Any
         marquee_highlight: qtw.QGraphicsRectItem
@@ -153,6 +162,13 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
         item._qplot_ui_overlay = True
         viewbox.addItem(item, ignoreBounds=True)
         self.__dict__.setdefault("_plot_overlay_viewboxes", {})[id(item)] = viewbox
+
+    def _remove_plot_overlay(self, item: Any) -> None:
+        """Detach a decoration directly from the ViewBox that owns it."""
+
+        owner = self.__dict__.get("_plot_overlay_viewboxes", {}).pop(id(item), None)
+        if owner is not None:
+            owner.removeItem(item)
 
     def _marquee_viewbox(self) -> Any:
         """Return the coordinate owner for marquee graphics and navigation."""
@@ -427,6 +443,13 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
 
         dialog = self._new_marquee_stats_dialog(stats_text)
         self._marquee_stats_dialog = dialog
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def forget_report() -> None:
+            if self._marquee_stats_dialog is dialog:
+                self._marquee_stats_dialog = None
+
+        dialog.finished.connect(forget_report)
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
@@ -567,16 +590,15 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
             # an unrepresentable mean/spread. Keep its geometry and Copy
             # action available without presenting a false zero summary.
             lines.append("Statistics: Selected values are outside the statistics display range.")
-            return "\n".join(lines)
+        else:
+            lines.extend((
+                f"Average: {self.formatNum(average)}",
+                f"Standard deviation: {self.formatNum(deviation)}",
+                f"Max: {self.formatNum(float(values.max()))}",
+                f"Min: {self.formatNum(float(values.min()))}",
+                ))
 
-        lines.extend((
-            f"Average: {self.formatNum(average)}",
-            f"Standard deviation: {self.formatNum(deviation)}",
-            f"Max: {self.formatNum(float(values.max()))}",
-            f"Min: {self.formatNum(float(values.min()))}",
-            ))
-
-        return "\n".join(lines)
+        return "\n".join(map(statistics_row, lines))
 
     def copy_marquee_stats_to_clipboard(self, stats_text: str | None = None) -> bool:
         if stats_text is None:

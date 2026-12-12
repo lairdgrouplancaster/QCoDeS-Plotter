@@ -1,10 +1,12 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pyqtgraph as pg
-from PyQt6 import QtCore, QtGui
+import pytest
+from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.configuration.config import config
@@ -18,6 +20,7 @@ from qplot.windows._window_controls import (
     ask_confirmation_with_dont_ask_again,
 )
 from qplot.windows.plot2d import plot2d
+from tests.support.windows.pending_close_all_publication import _protected_artifacts
 from tests.support.windows.plot_integration import build_line_database, wait_for
 from tests.support.windows.typed_run_keyboard_launch import (
     typed_run_window as typed_run_window,
@@ -555,6 +558,37 @@ def test_recent_database_save_failure_keeps_menu_and_load_usable(typed_run_windo
     assert not notice.details.text()
 
 
+def test_missing_recent_database_can_be_retried_when_available(typed_run_window, tmp_path):
+    window, runs = typed_run_window
+    current = window.fileTextbox.text()
+    returning = tmp_path / "returning.db"
+    history = [current, str(returning)]
+    key = "file.recent_file_paths"
+    window.config.update(key, history)
+    window.refresh_recent_database_menu()
+    _, retry = window.recentDatabaseMenu.actions()
+
+    assert retry.isEnabled()
+    with patch.object(window, "show_error") as error:
+        retry.trigger()
+        error.assert_called_once_with(
+            "Database Load Failed", "The selected database file could not be found.", str(returning),
+        )
+    assert not window._database_load_active
+    assert window.fileTextbox.text() == current
+    assert window._selected_run_guid == runs[-1][1]
+    assert config().get(key) == history
+    assert not returning.exists()
+
+    _, guid, _ = build_line_database(returning, 5)
+    baseline = _protected_artifacts(returning)
+    retry.trigger()
+    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    assert window.fileTextbox.text() == str(returning)
+    assert config().get(key) == [str(returning), current]
+    assert _protected_artifacts(returning) == baseline
+
+
 def test_recent_database_menu_disambiguates_only_shared_names(typed_run_window, tmp_path):
     window, _runs = typed_run_window
     paths = [tmp_path / "first" / "raw" / "data.db", tmp_path / "next" / "raw" / "data.db",
@@ -565,6 +599,51 @@ def test_recent_database_menu_disambiguates_only_shared_names(typed_run_window, 
     labels = [Path(action.text().split(". ", 1)[1]) for action in actions]
     assert labels == [Path("first/raw/data.db"), Path("next/raw/data.db"), Path("other/data.db"), Path("one.db")]
     assert [action.toolTip() for action in actions] == list(map(str, paths))
+
+
+def test_recent_database_menu_distinguishes_unicode_folders_without_changing_paths(
+    typed_run_window, tmp_path,
+):
+    window, _runs = typed_run_window
+    # On Windows, Path treats these as equal even when the recent-file keys
+    # and filesystem distinguish them. Qt also renders both signs alike.
+    names = ("Lab Ω", "Lab Ω")
+    if os.path.normcase(names[0]) == os.path.normcase(names[1]):
+        pytest.skip("This platform treats the two folders as a single recent-file key")
+    paths = [str(tmp_path / name / "raw" / "A&B.db") for name in names]
+    window._session_recent_database_paths = paths
+    window.refresh_recent_database_menu()
+    actions = window.recentDatabaseMenu.actions()
+    assert [action.toolTip() for action in actions] == paths
+    for action, name, code in zip(actions, names, ("U+03A9", "U+2126"), strict=True):
+        assert name in action.text() and code in action.text()
+        assert "A&&B.db" in action.text()
+
+    # Prefer another parent directory when that resolves the ambiguity.
+    paths = [str(tmp_path / lab / name / "A&B.db")
+             for lab, name in zip(("East", "West"), names, strict=True)]
+    window._session_recent_database_paths = paths
+    window.refresh_recent_database_menu()
+    assert [a.text() for a in window.recentDatabaseMenu.actions()] == [
+        f"1. {Path('East/Lab Ω/A&&B.db')}", f"2. {Path('West/Lab Ω/A&&B.db')}",
+    ]
+
+
+def test_recent_menu_releases_actions_even_when_trigger_rebuilds_menu(typed_run_window):
+    window, _runs = typed_run_window
+    current = window.fileTextbox.text()
+    old_action, = window.recentDatabaseMenu.actions()
+    window._session_recent_database_paths = []
+    window.refresh_recent_database_menu()
+    empty_action, = window.recentDatabaseMenu.actions()
+    window._session_recent_database_paths = [current]
+    window.refresh_recent_database_menu()
+    reload_action, = window.recentDatabaseMenu.actions()
+    reload_action.trigger()
+    assert window.fileTextbox.text() == current
+    assert [a.toolTip() for a in window.recentDatabaseMenu.actions()] == [current]
+    qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert all(sip.isdeleted(action) for action in (old_action, empty_action, reload_action))
 
 
 def test_reset_only_discards_session_history_after_successful_save(typed_run_window):

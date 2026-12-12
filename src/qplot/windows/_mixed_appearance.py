@@ -1,5 +1,6 @@
 """One appearance list with controls for the selected renderer type."""
 
+from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +25,7 @@ from ._window_controls import pending_plot_export_message
 
 if TYPE_CHECKING:
     from ._mixed_plots import MixedPlotMixin
+    from ._plot_axis_scaling import _AxisSettings, _RangeLink
 
 _KIND_ROLE = int(QtCore.Qt.ItemDataRole.UserRole) + 1
 _COMMON_PROPERTIES = ("visible", "opacity", "x_axis", "y_axis")
@@ -91,7 +93,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         for button in self.appearance_buttons.buttons():
             if isinstance(button, qtw.QPushButton):
                 button.setAutoDefault(False)
-        self.setWindowTitle(f"{owner.windowTitle()} — Plot settings")
+        owner.windowTitleChanged.connect(self._set_plot_title)
+        self._set_plot_title(owner.windowTitle())
         self.table.setObjectName("plotAppearanceTable")
         self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels(["Run", "Preview", "Measurement", ""])
@@ -188,6 +191,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         self.heatmap_controls.color_scale_button.clicked.connect(lambda: self.owner.open_colour_map_chooser(self))
         self._opening_axes = {}
         self._edited_axes = set()
+        self._linked_previews = {}
 
     def show_page(self, name):
         page = {"Datasets": 0, "Axes": 1, "Axis scales": 1, "Colour scale": 2}[name]
@@ -243,6 +247,40 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         if self.owner is self._session_root:
             self._opening_axes = {sides[axis]: saved for axis, saved in self._opening_axes.items()}
             self._edited_axes = {sides[axis] for axis in self._edited_axes}
+
+    def remember_linked_preview(self, link, before, after):
+        # Keep the beginning of a sequence of edits. A subsequent independent
+        # change in the other plot instead establishes a new starting point.
+        opening, previous = self._linked_previews.get(link, (before, before))
+        self._linked_previews[link] = (opening if previous == before else before, after)
+
+    def retarget_saved_links(self, destinations: dict["_RangeLink", "_RangeLink | None"]) -> None:
+        """Keep both the opening link and any linked previews on the promoted plot."""
+        def retarget(settings: "_AxisSettings") -> "_AxisSettings":
+            # A different plot may already have closed. Its weak reference
+            # cannot be hashed for the first time after collection.
+            if settings.linked is None or settings.linked.owner() is None:
+                return settings
+            target = destinations.get(settings.linked, settings.linked)
+            return settings if target is settings.linked else replace(settings, linked=target)
+
+        self._opening_axes = {axis: retarget(saved) for axis, saved in self._opening_axes.items()}
+        self._linked_previews = {
+            target: (retarget(opening), retarget(preview))
+            for link, (opening, preview) in self._linked_previews.items()
+            if (target := destinations.get(link, link)) is not None
+        }
+
+    def _revert_linked_previews(self):
+        for link, (opening, preview) in self._linked_previews.items():
+            endpoint = link.endpoint()
+            if endpoint is None:
+                continue
+            target = link.owner()
+            _, axis = endpoint
+            if target._capture_axis_settings(axis) == preview:
+                target._restore_axis_settings(axis, opening, clear_draft=False)
+        self._linked_previews.clear()
 
     def _build_whole_plot_controls(self):
         self.whole_plot_group = qtw.QGroupBox("Whole plot")
@@ -444,6 +482,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             self._session_active = True
             self._opening_axes.clear()
             self._edited_axes.clear()
+            self._linked_previews.clear()
             self._activate_settings_page(self.pages.currentIndex())
         self._fit_default_size()
 
@@ -458,8 +497,13 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         source = owner if item is owner or item is owner.__dict__.get("line") else item.from_win
         return kind, source._dataset_key, source.param.name
 
+    def _set_plot_title(self, title: str) -> None:
+        self.setWindowTitle(f"{title} — Plot settings")
+
     def _bind_owner(self, owner):
         if owner is not self.owner:
+            self.owner.windowTitleChanged.disconnect(self._set_plot_title)
+            owner.windowTitleChanged.connect(self._set_plot_title)
             for page, attr in ((self.axes_page, "_axis_scale_dialog"), (self.colour_page, "colorbar_scale_dialog")):
                 content = page.takeWidget()
                 if content is not None:
@@ -475,7 +519,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         owner._appearance_action_token = self._action_token
         self.heatmap_controls.owner = owner
         self.setParent(owner, self.windowFlags())
-        self.setWindowTitle(f"{owner.windowTitle()} — Plot settings")
+        self._set_plot_title(owner.windowTitle())
         for name in ("_plot_appearance_dialog", "_trace_appearance_dialog", "_heatmap_appearance_dialog"):
             owner.__dict__[name] = self
 
@@ -536,7 +580,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         removed = dict(self._preview_removed)
         self._preview_removed.clear()
         try:
-            if removed and self.owner.remove_plot_items(list(removed)) is None:
+            committed = self.owner.remove_plot_items(list(removed)) if removed else self.owner
+            if committed is None:
                 self._preview_removed = removed
                 self._session_finishing = False
                 self.show()
@@ -548,12 +593,14 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             qtw.QMessageBox.critical(self, "Could not apply plot settings", str(error))
             return
         self._session_active = False
+        self._linked_previews.clear()
         for window in self._preview_owners:
             window._appearance_action_token = None
         self._preview_removed.clear()
         for window in self._preview_owners[:-1]:
             window._appearance_preview_hidden = False
-            close_superseded_plot(window)
+            with window._pause_following_range_links(replacement=committed):
+                close_superseded_plot(window)
         super().accept()
         self._session_finishing = False
 
@@ -580,6 +627,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
                 if extras:
                     root.remove_plot_items(extras)
                 self.revert_appearance()
+                self._revert_linked_previews()
                 for axis in self._edited_axes:
                     root._restore_axis_settings(axis, self._opening_axes[axis])
                 root._appearance_preview_hidden = False

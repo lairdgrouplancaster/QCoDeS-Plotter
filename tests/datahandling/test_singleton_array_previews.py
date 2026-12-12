@@ -18,6 +18,7 @@ from qplot.datahandling.parameter_data import (
     flatten_record_columns,
     parameter_data_for_export,
 )
+from qplot.datahandling.qcodes_cache import update_cache_parameter_data
 from qplot.datahandling.readonly import load_by_id_read_only
 from qplot.datahandling.trusted_derived_rendering import render_trusted_derived_payload
 from qplot.datahandling.trusted_live_queries import (
@@ -141,8 +142,8 @@ def test_datasaver_scalar_setpoint_registered_as_array_gets_preview(tmp_path):
 
 def _run(dataset, **kwargs):
     params = {parameter.name: parameter for parameter in dataset.get_parameters()}
-    worker = workers.loader(dataset.cache, params["signal"], params,
-                            {"x": "x", "y": "slow"}, **kwargs)
+    axes = {"x": "x", "y": "slow"} if "slow" in params else {"x": "x"}
+    worker = workers.loader(dataset.cache, params["signal"], params, axes, **kwargs)
     worker.setAutoDelete(False)
     errors, finished = [], []
     worker.emitter.errorOccurred.connect(errors.append)
@@ -152,6 +153,49 @@ def _run(dataset, **kwargs):
     assert finished == [True]
     assert worker._sql_connection is None
     return worker
+
+
+@pytest.mark.parametrize("heatmap", [False, True], ids=["line", "heatmap"])
+@pytest.mark.parametrize("rank", [2, 4])
+@pytest.mark.parametrize("complex_signal", [False, True])
+def test_single_sample_records_align_different_singleton_ranks(
+    tmp_path, heatmap, rank, complex_signal,
+):
+    x = [1., 3., 3., 1.]
+    slow = [2., 2., 4., 4.]
+    z = np.array([3., 4., 7., 5.])
+    if complex_signal:
+        z = z + 1j * (10 + z)
+    # DataSaver stores a scalar array setpoint as (1,) while leaving the
+    # one-sample reading's dimensions intact.
+    records = [
+        ([y] if heatmap else []) + [u, np.full((1,) * rank, value)]
+        for u, y, value in zip(x, slow, z, strict=True)
+    ]
+    with _source(tmp_path, records, saver=True) as (path, run_id, _guid, _expected):
+        dataset = load_by_id_read_only(run_id, str(path))
+        try:
+            first = _run(dataset, complex_mode="real")
+            assert first.cache_data["signal"]["signal"].shape == (4,) + (1,) * rank
+            assert first.cache_data["signal"]["x"].shape == (4, 1)
+            assert update_cache_parameter_data(
+                dataset.cache, "signal", first.updated_read_status,
+                first.updated_write_status, first.cache_data,
+            )
+            for worker in (first, _run(dataset, read_data=False, complex_mode="real")):
+                assert worker.loaded_point_count == 4
+                if complex_signal:
+                    np.testing.assert_array_equal(worker.complex_samples.values, z)
+                    np.testing.assert_array_equal(worker.complex_samples.coordinates[0], x)
+                if heatmap:
+                    np.testing.assert_array_equal(worker.axis_data["x"], [1., 3.])
+                    np.testing.assert_array_equal(worker.axis_data["y"], [2., 4.])
+                    np.testing.assert_array_equal(worker.dataGrid, [[3., 4.], [5., 7.]])
+                else:
+                    np.testing.assert_array_equal(worker.axis_data["x"], x)
+                    np.testing.assert_array_equal(worker.axis_data["y"], z.real)
+        finally:
+            dataset.conn.close()
 
 
 @pytest.mark.parametrize("route", ["cache", "buffered", "streamed"])
@@ -363,10 +407,7 @@ def test_empty_singleton_records_keep_planned_samples_and_raw_csv(tmp_path, shap
 
 def test_initial_empty_singleton_cache_read_does_not_advance_acquisition(tmp_path):
     from qplot.datahandling.LoadFromDB import load_param_data_from_db
-    from qplot.datahandling.qcodes_cache import (
-        snapshot_cache_parameter_state,
-        update_cache_parameter_data,
-    )
+    from qplot.datahandling.qcodes_cache import snapshot_cache_parameter_state
 
     records = [[2., np.array([])], [3., np.array([4., 5., 6.])]]
     with _source(tmp_path, records, saver=True, shaped=True) as (path, run_id, _guid, _expected):

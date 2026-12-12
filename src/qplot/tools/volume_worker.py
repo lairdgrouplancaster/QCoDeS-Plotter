@@ -31,7 +31,11 @@ from qplot.datahandling.qcodes_cache import (
     snapshot_cache_parameter_state,
 )
 from qplot.datahandling.volume import VolumeStore
-from qplot.tools.operation_registry import OperationCall, OperationExecutionError
+from qplot.tools.operation_registry import (
+    OperationCall,
+    OperationExecutionError,
+    quotient_unit,
+)
 from qplot.tools.plot_result import capture_plot_result
 from qplot.tools.worker import PlotWorkCancelled, loader
 
@@ -75,8 +79,7 @@ def processed_plane(frame, operations, param, axis_params, *, check=lambda: None
         if axis in axis_params:
             coordinate = axis_params[axis]
             display_param.label = f"d({display_param.label or display_param.name})/d({coordinate.label or coordinate.name})"
-            if coordinate.unit:
-                display_param.unit = f"{display_param.unit or '1'}/{coordinate.unit}"
+            display_param.unit = quotient_unit(display_param.unit, coordinate.unit)
     check()
     return replace(frame, x=data["x"], y=data["y"], values=data["z"]), display_param
 

@@ -366,6 +366,18 @@ class SnapToTraceTestCase(unittest.TestCase):
 
         self.assertEqual(levels, [(0.5, 0.0), (0.1, 0.0)])
 
+    def test_unitless_tick_labels_preserve_steps_at_large_offsets(self):
+        axis = pg.AxisItem("bottom")
+        ticks_module._configure_major_ticks(axis, 3)
+        for offset, spacing in ((1e7, 5.), (-1e8, 2.), (12345678., 0.005)):
+            with self.subTest(offset=offset, spacing=spacing):
+                values = [offset + i * spacing for i in range(3)]
+                axis.setLabel(text="Count", units="")
+                axis.setRange(values[0], values[-1])
+                scale = axis.autoSIPrefixScale * axis.scale
+                labels = axis.tickStrings(values, scale, spacing)
+                self.assertEqual([float(label) / scale for label in labels], values)
+
     def test_real_axes_handle_narrow_vertical_reversed_and_log_ranges(self):
         for size in (1, 5, 10, 20):
             axis = pg.AxisItem("bottom")

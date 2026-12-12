@@ -14,24 +14,17 @@ from qcodes.dataset.descriptions.param_spec import ParamSpec
 
 from qplot.datahandling.complex_data import ComplexSamples
 from qplot.datahandling.plot_progress import PlotProgress
-from qplot.tools.plot_csv import CsvColumns, HeatmapCsv
-from qplot.tools.plot_result import capture_plot_result
+from qplot.tools.plot_csv import CsvColumns
+from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
 from qplot.tools.volume_cuts import extract_cut
 from qplot.tools.worker import loader
 
-from ._plot_csv_selection import selected_csv_measurements
+from ._plot_host import PlotHost
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
 from ._widgets import CopyableTableWidget
 from .plot1d import plot1d
 from .plot2d import plot2d
-
-
-def _exports_only_cut(cut, exporter):
-    """Row-wide cut metadata belongs only to exports of that trace alone."""
-    selected = selected_csv_measurements(cut, exporter)
-    items = cut.lines.values() if selected is None else (entry.item for entry in selected)
-    return all(item is cut.line for item in items)
 
 
 class CutLoader(loader):
@@ -45,6 +38,7 @@ class CutLoader(loader):
         self.source_param = source_param
         self.source_params = source_params
         self.source_complex_mode = source_complex_mode
+        self.source_signature: tuple[Any, ...] = ()
         self.cut_description = ""
         self.cut_metadata: tuple[tuple[str, object], ...] = ()
 
@@ -110,9 +104,10 @@ class _CutTargetItem(pg.TargetItem):
 
 
 class VolumeCut(plot1d):
+    _requires_volume_source = True
     _extra_publication_fields = (
         "_displayed_cut_metadata", "_displayed_description", "_coverage_counts", "_coverage_depths",
-        "_coverage_sizes", "_coverage_selection",
+        "_coverage_sizes", "_coverage_selection", "_displayed_cut_generation",
     )
 
     def __init__(self, dataset_key, param, source, selection, config, threadPool,
@@ -124,7 +119,7 @@ class VolumeCut(plot1d):
         self.slice_operations = source._applied_operations
         self.slice_operation_state = source._applied_operation_state
         self._registration = SourceConsumerRegistration(source)
-        self._source_signature = None
+        self._displayed_cut_generation = None
         self._displayed_cut_metadata = ()
         self._displayed_description = None
         self.marker = None
@@ -132,6 +127,7 @@ class VolumeCut(plot1d):
         synthetic = ParamSpec(param.name, "numeric", label=param.label, unit=param.unit,
                               depends_on=[selection.varying])
         super().__init__(dataset_key, synthetic, config, threadPool, dataset_holder, **kwargs)
+        self.end_wait.connect(self._cut_settled)
         self.cut_id = source._reserve_sweep_id()
         self.cut_color = pg.intColor(self.cut_id, hues=12)
         self._plot_source_info = (dataset_key.database_path, self.ds.run_id, f"{param.label or param.name} · cut {self.cut_id + 1}")
@@ -255,8 +251,8 @@ class VolumeCut(plot1d):
             entry.setText(repr(s.x_value if name == s.x else s.y_value))
         if self.marker is None:
             return
-        same_plane = self.source.axis_options == {"x": s.x, "y": s.y}
-        visible = same_plane and (s.kind == "d" or self.source._depth_value == s.depth_value)
+        same_plane = self.source._displayed_axes() == {"x": s.x, "y": s.y}
+        visible = same_plane and (s.kind == "d" or self.source.slice_frame.depth == s.depth_value)
         self.marker.setVisible(visible and not self._closed)
         with QtCore.QSignalBlocker(self.marker):
             if s.kind == "d":
@@ -323,7 +319,7 @@ class VolumeCut(plot1d):
             self._add_plot_overlay(marker, target)
         dimension = self._depth_dimension()
         axis = self._axis_scale_axis_for_line(self.line, dimension)
-        depth = self.source._depth_value
+        depth = self.source.slice_frame.depth
         position = self.data_to_view(axis, depth) if depth is not None else np.nan
         visible = self._depth_navigation_available() and isfinite(position)
         marker.setVisible(visible)
@@ -355,25 +351,41 @@ class VolumeCut(plot1d):
             return
         self.volume = self.source.volume
         s = self.selection
-        if self.source.axis_options == {"x": s.y, "y": s.x}:
+        axes = self.source._displayed_axes()
+        if axes == {"x": s.y, "y": s.x}:
             self.selection = replace(s, x=s.y, y=s.x, x_value=s.y_value, y_value=s.x_value,
                                      kind={"h": "v", "v": "h"}.get(s.kind, s.kind),
                                      bounds=None if s.bounds is None else (*s.bounds[2:], *s.bounds[:2]))
             if self.marker is not None and s.kind in ("h", "v"):
                 self.marker.setAngle(90 if self.selection.kind == "v" else 0)
-        same_plane = self.source.axis_options == {"x": self.selection.x, "y": self.selection.y}
+        same_plane = axes == {"x": self.selection.x, "y": self.selection.y}
         if same_plane:
             self.slice_operations = self.source._applied_operations
             self.slice_operation_state = self.source._applied_operation_state
             if self.selection.kind in ("h", "v") and not self.pin_slice.isChecked():
-                self.selection = replace(self.selection, depth_value=self.source._depth_value)
+                self.selection = replace(self.selection, depth_value=self.source.slice_frame.depth)
         self._sync_depth_marker()
         self._sync_marker()
-        signature = (self.volume, self.selection, self.slice_operation_state.entries,
-                     self.source.worker.complex_mode)
-        if signature != self._source_signature:
-            self._source_signature = signature
+        # Coalesce a matching in-flight cut, but only reuse a settled request
+        # if its publication succeeded. A failed request must remain retryable.
+        controller = self._refresh_controller()
+        worker = controller.worker
+        if (worker is None or worker.source_signature != self._requested_source_signature()
+                or not controller.busy and self._displayed_cut_generation != controller.generation):
             self._reload_cut()
+
+    def _requested_source_signature(self):
+        return (self.volume, self.selection, self.slice_operation_state.entries,
+                self.source._applied_complex_mode, self.raw_data.isChecked())
+
+    def _cut_settled(self):
+        controller = self._refresh_controller()
+        if self._closed or self.marker is None or controller.busy:
+            return
+        if self._displayed_cut_generation != controller.generation:
+            self.marker.hide()
+        elif not self.marker.isVisible():
+            self._sync_marker()
 
     def _reload_cut(self):
         if not self._plot_setup_complete or self._closed:
@@ -384,7 +396,8 @@ class VolumeCut(plot1d):
         worker = CutLoader(*args, volume=self.volume, selection=self.selection,
                            slice_operations=() if self.raw_data.isChecked() else self.slice_operations,
                            source_param=self.source_param, source_params=self.source.param_dict,
-                           source_complex_mode=self.source.worker.complex_mode, **kwargs)
+                           source_complex_mode=self.source._applied_complex_mode, **kwargs)
+        worker.source_signature = self._requested_source_signature()
         worker.cut_description = self._requested_description()
         worker.cut_metadata = (
             ("cut", worker.cut_description), ("database", self._dataset_key.database_path),
@@ -395,6 +408,7 @@ class VolumeCut(plot1d):
         return worker
 
     def _prepare_plot_publication(self, worker, result):
+        self._displayed_cut_generation = self._refresh_controller().generation
         self._displayed_cut_metadata = worker.cut_metadata
         self._displayed_description = worker.cut_description
 
@@ -435,20 +449,15 @@ class VolumeCut(plot1d):
         if self.__dict__.get("raw_data") is not None:
             _append_annotation(self, self._displayed_description or self._requested_description())
 
-    def _capture_line_csv(self, exporter, *, transformed=False):
-        capture = super()._capture_line_csv(exporter, transformed=transformed)
-        if not _exports_only_cut(self, exporter):
-            return capture
+    def _add_cut_csv_metadata(self, capture, x_param, y_param):
         if (self.selection.kind == "mean" and isinstance(capture, CsvColumns)
                 and len(capture.columns) == 2
-                and np.array_equal(capture.columns[1 if self._depth_dimension() == "y" else 0],
+                and np.array_equal(capture.columns[1 if y_param.name == self.selection.depth else 0],
                                    self.__dict__.get("_coverage_depths", []))):
             capture = replace(capture, headers=(*capture.headers, "finite_cells"),
                               columns=(*capture.columns, self._coverage_counts.copy()))
-        parameter = self._trace_axis_parameter if transformed else self._trace_input_axis_parameter
         return replace(capture, constants=(*self._displayed_cut_metadata,
-                                          ("x_unit", parameter(self.line, "x").unit),
-                                          ("value_unit", parameter(self.line, "y").unit)))
+                                          ("x_unit", x_param.unit), ("value_unit", y_param.unit)))
 
     def show_coverage(self):
         if "_coverage_counts" not in self.__dict__:
@@ -504,8 +513,10 @@ class VolumeCut(plot1d):
     def closeEvent(self, event):
         if self in self.source._cuts:
             self.source._cuts.remove(self)
+        if self.source.__dict__.get("_active_volume_cut") is self:
+            self.source._active_volume_cut = None
         if self.marker is not None:
-            self.source.plot.removeItem(self.marker)
+            self.source._remove_plot_overlay(self.marker)
             self.marker = None
         remaining = self._registration.release()
         try:
@@ -533,10 +544,11 @@ def _append_annotation(window, text):
 
 
 class FrozenLoader(loader):
-    def __init__(self, *args, frozen_result, **kwargs):
+    def __init__(self, *args, frozen_result, operation_entries, **kwargs):
         kwargs["read_data"] = False
         super().__init__(*args, **kwargs)
         self.frozen_result = frozen_result
+        self.operation_entries = operation_entries
 
     def _run(self):
         try:
@@ -580,26 +592,25 @@ class FrozenLoader(loader):
             self._emit_finished(False)
 
 
-class FrozenSlice(plot2d):
-    """A detached, already processed plane with normal 2D appearance/export."""
+class _FrozenPlotMixin(PlotHost):
+    """Publish post-freeze operations with the values they produced."""
 
-    _uses_heatmap_viewport = False
-
-    def __init__(self, dataset_key, param, source, config, threadPool, dataset_holder, **kwargs):
-        axes = source.axis_options
-        synthetic = ParamSpec(param.name, "numeric", label=source.display_param.label,
-                              unit=source.display_param.unit, depends_on=[axes["y"], axes["x"]])
-        self._frozen_result = replace(source._displayed_result, dataset_completed=True, slice_volume=None,
-                                      slice_frame=None, axis_data={k: v.copy() for k, v in source.axis_data.items()},
-                                      dataGrid=source.dataGrid.copy())
-        self._frozen_description = "Frozen · " + source._slice_description()
-        self._frozen_metadata = source._slice_export_metadata()
-        self._frozen_levels = tuple(source.bar.levels()) if "bar" in source.__dict__ else None
-        super().__init__(dataset_key, synthetic, config, threadPool, dataset_holder, **kwargs)
-        self._colorbar_manual_levels = self._frozen_levels
+    _extra_publication_fields = ("_displayed_frozen_metadata",)
+    _operation_column: str
+    _frozen_result: PlotLoadResult
+    _frozen_description: str
+    _frozen_metadata: tuple[tuple[str, object], ...]
+    oper_widget: Any
 
     def _create_plot_loader(self, *args, **kwargs):
-        return FrozenLoader(*args, frozen_result=self._frozen_result, **kwargs)
+        return FrozenLoader(*args, frozen_result=self._frozen_result,
+                            operation_entries=self.oper_widget.capture_state().entries, **kwargs)
+
+    def _prepare_plot_publication(self, worker, result):
+        # Keep inherited provenance immutable across reapplication and removal.
+        self._displayed_frozen_metadata = self._frozen_metadata
+        if worker.operation_entries:
+            self._displayed_frozen_metadata += ((self._operation_column, str(worker.operation_entries)),)
 
     def _refresh_monitor_required(self, dataset=None):
         return False
@@ -608,11 +619,39 @@ class FrozenSlice(plot2d):
         super()._update_plot_annotation()
         _append_annotation(self, self._frozen_description)
 
-    def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
-        capture = super()._capture_heatmap_csv(layer)
-        if layer is not None and layer is not self:
-            return capture
-        return replace(capture, constants=(*self._frozen_metadata, *self._heatmap_csv_units()))
+
+class FrozenSlice(_FrozenPlotMixin, plot2d):
+    """A detached, already processed plane with normal 2D appearance/export."""
+
+    _uses_heatmap_viewport = False
+    _operation_column = "frozen_operations"
+
+    @staticmethod
+    def capture_snapshot(param, source):
+        axes = source._displayed_axes()
+        synthetic = ParamSpec(param.name, "numeric", label=source.display_param.label,
+                              unit=source.display_param.unit, depends_on=[axes["y"], axes["x"]])
+        result = replace(source._displayed_result, dataset_completed=True, slice_volume=None,
+                         slice_frame=None, axis_data={k: v.copy() for k, v in source.axis_data.items()},
+                         dataGrid=source.dataGrid.copy())
+        levels = tuple(source.bar.levels()) if "bar" in source.__dict__ else None
+        return synthetic, result, "Frozen · " + source._slice_description(), source._slice_export_metadata(), levels
+
+    def _frozen_plot_args(self):
+        return self.param, self._frozen_result, self._frozen_description, self._frozen_metadata, self._frozen_levels
+
+    def __init__(self, dataset_key, param, result, description, metadata, levels, config,
+                 threadPool, dataset_holder, **kwargs):
+        self._frozen_result = result
+        self._frozen_description = description
+        self._frozen_metadata = metadata
+        self._frozen_levels = levels
+        super().__init__(dataset_key, param, config, threadPool, dataset_holder, **kwargs)
+        self._colorbar_manual_levels = self._frozen_levels
+
+    def _heatmap_csv_metadata(self, order):
+        return (*self._displayed_frozen_metadata, ("x_unit", self.axis_param[order[0]].unit),
+                ("y_unit", self.axis_param[order[1]].unit), ("value_unit", self.display_param.unit))
 
     def _cut_complex_samples(self, role, fixed_index):
         samples = self.complex_samples
@@ -639,17 +678,22 @@ class FrozenSlice(plot2d):
         coordinate = self.axis_data["y"][j] if side == "h" else self.axis_data["x"][i]
         param = ParamSpec(self.param.name, "numeric", label=self.display_param.label,
                          unit=self.display_param.unit, depends_on=[self.axis_param[role].name])
-        result = replace(self.worker.result, dataGrid=None,
+        result = replace(self._frozen_result, dataGrid=None, display_param=copy(self.display_param),
                          complex_samples=self._cut_complex_samples(role, j if side == "h" else i),
                          axis_data={"x": self.axis_data[role].copy(), "y": values.copy()},
                          axis_param={"x": self.axis_param[role], "y": copy(self.display_param)})
         description = f"{self._frozen_description} · {fixed.name} = {coordinate} {fixed.unit}"
-        metadata = (*self._frozen_metadata, (f"{fixed.name} ({fixed.unit})", coordinate))
+        metadata = (*self._displayed_frozen_metadata, (f"{fixed.name} ({fixed.unit})", coordinate))
         self.open_subplot.emit(FrozenLine, self._dataset_key,
                                (param, result, description, metadata))
 
 
-class FrozenLine(plot1d):
+class FrozenLine(_FrozenPlotMixin, plot1d):
+    _operation_column = "cut_operations"
+
+    def _frozen_plot_args(self):
+        return self.param, self._frozen_result, self._frozen_description, self._frozen_metadata
+
     def __init__(self, dataset_key, param, result, description, metadata, config,
                  threadPool, dataset_holder, **kwargs):
         self._frozen_result = result
@@ -657,26 +701,10 @@ class FrozenLine(plot1d):
         self._frozen_metadata = metadata
         super().__init__(dataset_key, param, config, threadPool, dataset_holder, **kwargs)
 
-    def _create_plot_loader(self, *args, **kwargs):
-        return FrozenLoader(*args, frozen_result=self._frozen_result, **kwargs)
-
     def initFrame(self):
         super().initFrame()
         self.line.setData(connect="finite")
 
-    def _refresh_monitor_required(self, dataset=None):
-        return False
-
-    def _update_plot_annotation(self):
-        super()._update_plot_annotation()
-        _append_annotation(self, self._frozen_description)
-
-    def _capture_line_csv(self, exporter, *, transformed=False):
-        capture = super()._capture_line_csv(exporter, transformed=transformed)
-        if not _exports_only_cut(self, exporter):
-            return capture
-        parameter = self._trace_axis_parameter if transformed else self._trace_input_axis_parameter
-        x_unit = parameter(self.line, "x").unit
-        y_unit = parameter(self.line, "y").unit
-        return replace(capture, constants=(*self._frozen_metadata, ("x_unit", x_unit),
-                                          ("y_unit", y_unit), ("value_unit", y_unit)))
+    def _add_cut_csv_metadata(self, capture, x_param, y_param):
+        return replace(capture, constants=(*self._displayed_frozen_metadata, ("x_unit", x_param.unit),
+                                          ("y_unit", y_param.unit), ("value_unit", y_param.unit)))

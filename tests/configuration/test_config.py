@@ -52,6 +52,86 @@ class TemporaryConfigTestCase(unittest.TestCase):
         self.assertEqual(config().get("user_preference.theme"), "dark")
         self.assertIs(config().theme, dark)
 
+    def test_consecutive_updates_from_independent_sessions_preserve_other_settings(self):
+        first, second = config(), config()
+        first.update("user_preference.theme", "dark")
+        second.update_many({"updates.check_on_launch": False, "updates.include_prereleases": True})
+        # An incidental save should not switch a running window's active theme.
+        self.assertEqual(second.get("user_preference.theme"), "light")
+        self.assertEqual(config().get("user_preference.theme"), "dark")
+        first.update("user_preference.default_refresh_rate", 130.)
+        saved = config()
+        self.assertEqual(saved.get("user_preference.theme"), "dark")
+        self.assertEqual(saved.get("user_preference.default_refresh_rate"), 130.)
+        self.assertFalse(saved.get("updates.check_on_launch"))
+        self.assertTrue(saved.get("updates.include_prereleases"))
+
+    def test_settings_changed_during_staging_are_preserved_on_retry(self):
+        first, second = config(), config()
+        fsync = os.fsync
+
+        def intervene(fd):
+            with patch("qplot.configuration.config.os.fsync", fsync):
+                second.update("updates.include_prereleases", True)
+            fsync(fd)
+
+        with patch("qplot.configuration.config.os.fsync", intervene):
+            with self.assertRaisesRegex(OSError, "changed"):
+                first.update("user_preference.theme", "dark")
+        self.assertEqual(first.get("user_preference.theme"), "light")
+        self.assertTrue(config().get("updates.include_prereleases"))
+        first.update("user_preference.theme", "dark")
+        self.assertEqual(config().get("user_preference.theme"), "dark")
+        self.assertTrue(config().get("updates.include_prereleases"))
+
+    def test_settings_changed_during_publication_cannot_both_report_success(self):
+        first, second = config(), config()
+        replace = os.replace
+
+        def intervene(source, destination):
+            # Pause immediately after the first session's signature check.
+            with patch("qplot.configuration.config.os.replace", replace):
+                with self.assertRaises(OSError):
+                    second.update("updates.include_prereleases", True)
+            replace(source, destination)
+
+        with patch("qplot.configuration.config.os.replace", intervene):
+            first.update("user_preference.theme", "dark")
+        self.assertFalse(second.get("updates.include_prereleases"))
+        second.update("updates.include_prereleases", True)
+        saved = config()
+        self.assertEqual(saved.get("user_preference.theme"), "dark")
+        self.assertTrue(saved.get("updates.include_prereleases"))
+
+    def test_first_start_does_not_overwrite_another_sessions_new_settings(self):
+        fsync = os.fsync
+
+        def intervene(fd):
+            with patch("qplot.configuration.config.os.fsync", fsync):
+                config().update("user_preference.theme", "dark")
+            fsync(fd)
+
+        with patch("qplot.configuration.config.os.fsync", intervene):
+            first = config()
+        self.assertTrue(first.startup_warning)
+        self.assertEqual(config().get("user_preference.theme"), "dark")
+        first.update("updates.include_prereleases", True)
+        self.assertEqual(config().get("user_preference.theme"), "dark")
+        self.assertTrue(config().get("updates.include_prereleases"))
+
+    def test_settings_lock_never_overwrites_an_existing_file(self):
+        directory = Path(config.default_path)
+        directory.mkdir()
+        lock = directory / "config.json.lock"
+        original = b"SQLite format 3\0" + bytes(100)
+        lock.write_bytes(original)
+        cfg = config()
+        self.assertTrue(cfg.startup_warning)
+        with self.assertRaises(OSError):
+            cfg.update("updates.include_prereleases", True)
+        self.assertEqual(lock.read_bytes(), original)
+        self.assertFalse(Path(config.default_file).exists())
+
     def test_refresh_interval_accepts_maximum_and_rejects_larger_values(self):
         cfg = config()
         cfg.update("user_preference.default_refresh_rate", 10_000.0)

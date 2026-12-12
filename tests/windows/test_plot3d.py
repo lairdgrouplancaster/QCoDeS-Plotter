@@ -37,6 +37,40 @@ from tests.support.windows.plot_integration import (
 )
 
 
+def test_skipped_refresh_keeps_export_on_the_rendered_plane(tmp_path, main, monkeypatch):
+    window, errors = main
+    path = tmp_path / "skipped.db"
+    guid = build_volume(path, array=True, gate_points=[-3., 1., 5., 9.])
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    plot = window.windows[0]
+    plot.spinBox.setValue(0.)
+    plot.select_slice(1)
+    wait_for(lambda: loaded(plot) and plot.slice_frame.depth == 2.5)
+    shown = plot.image.image.copy()
+
+    def interrupt(_worker):
+        raise AttributeError("interrupted immediately before display")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(plot.plot_state_overlay, "rendering", interrupt)
+        plot.select_slice(2)
+        wait_for(lambda: plot.plot_state_overlay.title_label.text() == "Refresh skipped")
+    captured = plot._capture_heatmap_csv()
+    np.testing.assert_array_equal(plot.image.image, shown)
+    np.testing.assert_array_equal(captured.grid, shown)
+    assert dict(captured.constants)["field (V)"] == 2.5
+    plot.refresh_plot_data()
+    wait_for(lambda: loaded(plot) and plot.slice_frame.depth == 4.)
+    np.testing.assert_array_equal(plot.image.image, shown + 150)
+    np.testing.assert_array_equal(plot._capture_heatmap_csv().grid, plot.image.image)
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+    assert not errors
+
+
 def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     window, errors = main
     path = tmp_path / "colour.db"
@@ -91,6 +125,38 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     wait_for(lambda: plot._range_complete)
     assert plot.bar.levels()[0] == -plot.bar.levels()[1]
     assert not errors
+
+
+def test_reselecting_volume_restarts_a_stopped_colour_scan(tmp_path, main):
+    window, errors = main
+    path = tmp_path / "range.db"
+    guid = build_volume(path)
+    before = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: bool(window.windows))
+    plot = window.windows[0]
+    wait_for(lambda: loaded(plot) and plot._range_complete)
+    assert plot.bar.levels() == (100., 455.)
+
+    # Stop synchronously before Qt can publish the new scan's result. Wait
+    # for worker exit before changing scope to exercise a retired scan.
+    plot.autoscale_color()
+    stopped = plot._range_task
+    plot.stop_range.trigger()
+    wait_for(lambda: not stopped.running)
+    assert "Provisional" in plot.range_status.text()
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))
+    assert plot.bar.levels() == (100., 155.)
+    assert not plot.range_status.text()
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("volume"))
+    assert "Provisional" in plot.range_status.text()
+    wait_for(lambda: plot._range_complete)
+    assert plot.bar.levels() == (100., 455.)
+    assert not plot.range_status.text()
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, before)
 
 
 def test_compact_depth_display_retains_distinct_planes():
@@ -332,17 +398,27 @@ def test_slice_navigation_all_planes_and_global_colours(tmp_path, main, array):
     assert plot.bar.levels() == (100., 455.)
     np.testing.assert_allclose(plot.vb.viewRange(), view)
     assert plot.marquee == rect
+    plot.open_export_dialog()
+    dialog = plot.widget.scene().exportDialog
+    dialog.controls.output_tabs.setCurrentIndex(1)
+    separator = dialog.controls.fields["separator"]
+    separator.setCurrentIndex(separator.findData("tab"))
+    sizes = {"gate": 3, "bias": 2, "field": 3}
     for x, y in itertools.permutations(("field", "bias", "gate"), 2):
         plot.axis_dropdown["x"].setCurrentText(x)
         plot.axis_dropdown["y"].setCurrentText(y)
         wait_for(lambda x=x, y=y: loaded(plot) and plot.axis_param["x"].name == x and plot.axis_param["y"].name == y)
         assert plot.axis_options == {"x": x, "y": y}
+        assert f"{sizes[x]} × {sizes[y]} cells" in dialog.csv_scope.text()
+        assert f"{sizes[x]} × {sizes[y]} cells" in dialog.csv_scope.toolTip()
+        assert dialog.currentExporter.params["separator"] == "tab"
         depth = plot._depth_name()
         index_range = f"Slice index: 0-{len(plot.volume.axes[depth]) - 1}"
         assert plot.slice_slider.toolTip() == index_range
         assert plot.slice_index.toolTip() == index_range
         point = {x: plot.axis_data["x"][0], y: plot.axis_data["y"][0], depth: plot._depth_value}
         assert plot.dataGrid[0, 0] == 100 * point["field"] + 10 * point["bias"] + point["gate"]**2
+    dialog.close()
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
 
@@ -497,6 +573,9 @@ def test_volume_probe_double_click_closes_profiles_without_opening_appearance(
     wait_for(lambda: len(window.windows) == 3)
     other = window.windows[-1]
     wait_for(lambda: loaded(other))
+    target_marker, other_marker = target.marker, other.marker
+    scene = plot.plot.scene()
+    assert target_marker in scene.items() and other_marker in scene.items()
     opened = []
     monkeypatch.setattr(plot, "open_heatmap_appearance_dialog", opened.append)
     plot.activateWindow()
@@ -522,6 +601,75 @@ def test_volume_probe_double_click_closes_profiles_without_opening_appearance(
     assert target._closed and target not in plot._cuts
     assert other._closed == all_cuts
     assert len(plot._cuts) == (0 if all_cuts else 1)
+    assert target_marker not in scene.items()
+    assert (other_marker in scene.items()) == (not all_cuts)
+    assert not errors
+
+
+def test_live_probes_follow_slice_axes_and_retire_on_close(tmp_path, main, qapplication):
+    window, errors = main
+    path = tmp_path / "probe-axes.db"
+    guid = build_volume(path)
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: bool(window.windows) and loaded(window.windows[0]))
+    volume = window.windows[0]
+
+    def probe(kind):
+        # The writer acquired gate=0, bias=3 on every plane.
+        volume.show_hover_pixel_outline(1, 1)
+        count = len(window.windows)
+        volume._context_menu_action(f"{kind} cut").trigger()
+        wait_for(lambda: len(window.windows) == count + 1 and loaded(window.windows[-1]))
+        return window.windows[-1]
+
+    horizontal, vertical, depth = (probe(kind) for kind in ("Horizontal", "Vertical", "Depth"))
+    markers = [cut.marker for cut in (horizontal, vertical, depth)]
+
+    def check_positions(owner, *, swapped=False):
+        qapplication.processEvents()
+        expected = owner.mapViewToScene(QtCore.QPointF(3, 0) if swapped else QtCore.QPointF(0, 3))
+        for marker in markers:
+            assert marker.isVisible() and marker.getViewBox() is owner
+            point = marker.mapToScene(QtCore.QPointF())
+            if marker is depth.marker or marker.angle == 90:
+                assert point.x() == pytest.approx(expected.x(), abs=0.5)
+            if marker is depth.marker or marker.angle == 0:
+                assert point.y() == pytest.approx(expected.y(), abs=0.5)
+
+    check_positions(volume.vb)
+    for keep in (False, True):
+        volume.appearance_action.trigger()
+        dialog = volume._plot_appearance_dialog
+        dialog.table.selectRow(0)
+        dialog.heatmap_controls.x_axis.setCurrentText("Top")
+        dialog.heatmap_controls.y_axis.setCurrentText("Right")
+        volume.top_right_vb.setRange(xRange=(-1, 4), yRange=(1, 4), padding=0)
+        check_positions(volume.top_right_vb)
+        if keep:
+            dialog.accept()
+        else:
+            dialog.reject()
+            check_positions(volume.vb)
+
+    volume.axis_dropdown["x"].setCurrentText("bias")
+    wait_for(lambda: loaded(volume) and volume.axis_param["x"].name == "bias"
+             and all(loaded(cut) for cut in (horizontal, vertical, depth)))
+    check_positions(volume.top_right_vb, swapped=True)
+    np.testing.assert_array_equal(horizontal.line.getOriginalDataset()[1], [134, 130, 155])
+    np.testing.assert_array_equal(vertical.line.getOriginalDataset()[1], [100, 130])
+    np.testing.assert_array_equal(depth.line.getOriginalDataset()[1], [130, 280, 430])
+    for cut in (horizontal, vertical, depth):
+        cut.close()
+    wait_for(lambda: not volume._cuts)
+    volume.slice_index.setValue(2)
+    wait_for(lambda: loaded(volume) and volume.slice_frame.depth == 4)
+    replacement = probe("Depth")
+    assert replacement.marker.getViewBox() is volume.top_right_vb
+    assert all(marker not in volume.plot.scene().items() for marker in markers)
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
     assert not errors
 
 
@@ -747,6 +895,65 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     np.testing.assert_array_equal(line.axis_data["y"], frozen.dataGrid[1])
     assert "Frozen" in frozen.source_annotation.text
     assert not errors
+
+
+@pytest.mark.parametrize("navigation", ["follow", "select", "cancel_then_follow"])
+def test_navigation_during_paused_volume_refresh(tmp_path, main, navigation):
+    window, errors = main
+    window.spinBox.setValue(0)
+    path = tmp_path / "paused-volume.db"
+    initialise_or_create_database_at(str(path), journal_mode="WAL")
+    experiment = load_or_create_experiment("paused", "synthetic")
+    measurement = Measurement(exp=experiment)
+    for name in ("depth", "y", "x"):
+        measurement.register_custom_parameter(name)
+    measurement.register_custom_parameter("signal", setpoints=("depth", "y", "x"))
+    dataset = None
+    try:
+        with measurement.run(write_in_background=False) as saver:
+            dataset = saver.dataset
+
+            def add_plane(depth):
+                for y, x in itertools.product(range(2), repeat=2):
+                    saver.add_result(("depth", depth), ("y", y), ("x", x),
+                                     ("signal", 100 * depth + 10 * y + x))
+                saver.flush_data_to_database(block=True)
+
+            add_plane(10)
+            add_plane(20)
+            before = trusted_database_artifact_state(path)
+            assert window.load_file(str(path))
+            wait_for(lambda: not window._database_load_active)
+            window.autoPlotBox.click()
+            wait_for(lambda: window.windows and loaded(window.windows[0]))
+            plot = window.windows[0]
+            assert plot.slice_index.maximum() == 1
+            assert plot.slice_frame.depth == 10
+            assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+            add_plane(5)  # Newest depth sorts before both existing planes.
+
+        after = trusted_database_artifact_state(path)
+        window.refreshDatabaseButton.click()
+        # The refresh cannot publish until the event loop runs again.
+        assert plot.worker.running
+        if navigation == "cancel_then_follow":
+            plot.worker.cancel()
+        if navigation == "select":
+            plot.slice_index.setValue(1)  # Physical depth 20 becomes index 2.
+        else:
+            plot.follow_latest.click()
+        wait_for(lambda: loaded(plot) and not window._database_refresh_active)
+        expected = 5 if navigation == "follow" else 20
+        assert plot.slice_index.maximum() == (1 if navigation == "cancel_then_follow" else 2)
+        assert float(plot.depth_entry.text()) == expected
+        np.testing.assert_array_equal(plot.dataGrid, 100 * expected + np.array([[0, 1], [10, 11]]))
+        assert not plot.monitor.isActive() and not window.monitor.isActive()
+        assert_database_artifacts_unchanged_except_trusted_shm(path, after)
+        assert not errors
+    finally:
+        if dataset is not None:
+            dataset.conn.close()
+        experiment.conn.close()
 
 
 def test_live_refresh_preserves_coordinate_and_follow_latest_acquisition(tmp_path, main, monkeypatch):

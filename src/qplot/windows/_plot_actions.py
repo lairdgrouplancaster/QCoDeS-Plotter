@@ -1042,12 +1042,16 @@ class PlotActionsMixin:
 
 
     @QtCore.pyqtSlot()
-    @_trusted_plot_action
     def openRun(self):
-        """
-        Plots the requested measurement for the requested run.
+        """Capture the submitted measurement before trusted metadata can defer us."""
+        field = getattr(self, "measurementBox", None)
+        measurement = field.text().strip() if field is not None else "*"
+        self._open_entered_measurement(measurement)
 
-        """
+
+    @_trusted_plot_action
+    def _open_entered_measurement(self, measurement):
+        """Resolve the captured number or wildcard against this run's descriptor."""
         if not PlotActionsMixin._generation_gate_allows_action(
                 self,
                 operation="opening a plot",
@@ -1058,7 +1062,7 @@ class PlotActionsMixin:
             return
 
         try:
-            params = self._selected_measurement_params(ds)
+            params = self._selected_measurement_params(ds, measurement)
         except Exception as error:
             log_exception("Run parameter enumeration failed", error, __name__)
             self._close_dataset_if_unowned(ds)
@@ -2082,7 +2086,7 @@ class PlotActionsMixin:
         return None
 
 
-    def _selected_measurement_params(self, dataset):
+    def _selected_measurement_params(self, dataset, measurement):
         """
         Returns the measurement parameters requested by the Measurement field.
 
@@ -2091,6 +2095,7 @@ class PlotActionsMixin:
         names = self._selected_measurement_names(
             tuple(param.name for param in params),
             dataset.run_id,
+            measurement,
         )
         if names is None:
             return None
@@ -2098,15 +2103,8 @@ class PlotActionsMixin:
         return [param for param in params if param.name in selected_names]
 
 
-    def _selected_measurement_names(self, parameter_names, run_id):
-        """Apply the Measurement field to immutable parameter names."""
-        measurement_box = getattr(self, "measurementBox", None)
-        measurement = (
-            measurement_box.text().strip()
-            if measurement_box is not None
-            else "*"
-        )
-
+    def _selected_measurement_names(self, parameter_names, run_id, measurement):
+        """Apply the submitted selector to immutable parameter names."""
         if measurement in ("", "*"):
             return tuple(parameter_names)
 

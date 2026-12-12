@@ -93,11 +93,22 @@ QCoDeS-Plotter uses the next available numbered backup, such as
 `config.invalid.1.json`.
 
 If backup or replacement fails, startup continues with defaults in memory and a
-warning that recovery could not be saved. A failed backup prevents replacement
-of the original. Unreadable settings are also left untouched while defaults are
-used for that session. Check the diagnostic log and access permissions on the
-settings file and directory before retrying; starting successfully does not
-mean recovered settings were persisted.
+warning that recovery could not be saved. After a failed backup, the next save
+must back up the unchanged original before replacing it. If the original has
+changed, restart qPlot to load the newer settings.
+
+If qPlot could not read your settings at startup, it leaves the file untouched
+for the entire session, including when you open a database. Check the diagnostic
+log and access permissions on the settings file and directory, then restart
+qPlot to load and save your settings.
+
+When several qPlot sessions are open, each settings update preserves unrelated
+changes already saved by another session. Restart to pick up the other session's
+changes in an open window. If qPlot detects a concurrent save during an update,
+it leaves the newer settings in place and asks you to retry. qPlot uses an
+empty `config.json.lock` beside the settings file to protect the final check
+and replacement. The file remains in place. The operating system releases
+the lock when the save finishes or the process exits.
 
 Config keys use dotted paths in code and in `qplot-cfg`, for example
 `user_preference.default_refresh_rate`.
@@ -117,7 +128,7 @@ Config keys use dotted paths in code and in `qplot-cfg`, for example
 | `user_preference.csv_filename_format` | string | `"current"` | `current` or `qcodes` | Default CSV filename convention. |
 | `user_preference.show_source_annotation` | boolean | `true` | `true` or `false` | Show source annotations in plot windows. |
 | `user_preference.cursor_significant_figures` | integer | `6` | `1 <= value <= 17` | Significant figures in cursor readouts. |
-| `user_preference.complex_1d` | string | `"magnitude"` | `magnitude`, `phase`, `real`, `imag`, `imag_vs_real` | Display projection for complex 1D measurements; phase is in degrees. |
+| `user_preference.complex_1d` | string | `"imag_vs_real"` | `magnitude`, `phase`, `real`, `imag`, `imag_vs_real` | Display projection for complex 1D measurements. Phase is in degrees. |
 | `user_preference.complex_nd` | string | `"magnitude"` | `magnitude`, `phase`, `real`, `imag` | Display projection for complex heatmaps and 3D slices; phase is in degrees. |
 | `user_preference.font_size` | integer | `10` | `6 <= value <= 36` | Application font size in points. |
 | `user_preference.plot_tile_rows` | integer | `2` | `1 <= value <= 10` | Rows in the plot tiling grid. |

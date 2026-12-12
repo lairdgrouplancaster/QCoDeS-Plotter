@@ -165,3 +165,133 @@ def test_failed_recovery_retains_defaults_in_memory_and_original_on_disk(incompa
         f"Could not replace invalid configuration at {path}", ANY, "qplot.configuration.config",
     )
     assert not list(path.parent.glob(".config.json.*.tmp"))
+
+
+@pytest.fixture
+def settings_path(tmp_path, monkeypatch):
+    settings = tmp_path / "config.json"
+    monkeypatch.setattr(config, "default_path", str(tmp_path))
+    monkeypatch.setattr(config, "default_file", str(settings))
+    return settings
+
+
+def test_unreadable_settings_survive_later_saves_until_restart(settings_path):
+    config().update_many({"user_preference.theme": "dark", "updates.check_on_launch": False})
+    original = settings_path.read_bytes()
+    real_open = open
+
+    def fail_settings_read(filename, *args, **kwargs):
+        if filename == str(settings_path):
+            raise PermissionError("Temporary read failure")
+        return real_open(filename, *args, **kwargs)
+
+    with patch("builtins.open", fail_settings_read):
+        session = config()
+    assert "restart qPlot" in session.startup_warning
+    for save in (
+        lambda: session.save_config(settings_path),
+        lambda: session.update("file.recent_file_paths", ["new.db"]),
+        session.reset_to_defaults,
+    ):
+        with pytest.raises(PermissionError, match="restart qPlot"):
+            save()
+        assert session.config == session.build_default_config()
+        assert settings_path.read_bytes() == original
+    assert not list(settings_path.parent.glob("config.invalid*"))
+
+    restarted = config()
+    restarted.update("user_preference.font_size", 13)
+    saved = config()
+    assert saved.get("user_preference.font_size") == 13
+    assert saved.get("user_preference.theme") == "dark"
+    assert not saved.get("updates.check_on_launch")
+
+
+def test_failed_backup_must_succeed_before_another_save(settings_path):
+    original = b'{"user_preference": '
+    settings_path.write_bytes(original)
+    with patch("qplot.configuration.config.copyfileobj", side_effect=OSError("Disk full")):
+        session = config()
+        for save in (lambda: session.save_config(settings_path), session.reset_to_defaults):
+            with pytest.raises(OSError, match="Disk full"):
+                save()
+            assert settings_path.read_bytes() == original
+            assert not list(settings_path.parent.glob("config.invalid*"))
+
+    session.update("user_preference.theme", "dark")
+    session.update("user_preference.font_size", 13)
+    backup = settings_path.with_name("config.invalid.json")
+    assert list(settings_path.parent.glob("config.invalid*")) == [backup]
+    assert backup.read_bytes() == original
+    assert config().get("user_preference.theme") == "dark"
+    assert config().get("user_preference.font_size") == 13
+
+
+def test_failed_backup_retry_preserves_newer_settings(settings_path):
+    config().update("user_preference.theme", "dark")
+    newer = settings_path.read_bytes()
+    settings_path.write_bytes(b'invalid')
+    with patch.object(config, "backup_invalid_config", side_effect=OSError("Disk full")):
+        session = config()
+    settings_path.write_bytes(newer)
+
+    with pytest.raises(OSError, match="changed"):
+        session.update("GUI.preview_size", 350)
+    assert settings_path.read_bytes() == newer
+    assert session.get("GUI.preview_size") == 200
+    assert not list(settings_path.parent.glob("config.invalid*"))
+
+
+@pytest.mark.parametrize("original", [b"[", b"{}"], ids=["invalid-json", "invalid-schema"])
+def test_recovery_preserves_settings_saved_after_the_invalid_read(settings_path, original):
+    settings_path.write_bytes(original)
+
+    class PausedStartup(config):
+        def load_config(self, path):
+            try:
+                return super().load_config(path)
+            finally:
+                # Another session finishes recovery and saves preferences
+                # after our file closes, before our startup handles the error.
+                if path == self.default_file:
+                    config().update("user_preference.theme", "dark")
+
+    session = PausedStartup()
+    assert session.startup_warning
+    assert config().get("user_preference.theme") == "dark"
+    with pytest.raises(OSError, match="changed"):
+        session.update("file.recent_file_paths", ["new.db"])
+    assert config().get("user_preference.theme") == "dark"
+    backups = list(settings_path.parent.glob("config.invalid*"))
+    assert [backup.read_bytes() for backup in backups] == [original]
+
+
+def test_backup_source_open_failure_closes_and_removes_empty_backup(settings_path):
+    original = b'invalid'
+    settings_path.write_bytes(original)
+    real_open = open
+    real_os_open = os.open
+    backup = settings_path.with_name("config.invalid.json")
+    descriptors = []
+
+    def capture_descriptor(filename, *args, **kwargs):
+        descriptor = real_os_open(filename, *args, **kwargs)
+        if filename == str(backup):
+            descriptors.append(descriptor)
+        return descriptor
+
+    def fail_source_read(filename, *args, **kwargs):
+        if filename == str(settings_path) and descriptors:
+            raise PermissionError("Failed to reopen settings for backup")
+        return real_open(filename, *args, **kwargs)
+
+    with patch("os.open", capture_descriptor), patch("builtins.open", fail_source_read):
+        session = config()
+    assert session.startup_warning
+    assert settings_path.read_bytes() == original
+    assert len(descriptors) == 1
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])
+    assert not backup.exists()
+    session.reset_to_defaults()
+    assert backup.read_bytes() == original

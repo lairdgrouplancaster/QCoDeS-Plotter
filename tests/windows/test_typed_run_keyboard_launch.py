@@ -3,7 +3,7 @@
 
 import numpy as np
 import pytest
-from PyQt6 import QtCore
+from PyQt6 import QtCore, QtTest
 
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.typed_run_keyboard_launch import (
@@ -72,6 +72,65 @@ def test_typed_run_launch_survives_edit_completion(typed_run_window, route, same
     np.testing.assert_array_equal(plot.axis_data["y"],
                                   offset + np.array([9, 1, 4, 16, 81]))
     assert window.RunList.currentItem().guid == guid
+
+
+@pytest.mark.parametrize("follow_up", ["unchanged", "edit", "submit-again"])
+def test_pending_launch_uses_each_submitted_measurement(typed_run_window, follow_up):
+    window, runs = typed_run_window
+    run_id, guid, offset = runs[0]
+    _type_run(window, run_id)
+    field = window.measurementBox
+    field.setFocus()
+    field.selectAll()
+    QtTest.QTest.keyClicks(field, "1")
+    QtTest.QTest.keyClick(field, QtCore.Qt.Key.Key_Return)
+    assert window._trusted_plot_pending
+
+    # Edit before the broker completion reaches the GUI. Only a second
+    # submission should add another measurement to the requested plots.
+    if follow_up != "unchanged":
+        field.selectAll()
+        QtTest.QTest.keyClicks(field, "2")
+        if follow_up == "submit-again":
+            QtTest.QTest.keyClick(field, QtCore.Qt.Key.Key_Return)
+    _drain(window)
+    x = np.array([-3, -1, 2, 4, 9])
+    expected = {"signal": offset + x}
+    if follow_up == "submit-again":
+        expected["reference"] = offset + x * x
+    assert sorted(p.param.name for p in window.windows) == sorted(expected)
+    for plot in window.windows:
+        assert plot.ds.guid == guid
+        np.testing.assert_array_equal(plot.axis_data["x"], x)
+        np.testing.assert_array_equal(plot.axis_data["y"], expected[plot.param.name])
+    assert field.text() == ("1" if follow_up == "unchanged" else "2")
+
+
+@pytest.mark.parametrize("route", ["mouse", "keyboard"])
+def test_export_description_tracks_row_selection(typed_run_window, route):
+    window, runs = typed_run_window
+    button = window.exportCsvButton
+    table = window.RunList
+    assert f"all measurements from run {runs[1][0]} " in button.toolTip()
+    window.measurementBox.setText("2")
+    run_id, guid, _offset = runs[0]
+    item = table._item_for_guid(guid)
+    if route == "mouse":
+        pos = table.visualItemRect(item).center()
+        pos.setX(table.columnViewportPosition(0) + table.columnWidth(0) // 2)
+        QtTest.QTest.mouseClick(table.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=pos)
+    else:
+        table.setFocus()
+        move = QtCore.Qt.Key.Key_Home if item is table.topLevelItem(0) else QtCore.Qt.Key.Key_End
+        QtTest.QTest.keyClick(table, move)
+    assert window._selected_run_guid == guid
+    assert button.isEnabled()
+    assert f"measurement 2 from run {run_id} " in button.toolTip()
+    assert button.accessibleDescription() == button.toolTip()
+    key, selector, target = window._run_csv_export_request()
+    assert (key.guid, selector, target) == (guid, 2, run_id)
+    window.measurementBox.clear()
+    assert f"all measurements from run {run_id} " in button.accessibleDescription()
 
 
 @pytest.mark.parametrize("change", ["selection", "typing", "close-all", "close-database"])

@@ -14,6 +14,9 @@ class FiniteBinMeans:
         self.sums = np.zeros(shape, dtype=float)
         self.counts = np.zeros(shape, dtype=np.int64)
         self.exact = {}
+        # Flat membership makes a record's work independent of the number of
+        # other bins already promoted, both on the first pass and on replay.
+        self._promoted = np.zeros(self.sums.size, dtype=bool)
         self.check_cancelled = check_cancelled
         self._largest = 0.
         self._samples = 0
@@ -32,14 +35,15 @@ class FiniteBinMeans:
         targets = np.ravel_multi_index(indices, self.sums.shape)
         np.logical_or.at(self._positive.ravel(), targets, values > 0)
         np.logical_or.at(self._negative.ravel(), targets, values < 0)
-        mixed = self._positive & self._negative
+        # Gather after updating every observation in this chunk. Repeated
+        # targets must agree even if the last sample first exposes the risk.
+        risky = self._positive.ravel()[targets] & self._negative.ravel()[targets]
         # Original object cells may retain clipped decimal bounds or mixed
         # integer records. Large integer cells also need exact replay even
         # when all samples have the same sign: conversion or summation can
         # round before their mean is formed.
-        sensitive = np.zeros(self.sums.shape, dtype=bool)
         if original.dtype.kind == "O":
-            sensitive.ravel()[targets] = True
+            risky[:] = True
         elif original.dtype.kind in "biu":
             self._integer.ravel()[targets] = True
         elif original.dtype.kind == "f":
@@ -53,7 +57,10 @@ class FiniteBinMeans:
         # integer 2**51 followed by two floats 2**51 + .5 loses their residual.
         # Remember both kinds across chunks, independently for each bin. Pure
         # integers and integral float records retain their vectorized path.
-        sensitive |= self._integer & ((self._absolute_sums >= 2**53) | self._fractional)
+        risky |= self._integer.ravel()[targets] & (
+            (self._absolute_sums.ravel()[targets] >= 2**53)
+            | self._fractional.ravel()[targets]
+        )
         self._largest = max(self._largest, float(np.max(np.abs(values))))
         self._samples += values.size
         # Leave headroom for rounded additions at the finite sum boundary.
@@ -61,30 +68,29 @@ class FiniteBinMeans:
         # It changes only whether we retain sums for recovery, never scaling
         # the values in other bins (which could erase small measurements).
         safe_sample = (np.finfo(float).max / 2) / self._samples
-        risk = (bool(self.exact) or self._largest > safe_sample
-                or np.any(mixed) or np.any(sensitive))
-        previous = self.sums.copy() if risk else None
-        with np.errstate(over="ignore", invalid="ignore"):
-            np.add.at(self.sums.ravel(), targets, values)
+        sums = self.sums.ravel()
+        if self._largest > safe_sample:
+            risky |= (np.abs(sums[targets]) > safe_sample) | (np.abs(values) > safe_sample)
+        # Promote each new target once, before adding any of this chunk.
+        # A single large sample can promote all its repetitions in the chunk.
+        new = np.unique(targets[risky & ~self._promoted[targets]])
+        for index, target in enumerate(new):
+            if index % 1024 == 0:
+                self.check_cancelled()
+            self.exact[int(target)] = Fraction(float(sums[target]))
+        self._promoted[new] = True
+        sums[new] = 0.
         np.add.at(self.counts.ravel(), targets, 1)
-        if risk:
-            assert previous is not None
-            # Promote before overflow: waiting for a later chunk to overflow
-            # would already have rounded away small cancellation residuals.
-            largest = np.abs(previous)
-            np.maximum.at(largest.ravel(), targets, np.abs(values))
-            for index, target in enumerate(np.flatnonzero(
-                    (largest > safe_sample) | mixed | sensitive)):
-                if index % 1024 == 0:
-                    self.check_cancelled()
-                self.exact.setdefault(int(target), Fraction(float(previous.ravel()[target])))
-            if self.exact:
-                self._add_exact(targets, original)
-                self.sums.ravel()[list(self.exact)] = 0.
+        if self.exact:
+            ordinary = ~self._promoted[targets]
+            np.add.at(sums, targets[ordinary], values[ordinary])
+            self._add_exact(targets, original)
+        else:
+            np.add.at(sums, targets, values)
         self.check_cancelled()
 
     def _add_exact(self, targets, values):
-        selected = np.flatnonzero(np.isin(targets, list(self.exact)))
+        selected = np.flatnonzero(self._promoted[targets])
         for index, position in enumerate(selected):
             if index % 1024 == 0:
                 self.check_cancelled()

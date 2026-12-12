@@ -2,7 +2,9 @@ import json
 import math
 import os
 import stat
+import sys
 import tempfile
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from importlib.resources import files
 from os import makedirs, path
@@ -53,6 +55,49 @@ def _reject_json_constant(value):
         0,
         )
 
+
+def _settings_signature(filename):
+    status = os.stat(filename)
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
+_MISSING = object()
+
+
+@contextmanager
+def _settings_publication(filename):
+    """Keep another qPlot save out of the final check and atomic replacement."""
+    # Lock a stable file, since replacing the settings changes its identity.
+    # Never write or unlink the lock file. Closing releases the OS lock even
+    # if the application exits unexpectedly.
+    lock = os.fspath(filename) + ".lock"
+    try:
+        ensure_safe_auxiliary_path(lock)
+    except PermissionError as error:
+        # Windows can deny even a header read while the first byte is locked.
+        raise OSError("Could not access the settings lock. Please try again.") from error
+    flags = os.O_CREAT | os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(lock, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size or info.st_nlink != 1:
+            raise OSError("The settings lock must be an empty regular file.")
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise OSError("Could not lock the settings for saving. Please try again.") from error
+        yield
+    finally:
+        os.close(fd)
+
+
 class config:
     """
     Class for reading and writing to the config.json file.
@@ -72,12 +117,19 @@ class config:
         )
     default_file = path.join(default_path, config_file_name)
     default__schema_file = str(files("qplot.configuration") / schema_file_name)
+    _unreadable_settings = False
+    _invalid_settings_signature = None
+    _update_signature = None
     
     def __init__(self):
         self.schema = self.load_config(self.default__schema_file)
         self.startup_warning = None
         
+        # Recovery may only replace the file we attempted to load. Another
+        # viewer can finish recovery and save preferences during validation.
+        original_signature = None
         try:
+            original_signature = _settings_signature(self.default_file)
             loaded_config = self.load_config(self.default_file)
         except FileNotFoundError as error:
             # A read can fail with ENOENT even when the settings path still
@@ -93,6 +145,7 @@ class config:
                 self._recover_unreadable_config(error)
                 return
             self.config = self.build_default_config()
+            self._update_signature = _MISSING
             try:
                 self.save_config(self.default_file)
             except OSError as error:
@@ -101,11 +154,16 @@ class config:
                     f"{self.default_file}",
                     error,
                     )
+            finally:
+                self._update_signature = None
         except (ValueError, UnicodeDecodeError, RecursionError) as error:
             # JSONDecodeError subclasses ValueError. The decoder also raises
             # ValueError for integer conversion limits and RecursionError for
             # excessive nesting; these concern only the user settings read.
-            self._recover_invalid_config(error)
+            if original_signature is None:
+                self._recover_unreadable_config(error)
+                return
+            self._recover_invalid_config(error, original_signature)
         except OSError as error:
             self._recover_unreadable_config(error)
         else:
@@ -118,7 +176,7 @@ class config:
                 self.validate(loaded_config)
                 self.config = loaded_config
             except jsonschema.ValidationError as error:
-                self._recover_invalid_config(error)
+                self._recover_invalid_config(error, original_signature)
         
     
     def __str__(self) -> str:
@@ -212,7 +270,42 @@ class config:
     def update_many(self, values):
         """Validate and persist several values as one configuration update."""
 
-        updated_config = deepcopy(self.config)
+        updated_config = self._with_updates(self.config, values)
+        # A second running viewer may have saved unrelated preferences since
+        # this session started. Only publish the keys edited by this action.
+        if self._unreadable_settings or self._invalid_settings_signature is not None:
+            self._commit_config(updated_config)
+            return
+        try:
+            signature = _settings_signature(self.default_file)
+        except FileNotFoundError:
+            if os.path.lexists(self.default_file):
+                raise
+            self._update_signature = _MISSING
+            try:
+                self._commit_config(updated_config)
+            finally:
+                self._update_signature = None
+            return
+
+        latest = self.load_config(self.default_file)
+        if latest == self.config:
+            candidate = updated_config
+        else:
+            self.validate(latest)
+            candidate = self._with_updates(latest, values)
+        self._update_signature = signature
+        try:
+            self._commit_config(candidate)
+        finally:
+            self._update_signature = None
+        # Other windows' changes take effect on restart, just as they would
+        # have done without this session's incidental settings save.
+        self.config = updated_config
+
+
+    def _with_updates(self, settings, values):
+        updated_config = deepcopy(settings)
         for key, value in values.items():
             keys = key.split(".")
             target = updated_config
@@ -236,7 +329,7 @@ class config:
             target[keys[-1]] = value
 
         self.validate(updated_config)
-        self._commit_config(updated_config)
+        return updated_config
     
     
     def load_config(self, path: str):
@@ -280,6 +373,18 @@ class config:
 
         """
         ensure_safe_auxiliary_path(path)
+        saving_defaults_path = (
+            os.path.normcase(os.path.realpath(path))
+            == os.path.normcase(os.path.realpath(self.default_file))
+        )
+        if saving_defaults_path:
+            if self._unreadable_settings:
+                raise PermissionError(
+                    "The original settings could not be read. Check file access "
+                    "and restart qPlot before saving settings."
+                )
+            if self._invalid_settings_signature is not None:
+                self._ensure_recovery_backup()
         directory = os.path.dirname(os.path.abspath(path))
         makedirs(directory, exist_ok=True)
         file_mode = None
@@ -307,8 +412,20 @@ class config:
                 if os.name == "nt":
                     file_mode |= stat.S_IWRITE
                 os.chmod(temporary_path, file_mode)
-            ensure_safe_auxiliary_path(path)
-            os.replace(temporary_path, path)
+            with _settings_publication(path) if saving_defaults_path else nullcontext():
+                ensure_safe_auxiliary_path(path)
+                if saving_defaults_path and self._invalid_settings_signature is not None:
+                    self._check_invalid_settings_unchanged()
+                if saving_defaults_path and self._update_signature is not None:
+                    if self._update_signature is _MISSING:
+                        changed = os.path.lexists(path)
+                    else:
+                        changed = _settings_signature(path) != self._update_signature
+                    if changed:
+                        raise OSError("Settings changed while saving. Please try again.")
+                os.replace(temporary_path, path)
+            if saving_defaults_path:
+                self._invalid_settings_signature = None
             self._sync_config_directory(directory)
         except Exception:
             try:
@@ -376,7 +493,7 @@ class config:
         return config
 
 
-    def _recover_invalid_config(self, original_error):
+    def _recover_invalid_config(self, original_error, original_signature):
         """Use defaults after an invalid config without risking the original."""
 
         diagnostic = original_error
@@ -394,8 +511,9 @@ class config:
             "Invalid configuration was reset to defaults; the original "
             "settings were backed up."
             )
+        self._invalid_settings_signature = original_signature
         try:
-            self.invalid_config_backup_file = self.backup_invalid_config()
+            self._ensure_recovery_backup()
         except OSError as error:
             self._record_startup_persistence_failure(
                 "Could not back up invalid configuration at "
@@ -414,6 +532,18 @@ class config:
                 )
 
 
+    def _check_invalid_settings_unchanged(self):
+        if _settings_signature(self.default_file) != self._invalid_settings_signature:
+            raise OSError("The original settings changed. Restart qPlot before saving settings.")
+
+
+    def _ensure_recovery_backup(self):
+        """A failed backup must be retried before even incidental settings saves."""
+        self._check_invalid_settings_unchanged()
+        if not hasattr(self, "invalid_config_backup_file"):
+            self.invalid_config_backup_file = self.backup_invalid_config()
+
+
     def _recover_unreadable_config(self, original_error):
         """Use defaults without changing a settings file that could not be read."""
 
@@ -422,10 +552,11 @@ class config:
             original_error,
             __name__,
             )
+        self._unreadable_settings = True
         self.config = self.build_default_config()
         self.startup_warning = (
-            "Could not read configuration; using defaults for this session. "
-            "The original settings were left untouched."
+            "Could not read configuration. Using defaults and preserving the "
+            "original settings. Check file access and restart qPlot to save changes."
             )
 
 
@@ -485,8 +616,8 @@ class config:
 
         try:
             with (
-                open(self.default_file, "rb") as source,
                 os.fdopen(descriptor, "wb") as destination,
+                open(self.default_file, "rb") as source,
                 ):
                 copyfileobj(source, destination)
                 destination.flush()

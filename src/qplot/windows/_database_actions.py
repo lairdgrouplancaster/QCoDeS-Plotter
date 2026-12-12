@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -85,6 +86,40 @@ def _database_paths_equal(first, second):
         return logical_database_path(first) == logical_database_path(second)
     except (TypeError, ValueError, OSError):
         return False
+
+
+def _recent_database_labels(paths: list[str]) -> list[str]:
+    """Use the shortest distinguishing suffix without changing the selected paths."""
+    parts = [Path(path).parts for path in paths]
+    # Path equality can conflate distinct Windows recent-file keys. Compare
+    # spellings as in recent_database_paths, allowing for equivalent glyphs
+    # when choosing how many parent folders to show.
+    keys = [tuple(os.path.normcase(part) for part in entry) for entry in parts]
+    display = [
+        tuple(os.path.normcase(unicodedata.normalize("NFC", part)) for part in entry)
+        for entry in parts
+    ]
+    labels = []
+    for i, entry in enumerate(parts):
+        depth = 1
+        twins = []
+        for j, other in enumerate(parts):
+            if i == j:
+                continue
+            left, right = display[i], display[j]
+            if left == right:
+                # No extra folder can separate canonically equivalent full
+                # paths. Find the differing spelling and show its code points.
+                twins.append(other)
+                left, right = keys[i], keys[j]
+            while depth < len(entry) and left[-depth:] == right[-depth:]:
+                depth += 1
+        suffix = list(entry[-depth:])
+        for k in range(-depth, 0):
+            if any(entry[k] != other[k] for other in twins):
+                suffix[k] = "".join(c if c.isascii() else f"{c} [U+{ord(c):04X}]" for c in entry[k])
+        labels.append(str(Path(*suffix)))
+    return labels
 
 
 class DatabaseInfoDialog(qtw.QDialog):
@@ -1078,6 +1113,12 @@ class DatabaseActionsMixin:
                     str(error),
                     )
                 return
+            # A trusted page has already advanced maxRunId. A retry after a
+            # later status failure cannot rediscover those published runs.
+            if (session.staged_runs and session.publication_error is None
+                    and self._database_access_mode == TRUSTED_LIVE_MODE
+                    and self.autoPlotBox.isChecked()):
+                enqueue_auto_plot(self, [run["guid"] for run in session.staged_runs.values()])
             self.show_error(
                 "Refresh Failed",
                 "Could not refresh the run list.",
@@ -1643,23 +1684,19 @@ class DatabaseActionsMixin:
         self.recentDatabaseMenu.setEnabled(bool(paths))
 
         if not paths:
-            empty_action = QtGui.QAction("No recent databases", self)
+            empty_action = QtGui.QAction("No recent databases", self.recentDatabaseMenu)
             empty_action.setEnabled(False)
             self.recentDatabaseMenu.addAction(empty_action)
             return
 
-        recent = [Path(path) for path in paths]
-        for index, path in enumerate(paths, start=1):
-            entry = recent[index - 1]
-            for depth in range(1, len(entry.parts) + 1):
-                suffix = Path(*entry.parts[-depth:])
-                if all(other == entry or Path(*other.parts[-depth:]) != suffix for other in recent):
-                    break
+        labels = _recent_database_labels(paths)
+        for index, (path, suffix) in enumerate(zip(paths, labels, strict=True), start=1):
             label = f"{index}. {suffix}"
-            action = QtGui.QAction(label.replace("&", "&&"), self)
+            action = QtGui.QAction(label.replace("&", "&&"), self.recentDatabaseMenu)
             action.setToolTip(path)
             action.setStatusTip(path)
-            action.setEnabled(os.path.isfile(path))
+            # A disconnected drive may return. load_database_path checks
+            # availability when selected, without probing every recent path.
             action.triggered.connect(
                 lambda _, filename=path: self.load_database_path(filename)
             )

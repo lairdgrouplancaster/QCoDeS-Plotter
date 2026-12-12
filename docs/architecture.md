@@ -806,14 +806,16 @@ plus 32 source columns), 4,096 retained rows, and 135,168 cells. There is no
 OFFSET, complete result-table materialisation, or large-result
 COUNT/DISTINCT/GROUP BY plan.
 
-`trusted_derived_rendering.py` renderer version 3 converts that immutable
+`trusted_derived_rendering.py` converts that immutable
 primitive observation to versioned metadata or deterministic PNG bytes without
 Qt, Matplotlib, QCoDeS DataSets, pickle, cursors, or database handles. For 2D
 data it renders declared dependency 0 vertically and dependency 1 horizontally,
 independent of which axis changed fastest physically; reversed and serpentine
 acquisition is restored to scientific orientation. Nearest representative
 source-domain bins cover both full extents, missing and not-yet-measured cells
-remain neutral, and finite cells use the embedded Viridis table. Dependents are
+remain neutral, and finite cells use the embedded Viridis table. Scalar heatmap
+previews retain integer samples and exact bin means until colour normalisation.
+The renderer version in the cache key prevents reuse of older images. Dependents are
 rendered independently, so a missing cell in one does not blank another;
 thumbnail and preview sizes share the same scientific mapping. A singleton
 finite 1D point is explicitly visible. The renderer caps dependents/images at

@@ -505,7 +505,7 @@ def test_commit_during_multi_page_bootstrap_is_discovered_once_on_first_refresh(
 def test_high_run_count_drains_bounded_pages_without_omission_or_duplication(
     tmp_path,
 ):
-    run_count = TRUSTED_RUN_PAGE_SIZE * 12 + 137
+    run_count = 12_137
     expected_run_ids = tuple(range(1, run_count + 1))
     executor = _FakeExecutor(expected_run_ids)
     adapter = TrustedMetadataQueryAdapter(executor, tmp_path / "accepted.db")
@@ -529,7 +529,8 @@ def test_high_run_count_drains_bounded_pages_without_omission_or_duplication(
     assert bootstrap.run_id_watermark == run_count
     assert tuple(observed_run_ids) == expected_run_ids
     assert len(observed_run_ids) == len(set(observed_run_ids)) == run_count
-    assert page_sizes == [TRUSTED_RUN_PAGE_SIZE] * 12 + [137]
+    full, tail = divmod(run_count, TRUSTED_RUN_PAGE_SIZE)
+    assert page_sizes == [TRUSTED_RUN_PAGE_SIZE] * full + [tail]
     page_queries = [
         query
         for query in executor.queries

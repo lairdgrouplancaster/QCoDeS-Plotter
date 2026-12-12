@@ -23,6 +23,7 @@ from qplot.datahandling import trusted_live_service as service_module
 from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.trusted_live_queries import (
     TRUSTED_RUN_PAGE_SIZE,
+    TRUSTED_RUN_PAGE_SIZE_MAX,
     TrustedMetadataQueryAdapter,
 )
 from qplot.datahandling.trusted_live_service import (
@@ -319,7 +320,9 @@ def test_basic_page_stays_under_real_wire_budget_with_large_descriptions(
         )
         placeholders = ", ".join("?" for _ in columns)
         rows = []
-        for run_id in range(2, TRUSTED_RUN_PAGE_SIZE + 1):
+        # Keep the original 1,000 descriptions even when the default page
+        # is smaller. The compact case used to time out on deep Windows paths.
+        for run_id in range(2, TRUSTED_RUN_PAGE_SIZE_MAX + 1):
             copied = dict(source)
             copied.update(
                 {
@@ -352,16 +355,24 @@ def test_basic_page_stays_under_real_wire_budget_with_large_descriptions(
         ) as supervisor:
             adapter = TrustedMetadataQueryAdapter(supervisor, writer.database_path)
             bootstrap = adapter.bootstrap()
-            page = adapter.basic_run_page(0, bootstrap.run_id_watermark)
+            assert bootstrap.run_id_watermark == TRUSTED_RUN_PAGE_SIZE_MAX
+            records = []
+            cursor = 0
+            while True:
+                page = adapter.basic_run_page(cursor, bootstrap.run_id_watermark)
+                assert 0 < len(page.runs) <= TRUSTED_RUN_PAGE_SIZE
+                records.extend(page.runs)
+                if page.complete:
+                    break
+                assert cursor < page.next_run_id <= bootstrap.run_id_watermark
+                cursor = page.next_run_id
 
-        assert bootstrap.run_id_watermark == TRUSTED_RUN_PAGE_SIZE
-        assert page.complete
-        assert len(page.runs) == TRUSTED_RUN_PAGE_SIZE
-        assert all("run_description" not in record.as_dict() for record in page.runs)
-        assert all(record.as_dict()["name"] for record in page.runs)
+        assert [record.run_id for record in records] == list(range(1, TRUSTED_RUN_PAGE_SIZE_MAX + 1))
+        assert all("run_description" not in record.as_dict() for record in records)
+        assert all(record.as_dict()["name"] for record in records)
         assert all(
             record.as_dict()["preview_dimensions"] == ([2] if description_padding == 4 * 1024 else [])
-            for record in page.runs
+            for record in records
         )
         _assert_protected_artifacts_unchanged(
             before,

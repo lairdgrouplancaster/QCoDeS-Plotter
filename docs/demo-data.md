@@ -11,8 +11,10 @@ Choose **Bundled template** and select one of the installed CSVs, or choose
 **My specification CSV** and browse to your own file. Review the run and point
 counts and the estimated size for a bundled template. Browse for an **Output
 database** and select **Generate database**. If that file already exists,
-review its path before choosing **Replace file**. The progress window shows
-the current run and offers **Cancel generation**.
+review its path before choosing **Replace file**. If qPlot detects that the file
+has changed since the prompt opened, generation stops. Check for new measurements
+and choose a different output path to keep them.
+The progress window shows the current run and offers **Cancel generation**.
 After completion, use **Open database** or **Show in folder**.
 
 To inspect the installed CSVs in your file manager, choose **File → Test data →

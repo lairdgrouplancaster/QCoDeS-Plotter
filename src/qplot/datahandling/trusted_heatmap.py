@@ -35,6 +35,20 @@ MAX_GROUPS = 32_768
 MAX_AXIS_VALUES = 262_144
 MAX_NUMERIC_HEATMAP_CELLS = MAX_AGGREGATED_HEATMAP_CELLS
 
+COORDINATE_PRECISION_ERROR = (
+    "Heatmap coordinate precision is insufficient. "
+    "Recorded coordinates would be merged or rounded by floating-point display."
+)
+
+
+def coordinate_rounding_sql(x: str, y: str) -> str:
+    """Test quoted numeric coordinates before grouping or converting to float.
+
+    SQLite compares INTEGER and REAL without first rounding both to REAL.
+    Check every matching sample, including interior points on a binned axis.
+    """
+    return f"{x} != CAST({x} AS REAL) OR {y} != CAST({y} AS REAL)"
+
 
 class PlotOperationLimitError(TrustedLiveQueryError, OperationExecutionError):
     """A plot's resolution limit does not invalidate its trusted session."""
@@ -103,7 +117,8 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         bindings = (start, stop, *range_bindings)
         queries = [
             TrustedQuery(f'SELECT COUNT(*), COUNT({z}) FROM {table} WHERE {interval}', (start, stop)),
-            TrustedQuery(f'SELECT COUNT(*), MIN({x}), MAX({x}), MIN({y}), MAX({y}) '
+            TrustedQuery(f'SELECT COUNT(*), MIN({x}), MAX({x}), MIN({y}), MAX({y}), '
+                         f'MAX({coordinate_rounding_sql(x, y)}) '
                          f'FROM {table} WHERE {where}', bindings),
         ]
         for axis in active_axes:
@@ -116,7 +131,9 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         count, count_z = results[0].rows[0]
         row_count += count
         selected += count_z
-        count, *bounds = results[1].rows[0]
+        count, *bounds, rounded = results[1].rows[0]
+        if rounded:
+            raise TrustedLiveQueryError(COORDINATE_PRECISION_ERROR)
         matching += count
         if count:
             for axis in range(2):
@@ -152,10 +169,6 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             values = unique[axis]
             assert values is not None
             centres = np.array(sorted(values), dtype=float)
-            if np.any(centres[1:] == centres[:-1]):
-                raise TrustedLiveQueryError(
-                    "Distinct recorded coordinates would be merged by floating-point display. "
-                    "The heatmap cannot be represented at this coordinate precision.")
             axes.append(centres)
             groups.append(name)
         else:

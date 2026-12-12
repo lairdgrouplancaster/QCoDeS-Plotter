@@ -36,6 +36,55 @@ def auto_plot_window(tmp_path, monkeypatch):
     close_main_window(window)
 
 
+@pytest.mark.parametrize("action", ["retry", "disable", "cancel"])
+def test_auto_plot_keeps_published_runs_after_status_failure(
+        tmp_path, monkeypatch, auto_plot_window, action):
+    window, errors = auto_plot_window
+    path = tmp_path / "new-runs.db"
+    run_id, _, _ = make_run(path, dimensions=1)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window.selected_run_id == run_id)
+    window.spinBox.setValue(0)
+    window.autoPlotBox.setChecked(True)
+    service = window._trusted_read_service
+    new_guids = [make_run(path, dimensions=1)[1] for _ in range(2)]
+    before = protected_state(path)
+    published, release = threading.Event(), threading.Event()
+
+    def fail_status(*args, **kwargs):
+        # This query follows the GUI's acknowledgement of the real basic page.
+        published.set()
+        assert release.wait(30)
+        raise RuntimeError("Temporary status read failure")
+
+    with monkeypatch.context() as change:
+        change.setattr(service, "submit_cheap_run", fail_status)
+        try:
+            window.refreshMain()
+            wait_for(published.is_set)
+            assert window.RunList.maxRunId == window.RunList.topLevelItemCount() == 3
+            if action == "disable":
+                window.autoPlotBox.setChecked(False)
+            elif action == "cancel":
+                window._cancel_database_refresh()
+        finally:
+            release.set()
+        wait_for(lambda: not window._database_refresh_active
+                 and not window.databaseRefreshThreadPool.activeThreadCount())
+    assert [error[0] for error in errors] == ([] if action == "cancel" else ["Refresh Failed"])
+    window.refreshMain()
+    wait_for(lambda: not window._database_refresh_active)
+    assert window._trusted_read_service is service
+    if action == "retry":
+        wait_for(lambda: len(window.windows) == 2 and all(
+            not plot.worker.running for plot in window.windows))
+        assert [plot._dataset_key.guid for plot in window.windows] == new_guids
+        assert window._auto_plot_queue.finished == set(new_guids)
+    else:
+        assert not window.windows and getattr(window, "_auto_plot_queue", None) is None
+    assert protected_state(path) == before
+
+
 @pytest.mark.parametrize("dimensions", [1, 2])
 def test_auto_plot_real_qcodes_run_waits_for_first_results(
         tmp_path, monkeypatch, auto_plot_window, dimensions):

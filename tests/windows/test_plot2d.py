@@ -30,6 +30,45 @@ from tests._plot_results import capture_fake_plot_result
 from tests.support.heatmap_resolution import publish_resolution, set_resolution
 from tests.support.heatmap_viewport import set_viewport, stage_viewport
 from tests.support.plot_refresh import set_plot_worker
+from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_colour_scale_fits_precise_ticks_and_large_title_on_open_plot(mixed_plot, qapplication):
+    main, plot, _runs = mixed_plot
+    plot.resize(1100, 720)
+    plot.show()
+    axis = plot.bar.axis
+    widths = []
+    for size, limits in (
+        (10, (10, 22)),
+        (10, (1, 1.000000108)),
+        (36, (10, 22)),
+        (10, (10, 22)),
+    ):
+        main.config.update("user_preference.font_size", size)
+        main.apply_current_settings()
+        assert plot.setColorbarManualRange(*limits)
+        # The first paint measures the new text and schedules a layout pass.
+        qapplication.processEvents()
+        plot.widget.grab()
+        qapplication.processEvents()
+        image = plot.widget.grab().toImage()
+        painter = QtGui.QPainter(image)
+        try:
+            _spine, _ticks, labels = axis.generateDrawSpecs(painter)
+        finally:
+            painter.end()
+        title = axis.label.sceneBoundingRect()
+        assert axis.label.isVisible() and axis.label.font().pointSize() == size
+        assert len({text for _, _, text in labels}) >= 2
+        assert all(axis.mapRectToScene(rect).right() <= title.left() for rect, _, _ in labels)
+        assert plot.widget.sceneRect().contains(title)
+        assert plot.bar.levels() == limits
+        widths.append(axis.width())
+    # PyQtGraph can keep a few pixels of spare width on small text changes.
+    # Both compact layouts must still be narrower than either expanded one.
+    assert max(widths[0], widths[3]) < min(widths[1], widths[2])
 
 
 def test_heatmap_resolution_dialog_details_resize_and_preferences(qapplication):
@@ -1612,7 +1651,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
     class Axis:
         def __init__(self):
-            self.width = None
+            self.width = 45  # PyQtGraph's initial fixed colour-bar axis width.
             self.style = {}
             self.picture = object()
             self.updated = False
@@ -2421,6 +2460,29 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertEqual(line.value(), 8.0)
         self.assertIsNone(line.sweep_index)
         self.assertFalse(line.visible)
+        self.assertEqual(window.sweep_moved.calls, [])
+
+    def test_missing_interior_cut_coordinate_is_not_reassigned_to_a_neighbour(self):
+        window = plot2d.__new__(plot2d)
+        # Both neighbours would pass a default relative tolerance at this offset.
+        fixed = 1_000_001.
+        line = self.SweepLine(sweep_id=5, angle=90, value=fixed)
+        line.sweep_index = 1
+        window.sweep_lines = {5: line}
+        window.active_sweep_line_id = 5
+        window.sweep_moved = self.SignalCatcher()
+        self.configure_geometry(window, [fixed - 1., fixed + 1.], [0., 1.])
+        window._snap_sweep_lines_to_pixel_centres()
+        window.move_sweep_with_arrow_key(QtCore.Qt.Key.Key_Left)
+        self.assertFalse(line.visible)
+        self.assertIsNone(line.sweep_index)
+        self.assertEqual(line.value(), fixed)
+
+        self.configure_geometry(window, [fixed - 1., fixed, fixed + 1.], [0., 1.])
+        window._snap_sweep_lines_to_pixel_centres()
+        self.assertTrue(line.visible)
+        self.assertEqual(line.sweep_index, 1)
+        self.assertEqual(line.value(), fixed)
         self.assertEqual(window.sweep_moved.calls, [])
 
     def test_sweep_events_are_noops_without_geometry(self):
@@ -3372,7 +3434,6 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window._set_colorbar_tick_formatter()
 
         self.assertNotIn("tickStrings", vars(window.bar.axis))
-        self.assertEqual(window.bar.axis.width, 70)
-        self.assertEqual(window.bar.axis.style["tickTextWidth"], 60)
+        self.assertIsNone(window.bar.axis.width)
         self.assertIsNone(window.bar.axis.picture)
         self.assertTrue(window.bar.axis.updated)

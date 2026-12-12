@@ -3,7 +3,6 @@
 import numpy as np
 import pytest
 
-from tests._plot_worker import make_plot_worker
 from tests.support.workers.worker_array_heatmaps import (
     heatmap_dataset,
     make_worker,
@@ -36,12 +35,45 @@ def test_shaped_heatmap_retains_nonrectilinear_record_coordinates(
         # The QCoDeS fixture also checks unchanged protected source bytes.
 
 
-@pytest.mark.parametrize("base, delta, accepted", [
-    (0., 5e-13, True),
-    (0., 2e-12, False),
-    (1e12, .125, False),
+@pytest.mark.parametrize("base, delta", [
+    (0., 0.),
+    (0., 5e-13),
+    (0., 2e-12),
+    (1e12, .125),
 ])
-def test_constant_representatives_keep_absolute_coordinate_tolerance(base, delta, accepted):
-    host = make_plot_worker()
-    coordinates = np.array([[base, base], [base, base + delta]])
-    assert host.processing._shaped_axis_is_rectilinear(coordinates, 1) is accepted
+def test_single_channel_preserves_each_recorded_position(tmp_path, base, delta):
+    # A single representative gives no scale for an absolute tolerance.
+    # Even a change smaller than 1e-12 can be the entire acquired range.
+    records = [(0., [base], [7.]), (1., [base + delta], [11.])]
+    with heatmap_dataset(tmp_path, records=records, planned_shape=(2, 1)) as dataset:
+        worker = make_worker(dataset)
+        run_worker(worker)
+        np.testing.assert_array_equal(worker.axis_data["x"], [base, base + delta] if delta else [base])
+        expected = [[7., np.nan], [np.nan, 11.]] if delta else [[7.], [11.]]
+        np.testing.assert_array_equal(worker.dataGrid, expected)
+
+
+@pytest.mark.parametrize("arrays, shaped", [(False, True), (True, False), (True, True)])
+@pytest.mark.parametrize("case", ["exchange", "repeat", "new"])
+def test_neighbouring_channels_in_nonuniform_sweep_keep_their_samples(
+        tmp_path, arrays, shaped, case):
+    hz = 20_000_000_000.
+    channels = [0., hz, hz + 1.]
+    second = {
+        "exchange": [0., hz + 1., hz],
+        "repeat": [0., hz, hz],
+        "new": [0., hz - 1., hz + 1.],
+    }[case]
+    records = [(3., channels, [1., 2., 3.]), (9., second, [10., 20., 40.])]
+    if case == "new":
+        expected_x = [0., hz - 1., hz, hz + 1.]
+        expected = [[1., np.nan, 2., 3.], [10., 20., np.nan, 40.]]
+    else:
+        expected_x = channels
+        expected = [[1., 2., 3.], [10., 30., np.nan] if case == "repeat" else [10., 40., 20.]]
+    with heatmap_dataset(tmp_path, arrays=arrays, shaped=shaped, records=records) as dataset:
+        worker = make_worker(dataset)
+        run_worker(worker)
+        np.testing.assert_array_equal(worker.axis_data["x"], expected_x)
+        np.testing.assert_array_equal(worker.axis_data["y"], [3., 9.])
+        np.testing.assert_array_equal(worker.dataGrid, expected)

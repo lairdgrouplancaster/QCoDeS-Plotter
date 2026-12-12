@@ -12,7 +12,10 @@ from ._plot2d_layers import Plot2DLayerMixin
 from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
 from ._plot_drop_axes import plot_axis_entries, window_display_unit
 from ._plot_host import PlotHost
-from ._plot_source_promotion import source_promotion_operation_error
+from ._plot_source_promotion import (
+    can_promote_plot_source,
+    source_promotion_operation_error,
+)
 
 if TYPE_CHECKING:
     from ._plot_axis_scaling import PlotAxisScalingMixin
@@ -128,7 +131,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                     continue
                 item = self.lines[key] if kind == "trace" else self.heatmaps[key]
                 source = item.from_win
-                if source.operation_kind in {"plot1d", "plot2d"}:
+                if can_promote_plot_source(source):
                     return source_promotion_operation_error(source, item.source_axis_order())
             return "Keep a full line or heatmap dataset in this plot; cuts cannot be its primary source."
         return None
@@ -390,6 +393,22 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         return any(assignment.get(dimension) == side for assignment in
                    self.__dict__.get("_heatmap_axis_assignments", {}).values())
 
+    def _set_layer_axes(self, layer, x_axis, y_axis, *, auto_range=True):
+        previous = self._heatmap_axis_sides(layer)
+        if auto_range and previous != (x_axis, y_axis):
+            # Moving a layer fits both destination axes, even if only one
+            # side changed. A native fit also propagates to linked plots.
+            for side in {*previous, x_axis, y_axis}:
+                axis = self._axis_scale_normalise_axis(side)
+                if self._axis_scale_axis_is_used(axis):
+                    self._remember_axis_edit(axis)
+            x = self._axis_scale_normalise_axis(x_axis)
+            y = self._axis_scale_normalise_axis(y_axis)
+            with self._preview_linked_axis(x), self._preview_linked_axis(y):
+                super()._set_layer_axes(layer, x_axis, y_axis)
+        else:
+            super()._set_layer_axes(layer, x_axis, y_axis, auto_range=auto_range)
+
     def _apply_heatmap_axis_assignment(self, layer, *, auto_range=True):
         super()._apply_heatmap_axis_assignment(layer, auto_range=auto_range)
         x_side, y_side = self._heatmap_axis_sides(layer)
@@ -397,6 +416,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             # Heatmap geometry uses physical coordinates. A shared axis must
             # stay linear, including when a heatmap is added to a log plot.
             if self._axis_scale_log_mode(axis):
+                self._remember_axis_edit(axis)
                 self._axis_scale_log_toggled(axis, False)
         self._sync_plot_item_order()
 
@@ -431,6 +451,11 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             if line_host:
                 self._colorbar_manual_levels = None
                 self._init_colorbar_scale_controls()
+                # The first heatmap can create these controls after Plot
+                # settings opened. Cancel must also undo their preview edits.
+                dialog = self.__dict__.get("_plot_appearance_dialog")
+                if dialog is not None and dialog._session_active and dialog._session_root is self:
+                    dialog._opening_colour_scale = self._capture_colour_range_settings()
             items = self._heatmap_colorbar_items()
             self.bar = self._add_heatmap_colorbar(items, self._data_colorbar_rounding())
             self._heatmap_colorbar_item_ids = tuple(id(item) for item in items)

@@ -783,7 +783,7 @@ class ToolFunctionTestCase(unittest.TestCase):
     def _create_heatmap_table_from_rows(self, database_path, rows):
         conn = sqlite3.connect(database_path)
         try:
-            conn.execute("CREATE TABLE results (x REAL, y REAL, signal REAL)")
+            conn.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, x REAL, y REAL, signal REAL)")
             conn.executemany(
                 "INSERT INTO results (x, y, signal) VALUES (?, ?, ?)",
                 rows,
@@ -793,10 +793,10 @@ class ToolFunctionTestCase(unittest.TestCase):
             conn.close()
 
     def _sql_heatmap_worker(self, database_path, **options):
-        param = SimpleNamespace(name="signal", depends_on_=("y", "x"), _complete=False)
+        param = SimpleNamespace(name="signal", type="numeric", depends_on_=("y", "x"), _complete=False)
         params = {
-            "x": SimpleNamespace(name="x", depends_on_=(), _complete=False),
-            "y": SimpleNamespace(name="y", depends_on_=(), _complete=False),
+            "x": SimpleNamespace(name="x", type="numeric", depends_on_=(), _complete=False),
+            "y": SimpleNamespace(name="y", type="numeric", depends_on_=(), _complete=False),
             "signal": param,
         }
         worker = make_plot_worker(

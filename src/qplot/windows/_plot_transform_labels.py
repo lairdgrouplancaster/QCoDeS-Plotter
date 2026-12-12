@@ -7,6 +7,8 @@ descriptions never replace measurement or operation metadata.
 from dataclasses import dataclass
 from typing import Any
 
+from qplot.tools.operation_registry import quotient_unit
+
 
 @dataclass(frozen=True)
 class AxisQuantity:
@@ -21,6 +23,11 @@ class AxisQuantity:
         )
 
 
+def statistics_row(text: str) -> str:
+    """Keep embedded line breaks in QCoDeS metadata inside one report field."""
+    return " ".join(text.splitlines())
+
+
 def quantity_text(parameter):
     name = getattr(parameter, "name", "")
     label = getattr(parameter, "label", "") or name
@@ -28,16 +35,6 @@ def quantity_text(parameter):
         label = f"{label} ({name})"
     unit = getattr(parameter, "unit", "")
     return f"{label} [{unit or 'no unit recorded'}]" if label else ""
-
-
-def _unit_operand(unit: str) -> str:
-    return f"({unit})" if any(char in unit for char in "/ *") else unit
-
-
-def _quotient_unit(numerator: str, denominator: str) -> str:
-    if not denominator:
-        return numerator
-    return f"{_unit_operand(numerator) if numerator else '1'}/{_unit_operand(denominator)}"
 
 
 def native_axis_quantities(
@@ -56,13 +53,13 @@ def native_axis_quantities(
     if options.get("subtractMeanMode"):
         y = AxisQuantity(f"{y.label} - mean({y.label})", y.unit)
     if options.get("fftMode"):
-        x = AxisQuantity(f"Frequency of {input_x.label}", _quotient_unit("", input_x.unit))
+        x = AxisQuantity(f"Frequency of {input_x.label}", quotient_unit("", input_x.unit))
         fft_input = f"({y.label})" if options.get("subtractMeanMode") else y.label
         y = AxisQuantity(f"FFT magnitude of {fft_input}", y.unit)
     if options.get("derivativeMode") or options.get("phasemapMode"):
         y = AxisQuantity(
             f"d({input_y.label})/d({input_x.label})",
-            _quotient_unit(input_y.unit, input_x.unit),
+            quotient_unit(input_y.unit, input_x.unit),
         )
     if options.get("phasemapMode"):
         x = input_y
