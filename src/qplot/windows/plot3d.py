@@ -333,7 +333,14 @@ class plot3d(plot2d):
     def _navigate(self):
         if self._closed or not self._plot_setup_complete:
             return
-        self._navigation_only = True
+        # Navigation replaces the active worker. If that worker is rebuilding
+        # the index, keep its refresh as well as the new slice choice. Its
+        # volume is either still None or a new, as yet unpublished index.
+        controller = self._refresh_controller()
+        worker = controller.worker
+        refreshing = (controller.busy and worker is not None
+                      and worker.volume is not self.volume and not worker.is_cancelled())
+        self._navigation_only = not refreshing
         try:
             self.load_data()
         finally:

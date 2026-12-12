@@ -897,6 +897,65 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     assert not errors
 
 
+@pytest.mark.parametrize("navigation", ["follow", "select", "cancel_then_follow"])
+def test_navigation_during_paused_volume_refresh(tmp_path, main, navigation):
+    window, errors = main
+    window.spinBox.setValue(0)
+    path = tmp_path / "paused-volume.db"
+    initialise_or_create_database_at(str(path), journal_mode="WAL")
+    experiment = load_or_create_experiment("paused", "synthetic")
+    measurement = Measurement(exp=experiment)
+    for name in ("depth", "y", "x"):
+        measurement.register_custom_parameter(name)
+    measurement.register_custom_parameter("signal", setpoints=("depth", "y", "x"))
+    dataset = None
+    try:
+        with measurement.run(write_in_background=False) as saver:
+            dataset = saver.dataset
+
+            def add_plane(depth):
+                for y, x in itertools.product(range(2), repeat=2):
+                    saver.add_result(("depth", depth), ("y", y), ("x", x),
+                                     ("signal", 100 * depth + 10 * y + x))
+                saver.flush_data_to_database(block=True)
+
+            add_plane(10)
+            add_plane(20)
+            before = trusted_database_artifact_state(path)
+            assert window.load_file(str(path))
+            wait_for(lambda: not window._database_load_active)
+            window.autoPlotBox.click()
+            wait_for(lambda: window.windows and loaded(window.windows[0]))
+            plot = window.windows[0]
+            assert plot.slice_index.maximum() == 1
+            assert plot.slice_frame.depth == 10
+            assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+            add_plane(5)  # Newest depth sorts before both existing planes.
+
+        after = trusted_database_artifact_state(path)
+        window.refreshDatabaseButton.click()
+        # The refresh cannot publish until the event loop runs again.
+        assert plot.worker.running
+        if navigation == "cancel_then_follow":
+            plot.worker.cancel()
+        if navigation == "select":
+            plot.slice_index.setValue(1)  # Physical depth 20 becomes index 2.
+        else:
+            plot.follow_latest.click()
+        wait_for(lambda: loaded(plot) and not window._database_refresh_active)
+        expected = 5 if navigation == "follow" else 20
+        assert plot.slice_index.maximum() == (1 if navigation == "cancel_then_follow" else 2)
+        assert float(plot.depth_entry.text()) == expected
+        np.testing.assert_array_equal(plot.dataGrid, 100 * expected + np.array([[0, 1], [10, 11]]))
+        assert not plot.monitor.isActive() and not window.monitor.isActive()
+        assert_database_artifacts_unchanged_except_trusted_shm(path, after)
+        assert not errors
+    finally:
+        if dataset is not None:
+            dataset.conn.close()
+        experiment.conn.close()
+
+
 def test_live_refresh_preserves_coordinate_and_follow_latest_acquisition(tmp_path, main, monkeypatch):
     from tests.support.datahandling.trusted_plot import prohibit_snapshots
 
