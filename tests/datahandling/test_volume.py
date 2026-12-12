@@ -51,6 +51,22 @@ def test_depth_cut_matches_processed_slice_and_physical_derivative(volume):
     np.testing.assert_allclose(derivative["y"], 100)
 
 
+def test_slice_and_cut_keep_the_derivative_denominator_grouped(volume):
+    params = {name: SimpleNamespace(name=name, label=name, unit="V") for name in volume.names}
+    params["bias"].unit = "V/s"
+    signal = SimpleNamespace(name="signal", label="Current", unit="nA")
+    operations = [OperationCall("dz/dy", lambda data: differentiate("y", data), derivative_axis="y")]
+    frame, displayed = processed_plane(volume.plane("gate", "bias", 0), operations, signal,
+                                      {"x": params["gate"], "y": params["bias"]})
+    np.testing.assert_allclose(frame.values, 10)
+    assert displayed.unit == "nA/(V/s)"
+    selection = CutSelection("v", "gate", "bias", "field", 0., 3., 1.)
+    _, trace, _, cut_param = extract_cut(volume, selection, operations, signal, params)
+    np.testing.assert_allclose(trace, 10)
+    assert cut_param.unit == "nA/(V/s)"
+    assert signal.unit == "nA"
+
+
 def test_missing_cells_and_repeated_large_integers_remain_exact():
     big = 2**60
     columns = (np.array([0., 0., 1., 1.]), np.array([0., 0., 0., 1.]),

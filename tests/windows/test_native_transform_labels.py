@@ -356,6 +356,8 @@ def unit_plot(tmp_path, monkeypatch, request):
     (("V", ""), "1/V", "1/V"),
     (("", ""), "", ""),
     (("nA/V", "V"), "1/(nA/V)", "V/(nA/V)"),
+    (("V/s", "nA"), "1/(V/s)", "nA/(V/s)"),
+    (("N·m", "V/A"), "1/(N·m)", "(V/A)/(N·m)"),
 ], indirect=["unit_plot"])
 def test_coordinate_units_and_csv_semantics(unit_plot, fft_unit, derivative_unit, tmp_path):
     plot = unit_plot
@@ -379,6 +381,11 @@ def test_coordinate_units_and_csv_semantics(unit_plot, fft_unit, derivative_unit
         set_controls(plot, (control,), False)
         assert_axis(plot, "bottom", "Coordinate", plot.axis_param["x"].unit)
         assert_axis(plot, "left", "Signal", plot.param.unit)
+
+    operation_option(plot, "dy/dx").input.setChecked(True)
+    assert apply_operations(plot)[1:] == ([True], [])
+    assert_axis(plot, "left", "d(Signal)/d(Coordinate)", derivative_unit)
+    assert plot.display_param.unit == derivative_unit
 
 
 @pytest.mark.parametrize("controls", [("fftCheck",), ("derivativeCheck",), ("phasemapCheck",)])

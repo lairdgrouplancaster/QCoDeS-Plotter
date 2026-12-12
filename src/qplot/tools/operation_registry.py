@@ -56,6 +56,17 @@ class OperationExecutionError(RuntimeError):
     """Raised when an operation pipeline cannot be completed atomically."""
 
 
+def _unit_operand(unit: str) -> str:
+    return f"({unit})" if any(char in unit for char in "/ *·×") else unit
+
+
+def quotient_unit(numerator: str, denominator: str) -> str:
+    """Keep compound units grouped in derivatives and reciprocal axes."""
+    if not denominator:
+        return numerator
+    return f"{_unit_operand(numerator) if numerator else '1'}/{_unit_operand(denominator)}"
+
+
 COMMON_OPERATION_SPECS = (
     OperationSpec(
         "limit_maximum", "Limit Maximum",
