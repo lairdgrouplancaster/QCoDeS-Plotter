@@ -539,7 +539,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             def _dataset_for_plot_target(self):
                 return self.dataset
 
-            def _selected_measurement_params(self, _dataset):
+            def _selected_measurement_params(self, _dataset, _measurement):
                 os.replace(self.replacement_wal, self.wal_path)
                 return (object(),)
 

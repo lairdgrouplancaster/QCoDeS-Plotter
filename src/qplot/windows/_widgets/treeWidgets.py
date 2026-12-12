@@ -393,9 +393,9 @@ class RunList(qtw.QTreeWidget):
             self,
             status_tip="Show run-list context menu",
         )
-        context_action.setShortcutContext(
-            QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut
-        )
+        # Focused measurement thumbnails handle Shift+F10 themselves. The
+        # current table row can belong to a different run.
+        context_action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
         context_action.triggered.connect(self.openKeyboardMenu)
         self.addAction(context_action)
 
