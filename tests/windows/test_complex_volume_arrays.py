@@ -16,7 +16,11 @@ from qcodes.dataset import (
 
 from qplot.datahandling.complex_data import COMPLEX_ND_KEY
 from tests.support.windows.plot3d import main as main
-from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    trusted_database_artifact_state,
+    wait_for,
+)
 from tests.support.windows.svg_export_integration import select_exporter
 
 DELAYS = (-2., 1., 6.)
@@ -74,6 +78,42 @@ def write_volume(path, precisions, reverse, *, missing=None, revisit=None):
 
 def hover(plot, x, y):
     plot.mouseMoved(plot.vb.mapViewToScene(QtCore.QPointF(x, y)))
+
+
+@pytest.mark.parametrize("close_source", [False, True], ids=["visible-volume", "retained-volume"])
+def test_projection_change_updates_live_cut_but_preserves_frozen_snapshot(main, tmp_path, close_source):
+    path = tmp_path / "projection.db"
+    guid, readings = write_volume(path, ("complex64", "complex128"), True)
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    window.config.update(COMPLEX_ND_KEY, "real")
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    window.plotRunButton.click()
+    wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
+    volume = window.windows[0]
+    volume.freeze_slice()
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    frozen = window.windows[-1]
+    volume.show_hover_pixel_outline(1, 1)
+    volume.openSweep("h")
+    wait_for(lambda: len(window.windows) == 3 and window.windows[-1]._qplot_display_synchronized)
+    cut = window.windows[-1]
+    recorded = np.array([readings[FIELDS[0], BIASES[1], delay] for delay in DELAYS])
+    np.testing.assert_array_equal(cut.axis_data["y"], recorded.real)
+    if close_source:
+        volume.close()
+        wait_for(lambda: volume not in window.windows)
+    window.config.update(COMPLEX_ND_KEY, "phase")
+    window.apply_current_settings()
+    wait_for(lambda: all(not plot._refresh_controller().busy for plot in (volume, cut, frozen)))
+    assert not errors
+    assert cut.display_param.unit == "°"
+    np.testing.assert_allclose(cut.line.getOriginalDataset()[1], np.angle(recorded, deg=True))
+    np.testing.assert_array_equal(cut.complex_samples.values, recorded)
+    np.testing.assert_array_equal(frozen.dataGrid[1], recorded.real)
+    assert frozen.display_param.unit == "A"
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
 def cursor_value(plot, role):

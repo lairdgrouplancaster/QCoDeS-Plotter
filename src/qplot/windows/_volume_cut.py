@@ -15,11 +15,12 @@ from qcodes.dataset.descriptions.param_spec import ParamSpec
 from qplot.datahandling.complex_data import ComplexSamples
 from qplot.datahandling.plot_progress import PlotProgress
 from qplot.tools.plot_csv import CsvColumns, HeatmapCsv
-from qplot.tools.plot_result import capture_plot_result
+from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
 from qplot.tools.volume_cuts import extract_cut
 from qplot.tools.worker import loader
 
 from ._plot_csv_selection import selected_csv_measurements
+from ._plot_host import PlotHost
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
 from ._widgets import CopyableTableWidget
@@ -533,10 +534,11 @@ def _append_annotation(window, text):
 
 
 class FrozenLoader(loader):
-    def __init__(self, *args, frozen_result, **kwargs):
+    def __init__(self, *args, frozen_result, operation_entries, **kwargs):
         kwargs["read_data"] = False
         super().__init__(*args, **kwargs)
         self.frozen_result = frozen_result
+        self.operation_entries = operation_entries
 
     def _run(self):
         try:
@@ -580,10 +582,39 @@ class FrozenLoader(loader):
             self._emit_finished(False)
 
 
-class FrozenSlice(plot2d):
+class _FrozenPlotMixin(PlotHost):
+    """Publish post-freeze operations with the values they produced."""
+
+    _extra_publication_fields = ("_displayed_frozen_metadata",)
+    _operation_column: str
+    _frozen_result: PlotLoadResult
+    _frozen_description: str
+    _frozen_metadata: tuple[tuple[str, object], ...]
+    oper_widget: Any
+
+    def _create_plot_loader(self, *args, **kwargs):
+        return FrozenLoader(*args, frozen_result=self._frozen_result,
+                            operation_entries=self.oper_widget.capture_state().entries, **kwargs)
+
+    def _prepare_plot_publication(self, worker, result):
+        # Keep inherited provenance immutable across reapplication and removal.
+        self._displayed_frozen_metadata = self._frozen_metadata
+        if worker.operation_entries:
+            self._displayed_frozen_metadata += ((self._operation_column, str(worker.operation_entries)),)
+
+    def _refresh_monitor_required(self, dataset=None):
+        return False
+
+    def _update_plot_annotation(self):
+        super()._update_plot_annotation()
+        _append_annotation(self, self._frozen_description)
+
+
+class FrozenSlice(_FrozenPlotMixin, plot2d):
     """A detached, already processed plane with normal 2D appearance/export."""
 
     _uses_heatmap_viewport = False
+    _operation_column = "frozen_operations"
 
     def __init__(self, dataset_key, param, source, config, threadPool, dataset_holder, **kwargs):
         axes = source.axis_options
@@ -598,21 +629,11 @@ class FrozenSlice(plot2d):
         super().__init__(dataset_key, synthetic, config, threadPool, dataset_holder, **kwargs)
         self._colorbar_manual_levels = self._frozen_levels
 
-    def _create_plot_loader(self, *args, **kwargs):
-        return FrozenLoader(*args, frozen_result=self._frozen_result, **kwargs)
-
-    def _refresh_monitor_required(self, dataset=None):
-        return False
-
-    def _update_plot_annotation(self):
-        super()._update_plot_annotation()
-        _append_annotation(self, self._frozen_description)
-
     def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
         capture = super()._capture_heatmap_csv(layer)
         if layer is not None and layer is not self:
             return capture
-        return replace(capture, constants=(*self._frozen_metadata, *self._heatmap_csv_units()))
+        return replace(capture, constants=(*self._displayed_frozen_metadata, *self._heatmap_csv_units()))
 
     def _cut_complex_samples(self, role, fixed_index):
         samples = self.complex_samples
@@ -639,17 +660,19 @@ class FrozenSlice(plot2d):
         coordinate = self.axis_data["y"][j] if side == "h" else self.axis_data["x"][i]
         param = ParamSpec(self.param.name, "numeric", label=self.display_param.label,
                          unit=self.display_param.unit, depends_on=[self.axis_param[role].name])
-        result = replace(self.worker.result, dataGrid=None,
+        result = replace(self._frozen_result, dataGrid=None, display_param=copy(self.display_param),
                          complex_samples=self._cut_complex_samples(role, j if side == "h" else i),
                          axis_data={"x": self.axis_data[role].copy(), "y": values.copy()},
                          axis_param={"x": self.axis_param[role], "y": copy(self.display_param)})
         description = f"{self._frozen_description} · {fixed.name} = {coordinate} {fixed.unit}"
-        metadata = (*self._frozen_metadata, (f"{fixed.name} ({fixed.unit})", coordinate))
+        metadata = (*self._displayed_frozen_metadata, (f"{fixed.name} ({fixed.unit})", coordinate))
         self.open_subplot.emit(FrozenLine, self._dataset_key,
                                (param, result, description, metadata))
 
 
-class FrozenLine(plot1d):
+class FrozenLine(_FrozenPlotMixin, plot1d):
+    _operation_column = "cut_operations"
+
     def __init__(self, dataset_key, param, result, description, metadata, config,
                  threadPool, dataset_holder, **kwargs):
         self._frozen_result = result
@@ -657,19 +680,9 @@ class FrozenLine(plot1d):
         self._frozen_metadata = metadata
         super().__init__(dataset_key, param, config, threadPool, dataset_holder, **kwargs)
 
-    def _create_plot_loader(self, *args, **kwargs):
-        return FrozenLoader(*args, frozen_result=self._frozen_result, **kwargs)
-
     def initFrame(self):
         super().initFrame()
         self.line.setData(connect="finite")
-
-    def _refresh_monitor_required(self, dataset=None):
-        return False
-
-    def _update_plot_annotation(self):
-        super()._update_plot_annotation()
-        _append_annotation(self, self._frozen_description)
 
     def _capture_line_csv(self, exporter, *, transformed=False):
         capture = super()._capture_line_csv(exporter, transformed=transformed)
@@ -678,5 +691,5 @@ class FrozenLine(plot1d):
         parameter = self._trace_axis_parameter if transformed else self._trace_input_axis_parameter
         x_unit = parameter(self.line, "x").unit
         y_unit = parameter(self.line, "y").unit
-        return replace(capture, constants=(*self._frozen_metadata, ("x_unit", x_unit),
+        return replace(capture, constants=(*self._displayed_frozen_metadata, ("x_unit", x_unit),
                                           ("y_unit", y_unit), ("value_unit", y_unit)))

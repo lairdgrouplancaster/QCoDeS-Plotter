@@ -15,7 +15,11 @@ from qcodes.dataset import (
 
 from qplot.windows._dataset_handle import TraceKey
 from tests.support.windows.plot3d import main as main
-from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    trusted_database_artifact_state,
+    wait_for,
+)
 from tests.support.windows.svg_export_integration import select_exporter
 
 DELAYS = (-3., 0., 3.)
@@ -55,12 +59,14 @@ def slices(main, tmp_path):
         saver.dataset.conn.close()
     finally:
         experiment.conn.close()
+    protected = trusted_database_artifact_state(path)
     window, errors = main
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
     live = next_plot(window, window.plotRunButton.click)
     frozen = next_plot(window, menu_action(live, "Freeze slice as 2D plot").trigger)
     yield window, live, frozen, guid
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
     assert not errors
 
 
@@ -71,7 +77,20 @@ def export_csv(plot, path, monkeypatch):
     wait_for(lambda: path.exists() and not plot._export_tasks)
     dialog.close()
     with path.open(encoding="utf-8", newline="") as stream:
-        return list(csv.DictReader(stream))
+        reader = csv.DictReader(stream)
+        assert len(reader.fieldnames) == len(set(reader.fieldnames))
+        return list(reader)
+
+
+def apply_operation(plot, key):
+    options = plot.oper_widget.list_options
+    option = next(options.item(i) for i in range(options.count())
+                  if options.item(i).operation_row.spec.key == key)
+    option.input.click()
+    old = plot.worker
+    plot.oper_widget.apply_but.click()
+    wait_for(lambda: plot.worker is not old and plot._qplot_display_synchronized)
+    return option
 
 
 def swap_axes(plot):
@@ -92,12 +111,7 @@ def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, m
     assert {(r["x_unit"], r["y_unit"], r["value_unit"]) for r in control} == {("s", "mV", "nA")}
 
     swap_axes(frozen)
-    options = frozen.oper_widget.list_options
-    derivative = next(options.item(i) for i in range(options.count())
-                      if options.item(i).operation_row.spec.key == "derivative_x")
-    derivative.input.click()
-    frozen.oper_widget.apply_but.click()
-    wait_for(lambda: frozen._qplot_display_synchronized and frozen.display_param.unit == "nA/mV")
+    apply_operation(frozen, "derivative_x")
 
     rows = export_csv(frozen, tmp_path / "derivative.csv", monkeypatch)
     expected = [(bias, delay, 2 + delay**2) for delay, bias in product(DELAYS, BIASES)]
@@ -109,9 +123,45 @@ def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, m
     units = (frozen.axis_param["x"].unit, frozen.axis_param["y"].unit, frozen.display_param.unit)
     assert units == ("mV", "s", "nA/mV")
     assert {(r["x_unit"], r["y_unit"], r["value_unit"]) for r in rows} == {units}
+    assert all("derivative_x" in r["frozen_operations"] and r["slice_operations"] == "()" for r in rows)
     assert {(float(r["field (T)"]), r["run_guid"], r["source_revision"]) for r in rows} == {
         (2., guid, control[0]["source_revision"]),
     }
+
+
+def test_frozen_csv_preserves_each_applied_stage_and_ignores_pending_edits(slices, tmp_path, monkeypatch):
+    window, live, original, guid = slices
+    before = export_csv(original, tmp_path / "plain.csv", monkeypatch)
+    assert {"frozen_operations", "cut_operations"}.isdisjoint(before[0])
+    apply_operation(live, "row_mean")
+    frozen = next_plot(window, menu_action(live, "Freeze slice as 2D plot").trigger)
+    column_mean = apply_operation(frozen, "column_mean")
+    column_mean.input.click()  # Pending removal must not change the exported calculation.
+    rows = export_csv(frozen, tmp_path / "centred.csv", monkeypatch)
+    # Subtracting row means leaves bias * (delay**2 - 6). Removing column
+    # means then replaces bias with bias - mean([1, 4, 9]).
+    expected = [(bias - 14/3) * (delay**2 - 6) for bias, delay in product(BIASES, DELAYS)]
+    np.testing.assert_allclose([float(row["signal"]) for row in rows], expected)
+    assert all("row_mean" in row["slice_operations"] and "column_mean" in row["frozen_operations"]
+               and "cut_operations" not in row for row in rows)
+
+    frozen.show_hover_pixel_outline(1, 0)
+    cut = next_plot(window, menu_action(frozen, "Horizontal cut").trigger)
+    apply_operation(cut, "line_derivative").input.click()
+    # Applying the pending removal to the parent must not rewrite the cut.
+    old = frozen.worker
+    frozen.oper_widget.apply_but.click()
+    wait_for(lambda: frozen.worker is not old and frozen._qplot_display_synchronized)
+    assert "frozen_operations" not in dict(frozen._capture_heatmap_csv().constants)
+    cut_rows = export_csv(cut, tmp_path / "profile.csv", monkeypatch)
+    x, y = tuple(cut_rows[0])[:2]
+    np.testing.assert_allclose([(float(row[x]), float(row[y])) for row in cut_rows],
+                               [(-3, 11), (0, 0), (3, -11)], atol=1e-12)
+    for row in cut_rows:
+        assert row["run_guid"] == guid and row["value_unit"] == "nA/s"
+        assert row["slice_operations"] == rows[0]["slice_operations"]
+        assert row["frozen_operations"] == rows[0]["frozen_operations"]
+        assert "line_derivative" in row["cut_operations"]
 
 
 @pytest.mark.parametrize("swapped", [False, True], ids=["vertical", "horizontal-after-swap"])
@@ -139,6 +189,7 @@ def test_equal_frozen_cuts_export_both_fixed_coordinates(slices, tmp_path, monke
         assert all(f"delay={delay} s" in r["cut"] and "field=2.0 T" in r["cut"] for r in live_rows)
         assert {(float(r["delay (s)"]), float(r["field (T)"])) for r in frozen_rows} == {(delay, 2.)}
         assert {(r["x_unit"], r["value_unit"]) for r in frozen_rows} == {("mV", "nA")}
+        assert {"frozen_operations", "cut_operations"}.isdisjoint(frozen_rows[0])
 
 
 def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(slices, tmp_path, monkeypatch):

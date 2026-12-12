@@ -875,7 +875,11 @@ and index of the acquired run is required; live refresh rebuilds that index.
 
 Slice/cut CSV exports include the
 source GUID/revision, fixed coordinates, units and applied operations. The
-normal run CSV export continues to provide all recorded measurement samples.
+`slice_operations` column records the processing applied before freezing.
+Frozen slices and their cuts add `frozen_operations` for processing applied
+after freezing. A frozen cut also adds `cut_operations` for its own processing.
+These two extra columns appear only when the corresponding operations were applied.
+The normal run CSV export continues to provide all recorded measurement samples.
 The first version uses one volume per viewer; use frozen slices for existing
 2D comparison workflows.
 
