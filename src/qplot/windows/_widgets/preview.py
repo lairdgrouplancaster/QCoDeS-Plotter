@@ -2854,10 +2854,10 @@ def _select_arrays(
     else:
         first_rowid, last_rowid = rowid_span
         span = max(0, last_rowid - first_rowid + 1)
-        if count and count <= max_rows:
-            cursor.execute(f"SELECT {selected_columns} FROM {table} ORDER BY rowid")
-        elif span and span <= max_rows:
-            cursor.execute(f"SELECT {selected_columns} FROM {table} ORDER BY rowid")
+        # QCoDeS reserves id as its primary key. A measurement may itself
+        # be named rowid, shadowing SQLite's implicit record identifier.
+        if (count and count <= max_rows) or (span and span <= max_rows):
+            cursor.execute(f"SELECT {selected_columns} FROM {table} ORDER BY id")
         elif sampling == "stratified":
             rows = _select_stratified_rows(
                 cursor,
@@ -2880,8 +2880,8 @@ def _select_arrays(
                 )
                 SELECT {selected_columns}
                 FROM {table}
-                WHERE rowid IN (SELECT rowid FROM sample)
-                ORDER BY rowid
+                WHERE id IN (SELECT rowid FROM sample)
+                ORDER BY id
                 LIMIT ?
                 """,
                 (first_rowid, step, step, last_rowid, max_rows),
@@ -2910,7 +2910,7 @@ def _select_eligible_rows(
     if eligible_count <= max_rows:
         cursor.execute(
             f"SELECT {selected_columns} FROM {table} "
-            f"WHERE {predicate} ORDER BY rowid"
+            f"WHERE {predicate} ORDER BY id"
             )
         return cursor.fetchall()
 
@@ -2919,14 +2919,14 @@ def _select_eligible_rows(
         f"""
         WITH eligible AS (
             SELECT {selected_columns},
-                   ROW_NUMBER() OVER (ORDER BY rowid) AS qplot_preview_row_number
+                   ROW_NUMBER() OVER (ORDER BY id) AS id
             FROM {table}
             WHERE {predicate}
         )
         SELECT {selected_columns}
         FROM eligible
-        WHERE (qplot_preview_row_number - 1) % ? = 0
-        ORDER BY qplot_preview_row_number
+        WHERE (id - 1) % ? = 0
+        ORDER BY id
         LIMIT ?
         """,
         (step, max_rows),
@@ -2950,7 +2950,7 @@ def _select_stratified_rows(
         cursor.execute(
             (
                 f"SELECT {selected_columns} FROM {table} "
-                f"WHERE rowid IN ({placeholders}) ORDER BY rowid"
+                f"WHERE id IN ({placeholders}) ORDER BY id"
                 ),
             chunk,
             )
@@ -2980,7 +2980,7 @@ def _sample_rowids(first_rowid, last_rowid, max_rows):
 def _rowid_span(cursor, table_name):
     table = _sqlite_identifier(table_name)
     try:
-        cursor.execute(f"SELECT MIN(rowid), MAX(rowid) FROM {table}")
+        cursor.execute(f"SELECT MIN(id), MAX(id) FROM {table}")
         first_rowid, last_rowid = cursor.fetchone()
     except Exception:
         return None

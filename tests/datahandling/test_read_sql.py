@@ -103,6 +103,16 @@ class RunSizeTestCase(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_setpoint_named_rowid_preserves_order_of_first_acquisition(self):
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, rowid REAL)")
+            conn.executemany("INSERT INTO results (rowid) VALUES (?)", [(3,), (1,), (2,), (1,)])
+            summary = readSQL._selected_run_setpoint_summary(conn.cursor(), '"results"', "rowid")
+            self.assertEqual(summary, {"from": 3, "to": 2, "steps": 3})
+        finally:
+            conn.close()
+
     def test_selected_run_setpoint_summaries_are_computed_in_data_layer(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             database_path = os.path.join(temp_dir, "details.db")

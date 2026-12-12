@@ -857,7 +857,7 @@ def _selected_run_setpoint_summary(cursor, quoted_table, parameter):
     try:
         cursor.execute(f"""
           WITH distinct_values(value, first_rowid) AS (
-              SELECT {column}, MIN(rowid)
+              SELECT {column}, MIN(id)
               FROM {quoted_table}
               WHERE {column} IS NOT NULL
               GROUP BY {column}

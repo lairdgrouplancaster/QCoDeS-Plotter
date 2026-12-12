@@ -1,7 +1,7 @@
 """Bounded loading of real QCoDeS array-valued heatmaps."""
 
 import hashlib
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 
 import numpy as np
 import pytest
@@ -15,8 +15,10 @@ import qplot.tools.worker as worker_module
 from qplot.datahandling._numeric_arrays import NumericArrayReader
 from qplot.datahandling.qcodes_cache import update_cache_parameter_data
 from qplot.datahandling.readonly import load_by_id_read_only
+from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 from qplot.tools.operation_registry import OperationCall
 from qplot.tools.plot_tools import differentiate, fill_heatmap
+from tests.support.datahandling.trusted_plot import protected_state
 from tests.support.workers.worker_array_heatmaps import (
     heatmap_dataset as heatmap_dataset,
 )
@@ -364,6 +366,50 @@ def test_heatmap_above_and_below_full_resolution_threshold(tmp_path, arrays, sha
         if limit == 4:
             assert not hasattr(worker, "cache_data")
             assert worker.total_point_count_estimate == 6
+
+
+@pytest.mark.parametrize("trusted", [False, True], ids=["snapshot", "trusted"])
+@pytest.mark.parametrize("slow, signal", [("RowId", "signal"), ("slow", "rowid")])
+def test_sql_heatmap_uses_result_id_when_parameter_shadows_rowid(tmp_path, trusted, slow, signal):
+    path = tmp_path / "named_columns.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    with ExitStack() as writers:
+        experiment = load_or_create_experiment("named_columns", sample_name="test")
+        writers.callback(experiment.conn.close)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter(slow)
+        measurement.register_custom_parameter("fast", paramtype="array")
+        measurement.register_custom_parameter(signal, setpoints=(slow, "fast"), paramtype="array")
+        with measurement.run(write_in_background=False) as saver:
+            writers.callback(saver.dataset.conn.close)
+            # Neither descending setpoints nor a zero coordinate should
+            # change which physical record supplies the BLOB.
+            for y in (2., 1., 0.):
+                saver.add_result((slow, y), ("fast", np.arange(3.)), (signal, 10 * y + np.arange(3.)))
+            run_id, guid = saver.run_id, saver.dataset.guid
+
+    before = protected_state(path)
+    try:
+        with ExitStack() as readers:
+            if trusted:
+                service = TrustedLiveReadService(path)
+                readers.callback(service.close, timeout=15)
+                dataset = service.submit_plot_dataset(guid).wait(15)
+            else:
+                dataset = load_by_id_read_only(run_id, str(path))
+                readers.callback(dataset.conn.close)
+            params = {param.name: param for param in dataset.get_parameters()}
+            worker = worker_module.loader(
+                dataset.cache, params[signal], params, {"x": "fast", "y": slow},
+                max_full_heatmap_points=4,
+            )
+            run_worker(worker)
+            assert worker.loaded_from_sql_heatmap
+            np.testing.assert_array_equal(worker.axis_data["y"], [0., 1., 2.])
+            np.testing.assert_array_equal(worker.axis_data["x"], [0., 1., 2.])
+            np.testing.assert_array_equal(worker.dataGrid, [[0, 1, 2], [10, 11, 12], [20, 21, 22]])
+    finally:
+        assert protected_state(path) == before
 
 
 @pytest.mark.parametrize("limit", [None, 4], ids=["default", "bounded"])

@@ -1078,7 +1078,9 @@ class loader(QtCore.QRunnable):
     def _rowid_span(self, conn):
         self._check_cancelled()
         table = _sqlite_identifier(self.table_name)
-        row = conn.execute(f"SELECT MIN(rowid), MAX(rowid) FROM {table}").fetchone()
+        # QCoDeS result tables and trusted plot prefixes use id INTEGER
+        # PRIMARY KEY. A measurement named rowid shadows SQLite's alias.
+        row = conn.execute(f"SELECT MIN(id), MAX(id) FROM {table}").fetchone()
         if row is None or row[0] is None or row[1] is None:
             return None, None
 
@@ -1170,7 +1172,7 @@ class loader(QtCore.QRunnable):
             cursor = conn.execute(
                 (
                     f"SELECT {columns} FROM {table} "
-                    f"WHERE {where_sql} ORDER BY rowid"
+                    f"WHERE {where_sql} ORDER BY id"
                     ),
                 parameters,
                 )
@@ -1182,7 +1184,7 @@ class loader(QtCore.QRunnable):
             cursor = conn.execute(
                 (
                     f"SELECT {columns} FROM {table} "
-                    f"WHERE {finite_where_sql} ORDER BY rowid"
+                    f"WHERE {finite_where_sql} ORDER BY id"
                     ),
                 )
             arrays = self._arrays_from_cursor(cursor)
@@ -1228,8 +1230,8 @@ class loader(QtCore.QRunnable):
             # Finish each bounded row query before decoding. Array payloads
             # are opened separately and always with readonly=True.
             rows = conn.execute(
-                f"SELECT rowid, {columns} FROM {table} "
-                f"WHERE rowid > ? AND {selected} ORDER BY rowid LIMIT 128",
+                f"SELECT id, {columns} FROM {table} "
+                f"WHERE id > ? AND {selected} ORDER BY id LIMIT 128",
                 (last_rowid,),
             ).fetchall()
             if not rows:
