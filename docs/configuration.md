@@ -105,7 +105,10 @@ qPlot to load and save your settings.
 When several qPlot sessions are open, each settings update preserves unrelated
 changes already saved by another session. Restart to pick up the other session's
 changes in an open window. If qPlot detects a concurrent save during an update,
-it leaves the newer settings in place and asks you to retry.
+it leaves the newer settings in place and asks you to retry. qPlot uses an
+empty `config.json.lock` beside the settings file to protect the final check
+and replacement. The file remains in place. The operating system releases
+the lock when the save finishes or the process exits.
 
 Config keys use dotted paths in code and in `qplot-cfg`, for example
 `user_preference.default_refresh_rate`.

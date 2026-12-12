@@ -2,7 +2,9 @@ import json
 import math
 import os
 import stat
+import sys
 import tempfile
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from importlib.resources import files
 from os import makedirs, path
@@ -59,6 +61,43 @@ def _settings_signature(filename):
     return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
 
 
+_MISSING = object()
+
+
+@contextmanager
+def _settings_publication(filename):
+    """Keep another qPlot save out of the final check and atomic replacement."""
+    # Lock a stable file, since replacing the settings changes its identity.
+    # Never write or unlink the lock file. Closing releases the OS lock even
+    # if the application exits unexpectedly.
+    lock = os.fspath(filename) + ".lock"
+    try:
+        ensure_safe_auxiliary_path(lock)
+    except PermissionError as error:
+        # Windows can deny even a header read while the first byte is locked.
+        raise OSError("Could not access the settings lock. Please try again.") from error
+    flags = os.O_CREAT | os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(lock, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size or info.st_nlink != 1:
+            raise OSError("The settings lock must be an empty regular file.")
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise OSError("Could not lock the settings for saving. Please try again.") from error
+        yield
+    finally:
+        os.close(fd)
+
+
 class config:
     """
     Class for reading and writing to the config.json file.
@@ -102,6 +141,7 @@ class config:
                 self._recover_unreadable_config(error)
                 return
             self.config = self.build_default_config()
+            self._update_signature = _MISSING
             try:
                 self.save_config(self.default_file)
             except OSError as error:
@@ -110,6 +150,8 @@ class config:
                     f"{self.default_file}",
                     error,
                     )
+            finally:
+                self._update_signature = None
         except (ValueError, UnicodeDecodeError, RecursionError) as error:
             # JSONDecodeError subclasses ValueError. The decoder also raises
             # ValueError for integer conversion limits and RecursionError for
@@ -232,7 +274,11 @@ class config:
         except FileNotFoundError:
             if os.path.lexists(self.default_file):
                 raise
-            self._commit_config(updated_config)
+            self._update_signature = _MISSING
+            try:
+                self._commit_config(updated_config)
+            finally:
+                self._update_signature = None
             return
 
         latest = self.load_config(self.default_file)
@@ -359,13 +405,18 @@ class config:
                 if os.name == "nt":
                     file_mode |= stat.S_IWRITE
                 os.chmod(temporary_path, file_mode)
-            ensure_safe_auxiliary_path(path)
-            if saving_defaults_path and self._invalid_settings_signature is not None:
-                self._check_invalid_settings_unchanged()
-            if (saving_defaults_path and self._update_signature is not None
-                    and _settings_signature(path) != self._update_signature):
-                raise OSError("Settings changed while saving. Please try again.")
-            os.replace(temporary_path, path)
+            with _settings_publication(path) if saving_defaults_path else nullcontext():
+                ensure_safe_auxiliary_path(path)
+                if saving_defaults_path and self._invalid_settings_signature is not None:
+                    self._check_invalid_settings_unchanged()
+                if saving_defaults_path and self._update_signature is not None:
+                    if self._update_signature is _MISSING:
+                        changed = os.path.lexists(path)
+                    else:
+                        changed = _settings_signature(path) != self._update_signature
+                    if changed:
+                        raise OSError("Settings changed while saving. Please try again.")
+                os.replace(temporary_path, path)
             if saving_defaults_path:
                 self._invalid_settings_signature = None
             self._sync_config_directory(directory)
