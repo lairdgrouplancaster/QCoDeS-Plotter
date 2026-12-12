@@ -16,6 +16,7 @@ from qplot.tools.plot_csv import HeatmapCsv
 from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 
 from ._commands import command_spec, create_action
+from ._plot_transform_labels import statistics_row
 from ._widgets.operations import OperationsState
 from .plot2d import plot2d
 
@@ -646,14 +647,7 @@ class plot3d(plot2d):
     def _color_mode_changed(self):
         mode = self.color_mode.currentData()
         self._color_mode = mode
-        if self._effective_colour_scope() != "volume":
-            if self._range_task is not None and self._range_task.running:
-                self._range_task.cancel()
-                self._range_key = None
-            self._range_timer.stop()
-            self.stop_range.setVisible(False)
-            self._set_range_status("")
-        elif self._range_complete:
+        if self._range_complete:
             self._set_range_status("")
         if mode == "locked":
             if "bar" in self.__dict__:
@@ -727,7 +721,18 @@ class plot3d(plot2d):
         self._color_mode_changed()
 
     def _start_volume_range(self):
-        if self.volume is None or self._closed or self._effective_colour_scope() != "volume":
+        if self.volume is None or self._closed:
+            return
+        if self._effective_colour_scope() != "volume":
+            # Only a completed scan can be reused after leaving this scope.
+            # A stopped worker may already have exited before the switch.
+            if not self._range_complete:
+                if self._range_task is not None:
+                    self._range_task.cancel()
+                self._range_key = None
+            self._range_timer.stop()
+            self.stop_range.setVisible(False)
+            self._set_range_status("")
             return
         key = (self.volume, tuple(self.axis_options.items()), self._applied_operation_state.entries,
                self.worker.complex_mode)
@@ -818,7 +823,7 @@ class plot3d(plot2d):
 
     def _marquee_stats_text(self):
         text = super()._marquee_stats_text()
-        return f"Slice: {self._slice_description()}\n{text}" if text else text
+        return f"Slice: {statistics_row(self._slice_description())}\n{text}" if text else text
 
     def _add_marquee_color_context_action(self, menu):
         action = super()._add_marquee_color_context_action(menu)

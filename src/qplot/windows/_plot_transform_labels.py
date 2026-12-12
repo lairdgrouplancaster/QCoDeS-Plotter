@@ -21,6 +21,11 @@ class AxisQuantity:
         )
 
 
+def statistics_row(text: str) -> str:
+    """Keep embedded line breaks in QCoDeS metadata inside one report field."""
+    return " ".join(text.splitlines())
+
+
 def quantity_text(parameter):
     name = getattr(parameter, "name", "")
     label = getattr(parameter, "label", "") or name

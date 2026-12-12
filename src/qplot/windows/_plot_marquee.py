@@ -16,7 +16,11 @@ from qplot.tools.sample_statistics import (
 )
 
 from ._plot_host import PlotHost
-from ._plot_transform_labels import native_axis_quantities, quantity_text
+from ._plot_transform_labels import (
+    native_axis_quantities,
+    quantity_text,
+    statistics_row,
+)
 from ._small_dialogs import (
     close_default,
     dialog_layout,
@@ -567,16 +571,15 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
             # an unrepresentable mean/spread. Keep its geometry and Copy
             # action available without presenting a false zero summary.
             lines.append("Statistics: Selected values are outside the statistics display range.")
-            return "\n".join(lines)
+        else:
+            lines.extend((
+                f"Average: {self.formatNum(average)}",
+                f"Standard deviation: {self.formatNum(deviation)}",
+                f"Max: {self.formatNum(float(values.max()))}",
+                f"Min: {self.formatNum(float(values.min()))}",
+                ))
 
-        lines.extend((
-            f"Average: {self.formatNum(average)}",
-            f"Standard deviation: {self.formatNum(deviation)}",
-            f"Max: {self.formatNum(float(values.max()))}",
-            f"Min: {self.formatNum(float(values.min()))}",
-            ))
-
-        return "\n".join(lines)
+        return "\n".join(map(statistics_row, lines))
 
     def copy_marquee_stats_to_clipboard(self, stats_text: str | None = None) -> bool:
         if stats_text is None:

@@ -121,6 +121,7 @@ if (
         def __init__(self, scene: Any, owner: Any):
             self._qplot_owner_ref = weakref.ref(owner)
             self._format_settings: dict[type, dict[str, Any]] = {}
+            self._csv_connections: list[QtCore.QMetaObject.Connection] = []
             self._opening_height = 0
             super().__init__(scene)
             self.setParent(owner, QtCore.Qt.WindowType.Window)
@@ -269,6 +270,7 @@ if (
 
         def exportFormatChanged(self, item: Any, previous: Any) -> None:
             """Instantiate only an exact allowlisted exporter class."""
+            self._disconnect_csv_scope()
             self._remember_format_settings()
             exporter_class = getattr(item, "expClass", None)
             scope = getattr(self, "csv_scope", None)
@@ -359,7 +361,7 @@ if (
             self.feedback.hide()
             self.controls.set_exporter(self.currentExporter, size_axis="height" if "height" in saved else "width")
             if exporter_type is CSVExporter:
-                self._update_csv_scope()
+                self._watch_csv_scope()
 
         def _configure_csv_data_options(self) -> None:
             exporter = self.currentExporter
@@ -397,9 +399,48 @@ if (
         def _csv_measurement_changed(self, *_args) -> None:
             self.controls.clear_bindings()
             self._configure_csv_data_options()
-            self._update_csv_scope()
+            self._disconnect_csv_scope()
+            self._watch_csv_scope()
             self.feedback.hide()
             self.controls.set_exporter(self.currentExporter)
+
+        def _disconnect_csv_scope(self) -> None:
+            for connection in self._csv_connections:
+                QtCore.QObject.disconnect(connection)
+            self._csv_connections.clear()
+
+        def _watch_csv_scope(self) -> None:
+            # The modeless Data tab describes the current plot, including
+            # independently refreshing overlays. Keep the selected items and
+            # options intact when a new plane or grid is published.
+            owner = self._qplot_owner
+            sources = {owner}
+            for entry in selected_csv_measurements(owner, self.currentExporter) or ():
+                if entry.kind == "heatmap":
+                    sources.add(entry.source)
+                    items = (getattr(entry.item, "image", None), getattr(entry.item, "heatmap_mesh", None))
+                else:
+                    items = (entry.item,)
+                for item in items:
+                    signal = getattr(item, "visibleChanged", None)
+                    if signal is not None:
+                        self._csv_connections.append(signal.connect(self._refresh_csv_scope))
+            for source in sources:
+                signal = getattr(source, "end_wait", None)
+                if signal is not None:
+                    self._csv_connections.append(signal.connect(self._refresh_csv_scope))
+            self._update_csv_scope()
+
+        @QtCore.pyqtSlot()
+        def _refresh_csv_scope(self) -> None:
+            if not self.csv_scope.isVisible():
+                return
+            try:
+                selected_csv_measurements(self._qplot_owner, self.currentExporter, validate=True)
+            except ValueError:
+                # Save reports a removed measurement without retargeting it.
+                return
+            self._update_csv_scope()
 
         def _update_csv_scope(self, *_args) -> None:
             scope = getattr(self, "csv_scope", None)

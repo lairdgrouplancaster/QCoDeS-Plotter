@@ -93,6 +93,38 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     assert not errors
 
 
+def test_reselecting_volume_restarts_a_stopped_colour_scan(tmp_path, main):
+    window, errors = main
+    path = tmp_path / "range.db"
+    guid = build_volume(path)
+    before = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: bool(window.windows))
+    plot = window.windows[0]
+    wait_for(lambda: loaded(plot) and plot._range_complete)
+    assert plot.bar.levels() == (100., 455.)
+
+    # Stop synchronously before Qt can publish the new scan's result. Wait
+    # for worker exit before changing scope to exercise a retired scan.
+    plot.autoscale_color()
+    stopped = plot._range_task
+    plot.stop_range.trigger()
+    wait_for(lambda: not stopped.running)
+    assert "Provisional" in plot.range_status.text()
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))
+    assert plot.bar.levels() == (100., 155.)
+    assert not plot.range_status.text()
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("volume"))
+    assert "Provisional" in plot.range_status.text()
+    wait_for(lambda: plot._range_complete)
+    assert plot.bar.levels() == (100., 455.)
+    assert not plot.range_status.text()
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+
+
 def test_compact_depth_display_retains_distinct_planes():
     depths = np.array([-.023999999999999994, 1., np.nextafter(1., 2.), 1.00000000001])
     zeros = np.zeros(depths.size)
@@ -332,17 +364,27 @@ def test_slice_navigation_all_planes_and_global_colours(tmp_path, main, array):
     assert plot.bar.levels() == (100., 455.)
     np.testing.assert_allclose(plot.vb.viewRange(), view)
     assert plot.marquee == rect
+    plot.open_export_dialog()
+    dialog = plot.widget.scene().exportDialog
+    dialog.controls.output_tabs.setCurrentIndex(1)
+    separator = dialog.controls.fields["separator"]
+    separator.setCurrentIndex(separator.findData("tab"))
+    sizes = {"gate": 3, "bias": 2, "field": 3}
     for x, y in itertools.permutations(("field", "bias", "gate"), 2):
         plot.axis_dropdown["x"].setCurrentText(x)
         plot.axis_dropdown["y"].setCurrentText(y)
         wait_for(lambda x=x, y=y: loaded(plot) and plot.axis_param["x"].name == x and plot.axis_param["y"].name == y)
         assert plot.axis_options == {"x": x, "y": y}
+        assert f"{sizes[x]} × {sizes[y]} cells" in dialog.csv_scope.text()
+        assert f"{sizes[x]} × {sizes[y]} cells" in dialog.csv_scope.toolTip()
+        assert dialog.currentExporter.params["separator"] == "tab"
         depth = plot._depth_name()
         index_range = f"Slice index: 0-{len(plot.volume.axes[depth]) - 1}"
         assert plot.slice_slider.toolTip() == index_range
         assert plot.slice_index.toolTip() == index_range
         point = {x: plot.axis_data["x"][0], y: plot.axis_data["y"][0], depth: plot._depth_value}
         assert plot.dataGrid[0, 0] == 100 * point["field"] + 10 * point["bias"] + point["gate"]**2
+    dialog.close()
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
 
