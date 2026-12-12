@@ -1355,8 +1355,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _preview_linked_axis(self, axis: _AxisName) -> Iterator[None]:
         """Track only synchronous peer changes caused by an active axis edit."""
         dialog = self.__dict__.get("_plot_appearance_dialog")
+        # A temporary volume owner is discarded on Cancel. Its axes do not
+        # enter the original owner's edit history, but its linked peers live on.
         if (dialog is None or not dialog._session_active or dialog._session_finishing
-                or axis not in dialog._edited_axes or axis in self._paused_axis_links):
+                or (self is dialog._session_root and axis not in dialog._edited_axes)
+                or axis in self._paused_axis_links):
             yield
             return
         # A linked target can itself follow another plot. Restoring only the

@@ -2072,7 +2072,9 @@ class _TraceAppearanceDialog(qtw.QDialog):
             if layer is not None:
                 self.owner._set_layer_visibility(layer, visible)
                 self.owner._set_layer_opacity(layer, opacity)
-                self.owner._set_layer_axes(layer, *axes)
+                # Cancel restores the saved views separately. Fitting here
+                # would also reset other plots linked to the original sides.
+                self.owner._set_layer_axes(layer, *axes, auto_range=False)
         if self._opening_colour is not None:
             self.owner.setColorbarColorMap(self._opening_colour)
         if self._opening_colour_scale is not None:

@@ -393,16 +393,21 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         return any(assignment.get(dimension) == side for assignment in
                    self.__dict__.get("_heatmap_axis_assignments", {}).values())
 
-    def _set_layer_axes(self, layer, x_axis, y_axis):
+    def _set_layer_axes(self, layer, x_axis, y_axis, *, auto_range=True):
         previous = self._heatmap_axis_sides(layer)
-        if previous != (x_axis, y_axis):
-            # Moving the layer fits its destination view. Moving it back on
-            # Cancel also fits the original view, including the other side.
+        if auto_range and previous != (x_axis, y_axis):
+            # Moving a layer fits both destination axes, even if only one
+            # side changed. A native fit also propagates to linked plots.
             for side in {*previous, x_axis, y_axis}:
                 axis = self._axis_scale_normalise_axis(side)
                 if self._axis_scale_axis_is_used(axis):
                     self._remember_axis_edit(axis)
-        super()._set_layer_axes(layer, x_axis, y_axis)
+            x = self._axis_scale_normalise_axis(x_axis)
+            y = self._axis_scale_normalise_axis(y_axis)
+            with self._preview_linked_axis(x), self._preview_linked_axis(y):
+                super()._set_layer_axes(layer, x_axis, y_axis)
+        else:
+            super()._set_layer_axes(layer, x_axis, y_axis, auto_range=auto_range)
 
     def _apply_heatmap_axis_assignment(self, layer, *, auto_range=True):
         super()._apply_heatmap_axis_assignment(layer, auto_range=auto_range)
