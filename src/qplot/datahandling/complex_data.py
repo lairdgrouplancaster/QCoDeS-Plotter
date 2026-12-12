@@ -112,6 +112,10 @@ class ComplexSamples:
                               middle,
                               axis[-1] + (axis[-1] - middle[-1]) if middle.size else axis[-1] + .5]
                 position = np.searchsorted(middle, values, side="right")
+                # A midpoint can round down to the left centre. Keep that
+                # recorded sample in its own cell, even though an ordinary
+                # boundary hit belongs to the bin on the right.
+                position[(position > 0) & (values == axis[position - 1])] -= 1
                 if axis.size > 1:
                     valid &= (values >= edges[0]) & (values <= edges[-1])
                 positions.append(position)

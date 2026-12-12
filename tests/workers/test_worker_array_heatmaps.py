@@ -814,6 +814,20 @@ def test_complex_array_heatmap_is_projected_without_losing_imaginary_values(tmp_
             np.testing.assert_allclose(worker.dataGrid, np.abs(recorded).reshape(2, 3))
 
 
+def test_binned_complex_cursor_prefers_nearest_then_latest_sample(tmp_path):
+    records = [(0, [0, 1, 1, 2, 3.75, 4], [3j, 5j, -7j, 11j, -13j, 15j])]
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_cells=2)
+        run_worker(worker)
+        np.testing.assert_array_equal(worker.axis_data["x"], [1, 3])
+        np.testing.assert_array_equal(worker.dataGrid, [[5, 13]])
+        samples = worker.complex_samples
+        # The first bin contains two exact hits. The second has none and
+        # the sample nearest its centre was acquired before its last sample.
+        assert samples.cell_index(0, 0) == 2
+        assert samples.cell_index(1, 0) == 4
+
+
 @pytest.mark.parametrize("reverse", [False, True], ids=["real-first", "complex-first"])
 @pytest.mark.parametrize("limit,buffer", [(6, 6), (5, 6), (5, 2)], ids=["cache", "buffered", "streamed"])
 def test_mixed_heatmap_projects_every_record_before_aggregation(

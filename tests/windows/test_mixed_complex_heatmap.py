@@ -3,7 +3,7 @@
 import csv
 
 import numpy as np
-from PyQt6.QtCore import QRectF
+from PyQt6.QtCore import QPointF, QRectF
 
 from tests.support.windows.numeric_sample_preservation import array_plot
 from tests.support.windows.plot_csv_precision import (
@@ -11,6 +11,21 @@ from tests.support.windows.plot_csv_precision import (
     _open_csv_dialog,
 )
 from tests.support.windows.plot_integration import wait_for
+
+
+def test_hover_preserves_both_adjacent_interior_setpoints(tmp_path, monkeypatch):
+    # The two middle setpoints differ by one binary64 step. Their midpoint
+    # rounds down to the first, but both cells have clearly distinct interiors.
+    first, second = 0.7, 7 * 0.1
+    x, y = np.meshgrid([0.2, first, second, 1.3], [-1., 3.])
+    signal = np.array([[3+4j, 5-12j, 8+15j, 7-24j], [5j, -13j, -17j, 25j]])
+    records = [{"x": x, "slow": y, "signal": signal}]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (_, plot):
+        np.testing.assert_allclose(plot.dataGrid, [[5, 13, 17, 25]] * 2)
+        for i, position in ((2, 0.87), (1, 0.6)):
+            plot.mouseMoved(plot.vb.mapViewToScene(QPointF(position, -1.)))
+            assert plot.pos_labels["z"].text().endswith("i")
+            assert plot.heatmap_sample_at(position, -1.) == (i, 0, x[0, i], -1., signal[0, i])
 
 
 def test_variable_arrays_keep_magnitude_readouts_statistics_and_exports(tmp_path, monkeypatch):
