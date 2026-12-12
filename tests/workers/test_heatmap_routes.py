@@ -1,0 +1,243 @@
+"""One acquisition read through independent full, SQL and streaming paths."""
+
+import os
+from contextlib import closing, contextmanager
+from random import Random
+
+import numpy as np
+import pytest
+
+from qplot.datahandling import trusted_heatmap
+from qplot.datahandling.readonly import load_by_id_read_only
+from qplot.datahandling.trusted_live_service import (
+    TrustedLiveReadService,
+    _BrokerQueryExecutor,
+)
+from qplot.tools import worker as worker_module
+from tests.support.datahandling.trusted_plot import prohibit_snapshots, protected_state
+from tests.support.workers.measurement_routes import (
+    ENCODINGS,
+    assert_grid,
+    reference,
+    scan,
+    write_scan,
+)
+from tests.support.workers.worker_array_heatmaps import make_worker, run_worker
+from tests.support.workers.worker_coordinate_precision import run_coordinate_worker
+
+# Each entry chooses a particular implementation as well as a storage layout.
+_BOUNDED = [
+    ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"),
+    ("buffered", "row"), ("streamed", "row"),
+]
+_SEED = os.environ.get("QPLOT_STRESS_SEED")
+if _SEED is not None:
+    _BOUNDED.extend((route, encoding) for encoding in ENCODINGS[2:]
+                    for route in ("buffered", "streamed"))
+
+
+@contextmanager
+def _reader(path, run_id, guid, route, monkeypatch):
+    if route != "paged":
+        dataset = load_by_id_read_only(run_id, str(path))
+        with closing(dataset.conn):
+            yield dataset
+        return
+
+    prohibit_snapshots(monkeypatch)
+    pages = []
+    query = _BrokerQueryExecutor.query
+
+    def record_page(executor, sql, *args, **kwargs):
+        result = query(executor, sql, *args, **kwargs)
+        if "GROUP BY gx, gy" in sql:
+            pages.append(len(result.rows))
+        return result
+
+    monkeypatch.setattr(_BrokerQueryExecutor, "query", record_page)
+    with closing(TrustedLiveReadService(path)) as service:
+        yield service.submit_plot_dataset(guid).wait()
+        assert len(pages) > 1, "The trusted reader must reduce multiple acquisition pages"
+
+
+def _compare(tmp_path, monkeypatch, route, encoding, *, binned):
+    seed = int(_SEED) if _SEED is not None else None
+    points = scan(seed)
+    # This invalid signal must contribute neither a value nor a sample count.
+    y, x, _ = points[0]
+    points[0] = (y, x, np.inf)
+    expected = reference(points, binned=binned)
+    path = tmp_path / "scan.db"
+    run_id, guid = write_scan(path, points, encoding, live=route == "paged")
+    before = protected_state(path)
+
+    chunk = 5 if seed is None else Random(seed).randint(1, 9)
+    monkeypatch.setattr(trusted_heatmap, "SUMMARY_ROWS", chunk)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", chunk)
+    monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", chunk)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS",
+                        chunk if route in ("grouped", "streamed") else len(points))
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=route != "full",
+                             max_full_heatmap_points=len(points) if route == "full" else 1,
+                             max_heatmap_grid_cells=expected.counts.size)
+        run_worker(worker)
+        result = worker.result
+        label = f"{route}/{encoding}, seed={seed}, chunk={chunk}"
+        assert result.loaded_from_sql_heatmap == (route != "full"), label
+        reduced = route in ("paged", "grouped", "streamed")
+        assert result.aggregated_heatmap_source == reduced, label
+        assert not result.sampled_heatmap_source, label
+        assert_grid(label, result.axis_data, result.dataGrid, expected)
+        if reduced:
+            info = result.heatmap_downsample_info
+            assert info["aggregated_source_row_count"] == expected.counts.sum(), label
+            assert info["source_row_count"] == len(points), label
+            assert info["grid_binned"] == binned, label
+        elif route == "buffered":
+            assert result.loaded_point_count == expected.counts.sum(), label
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [("full", "scalar"), ("full", "row"), *_BOUNDED])
+def test_equivalent_exact_cells(tmp_path, monkeypatch, route, encoding):
+    _compare(tmp_path, monkeypatch, route, encoding, binned=False)
+
+
+@pytest.mark.parametrize("route,encoding", _BOUNDED)
+def test_equivalent_spatial_means(tmp_path, monkeypatch, route, encoding):
+    _compare(tmp_path, monkeypatch, route, encoding, binned=True)
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("full", "scalar"), ("paged", "scalar"), ("grouped", "scalar"),
+    ("buffered", "singleton"), ("streamed", "singleton"),
+])
+def test_each_cell_counts_only_its_finite_visits(tmp_path, monkeypatch, route, encoding):
+    # One unit pulse per coordinate makes its mean the reciprocal of the
+    # finite visit count. This observes individual counts even on routes
+    # that expose only a total after the reduction is complete.
+    visits = [1, 2, 3, 4]
+    points = [(0, x, int(i == 0)) for i in range(4) for x in range(4) if i < visits[x]]
+    points.extend([(0, 0, np.inf), (0, 1, -np.inf)])
+    path = tmp_path / "visits.db"
+    run_id, guid = write_scan(path, points, encoding, live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", len(points) if route == "buffered" else 2)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=route != "full",
+                             max_full_heatmap_points=len(points) if route == "full" else 1)
+        run_worker(worker)
+        result = worker.result
+        assert result.loaded_from_sql_heatmap == (route != "full")
+        assert result.aggregated_heatmap_source == (route in ("paged", "grouped", "streamed"))
+        np.testing.assert_array_equal(result.axis_data["x"], np.arange(4))
+        np.testing.assert_array_equal(result.dataGrid, [[1 / count for count in visits]], err_msg=route)
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"),
+    ("streamed", "singleton"), ("buffered", "singleton"),
+])
+@pytest.mark.parametrize("zoomed", [False, True], ids=["edge", "viewport"])
+def test_bin_edges_follow_observed_setpoints(tmp_path, monkeypatch, route, encoding, zoomed):
+    if zoomed:
+        # The viewport filters to [1, 2, 3]. Its midpoint 2.4 must not replace
+        # the measured midpoint 2 as the boundary between the bins.
+        positions = [0, 1, 2, 3, 4]
+        ranges = {"x": (.9, 3.9)}
+        centres = [1.25, 2.75]
+        expected = [1, 2.5]
+    else:
+        # Ten positions give a pitch of 4/3. Interior edges are exactly
+        # 2, 14/3, 22/3 and 10. Check the nearest floats on both sides of 2.
+        positions = [0, np.nextafter(2., 0.), 2., np.nextafter(2., 3.), 4, 5, 6, 7, 8, 12]
+        ranges = None
+        centres = [2/3, 10/3, 6., 26/3, 34/3]
+        expected = [.5, 3, 6, 8, 9]
+    points = [(0, x, i) for i, x in enumerate(positions)]
+    path = tmp_path / "edges.db"
+    run_id, guid = write_scan(path, points, encoding, live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS",
+                        len(points) if route == "buffered" else 1)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=True, heatmap_axis_ranges=ranges,
+                             max_heatmap_grid_side=len(centres), max_full_heatmap_points=1)
+        run_worker(worker)
+        result = worker.result
+        assert result.loaded_from_sql_heatmap
+        assert result.aggregated_heatmap_source == (route != "buffered")
+        np.testing.assert_array_equal(result.dataGrid, [expected])
+        np.testing.assert_array_max_ulp(result.axis_data["x"], centres, maxulp=1)
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("grouped", "scalar"), ("buffered", "scalar"), ("streamed", "singleton"),
+])
+@pytest.mark.parametrize("base,step", [
+    (0, 1), (5e9, float(np.spacing(5e9))), (2**60 + 512, 256),
+], ids=["control", "frequency", "counter"])
+def test_translating_narrow_scan_preserves_bin_membership(
+        tmp_path, monkeypatch, route, encoding, base, step):
+    # In units of step the nominal pitch is 3. Equal bins meet at 4.5.
+    # Rounding the outer edges at the absolute offset would move the
+    # observation at 4 into the upper bin despite every input being exact.
+    positions = [base + i * step for i in (0, 4, 6, 9)]
+    points = [(0, x, z) for x, z in zip(positions, (1, 11, 21, 31), strict=True)]
+    path = tmp_path / "narrow.db"
+    run_id, guid = write_scan(path, points, encoding, live=False)
+    before = protected_state(path)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS",
+                        len(points) if route == "buffered" else 1)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        if encoding == "scalar":
+            rows = dataset.conn.execute(f'SELECT +fast FROM "{dataset.table_name}" ORDER BY id')
+            assert [row[0] for row in rows] == positions
+        worker = make_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_side=2)
+        run_worker(worker)
+        assert worker.result.loaded_from_sql_heatmap
+        assert worker.result.aggregated_heatmap_source == (route != "buffered")
+        np.testing.assert_array_equal(worker.result.dataGrid, [[6, 26]])
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("encoding", ["singleton", "scalar"])
+@pytest.mark.parametrize("bounded", [False, True], ids=["full", "bounded"])
+@pytest.mark.parametrize("middle", [1023, 1024], ids=["rounded", "exact"])
+def test_neighbouring_counter_at_bin_edge(tmp_path, monkeypatch, encoding, bounded, middle):
+    # Rounding 1023 up to 1024 would silently move the middle observation
+    # into the second bin. A measurement exactly on the edge is valid.
+    base = 2**60
+    points = [(0, base, 1), (0, base + middle, 3), (0, base + 2048, 9)]
+    path = tmp_path / "counter.db"
+    run_id, _ = write_scan(path, points, encoding, live=False)
+    before = protected_state(path)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 1)
+    dataset = load_by_id_read_only(run_id, str(path))
+    with closing(dataset.conn):
+        if encoding == "scalar":
+            # Read the original SQLite integer without QCoDeS's NUMERIC
+            # converter, which can itself round this one-tick distinction.
+            recorded = dataset.conn.execute(
+                f'SELECT CAST(fast AS INTEGER) FROM "{dataset.table_name}" WHERE id=2'
+            ).fetchone()
+            assert recorded == (base + middle,)
+        worker = make_worker(dataset, force_sql_heatmap=bounded, max_heatmap_grid_side=2)
+        finished, errors = run_coordinate_worker(worker)
+        if middle == 1023:
+            assert finished == [False]
+            assert len(errors) == 1 and "coordinate precision" in str(errors[0])
+            assert worker.result is None
+        else:
+            assert finished == [True] and not errors
+            assert worker.result.loaded_from_sql_heatmap == bounded
+            assert worker.result.aggregated_heatmap_source == bounded
+            positions = [base + 256, base + 1792] if bounded else [x for _, x, _ in points]
+            np.testing.assert_array_equal(worker.result.axis_data["x"], positions)
+            np.testing.assert_array_equal(worker.result.dataGrid, [[1, 6]] if bounded else [[1, 3, 9]])
+    assert protected_state(path) == before

@@ -46,27 +46,61 @@ def bounded_grid_shape(x_count, y_count, *, max_cells, max_side=None):
     return scaled_x, scaled_y
 
 
-def spatial_axis_bins(lower, upper, source_count, bin_count):
-    """Return centres and finite normalized geometry for SQL bin assignment.
+@dataclass(frozen=True, slots=True)
+class SpatialBins:
+    """Scaled, relative coordinates for assigning samples to physical bins."""
 
-    A reciprocal bin width can overflow for valid subnormal coordinates.
-    Binary scaling also bounds a sweep crossing both finite float extremes,
-    before subtracting its endpoints or extending its half-cell edges.
+    centres: npt.NDArray[np.float64]
+    scale: float
+    origin: float
+    span: float = 0.
+    intervals: int = 0
+
+    @property
+    def denominator(self) -> float:
+        return 2 * (self.intervals + 1) * self.span
+
+    def indices(self, values):
+        if not self.centres.size:
+            return np.array([], dtype=np.int64)
+        if self.centres.size == 1:
+            return np.zeros(values.size, dtype=np.int64)
+        # Use one temporary buffer, keeping the original samples intact.
+        positions = np.asarray(values, dtype=float) / self.scale
+        positions -= self.origin
+        # Scale numerator and denominator of (relative + half_step) / bin_width by
+        # twice the interval count before dividing. Rounding a pitch of 4/3
+        # first can move a sample exactly on the edge into the previous bin.
+        positions *= 2 * self.intervals
+        positions += self.span
+        positions *= self.centres.size
+        positions /= self.denominator
+        np.clip(positions, 0, self.centres.size - 1, out=positions)
+        return positions.astype(np.int64)
+
+
+def spatial_axis_bins(lower, upper, source_count, bin_count) -> SpatialBins:
+    """Extend by half a source step *after* removing the common offset.
+
+    Scaling by a power of two handles both subnormal coordinates and sweeps
+    crossing the finite float extremes. Even then, subtracting a half step
+    directly from a GHz carrier can round the edge onto the adjacent sample.
+    SQL and NumPy must use the same operation order when assigning a bin.
     """
     if not np.isfinite(lower) or not np.isfinite(upper):
-        return np.array([], dtype=float), 0.0, 1.0, 1.0
+        return SpatialBins(np.array([], dtype=float), 1., 0.)
     magnitude = max(abs(lower), abs(upper))
     exponent = math.frexp(magnitude)[1] - 1 if magnitude else 0
-    coordinate_scale = math.ldexp(1.0, max(-1022, min(1023, exponent)))
-    scaled_lower, scaled_upper = lower / coordinate_scale, upper / coordinate_scale
+    scale = math.ldexp(1.0, max(-1022, min(1023, exponent)))
+    origin = lower / scale
     if source_count <= 1 or bin_count <= 1 or lower == upper:
-        return np.array([lower], dtype=float), scaled_lower, 1.0, coordinate_scale
-    source_step = (scaled_upper - scaled_lower) / (source_count - 1)
-    lower_edge = scaled_lower - source_step / 2
-    upper_edge = scaled_upper + source_step / 2
-    bin_width = (upper_edge - lower_edge) / bin_count
-    centres = lower_edge + (np.arange(bin_count, dtype=float) + 0.5) * bin_width
-    return centres * coordinate_scale, lower_edge, bin_width, coordinate_scale
+        return SpatialBins(np.array([lower], dtype=float), scale, origin)
+    span = upper / scale - origin
+    intervals = source_count - 1
+    # (i + 1/2) bin widths from the first edge, less half a source step.
+    centred = (2 * np.arange(bin_count, dtype=float) + 1) * source_count - bin_count
+    relative = centred * span / (2 * bin_count * intervals)
+    return SpatialBins((origin + relative) * scale, scale, origin, span, intervals)
 
 
 @dataclass(frozen=True, slots=True, init=False)

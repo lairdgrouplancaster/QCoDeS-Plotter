@@ -831,15 +831,17 @@ def test_complex64_magnitude_can_exceed_float32_range(tmp_path, monkeypatch, lim
         np.testing.assert_array_equal(worker.complex_samples.values, np.r_[signal, -signal])
 
 
-def test_binned_complex_cursor_prefers_nearest_then_latest_sample(tmp_path):
-    records = [(0, [0, 1, 1, 2, 3.75, 4], [3j, 5j, -7j, 11j, -13j, 15j])]
+@pytest.mark.parametrize("near", [.75, 1.], ids=["exact-centre", "nearest"])
+def test_binned_complex_cursor_prefers_nearest_then_latest_sample(tmp_path, near):
+    records = [(0, [0, near, near, 2, 3.75, 4], [3j, 5j, -7j, 11j, -13j, 15j])]
     with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_cells=2)
         run_worker(worker)
-        np.testing.assert_array_equal(worker.axis_data["x"], [1, 3])
+        # Five measured centres span 0 to 4, hence edges at -0.5 and 4.5.
+        np.testing.assert_array_equal(worker.axis_data["x"], [.75, 3.25])
         np.testing.assert_array_equal(worker.dataGrid, [[5, 13]])
         samples = worker.complex_samples
-        # The first bin contains two exact hits. The second has none and
+        # The first bin contains two equally close hits. The second has one and
         # the sample nearest its centre was acquired before its last sample.
         assert samples.cell_index(0, 0) == 2
         assert samples.cell_index(1, 0) == 4

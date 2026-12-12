@@ -151,6 +151,7 @@ files = [
     "src/qplot/datahandling/__init__.py",
     "src/qplot/datahandling/database.py",
     "src/qplot/datahandling/file_identity.py",
+    "src/qplot/datahandling/heatmap_reduction.py",
     "src/qplot/datahandling/LoadFromDB.py",
     "src/qplot/datahandling/measurement_exception.py",
     "src/qplot/datahandling/dimensions.py",
