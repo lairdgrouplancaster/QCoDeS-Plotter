@@ -265,7 +265,8 @@ def _clean_tick_strings(axis, values, scale, spacing):
             )
 
     scaled_spacing = abs(spacing * scale)
-    places = max(0, ceil(-log10(scaled_spacing)))
+    spacing_exponent = floor(log10(scaled_spacing))
+    places = max(0, -spacing_exponent)
     while places < 12 and not isclose(
             scaled_spacing,
             round(scaled_spacing, places),
@@ -278,7 +279,12 @@ def _clean_tick_strings(axis, values, scale, spacing):
     for value in clean_values:
         scaled_value = value * scale
         if abs(scaled_value) < 0.001 or abs(scaled_value) >= 10_000:
-            strings.append(f"{scaled_value:g}")
+            # Unitless axes can retain a large offset without SI scaling.
+            # Keep enough significant digits for the 1-2-5 tick interval.
+            digits = 6
+            if scaled_value and isfinite(scaled_value):
+                digits = max(digits, 1 + floor(log10(abs(scaled_value))) - spacing_exponent)
+            strings.append(f"{scaled_value:.{digits}g}")
         else:
             strings.append(f"{scaled_value:.{places}f}")
     return strings
