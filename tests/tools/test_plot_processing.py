@@ -72,6 +72,35 @@ def test_shaped_grid_uses_acquired_extent_and_preserves_zero():
     np.testing.assert_array_equal(arrays["signal"], [[0, 1, 2], [3, 0, 0]])
 
 
+@pytest.mark.parametrize("shaped", [True, False])
+@pytest.mark.parametrize("empty", [True, False])
+def test_bounded_cache_filters_before_grid_reduction(shaped, empty):
+    ranges = {"x": (8., 9.) if empty else (3.9, .9), "y": (-1., 1.)}
+    processing = processor(dimensions=2, max_full_heatmap_points=2, heatmap_axis_ranges=ranges)
+    arrays = {
+        "x": np.tile(np.arange(5.), 2),
+        "y": np.repeat([0., 2.], 5),
+        "signal": np.array([900, 1, 2, 3, 900, 800, 800, 800, 800, 800]),
+    }
+    shape = (2, 5) if shaped else None
+    if shaped:
+        arrays = {name: values.reshape(shape) for name, values in arrays.items()}
+    result = processing.process(PlotProcessingInput(arrays, {"signal": 10}, shape))
+    assert result.heatmap_source_grid_shape == (2, 5)
+    assert result.heatmap_source_axis_ranges == {"x": (0., 4.), "y": (0., 2.)}
+    info = result.heatmap_downsample_info
+    assert info["source_row_count"] == 10
+    assert info["estimated_range_rows"] == info["aggregated_source_row_count"] == (0 if empty else 3)
+    assert result.loaded_point_count == (0 if empty else 3)
+    if empty:
+        assert result.dataGrid.size == 0
+    else:
+        assert info["axis_ranges"] == {"x": (.9, 3.9), "y": (-1., 1.)}
+        np.testing.assert_array_equal(result.axis_data["x"], [1.25, 2.75])
+        np.testing.assert_array_equal(result.axis_data["y"], [0.])
+        np.testing.assert_array_equal(result.dataGrid, [[1., 2.5]])
+
+
 def test_failed_transform_does_not_change_prepared_data_or_call_later_operations():
     calls = []
 

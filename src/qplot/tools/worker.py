@@ -1319,16 +1319,6 @@ class loader(QtCore.QRunnable):
                     yield stop - start, self.processing._arrays_from_values(*decoded)
 
 
-    def _array_heatmap_visible_values(self, arrays):
-        x_data, y_data, z_data = arrays
-        valid = np.ones(z_data.size, dtype=bool)
-        for axis, values in (("x", x_data), ("y", y_data)):
-            bounds = self.processing._grid_axis_bounds(axis)
-            if bounds is not None:
-                valid &= (values >= bounds[0]) & (values <= bounds[1])
-        return x_data[valid], y_data[valid], z_data[valid]
-
-
     def _read_array_heatmap_arrays(self, conn):
         """Keep a bounded sample buffer, or stream two passes into a mean grid."""
         self._complex_parts = []
@@ -1347,7 +1337,7 @@ class loader(QtCore.QRunnable):
             for size, arrays in chunks:
                 self._check_cancelled()
                 source_count += size
-                arrays = self._array_heatmap_visible_values(arrays)
+                arrays = self.processing.visible_heatmap_values(arrays)
                 matching_count += arrays[2].size
                 if buffered is not None:
                     if matching_count <= MAX_SQL_HEATMAP_SOURCE_ROWS:
@@ -1423,7 +1413,7 @@ class loader(QtCore.QRunnable):
             with closing(self._array_heatmap_chunks(conn)) as chunks:
                 for _size, arrays in chunks:
                     self._check_cancelled()
-                    x_data, y_data, z_data = self._array_heatmap_visible_values(arrays)
+                    x_data, y_data, z_data = self.processing.visible_heatmap_values(arrays)
                     indices = [
                         np.searchsorted(axes[axis], values) if exact[axis]
                         else self.processing._scaled_axis_indices(

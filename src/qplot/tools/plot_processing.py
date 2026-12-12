@@ -1042,6 +1042,22 @@ class PlotProcessor:
 
         return filled
 
+    def visible_heatmap_values(self, arrays):
+        """Apply the same inclusive selection to cached samples and array chunks."""
+        if not self.heatmap_axis_ranges:
+            return arrays
+        x_data, y_data, z_data = arrays
+        valid = np.ones(z_data.size, dtype=bool)
+        for axis, values in (("x", x_data), ("y", y_data)):
+            self._check_cancelled()
+            bounds = self._grid_axis_bounds(axis)
+            if bounds is not None:
+                valid &= (values >= bounds[0]) & (values <= bounds[1])
+        self._check_cancelled()
+        if valid.all():
+            return arrays
+        return x_data[valid], y_data[valid], z_data[valid]
+
     def _grid_axis_bounds(self, axis):
         ranges = getattr(self, "heatmap_axis_ranges", None) or {}
         axis_range = ranges.get(axis)
@@ -1409,6 +1425,11 @@ class PlotProcessor:
             }
             self.sampled_heatmap_source = False
             self.aggregated_heatmap_source = False
+            # A completed cache can supply a bounded viewport without an
+            # SQL read. Preserve the full extent for navigation, but never
+            # include off-screen samples in the displayed means.
+            source_count = int(z_data.size)
+            x_data, y_data, z_data = self.visible_heatmap_values((x_data, y_data, z_data))
             x_axis, y_axis, data_grid = self._heatmap_grid_from_arrays(
                 x_data,
                 y_data,
@@ -1422,12 +1443,13 @@ class PlotProcessor:
             self.loaded_point_count = int(z_data.size)
             self._heatmap_aggregated_source_rows = int(z_data.size)
             self._heatmap_source_info = {
-                "row_count": int(z_data.size),
+                "row_count": source_count,
                 "estimated_range_rows": int(z_data.size),
                 "sampled": False,
                 "aggregated": True,
                 "strategy": "spatial mean",
-                "axis_ranges": None,
+                "axis_ranges": {axis: bounds for axis in ("x", "y")
+                                if (bounds := self._grid_axis_bounds(axis)) is not None} or None,
             }
             self.heatmap_downsample_info = self._heatmap_downsample_info()
             return {"x": x_axis, "y": y_axis}, axis_param, data_grid

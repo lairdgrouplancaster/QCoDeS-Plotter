@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import qplot.tools.worker as worker_module
+from qplot.datahandling import heatmap_reduction
 from qplot.tools.finite_means import FiniteBinMeans
 from tests.support.workers.bounded_heatmap_means import (
     finite_surface as finite_surface,
@@ -203,14 +204,13 @@ def test_sql_failed_mean_repair_is_cancellable(tmp_path, monkeypatch):
         worker = make_worker(dataset, force_sql_heatmap=True,
                              max_full_heatmap_points=4, max_heatmap_grid_cells=4,
                              max_heatmap_grid_side=2)
-        original_fraction = worker_module.Fraction
 
         def cancel_during_repair(*args):
             if args:
                 worker.cancel()
-            return original_fraction(*args)
+            return Fraction(*args)
 
-        monkeypatch.setattr(worker_module, "Fraction", cancel_during_repair)
+        monkeypatch.setattr(heatmap_reduction, "Fraction", cancel_during_repair)
         finished, errors = [], []
         worker.emitter.finished.connect(finished.append)
         worker.emitter.errorOccurred.connect(errors.append)
