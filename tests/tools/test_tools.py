@@ -793,10 +793,10 @@ class ToolFunctionTestCase(unittest.TestCase):
             conn.close()
 
     def _sql_heatmap_worker(self, database_path, **options):
-        param = SimpleNamespace(name="signal", depends_on_=("y", "x"), _complete=False)
+        param = SimpleNamespace(name="signal", type="numeric", depends_on_=("y", "x"), _complete=False)
         params = {
-            "x": SimpleNamespace(name="x", depends_on_=(), _complete=False),
-            "y": SimpleNamespace(name="y", depends_on_=(), _complete=False),
+            "x": SimpleNamespace(name="x", type="numeric", depends_on_=(), _complete=False),
+            "y": SimpleNamespace(name="y", type="numeric", depends_on_=(), _complete=False),
             "signal": param,
         }
         worker = make_plot_worker(
