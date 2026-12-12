@@ -42,6 +42,14 @@ def _nearest_position(count: int, position: Callable[[int], float], value: float
     return upper - 1 if value - position(upper - 1) <= position(upper) - value else upper
 
 
+def _snapped_span(low: float, high: float) -> float:
+    """Keep QRectF's reconstructed high edge inside the snapped interval."""
+    span = high - low
+    # Even one rounding step past a boundary adds the next sample when
+    # the rectangle is snapped again for statistics or after a refresh.
+    return nextafter(span, 0.) if low + span > high else span
+
+
 def _moved_interval(
         edges: _CellEdges | None, low: float, span: float, delta: float,
         ) -> tuple[float, float]:
@@ -63,10 +71,7 @@ def _moved_interval(
     # irregular axis. Their centres are ordered, so no full scan is required.
     index = _nearest_position(len(edges) - width, centre, low / 2 + high / 2 + delta)
     left, right = float(edges[index]), float(edges[index + width])
-    span = right - left
-    # QRectF reconstructs its high edge by addition. Do not let rounding
-    # include the next cell when the selection is used for statistics.
-    return left, nextafter(span, 0.) if left + span > right else span
+    return left, _snapped_span(left, right)
 
 
 class _MarqueeDragState(TypedDict):
