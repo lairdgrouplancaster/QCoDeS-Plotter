@@ -454,7 +454,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                 # The first heatmap can create these controls after Plot
                 # settings opened. Cancel must also undo their preview edits.
                 dialog = self.__dict__.get("_plot_appearance_dialog")
-                if dialog is not None and dialog._session_active and dialog._session_root is self:
+                if dialog is not None and dialog.axis_edits is not None and dialog.axis_edits.root is self:
                     dialog._opening_colour_scale = self._capture_colour_range_settings()
             items = self._heatmap_colorbar_items()
             self.bar = self._add_heatmap_colorbar(items, self._data_colorbar_rounding())

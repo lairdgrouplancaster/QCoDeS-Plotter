@@ -249,6 +249,7 @@ files = [
     "src/qplot/windows/_plot2d_colorbar_dialog.py",
     "src/qplot/windows/_plot2d_layers.py",
     "src/qplot/windows/_plot2d_sweeps.py",
+    "src/qplot/windows/_axis_edit_session.py",
     "src/qplot/windows/_plot_axis_scaling.py",
     "src/qplot/windows/_axis_ticks.py",
     "src/qplot/windows/_range_controls.py",

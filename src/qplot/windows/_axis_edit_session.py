@@ -1,0 +1,127 @@
+"""Ownership of axis settings during one modeless plot settings session."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+from weakref import ReferenceType, ref
+
+if TYPE_CHECKING:
+    from ._mixed_plots import MixedPlotMixin
+    from ._plot_axis_scaling import (
+        PlotAxisScalingMixin,
+        _AxisName,
+        _AxisSettings,
+        _RangeLink,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _LinkedPreview:
+    opening: _AxisSettings
+    latest: _AxisSettings
+    revision: int
+
+
+class AxisEditSession:
+    """Remember only edits that Cancel still owns.
+
+    The plot windows own the actual views. A temporary volume can take over
+    the editor, but only the original plot's axes survive cancellation. Edits
+    propagated to other windows can originate from either plot.
+    """
+
+    def __init__(self, owner: MixedPlotMixin) -> None:
+        self._owners: list[ReferenceType[MixedPlotMixin]] = [ref(owner)]
+        self._opening: dict[_AxisName, _AxisSettings] = {}
+        self._edited: set[_AxisName] = set()
+        self._linked: dict[_RangeLink, _LinkedPreview] = {}
+        self.finishing = False
+        self.action_token = {"cancelled": False}
+
+    @property
+    def root(self) -> MixedPlotMixin | None:
+        return self._owners[0]()
+
+    def owners(self) -> list[MixedPlotMixin]:
+        return [owner for pointer in self._owners if (owner := pointer()) is not None]
+
+    def retiring(self, *, keep: bool) -> list[MixedPlotMixin]:
+        """Identify superseded plots without assuming the first owner is still alive."""
+        retiring = self._owners[:-1] if keep else self._owners[1:]
+        return [owner for pointer in retiring if (owner := pointer()) is not None]
+
+    def begin_finish(self, *, keep: bool) -> None:
+        """Ignore changes from teardown and guard any deferred dataset additions."""
+        self.finishing = True
+        self.action_token["cancelled"] = not keep
+
+    def resume(self) -> None:
+        """A failed or declined source promotion leaves the edit history intact."""
+        self.finishing = False
+        self.action_token["cancelled"] = False
+
+    def adopt(self, replacement: MixedPlotMixin) -> None:
+        self._owners.append(ref(replacement))
+
+    def remember(self, owner: PlotAxisScalingMixin, axis: _AxisName, *, edited: bool = False) -> None:
+        if self.finishing or owner is not self.root:
+            return
+        if axis not in self._opening:
+            self._opening[axis] = owner._capture_axis_settings(axis)
+        if edited:
+            self._edited.add(axis)
+
+    def transpose(self, owner: PlotAxisScalingMixin, sides: dict[_AxisName, _AxisName]) -> None:
+        # Also follow the inverse swap performed while reverting appearance.
+        if owner is self.root:
+            self._opening = {sides[axis]: saved for axis, saved in self._opening.items()}
+            self._edited = {sides[axis] for axis in self._edited}
+
+    def tracks_preview(self, owner: PlotAxisScalingMixin, axis: _AxisName) -> bool:
+        return (not self.finishing and owner is self._owners[-1]()
+                and (owner is not self.root or axis in self._edited))
+
+    def record_preview(
+        self, link: _RangeLink, before: _AxisSettings, after: _AxisSettings, *, prior_revision: int,
+    ) -> None:
+        if self.finishing or before == after:
+            return
+        # A peer may have navigated or accepted a separate edit since our last
+        # preview. Only undo back to that newer state, including its settings.
+        previous = self._linked.get(link)
+        opening = before
+        if previous is not None and previous.revision == prior_revision and previous.latest == before:
+            opening = previous.opening
+        self._linked[link] = _LinkedPreview(opening, after, link.revision)
+
+    def retarget(self, destinations: dict[_RangeLink, _RangeLink | None]) -> None:
+        """Follow promoted plot sources, including temporarily detached links."""
+        def updated(settings: _AxisSettings) -> _AxisSettings:
+            # A weak reference cannot be hashed for the first time after collection.
+            if settings.linked is None or settings.linked.owner() is None:
+                return settings
+            target = destinations.get(settings.linked, settings.linked)
+            return settings if target is settings.linked else replace(settings, linked=target)
+
+        self._opening = {axis: updated(saved) for axis, saved in self._opening.items()}
+        self._linked = {
+            target: _LinkedPreview(updated(preview.opening), updated(preview.latest), target.revision)
+            for link, preview in self._linked.items()
+            if link.revision == preview.revision and (target := destinations.get(link, link)) is not None
+        }
+
+    def restore(self, *, include_root: bool = True) -> None:
+        """Restore peers before reconnecting the original owner's ranges."""
+        for link, preview in self._linked.items():
+            endpoint = link.endpoint()
+            target = link.owner()
+            if endpoint is not None and target is not None and link.revision == preview.revision:
+                _, axis = endpoint
+                if target._capture_axis_settings(axis) == preview.latest:
+                    target._restore_axis_settings(axis, preview.opening, clear_draft=False)
+        root = self.root
+        if include_root and root is not None:
+            for axis, saved in self._opening.items():
+                if axis in self._edited:
+                    root._restore_axis_settings(axis, saved)

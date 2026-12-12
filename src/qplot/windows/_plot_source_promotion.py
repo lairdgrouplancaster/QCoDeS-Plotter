@@ -268,9 +268,7 @@ def promote_plot_source(
         raise
     finally:
         main._plot_tile_grid, main._next_plot_tile = next_position
-    if (dialog is not None and getattr(dialog, "_session_active", False)
-            and volume is not None and getattr(dialog, "_pending_added_entry", None) is not None
-            and not getattr(dialog, "_session_finishing", False)):
+    if volume is not None and dialog is not None and dialog.can_adopt_preview():
         owner._preview_drop_replacement = ref(replacement)
         dialog.adopt_preview(replacement)
         replacement.show()
