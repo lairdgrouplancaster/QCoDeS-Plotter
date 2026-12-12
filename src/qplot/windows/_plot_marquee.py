@@ -84,7 +84,7 @@ if TYPE_CHECKING:
     class _PlotMarqueeBase(PlotHost, qtw.QMainWindow):
         _dataset_key: DatasetKey
         _marquee_drag_state: _MarqueeDragState | None
-        _marquee_stats_dialog: qtw.QDialog
+        _marquee_stats_dialog: qtw.QDialog | None
         marquee: QtCore.QRectF | None
         marquee_handles: Any
         marquee_highlight: qtw.QGraphicsRectItem
@@ -431,6 +431,13 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
 
         dialog = self._new_marquee_stats_dialog(stats_text)
         self._marquee_stats_dialog = dialog
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def forget_report() -> None:
+            if self._marquee_stats_dialog is dialog:
+                self._marquee_stats_dialog = None
+
+        dialog.finished.connect(forget_report)
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()

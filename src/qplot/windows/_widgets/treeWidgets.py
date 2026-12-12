@@ -1226,7 +1226,11 @@ class RunList(qtw.QTreeWidget):
         if header is None:
             return
         menu = self._build_header_menu()
-        menu.exec(header.mapToGlobal(pos))
+        try:
+            menu.exec(header.mapToGlobal(pos))
+        finally:
+            if not sip.isdeleted(menu):
+                menu.deleteLater()
 
     def _resize_columns(self, force=False):
         if self._manual_column_widths and not force:

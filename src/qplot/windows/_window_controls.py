@@ -397,8 +397,13 @@ def ask_confirmation_with_dont_ask_again(
     dont_ask_again.setToolTip("Turn off routine confirmations for this action. Warnings about unfinished exports still appear. Re-enable routine confirmations in Preferences.")
     box.setCheckBox(dont_ask_again)
 
-    reply = box.exec()
-    if reply == qtw.QMessageBox.StandardButton.Yes and dont_ask_again.isChecked():
+    try:
+        reply = box.exec()
+        disable_warning = not sip.isdeleted(box) and dont_ask_again.isChecked()
+    finally:
+        if not sip.isdeleted(box):
+            box.deleteLater()
+    if reply == qtw.QMessageBox.StandardButton.Yes and disable_warning:
         persist_config_value(
             window,
             window.config,
