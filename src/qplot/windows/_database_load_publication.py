@@ -258,8 +258,13 @@ class DatabaseLoadPublication:
             # reader or publish a mixture of A and B.  This path uses
             # only normal controller teardown and filesystem identity
             # observations; it performs no database read.
-            self.window._retire_trusted_read_service(
-                self.old_service,
-                force=True,
-            )
-            self.window.close_database(status=False)
+            # Close plots while their handles still exist. Otherwise clearing
+            # the cursor readout on close can try to reload released metadata.
+            try:
+                self.window.close_plot_windows(confirm=False, status=False)
+            finally:
+                self.window._retire_trusted_read_service(
+                    self.old_service,
+                    force=True,
+                )
+                self.window.close_database(status=False)

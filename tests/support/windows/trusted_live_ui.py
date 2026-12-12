@@ -265,6 +265,10 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self.empty_state_syncs = 0
         self.cancelled_detail_loads = 0
 
+    def close_plot_windows(self, *, confirm, status) -> bool:
+        assert not confirm and not status
+        return True
+
     def show_status(self, message: str, timeout: int = 5000) -> None:
         self.status_messages.append((message, timeout))
 
