@@ -2,6 +2,7 @@ import json
 import sqlite3
 import threading
 from collections import OrderedDict
+from math import isfinite
 from time import monotonic
 from weakref import finalize
 
@@ -12,6 +13,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.datahandling._sqlite_identifiers import (
     quote_identifier_text as _sqlite_identifier,
 )
+from qplot.datahandling._trusted_preview_raster import _normalised_position
 from qplot.datahandling.dimensions import (
     MAX_SUPPORTED_PLOT_DIMENSIONS,
     MAX_VIEWER_DIMENSIONS,
@@ -3005,13 +3007,33 @@ def _metadata_result_count(metadata):
 def _rows_to_float_arrays(rows, column_count):
     columns = []
     for index in range(column_count):
-        values = []
+        values: list[int | float] = []
+        wide_integer = False
         for row in rows:
             value = row[index]
+            if isinstance(value, int):
+                wide_integer |= abs(value) > 2**53
+                values.append(value)
+                continue
             try:
                 values.append(float(value))
             except (TypeError, ValueError):
                 values.append(np.nan)
+        if wide_integer:
+            # Normalise sampled SQLite integers before converting to Qt's
+            # floating coordinates. Adjacent counter values can otherwise
+            # become indistinguishable on either axis or the colour scale.
+            # A sibling output can share the axis but use a different range.
+            # Only rows carrying this output contribute to its scale.
+            finite = [value for value, row in zip(values, rows, strict=True)
+                      if row[-1] is not None and isfinite(value)]
+            if finite:
+                low, high = min(finite), max(finite)
+                values = [
+                    _normalised_position(value, low, high)
+                    if row[-1] is not None and isfinite(value) else np.nan
+                    for value, row in zip(values, rows, strict=True)
+                ]
         columns.append(np.asarray(values, dtype=float))
     return columns
 
