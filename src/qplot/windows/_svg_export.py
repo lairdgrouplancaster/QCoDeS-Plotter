@@ -8,13 +8,112 @@ instead of reconstructing the scene with that rewriter.
 import math
 import re
 import xml.dom.minidom as xml
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from functools import partial
 from typing import Any
 
+import numpy as np
+import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtSvg
 from pyqtgraph.exporters import SVGExporter
 
 _NUMBER = r"[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?"
 _TOKEN = re.compile(rf"[A-Za-z]|{_NUMBER}")
+
+
+def _relative(values: Any, origin: float) -> Any:
+    if not origin:
+        return values
+    # Promote narrow floats before subtracting the full-precision view origin.
+    with np.errstate(over="raise"):
+        return np.asarray(values, dtype=float) - origin
+
+
+def _relative_item(item: Any, x: float, y: float) -> Any:
+    """Give PyQtGraph the same display samples and style in local coordinates."""
+    if isinstance(item, pg.PlotCurveItem):
+        xs, ys = item.getData()
+        if xs is None or ys is None:
+            return None
+        curve = pg.PlotCurveItem()
+        curve.opts.update(item.opts)
+        if isinstance(curve.opts["fillLevel"], (int, float)):
+            curve.opts["fillLevel"] -= y
+        curve.setData(_relative(xs, x), _relative(ys, y))
+        if item._exportOpts is not False:
+            curve.setExportMode(True, item._exportOpts)
+        return curve
+
+    if item.z is None:
+        return None
+    mesh = pg.PColorMeshItem(
+        levels=item.getLevels(), enableAutoLevels=False,
+        edgecolors=item.edgecolors, antialiasing=item.antialiasing,
+    )
+    mesh.setLookupTable(item.lut_qcolor, update=False)
+    mesh.setData(_relative(item.x, x), _relative(item.y, y), item.z)
+    return mesh
+
+
+def _paint_relative(
+    draw: Callable[..., None], x: float, y: float, scale: tuple[float, float],
+    painter: QtGui.QPainter, option: Any, widget: Any = None,
+) -> None:
+    painter.save()
+    try:
+        painter.translate(x, y)
+        painter.scale(*scale)
+        draw(painter, option, widget)
+    finally:
+        painter.restore()
+
+
+def _item_origin(item: Any) -> tuple[float, float]:
+    # A child curve's cached viewRect() can still describe the previous
+    # export after zooming or moving a secondary axis.
+    box = item.getViewBox()
+    view = item.mapRectFromView(box.viewRect()) if box is not None else None
+    if view is None:
+        return 0., 0.
+    view = view.normalized()
+    x, y = view.left() + view.width() / 2, view.top() + view.height() / 2
+    return x if abs(x) > view.width() else 0., y if abs(y) > view.height() else 0.
+
+
+@contextmanager
+def svg_plot_geometry(scene: Any, device: QtSvg.QSvgGenerator) -> Iterator[None]:
+    """Keep narrow sweeps at large offsets distinguishable in Qt's SVG.
+
+    QSvgGenerator rounds coordinates and transforms to six significant
+    digits independently. Combine the offset with the transform *before*
+    serialisation. Use the visible range of each item, including zoom and
+    secondary axes. Images and pixel-sized symbols already paint locally.
+    """
+    # Mesh cells and axis ticks replay QPictures. Qt multiplies their
+    # coordinates by device DPI / picture DPI, displacing them on the plot.
+    picture = QtGui.QPicture()
+    picture_scale = (picture.logicalDpiX() / device.logicalDpiX(),
+                     picture.logicalDpiY() / device.logicalDpiY())
+    with ExitStack() as restore:
+        for item in scene.items():
+            if not isinstance(item, (pg.PlotCurveItem, pg.PColorMeshItem, pg.AxisItem)) or not item.isVisible():
+                continue
+            scale = (1., 1.) if isinstance(item, pg.PlotCurveItem) else picture_scale
+            x, y = (0., 0.) if isinstance(item, pg.AxisItem) else _item_origin(item)
+            if not (x or y) and scale == (1., 1.):
+                continue
+            relative = _relative_item(item, x, y) if x or y else item
+            if relative is None:
+                continue
+            # Delegate just this synchronous paint. Keep scene geometry, clip,
+            # stacking, live data and all PyQtGraph caches on the original item.
+            if "paint" in vars(item):
+                restore.callback(setattr, item, "paint", item.paint)
+            else:
+                restore.callback(delattr, item, "paint")
+            item.paint = partial(_paint_relative, relative.paint, x, y, scale)
+        yield
 
 
 def svg_bytes(exporter: SVGExporter) -> bytes:
@@ -53,10 +152,9 @@ def svg_bytes(exporter: SVGExporter) -> bytes:
                 "background": exporter.params["background"],
                 "resolutionScale": width / exporter.getTargetRect().width(),
             })
-            exporter.getScene().render(
-                painter, target, source,
-                QtCore.Qt.AspectRatioMode.IgnoreAspectRatio,
-            )
+            scene = exporter.getScene()
+            with svg_plot_geometry(scene, generator):
+                scene.render(painter, target, source, QtCore.Qt.AspectRatioMode.IgnoreAspectRatio)
         finally:
             exporter.setExportMode(False)
         if not painter.end():

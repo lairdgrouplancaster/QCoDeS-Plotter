@@ -63,7 +63,7 @@ from ._preferences import (
     COPY_PLOT_IMAGE_RESOLUTION_SCREEN,
     COPY_PLOT_IMAGE_RESOLUTION_SVG,
 )
-from ._svg_export import svg_bytes, write_svg_stage
+from ._svg_export import svg_bytes, svg_plot_geometry, write_svg_stage
 from ._window_controls import _window_is_retired
 
 if TYPE_CHECKING:
@@ -1668,12 +1668,13 @@ class PlotExportMixin(_PlotExportBase):
         generator.setOutputDevice(buffer)
         generator.setSize(size)
         generator.setViewBox(QtCore.QRect(0, 0, size.width(), size.height()))
+        generator.setResolution(96)  # match the file export's CSS pixel size
         generator.setTitle("qPlot plot")
         generator.setDescription("Copied from qPlot")
 
         painter = QtGui.QPainter(generator)
         try:
-            with _without_hover_highlight(self):
+            with _without_hover_highlight(self), svg_plot_geometry(scene, generator):
                 scene.render(
                     painter,
                     QtCore.QRectF(0, 0, size.width(), size.height()),
