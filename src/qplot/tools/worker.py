@@ -1525,7 +1525,8 @@ class loader(QtCore.QRunnable):
         cursor = conn.execute(
             (
                 "SELECT x_group, y_group, AVG(z_value), COUNT(*), "
-                "MIN(z_value), MAX(z_value) FROM ("
+                "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
+                "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
                 + grouped_source_sql +
                 ") GROUP BY x_group, y_group ORDER BY y_group, x_group"
                 ),
@@ -1536,13 +1537,17 @@ class loader(QtCore.QRunnable):
         z_values: list[float | None] = []
         failed_means = {}
         aggregated_source_rows = 0
-        for row_number, (x_group, y_group, z_value, bin_rows, z_min, z_max) in enumerate(cursor):
+        for row_number, row in enumerate(cursor):
             if row_number % 1024 == 0:
                 self._check_cancelled()
+            x_group, y_group, z_value, bin_rows, z_min, z_max, integer, fractional = row
             largest = max(abs(float(z_min)), abs(float(z_max)))
             safe_sample = (np.finfo(float).max / 2) / int(bin_rows)
+            # Match the trusted reader. Even a compensated AVG can round a
+            # large integer or mixed fractional total before the division.
+            integer_risk = integer and (largest * bin_rows >= 2**53 or fractional)
             if (z_value is None or not math.isfinite(z_value) or largest > safe_sample
-                    or z_min < 0 < z_max):
+                    or z_min < 0 < z_max or (bin_rows > 1 and integer_risk)):
                 failed_means[(x_group, y_group)] = (len(z_values), int(bin_rows))
             x_groups.append(x_group)
             y_groups.append(y_group)
@@ -1685,6 +1690,7 @@ class loader(QtCore.QRunnable):
         x_values = []
         y_values = []
         z_values = []
+        z_types = set()
 
         for row_number, (x_value, y_value, z_value) in enumerate(cursor):
             if row_number % 1024 == 0:
@@ -1692,8 +1698,13 @@ class loader(QtCore.QRunnable):
             x_values.append(x_value)
             y_values.append(y_value)
             z_values.append(z_value)
+            z_types.add(type(z_value))
 
-        return self.processing._arrays_from_values(x_values, y_values, z_values)
+        # SQLite returns Python ints and floats for the same NUMERIC column.
+        # Preserve both in the bounded row buffer so the mean calculation can
+        # replay the originals. Homogeneous records keep their dense dtype.
+        signal = np.asarray(z_values, dtype=object if len(z_types) > 1 else None)
+        return self.processing._arrays_from_values(x_values, y_values, signal)
 
 
         
