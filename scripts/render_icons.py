@@ -1,7 +1,7 @@
 """Rebuild the shipped desktop icons from the editable SVG masters.
 
 Run with the project development environment. Setup copies these prebuilt
-assets, so ordinary installations do not need Pillow or an SVG renderer.
+assets without rendering the SVGs.
 """
 
 import io

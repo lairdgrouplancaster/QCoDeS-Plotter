@@ -842,7 +842,7 @@ class RunSizeTestCase(unittest.TestCase):
 
     def test_missing_and_failing_dbstat_storage_sizes_are_estimated(self):
         for dbstat_failure in (None, sqlite3.OperationalError("no such table: dbstat")):
-            with self.subTest(dbstat_failure=dbstat_failure):
+            with self.subTest(dbstat_failure=dbstat_failure is not None):
                 cursor = Mock()
                 if dbstat_failure is None:
                     cursor.fetchone.return_value = (None,)

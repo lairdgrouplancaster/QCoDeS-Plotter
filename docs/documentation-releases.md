@@ -9,6 +9,10 @@ logs, Python scripts and archives out of the site. Repository-only links are
 resolved by `scripts/docs_hooks.py` at the documentation's Git revision. The
 build hook also verifies that the site contains the exact approved PNG bytes.
 
+The GitHub documentation checks decode the PNGs with the same Pillow version
+as the release capture environment. Both use `requirements/images.txt`.
+Read the Docs only needs the committed images.
+
 ## Every release preparation cycle
 
 1. Prepare the application version, changelog and candidate source on a release
@@ -117,7 +121,7 @@ output. UTF-8 text without NUL bytes is normalised from CRLF to LF before
 hashing, so Git's checkout line-ending conversion does not invalidate identical
 source. Binary input hashes and the reviewed output PNG hashes use exact bytes.
 It covers **all** `src/qplot/` application sources/resources, `native/`
-sources, `pyproject.toml`, `requirements/screenshots.txt`, both screenshot
+sources, `pyproject.toml`, `requirements/screenshots.txt`, `requirements/images.txt`, both screenshot
 Python scripts and `.github/workflows/release-preparation.yml`. See
 `INPUT_PATHS` in `scripts/screenshot_support.py` for the exact scope. This
 conservative scope makes application, native, settings, resource, dependency

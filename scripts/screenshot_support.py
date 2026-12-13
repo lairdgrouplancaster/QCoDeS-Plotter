@@ -22,7 +22,7 @@ SIZES = {
 # Conservative scope: all application/native sources and resources, dependency
 # specifications and the capture implementation/environment. Never docs output.
 INPUT_PATHS = (
-    "src/qplot", "native", "pyproject.toml", "requirements/screenshots.txt",
+    "src/qplot", "native", "pyproject.toml", "requirements/screenshots.txt", "requirements/images.txt",
     "scripts/capture_demo_screenshots.py", "scripts/screenshot_support.py",
     ".github/workflows/release-preparation.yml",
 )

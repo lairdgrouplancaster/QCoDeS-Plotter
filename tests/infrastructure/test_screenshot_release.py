@@ -59,6 +59,18 @@ def test_commit_identity_is_informational_but_cycle_and_source_are_required(cand
         support.verify_release(root)
 
 
+def test_shared_image_dependency_invalidates_screenshot_approval(candidate):
+    root, _ = candidate
+    requirements = root / "requirements"
+    requirements.mkdir()
+    (requirements / "screenshots.txt").write_text("-r images.txt\n")
+    images = requirements / "images.txt"
+    images.write_text("Pillow==13.0.0\n")
+    before = support.fingerprint(root)
+    images.write_text("Pillow==13.0.1\n")
+    assert support.fingerprint(root) != before
+
+
 def test_fingerprint_excludes_generated_files_and_prose_but_detects_inventory_changes(candidate):
     root, assets = candidate
     before = support.fingerprint(root)
