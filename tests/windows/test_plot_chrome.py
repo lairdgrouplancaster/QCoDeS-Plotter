@@ -39,6 +39,25 @@ def test_menu_status_reserves_all_menu_titles(qapplication, width):
         window.deleteLater()
 
 
+@pytest.mark.parametrize("theme, percent", [(light, 28), (dark, 100)])
+def test_plot_progress_leaves_vertical_space_for_the_percentage(qapplication, theme, percent):
+    status = PlotStatusWidget()
+    status.setStyleSheet(theme.main)
+    bar = status.progress_bar
+    bar.setValue(percent)
+    status.show_progress()
+    status.show()
+    try:
+        qapplication.processEvents()
+        assert bar.isTextVisible() and bar.text() == f"{percent}%"
+        assert bar.fontMetrics().height() <= bar.height() < bar.fontMetrics().height() + 8
+        assert bar.y() >= 3
+        assert status.progress_panel.height() - bar.geometry().bottom() - 1 >= 3
+    finally:
+        status.close()
+        status.deleteLater()
+
+
 @pytest.mark.parametrize("theme", [light, dark])
 def test_mac_status_avoids_centred_title_and_reserves_header(qapplication, theme):
     window = QtWidgets.QMainWindow()
