@@ -25,7 +25,7 @@ jobs:
       - name: Install documentation tools and PNG decoder
         run: |
           python -m venv .venv-mac
-          .venv-mac/bin/python -m pip install -r requirements/docs.txt Pillow==12.3.0
+          .venv-mac/bin/python -m pip install -r requirements/docs.txt -r requirements/images.txt
       # Ordinary code PRs may legitimately leave screenshot inputs stale.
       # Freshness and generation are mandatory only during release preparation.
       - name: Validate committed PNGs and documentation references

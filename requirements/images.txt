@@ -1,0 +1,2 @@
+# Shared by release screenshot capture and the documentation PNG checks.
+Pillow==13.0.0

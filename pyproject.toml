@@ -33,6 +33,8 @@ dependencies = [
     "numpy>=2.3.1",
     "packaging>=23.0",
     "pandas>=2.3.0",
+    # QCoDeS and Matplotlib allow older Pillow versions to remain installed.
+    "pillow>=13.0.0",
     "PyQt6>=6.9.0",
     "pyqtgraph>=0.14.0",
     "qcodes>=0.53.0",
@@ -43,7 +45,6 @@ dev = [
     "build>=1.2",
     "coverage>=7.12",
     "mypy>=1.14,<2.0",
-    "pillow>=11.0",
     "psutil>=7.0",
     "pytest>=8.2",
     "pytest-cov>=7.0",
