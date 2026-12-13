@@ -102,12 +102,13 @@ Source checkouts also show the commit and
 whether there are local changes. CI-built packages retain their build commit
 and, for pull-request builds, the PR number. Packages installed without build
 provenance still show the release number.
-The separately built `qplotter-native==1.0.1` supplies the protected
+The separately built `qplotter-native==1.0.2` supplies the protected
 SQLite reader through `qplot_native`. The application's exact dependency pin
 installs the compatible native wheel automatically. Both packages pin the same
 APSW/SQLite runtime, preserving trusted live reading and database protections.
 
-Contributors can edit the application without a C compiler:
+Once the native wheel is published, contributors can edit the application
+without a C compiler using
 
 ```console
 python -m pip install --only-binary=:all: -e ".[dev]"
@@ -120,7 +121,7 @@ source builds, and release validation.
 ## Install
 
 Install qPlot inside a supported Python virtual environment. This checkout
-prepares the stable application release `1.7.0`, with native `1.0.1`.
+prepares the stable application release `1.7.0`, with native `1.0.2`.
 The installation examples below work after publication; until then, use
 validated local artifacts as described in [Distribution](docs/distribution.md).
 

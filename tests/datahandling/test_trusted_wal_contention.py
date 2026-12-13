@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import multiprocessing
 import sqlite3
+import time
 import traceback
 
 import apsw
@@ -19,14 +20,18 @@ pytestmark = pytest.mark.timeout(120)
 _LATEST_RUNS = "SELECT run_id, snapshot FROM runs ORDER BY run_id DESC LIMIT 100"
 
 
-def _poll_runs(path, stop, control):
+def _poll_runs(path, stop, control, start=None):
     try:
         with TrustedLiveReader.open(path) as reader:
             reader.query(_LATEST_RUNS)
             control.send(("ready", None))
+            if start is not None:
+                assert start.wait(30), "Writer did not start"
             queries = 0
             while not stop.is_set():
                 reader.query(_LATEST_RUNS)
+                if stop.is_set():
+                    break
                 queries += 1
                 stop.wait(0.002)
             final = reader.query("SELECT COUNT(*), MAX(run_id) FROM runs").rows
@@ -143,6 +148,71 @@ def test_shm_critical_sections_keep_native_locks_without_filesystem_validation(t
         parent.send("stop")
         _join(process)
         parent.close()
+
+
+def test_polling_during_rapid_single_run_flushes(tmp_path):
+    """A moving WAL header alone must not starve snapshot acquisition."""
+    from qcodes.dataset import (
+        Measurement,
+        initialise_or_create_database_at,
+        load_or_create_experiment,
+    )
+
+    path = tmp_path / "rapid.db"
+    initialise_or_create_database_at(str(path), journal_mode="WAL")
+    experiment = load_or_create_experiment("rapid", sample_name="dummy")
+    measurement = Measurement(exp=experiment)
+    measurement.register_custom_parameter("x")
+    measurement.register_custom_parameter("y", setpoints=("x",))
+    context = multiprocessing.get_context("spawn")
+    start = context.Event()
+    stop = context.Event()
+    parent, child = context.Pipe()
+    process = context.Process(target=_poll_runs, args=(str(path), stop, child, start))
+    dataset = None
+    try:
+        with measurement.run(write_in_background=False) as saver:
+            dataset = saver.dataset
+
+            def flush(index):
+                saver.add_result(("x", index), ("y", 2 * index))
+                saver.flush_data_to_database(block=True)
+
+            flush(0)
+            process.start()
+            child.close()
+            assert _receive(parent) == ("ready", None)
+            # Outlast the normal five-second query deadline without making
+            # machine-specific latency or throughput part of the test.
+            flush(1)
+            start.set()
+            end = time.monotonic() + 7
+            points = 2
+            while time.monotonic() < end:
+                flush(points)
+                points += 1
+                time.sleep(0.001)
+            stop.set()
+            kind, payload = _receive(parent)
+            assert kind == "done"
+            queries, rows, audit = payload
+            assert queries >= 2, "Polling stalled during a single acquisition"
+            assert rows == ((1, 1),)
+            _assert_safe_audit(audit)
+        data = dataset.get_parameter_data()["y"]
+        assert data["x"].tolist() == list(range(points))
+        assert data["y"].tolist() == list(range(0, 2 * points, 2))
+        assert experiment.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+    finally:
+        stop.set()
+        start.set()
+        if process.pid is not None:
+            _join(process)
+        child.close()
+        parent.close()
+        if dataset is not None:
+            dataset.conn.close()
+        experiment.conn.close()
 
 
 def test_dummy_qcodes_sweeps_with_concurrent_trusted_reader(tmp_path, monkeypatch):

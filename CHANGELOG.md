@@ -44,7 +44,7 @@ All notable user-facing changes are recorded here.
   readouts with depth, coordinate tooltips and stable, dataset-sized index fields.
 - Raise the application minimum to Python 3.12. Standard CPython 3.12–3.14
   remains supported; Python 3.15 awaits dependency wheels and native-reader
-  validation. Retain the existing `cp311-abi3` native wheel and SQLite pin.
+  validation. The new native wheels retain the `cp311-abi3` ABI and SQLite pin.
 - Make preview tooltips easier to scan with bold parameter names and each
   setpoint on its own line below "A vs".
 - Enable snap-to-trace by default and make it available for traces over heatmaps.
@@ -53,6 +53,13 @@ All notable user-facing changes are recorded here.
 
 ### Fixed
 
+- Keep the Windows run list responsive while QCoDeS rapidly flushes points
+  during a measurement. The reader still checks both read-only handles and
+  validates the database and its sidecars before returning results.
+- Leave space above and below the plot progress bar while keeping its
+  percentage legible.
+- Keep live and frozen cut calculations unchanged when swapping the displayed
+  axes until you select **Apply**.
 - Keep complex thumbnail plot actions available, report proven setpoint counts
   for independently stored measurement grids, and name both the incoming
   dataset and target plot in incompatible-axis warnings.
@@ -126,8 +133,8 @@ All notable user-facing changes are recorded here.
   property across selected traces or heatmaps, including independent opacity
   and visibility and the intended dots/markers toggle behavior.
 
-The native dependency remains `qplotter-native==1.0.1`. No settings migrations
-are introduced. This entry prepares a bugfix release without publishing it.
+This release requires `qplotter-native==1.0.2`. No settings migrations are
+introduced.
 
 ## 1.6.2 — 2026-10-22
 

@@ -296,9 +296,17 @@ the reader and requires an explicit reopen. SHM content, size, `mtime`, and
 Each finite reader operation begins with full native validation of the retained
 proof handles, actual SQLite handles, source pathnames, rollback-journal absence,
 and active SHM bindings. Only after that succeeds may page reads reuse pathname
-proofs until operation cleanup. Every page read still validates the retained and
-actual handle identities and their physically read-only permissions, before and
-after delegation. SHM mapping and newly opened or promoted WAL handles retain
+proofs until operation cleanup. On Windows, the main database's
+`SQLITE_FCNTL_LOCK_TIMEOUT` control also reuses that proof within the same
+scope. SQLite can issue this control repeatedly while acquiring a WAL snapshot.
+Reopening the path each time can delay a poll long enough for a fast writer to
+change the WAL header on every retry. The native reader forwards the original
+control and arguments. All other file controls keep their existing checks.
+
+Every page read and lock-timeout control still validates the retained and
+actual handle identities and their physically read-only permissions before and
+after delegation. Only page reads count towards `read_path_reused`.
+SHM mapping and newly opened or promoted WAL handles retain
 their full checks. SHM locks and memory barriers use the binding already proved
 by mapping and operation-boundary validation, without filesystem calls inside
 SQLite's WAL critical sections. Unlocks are forwarded even after a latched

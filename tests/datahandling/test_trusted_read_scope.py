@@ -1,10 +1,12 @@
 """Finite native pathname-proof reuse retains handle and publication checks."""
 
+import ctypes
 import os
 import shutil
 import sqlite3
 import threading
 
+import apsw
 import pytest
 
 from qplot.datahandling.trusted_live import (
@@ -56,6 +58,46 @@ def test_page_reads_reuse_paths_but_keep_handle_proofs(source):
     assert protected_state(path) == before
 
 
+def _control_proofs(reader, operation, value=0):
+    """Measure exactly one delegated file control, independent of WAL races."""
+    argument = (ctypes.c_int * 2)(value, 0)
+    before = reader.audit().counters
+    supported = reader._connection.file_control("main", operation, ctypes.addressof(argument))
+    after = reader.audit().counters
+    assert after["identity_verified"] - before["identity_verified"] == 2
+    assert after["read_path_reused"] == before["read_path_reused"]
+    opened = after["proof_open"] - before["proof_open"]
+    assert after["proof_close"] - before["proof_close"] == opened
+    return supported, argument[0], opened
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows pathname validation")
+def test_only_lock_timeout_reuses_path_inside_read_scope(source, monkeypatch):
+    path, _writer = source
+    before = protected_state(path)
+    with TrustedLiveReader.open(path) as reader:
+        reader.query("SELECT 1 FROM runs")
+        timeout = apsw.SQLITE_FCNTL_LOCK_TIMEOUT
+        assert _control_proofs(reader, timeout) == (True, 0, 2)
+        original = reader._query_spec_in_transaction
+        observed = []
+
+        def measure(*args):
+            # Windows swaps in the new timeout and returns its previous
+            # value. Check that both the input and output reach the real VFS.
+            observed.append(_control_proofs(reader, timeout, 17))
+            observed.append(_control_proofs(reader, timeout))
+            assert _control_proofs(reader, apsw.SQLITE_FCNTL_LOCKSTATE)[2] == 2
+            return original(*args)
+
+        monkeypatch.setattr(reader, "_query_spec_in_transaction", measure)
+        assert reader.query("SELECT count(*) FROM probe").rows == ((8192,),)
+        assert observed == [(True, 0, 0), (True, 17, 0)]
+        assert _control_proofs(reader, timeout) == (True, 0, 2)
+        _assert_safe_audit(reader.audit().counters)
+    assert protected_state(path) == before
+
+
 @pytest.mark.parametrize("outcome", ["success", "cancel", "deadline", "limit", "sql"])
 def test_scope_ends_on_every_operation_exit(source, monkeypatch, outcome):
     path, writer = source
@@ -90,6 +132,8 @@ def test_scope_ends_on_every_operation_exit(source, monkeypatch, outcome):
         # The private connection remains protected by the native VFS and SQL
         # authorizer, but must perform full path checks for these page reads.
         assert not reader._connection.in_transaction
+        if os.name == "nt":
+            assert _control_proofs(reader, apsw.SQLITE_FCNTL_LOCK_TIMEOUT)[2] == 2
         reader._connection.release_memory()
         start = reader.audit().counters
         cursor = reader._connection.cursor()
