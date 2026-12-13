@@ -1,6 +1,7 @@
 """The Dock needs a real qPlot bundle, not just a renamed NSRunningApplication."""
 
 import json
+import logging
 import os
 import plistlib
 import subprocess
@@ -45,7 +46,15 @@ def test_bundle_launch_preserves_venv_arguments_and_supervisor_environment(monke
     assert command[0] == sys.executable
 
 
-def test_unavailable_bundle_does_not_prevent_startup(monkeypatch, caplog):
+@pytest.fixture
+def qplot_log(monkeypatch, caplog):
+    # Earlier GUI tests can leave qPlot's file logger isolated from the
+    # root logger where pytest captures warnings.
+    monkeypatch.setattr(logging.getLogger("qplot"), "propagate", True)
+    return caplog
+
+
+def test_unavailable_bundle_does_not_prevent_startup(monkeypatch, qplot_log):
     monkeypatch.setattr(sys, "platform", "darwin")
 
     def unavailable():
@@ -54,7 +63,7 @@ def test_unavailable_bundle_does_not_prevent_startup(monkeypatch, caplog):
     monkeypatch.setattr(_macos_identity, "_runtime_executable", unavailable)
     command, environment = [sys.executable], {"QT_QPA_PLATFORM": "cocoa"}
     assert _macos_identity.prepare_gui_launch(command, environment) == (command, environment)
-    assert "Could not prepare the qPlot Dock application" in caplog.text
+    assert "Could not prepare the qPlot Dock application" in qplot_log.text
 
 
 def test_desktop_launch_uses_installed_bundle(monkeypatch):
@@ -228,7 +237,7 @@ def test_file_open_handler_validates_and_forwards_each_document(tmp_path, monkey
         del qapplication._qplot_file_open_handler
 
 
-def test_unavailable_interpreter_does_not_prevent_document_handler_startup(monkeypatch, caplog, qapplication):
+def test_unavailable_interpreter_does_not_prevent_document_handler_startup(monkeypatch, qplot_log, qapplication):
     monkeypatch.setattr(sys, "platform", "darwin")
 
     def unavailable():
@@ -236,7 +245,7 @@ def test_unavailable_interpreter_does_not_prevent_document_handler_startup(monke
 
     monkeypatch.setattr(_macos_identity, "_interpreter_executable", unavailable)
     assert _macos_identity.install_file_open_handler(qapplication, None) is None
-    assert "Could not prepare macOS document handling" in caplog.text
+    assert "Could not prepare macOS document handling" in qplot_log.text
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="native macOS document events")

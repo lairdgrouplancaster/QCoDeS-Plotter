@@ -50,8 +50,10 @@ def test_stable_release_replaces_its_prerelease_and_local_versions_are_ignored()
     assert select(release_list()) is None
 
 
-@pytest.mark.parametrize("data", [b"not json", b"[]", b'{"name":"another","files":[]}',
-                                 b'{"name":"qplotter","files":{}}', b"x" * (MAX_RESPONSE_BYTES + 1)])
+@pytest.mark.parametrize("data", [
+    b"not json", b"[]", b'{"name":"another","files":[]}', b'{"name":"qplotter","files":{}}',
+    pytest.param(b"x" * (MAX_RESPONSE_BYTES + 1), id="oversized"),
+])
 def test_invalid_or_excessive_update_response_is_rejected(data):
     with pytest.raises(ValueError):
         select(data)
