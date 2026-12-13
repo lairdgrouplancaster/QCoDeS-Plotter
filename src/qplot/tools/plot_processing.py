@@ -6,7 +6,6 @@ component owns numerical working state; only completed records leave it.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping
 from copy import copy
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ from qplot.tools.heatmap_geometry import (
     MAX_AGGREGATED_HEATMAP_CELLS,
     bounded_grid_shape,
     canonicalize_heatmap_data,
+    spatial_axis_bins,
 )
 from qplot.tools.operation_registry import (
     OperationCall,
@@ -941,18 +941,8 @@ class PlotProcessor:
             unique_y.size,
             max_cells=max_cells,
         )
-        x_centres, x_index = self._heatmap_axis_indices(
-            x_data,
-            unique_x,
-            x_bins,
-            self._grid_axis_bounds("x"),
-        )
-        y_centres, y_index = self._heatmap_axis_indices(
-            y_data,
-            unique_y,
-            y_bins,
-            self._grid_axis_bounds("y"),
-        )
+        x_centres, x_index = self._heatmap_axis_indices(x_data, unique_x, x_bins)
+        y_centres, y_index = self._heatmap_axis_indices(y_data, unique_y, y_bins)
         self._check_cancelled()
 
         means = FiniteBinMeans((y_centres.size, x_centres.size), self._check_cancelled)
@@ -975,7 +965,7 @@ class PlotProcessor:
 
         return x_centres, y_centres, data_grid
 
-    def _heatmap_axis_indices(self, values, unique_values, bin_count, bounds=None):
+    def _heatmap_axis_indices(self, values, unique_values, bin_count):
         """Preserve an axis exactly unless its own cardinality needs binning."""
 
         self._check_cancelled()
@@ -984,7 +974,10 @@ class PlotProcessor:
             self._check_cancelled()
             return unique_values, indices
 
-        return self._scaled_axis_indices(values, bin_count, bounds)
+        # A viewport filters the observations. Its limits need not be recorded
+        # setpoints. Use the observed extent, as on streamed and SQL paths.
+        bounds = float(unique_values[0]), float(unique_values[-1])
+        return self._scaled_axis_indices(values, bin_count, bounds, source_count=unique_values.size)
 
     def _sampled_overview_grid(
         self,
@@ -1049,6 +1042,22 @@ class PlotProcessor:
 
         return filled
 
+    def visible_heatmap_values(self, arrays):
+        """Apply the same inclusive selection to cached samples and array chunks."""
+        if not self.heatmap_axis_ranges:
+            return arrays
+        x_data, y_data, z_data = arrays
+        valid = np.ones(z_data.size, dtype=bool)
+        for axis, values in (("x", x_data), ("y", y_data)):
+            self._check_cancelled()
+            bounds = self._grid_axis_bounds(axis)
+            if bounds is not None:
+                valid &= (values >= bounds[0]) & (values <= bounds[1])
+        self._check_cancelled()
+        if valid.all():
+            return arrays
+        return x_data[valid], y_data[valid], z_data[valid]
+
     def _grid_axis_bounds(self, axis):
         ranges = getattr(self, "heatmap_axis_ranges", None) or {}
         axis_range = ranges.get(axis)
@@ -1086,43 +1095,15 @@ class PlotProcessor:
             )
         return shape
 
-    def _scaled_axis_indices(self, values, bin_count, bounds=None):
+    def _scaled_axis_indices(self, values, bin_count, bounds, *, source_count):
+        """Use the same half-cell edges and binary scaling as grouped SQL."""
         self._check_cancelled()
-        if bounds is None:
-            lower = float(np.nanmin(values))
-            upper = float(np.nanmax(values))
-        else:
-            lower, upper = bounds
-
-        if not np.isfinite(lower) or not np.isfinite(upper):
-            return np.array([], dtype=float), np.array([], dtype=np.int64)
-
-        if lower == upper or bin_count <= 1:
-            return (
-                np.array([lower], dtype=float),
-                np.zeros(values.size, dtype=np.int64),
-            )
-
-        # Rebase in binary-scaled units: a sweep spanning both finite float
-        # extremes can overflow its raw span before the ratio is formed.
-        # Power-of-two scaling retains ordinary coordinates exactly and also
-        # keeps subnormal coordinate spans usable without reciprocal widths.
-        magnitude = max(abs(lower), abs(upper))
-        exponent = math.frexp(magnitude)[1] - 1
-        coordinate_scale = math.ldexp(1.0, max(-1022, min(1023, exponent)))
-        scaled_lower, scaled_upper = lower / coordinate_scale, upper / coordinate_scale
-        span = scaled_upper - scaled_lower
-        scaled = (values / coordinate_scale - scaled_lower) / span
+        lower, upper = bounds
+        bins = spatial_axis_bins(lower, upper, source_count, bin_count)
         self._check_cancelled()
-        indices = np.floor(scaled * bin_count).astype(np.int64)
+        indices = bins.indices(values)
         self._check_cancelled()
-        indices = np.clip(indices, 0, bin_count - 1)
-        step = span / bin_count
-        centres = (
-            scaled_lower + (np.arange(bin_count, dtype=float) + 0.5) * step
-        ) * coordinate_scale
-
-        return centres, indices
+        return bins.centres, indices
 
     def _reject_complex_line(self, parameter_name):
         detail = (
@@ -1444,6 +1425,11 @@ class PlotProcessor:
             }
             self.sampled_heatmap_source = False
             self.aggregated_heatmap_source = False
+            # A completed cache can supply a bounded viewport without an
+            # SQL read. Preserve the full extent for navigation, but never
+            # include off-screen samples in the displayed means.
+            source_count = int(z_data.size)
+            x_data, y_data, z_data = self.visible_heatmap_values((x_data, y_data, z_data))
             x_axis, y_axis, data_grid = self._heatmap_grid_from_arrays(
                 x_data,
                 y_data,
@@ -1457,12 +1443,13 @@ class PlotProcessor:
             self.loaded_point_count = int(z_data.size)
             self._heatmap_aggregated_source_rows = int(z_data.size)
             self._heatmap_source_info = {
-                "row_count": int(z_data.size),
+                "row_count": source_count,
                 "estimated_range_rows": int(z_data.size),
                 "sampled": False,
                 "aggregated": True,
                 "strategy": "spatial mean",
-                "axis_ranges": None,
+                "axis_ranges": {axis: bounds for axis in ("x", "y")
+                                if (bounds := self._grid_axis_bounds(axis)) is not None} or None,
             }
             self.heatmap_downsample_info = self._heatmap_downsample_info()
             return {"x": x_axis, "y": y_axis}, axis_param, data_grid

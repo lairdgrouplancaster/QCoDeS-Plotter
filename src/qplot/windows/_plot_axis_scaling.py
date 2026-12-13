@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from itertools import count
 from math import isclose, isfinite, log10
 from typing import TYPE_CHECKING, Any, Literal
 from weakref import ReferenceType, ref
@@ -13,6 +14,7 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 
+from ._axis_edit_session import AxisEditSession
 from ._plot_data_viewbox import coordinate_viewbox
 from ._plot_host import PlotHost
 from ._range_controls import RangeControls, RangeFitError, RangeState
@@ -20,6 +22,9 @@ from ._range_controls import RangeControls, RangeFitError, RangeState
 _AxisName = Literal["x", "y", "x2", "y2"]
 _TRANSPOSED_AXIS: dict[_AxisName, _AxisName] = {"x": "y", "y": "x", "x2": "y2", "y2": "x2"}
 _LINK_TOOLTIP = "Link ranges with an axis in another plot. Choose None for an independent range."
+# A cancelled edit can return to an earlier revision. New changes, including
+# those on promoted plots, must never reuse an abandoned revision.
+_RANGE_REVISIONS = count(1)
 
 
 @dataclass(frozen=True)
@@ -46,6 +51,13 @@ class _RangeLink:
     owner: ReferenceType
     axis: _AxisName
 
+    @property
+    def revision(self) -> int:
+        owner = self.owner()
+        if isinstance(owner, PlotAxisScalingMixin):
+            return owner.__dict__.get("_axis_range_revisions", {}).get(self.axis, 0)
+        return 0
+
     def endpoint(self) -> tuple[Any, _AxisName] | None:
         owner = self.owner()
         if owner is None or sip.isdeleted(owner):
@@ -71,6 +83,7 @@ class _AxisSettings:
     mouse: bool
     log: bool
     linked: _RangeLink | None
+    revision: int = field(compare=False)
 
 
 _AXIS_SPECS = (
@@ -440,6 +453,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             ) -> None:
         """Keep dialog fields synchronized with semantic ViewBox dimensions."""
 
+        if "_axis_range_revisions" not in self.__dict__:
+            self._axis_range_revisions: dict[_AxisName, int] = {}
         installed = self.__dict__.setdefault(
             "_axis_scale_range_handler_keys",
             set(),
@@ -470,6 +485,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
         if self.__dict__.get("_swapping_axis_scales", False):
             return
+        # Navigation away and back to the same numbers is still a later edit.
+        # Track the quantity so swapping X/Y carries its history with it.
+        quantity = self._axis_in_original_orientation(axis)
+        self._axis_range_revisions[quantity] = next(_RANGE_REVISIONS)
         if self.__dict__.get("_axis_scale_programmatic_change_depth", 0) == 0:
             self.__dict__.get("_axis_scale_custom_auto_axes", set()).discard(axis)
             previous = self.__dict__.get("_axis_range_states", {}).get(axis)
@@ -734,10 +753,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         ui.logCheck.toggled.connect(lambda checked: self._axis_scale_log_toggled(axis, checked, from_editor=True))
         return ui
 
-    def _remember_axis_edit(self, axis: _AxisName) -> None:
+    def _axis_edit_session(self) -> AxisEditSession | None:
         dialog = self.__dict__.get("_plot_appearance_dialog")
-        if dialog is not None and dialog._session_active and not dialog._session_finishing:
-            dialog.remember_axis_edit(axis)
+        return dialog.axis_edits if dialog is not None else None
+
+    def _remember_axis_edit(self, axis: _AxisName) -> None:
+        session = self._axis_edit_session()
+        if session is not None:
+            session.remember(self, axis, edited=True)
 
     def _physical_axis_limits(self, axis: _AxisName, limits: tuple[float, float] | list[float]) -> tuple[float, float]:
         lower, upper = np.asarray(self.view_to_data(axis, limits))
@@ -863,16 +886,16 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     ) -> Iterator[None]:
         """Hold other windows at their current range until their target has moved."""
         followers = []
-        editors = []
+        sessions = []
         for window in qtw.QApplication.topLevelWidgets():
             if (window is self or not isinstance(window, PlotAxisScalingMixin)
                     or "vb" not in window.__dict__ or window.__dict__.get("_closed")):
                 continue
             # A modeless editor can have temporarily detached its link.
             # Cancel must still find the plot after a source promotion.
-            dialog = window.__dict__.get("_plot_appearance_dialog")
-            if replacement is not None and dialog is not None and dialog._session_active:
-                editors.append(dialog)
+            session = window._axis_edit_session()
+            if replacement is not None and session is not None:
+                sessions.append(session)
             for axis in _TRANSPOSED_AXIS:
                 if not window._axis_scale_axis_is_used(axis):
                     continue
@@ -894,9 +917,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                         _RangeLink(ref(replacement), replacement._axis_in_original_orientation(side))
                         if replacement._axis_scale_axis_is_used(side) else None
                     )
-                for dialog in editors:
-                    if not sip.isdeleted(dialog) and dialog._session_active:
-                        dialog.retarget_saved_links(destinations)
+                for session in sessions:
+                    session.retarget(destinations)
             for window, axis, link in followers:
                 if sip.isdeleted(window) or window.__dict__.get("_closed"):
                     continue
@@ -924,10 +946,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                  if axis in used or other in used}
         invalid = {axis: ui.rangeEntry.invalid_edits() for axis, ui in self._axis_scale_controls.items()
                    if axis in saved}
-        dialog = self.__dict__.get("_plot_appearance_dialog")
-        if dialog is not None and dialog._session_active and not dialog._session_finishing:
+        session = self._axis_edit_session()
+        if session is not None:
             for axis in used:
-                dialog.remember_axis_edit(axis)
+                session.remember(self, axis, edited=True)
         original = self._axis_selection
         reversed_selection = {"x": original["y"], "y": original["x"]}
         with self._pause_following_range_links():
@@ -946,8 +968,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                     transposed = self._axis_selection == reversed_selection
                     if transposed:
                         self._axis_scale_transposed = not self._axis_scale_transposed
-                        if dialog is not None and (dialog._session_active or dialog._session_finishing):
-                            dialog.transpose_axis_edits(_TRANSPOSED_AXIS)
+                        if session is not None:
+                            session.transpose(self, _TRANSPOSED_AXIS)
                     for axis, settings in saved.items():
                         destination = _TRANSPOSED_AXIS[axis] if transposed else axis
                         self._restore_axis_settings(destination, settings)
@@ -969,6 +991,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self._axis_range_states.get(axis), state["autoVisibleOnly"][number],
             state[self._axis_scale_dimension(axis) + "Inverted"], state["mouseEnabled"][number],
             self._axis_scale_log_mode(axis), self._range_link(axis),
+            self._axis_range_revisions.get(self._axis_in_original_orientation(axis), 0),
         )
 
     def _restore_axis_settings(self, axis: _AxisName, saved: _AxisSettings, *, clear_draft: bool = True) -> None:
@@ -1010,6 +1033,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             view.enableAutoRange(number, saved.auto)
         self._apply_range_link(axis, saved.linked)
         self._sync_axis_scale_controls(axis)
+        # If a peer cancelled a nested edit, the outer preview owns this
+        # exact range again. Reconnecting to a changed target can instead
+        # establish a different range, which must keep its own revision.
+        if not self.__dict__.get("_swapping_axis_scales") and self._capture_axis_settings(axis) == saved:
+            self._axis_range_revisions[self._axis_in_original_orientation(axis)] = saved.revision
 
     def _sync_axis_scale_link_combo(self, axis: _AxisName) -> None:
         """
@@ -1354,12 +1382,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     @contextmanager
     def _preview_linked_axis(self, axis: _AxisName) -> Iterator[None]:
         """Track only synchronous peer changes caused by an active axis edit."""
-        dialog = self.__dict__.get("_plot_appearance_dialog")
-        # A temporary volume owner is discarded on Cancel. Its axes do not
-        # enter the original owner's edit history, but its linked peers live on.
-        if (dialog is None or not dialog._session_active or dialog._session_finishing
-                or (self is dialog._session_root and axis not in dialog._edited_axes)
-                or axis in self._paused_axis_links):
+        session = self._axis_edit_session()
+        if session is None or not session.tracks_preview(self, axis) or axis in self._paused_axis_links:
             yield
             return
         # A linked target can itself follow another plot. Restoring only the
@@ -1377,14 +1401,16 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 break
             seen.add((id(target), side))
             before = target._capture_axis_settings(side)
-            peers.append((link, target, side, before))
+            peers.append((link, target, side, before, link.revision))
             link = None if side in target._paused_axis_links else before.linked
-        yield
-        for peer_link, target, side, before in peers:
-            if peer_link.endpoint() is not None:
-                after = target._capture_axis_settings(side)
-                if before != after:
-                    dialog.remember_linked_preview(peer_link, before, after)
+        try:
+            yield
+        finally:
+            for peer_link, target, side, before, revision in peers:
+                if peer_link.endpoint() is not None:
+                    session.record_preview(
+                        peer_link, before, target._capture_axis_settings(side), prior_revision=revision,
+                    )
 
     def _apply_axis_scale_manual_limits(
             self,
@@ -1765,8 +1791,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         layout.addWidget(self._create_axis_scale_editor())
         # The standalone editor has no dataset pane to establish its opening width.
         for ui in self._axis_scale_controls.values():
-            for field in ui.rangeEntry.fields.values():
-                field.setMinimumWidth(field.fontMetrics().horizontalAdvance("0.888888888888888888") + 12)
+            for entry in ui.rangeEntry.fields.values():
+                entry.setMinimumWidth(entry.fontMetrics().horizontalAdvance("0.888888888888888888") + 12)
 
         buttons = qtw.QDialogButtonBox(qtw.QDialogButtonBox.StandardButton.Close)
         buttons.setContentsMargins(0, 0, 0, 0)

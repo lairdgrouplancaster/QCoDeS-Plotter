@@ -12,10 +12,10 @@ import numpy as np
 from qplot.tools.heatmap_geometry import (
     MAX_AGGREGATED_HEATMAP_CELLS,
     bounded_grid_shape,
-    spatial_axis_bins,
 )
 from qplot.tools.operation_registry import OperationExecutionError
 
+from .heatmap_reduction import mean_needs_replay, spatial_group
 from .trusted_live import (
     TrustedLiveQueryError,
     TrustedLiveResultLimitError,
@@ -174,10 +174,10 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         else:
             lo, hi = lower[axis], upper[axis]
             assert lo is not None and hi is not None
-            centres, edge, width, scale = spatial_axis_bins(float(lo), float(hi), counts[axis], size)
+            centres, expression, bindings = spatial_group(name, float(lo), float(hi), counts[axis], size)
             axes.append(centres)
-            groups.append(f'MIN(CAST(({name} / ? - ?) / ? AS INTEGER), ?)')
-            group_bindings.extend((scale, edge, width, size - 1))
+            groups.append(expression)
+            group_bindings.extend(bindings)
     shape = (len(axes[1]), len(axes[0]))
     sums = np.zeros(shape)
     samples = np.zeros(shape, dtype=np.int64)
@@ -233,14 +233,10 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             executor.report_progress("Building heatmap", aggregated_extent, watermark, stage=2)
         yield
 
-    largest = np.maximum(np.abs(minima), np.abs(maxima))
     with np.errstate(over='ignore', invalid='ignore'):
-        risky = (samples > 0) & (
-            ~np.isfinite(sums) | ((minima < 0) & (maxima > 0))
-            | (largest > (finite / 2) / np.maximum(samples, 1))
-            # Fractional page totals can round before division even below the
-            # exact-integer boundary. Match the streamed array mean policy.
-            | (integers & ((largest * samples >= 2**53) | fractional)))
+        risky = (samples > 0) & mean_needs_replay(
+            sums, np.maximum(samples, 1), minima, maxima, integers, fractional,
+        )
     totals = {tuple(key): Fraction() for key in np.argwhere(risky)}
     if totals:
         executor.report_progress("Refining numerical precision", 0, watermark, stage=2)

@@ -1,6 +1,5 @@
 """One appearance list with controls for the selected renderer type."""
 
-from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +13,7 @@ from ._appearance_layout import (
     fit_appearance_dialog,
     resize_appearance_panes,
 )
+from ._axis_edit_session import AxisEditSession
 from ._plot1d_traces import _TraceAppearanceDialog
 from ._plot2d_layers import _HeatmapAppearanceControls
 from ._plot_appearance import CenteredPreviewDelegate, reordered_rows
@@ -25,7 +25,6 @@ from ._window_controls import pending_plot_export_message
 
 if TYPE_CHECKING:
     from ._mixed_plots import MixedPlotMixin
-    from ._plot_axis_scaling import _AxisSettings, _RangeLink
 
 _KIND_ROLE = int(QtCore.Qt.ItemDataRole.UserRole) + 1
 _COMMON_PROPERTIES = ("visible", "opacity", "x_axis", "y_axis")
@@ -67,10 +66,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
 
     def __init__(self, owner: "MixedPlotMixin"):
         super().__init__(owner)
-        self._session_active = False
-        self._session_finishing = False
+        self.axis_edits: AxisEditSession | None = None
         self._preview_removed: dict[tuple[str, Any], bool] = {}
-        self._preview_owners: list[MixedPlotMixin] = []
         self.appearance_buttons.removeButton(self.revert_button)
         assert self.revert_button is not None
         self.revert_button.hide()
@@ -189,9 +186,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         self.pages.currentChanged.connect(self._activate_settings_page)
         self.heatmap_controls.color_scale_button.clicked.disconnect()
         self.heatmap_controls.color_scale_button.clicked.connect(lambda: self.owner.open_colour_map_chooser(self))
-        self._opening_axes = {}
-        self._edited_axes = set()
-        self._linked_previews = {}
 
     def show_page(self, name):
         page = {"Datasets": 0, "Axes": 1, "Axis scales": 1, "Colour scale": 2}[name]
@@ -211,10 +205,10 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
                 self.axes_page.setWidget(editor)
             owner._axis_scale_dialog = self
             owner._sync_axis_scale_choices()
-            if self._session_active and owner is self._session_root:
+            if self.axis_edits is not None:
                 for axis in owner._axis_scale_controls:
-                    if axis not in self._opening_axes and owner._axis_scale_axis_is_used(axis):
-                        self._opening_axes[axis] = owner._capture_axis_settings(axis)
+                    if owner._axis_scale_axis_is_used(axis):
+                        self.axis_edits.remember(owner, axis)
         elif index == 2:
             controls = owner.__dict__.get("colorbar_scale_controls")
             if controls is not None:
@@ -236,51 +230,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             fit_appearance_dialog(self, initial=self._default_size is None)
             self._default_size = self.size()
         self._fitted_content = content
-
-    def remember_axis_edit(self, axis):
-        if self.owner is self._session_root:
-            if axis not in self._opening_axes:
-                self._opening_axes[axis] = self.owner._capture_axis_settings(axis)
-            self._edited_axes.add(axis)
-
-    def transpose_axis_edits(self, sides):
-        if self.owner is self._session_root:
-            self._opening_axes = {sides[axis]: saved for axis, saved in self._opening_axes.items()}
-            self._edited_axes = {sides[axis] for axis in self._edited_axes}
-
-    def remember_linked_preview(self, link, before, after):
-        # Keep the beginning of a sequence of edits. A subsequent independent
-        # change in the other plot instead establishes a new starting point.
-        opening, previous = self._linked_previews.get(link, (before, before))
-        self._linked_previews[link] = (opening if previous == before else before, after)
-
-    def retarget_saved_links(self, destinations: dict["_RangeLink", "_RangeLink | None"]) -> None:
-        """Keep both the opening link and any linked previews on the promoted plot."""
-        def retarget(settings: "_AxisSettings") -> "_AxisSettings":
-            # A different plot may already have closed. Its weak reference
-            # cannot be hashed for the first time after collection.
-            if settings.linked is None or settings.linked.owner() is None:
-                return settings
-            target = destinations.get(settings.linked, settings.linked)
-            return settings if target is settings.linked else replace(settings, linked=target)
-
-        self._opening_axes = {axis: retarget(saved) for axis, saved in self._opening_axes.items()}
-        self._linked_previews = {
-            target: (retarget(opening), retarget(preview))
-            for link, (opening, preview) in self._linked_previews.items()
-            if (target := destinations.get(link, link)) is not None
-        }
-
-    def _revert_linked_previews(self):
-        for link, (opening, preview) in self._linked_previews.items():
-            endpoint = link.endpoint()
-            if endpoint is None:
-                continue
-            target = link.owner()
-            _, axis = endpoint
-            if target._capture_axis_settings(axis) == preview:
-                target._restore_axis_settings(axis, opening, clear_draft=False)
-        self._linked_previews.clear()
 
     def _build_whole_plot_controls(self):
         self.whole_plot_group = qtw.QGroupBox("Whole plot")
@@ -472,17 +421,11 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         button_width = max(button.sizeHint().width() for button in buttons)
         for button in buttons:
             button.setFixedWidth(button_width)
-        if not self._session_active and not self._session_finishing:
-            self._session_root = self.owner
-            self._action_token = {"cancelled": False}
-            self.owner._appearance_action_token = self._action_token
-            self._preview_owners = [self.owner]
+        if self.axis_edits is None:
+            self.axis_edits = AxisEditSession(self.owner)
+            self.owner._appearance_action_token = self.axis_edits.action_token
             self._preview_removed = {}
             self._pending_added_entry = None
-            self._session_active = True
-            self._opening_axes.clear()
-            self._edited_axes.clear()
-            self._linked_previews.clear()
             self._activate_settings_page(self.pages.currentIndex())
         self._fit_default_size()
 
@@ -501,6 +444,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         self.setWindowTitle(f"{title} — Plot settings")
 
     def _bind_owner(self, owner):
+        session = self.axis_edits
+        assert session is not None
         if owner is not self.owner:
             self.owner.windowTitleChanged.disconnect(self._set_plot_title)
             owner.windowTitleChanged.connect(self._set_plot_title)
@@ -511,25 +456,30 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
                     content.hide()
                 if self.owner.__dict__.get(attr) is self:
                     self.owner.__dict__[attr] = None
-        for window in self._preview_owners:
+        for window in session.owners():
             for name in ("_plot_appearance_dialog", "_trace_appearance_dialog", "_heatmap_appearance_dialog"):
                 if window.__dict__.get(name) is self:
                     window.__dict__[name] = None
         self.owner = owner
-        owner._appearance_action_token = self._action_token
+        owner._appearance_action_token = session.action_token
         self.heatmap_controls.owner = owner
         self.setParent(owner, self.windowFlags())
         self._set_plot_title(owner.windowTitle())
         for name in ("_plot_appearance_dialog", "_trace_appearance_dialog", "_heatmap_appearance_dialog"):
             owner.__dict__[name] = self
 
+    def can_adopt_preview(self) -> bool:
+        return (self.axis_edits is not None and not self.axis_edits.finishing
+                and self._pending_added_entry is not None)
+
     def adopt_preview(self, replacement):
         """Retain the original source while a volume previews new controls."""
+        assert self.axis_edits is not None
         removed = {self._entry_identity(self.owner, entry): visible
                    for entry, visible in self._preview_removed.items()}
         self.owner._appearance_preview_hidden = True
         self.owner.hide()
-        self._preview_owners.append(replacement)
+        self.axis_edits.adopt(replacement)
         self._bind_owner(replacement)
         self._preview_removed = {entry: removed[self._entry_identity(replacement, entry)]
                                  for entry in replacement._plot_item_order
@@ -540,7 +490,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         self.raise_()
 
     def _close_colour_editor(self):
-        for owner in self._preview_owners:
+        assert self.axis_edits is not None
+        for owner in self.axis_edits.owners():
             chooser = owner.__dict__.get("colorbar_map_dialog")
             if chooser is not None:
                 chooser.reject()
@@ -568,14 +519,16 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
                 self.show_page("Colour scale")
                 entry.focus_invalid()
                 return
-        if not self._session_active:
+        session = self.axis_edits
+        if session is None:
             super().accept()
             return
-        warning = pending_plot_export_message(self._preview_owners[:-1])
+        retiring = session.retiring(keep=True)
+        warning = pending_plot_export_message(retiring)
         if warning and not confirm_action(self, "Apply plot settings?", warning, affirmative="Apply settings"):
             return
         self._close_colour_editor()
-        self._session_finishing = True
+        session.begin_finish(keep=True)
         self.hide()  # Source promotion must not reopen an already accepted editor.
         removed = dict(self._preview_removed)
         self._preview_removed.clear()
@@ -583,66 +536,67 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             committed = self.owner.remove_plot_items(list(removed)) if removed else self.owner
             if committed is None:
                 self._preview_removed = removed
-                self._session_finishing = False
+                session.resume()
                 self.show()
                 return
         except Exception as error:
             self._preview_removed = removed
-            self._session_finishing = False
+            session.resume()
             self.show()
             qtw.QMessageBox.critical(self, "Could not apply plot settings", str(error))
             return
-        self._session_active = False
-        self._linked_previews.clear()
-        for window in self._preview_owners:
+        for window in session.owners():
             window._appearance_action_token = None
         self._preview_removed.clear()
-        for window in self._preview_owners[:-1]:
+        for window in retiring:
             window._appearance_preview_hidden = False
             with window._pause_following_range_links(replacement=committed):
                 close_superseded_plot(window)
+        self.axis_edits = None
         super().accept()
-        self._session_finishing = False
 
     def reject(self):
-        if self._session_active and not self._session_finishing:
-            warning = pending_plot_export_message(self._preview_owners[1:])
+        session = self.axis_edits
+        if session is not None and not session.finishing:
+            retiring = session.retiring(keep=False)
+            warning = pending_plot_export_message(retiring)
             if warning and not confirm_action(self, "Discard plot settings?", warning, affirmative="Discard changes"):
                 return
-            self._session_finishing = True
-            self._action_token["cancelled"] = True
+            session.begin_finish(keep=False)
             for entry in self.findChildren(RangeControls):
                 entry.restore()
-            for window in self._preview_owners:
+            for window in session.owners():
                 window._appearance_action_token = None
             self._close_colour_editor()
-            self._session_active = False
             self._pending_added_entry = None
             self._preview_removed.clear()
-            root = self._session_root
-            if not root.__dict__.get("_closed", False) and not root.__dict__.get("_appearance_closing", False):
+            root = session.root
+            if (root is not None and not sip.isdeleted(root) and not root.__dict__.get("_closed", False)
+                    and not root.__dict__.get("_appearance_closing", False)):
                 self._bind_owner(root)
                 root._appearance_action_token = None
                 extras = [entry for entry in root._plot_item_order if entry not in self._opening_order]
                 if extras:
                     root.remove_plot_items(extras)
                 self.revert_appearance()
-                self._revert_linked_previews()
-                for axis in self._edited_axes:
-                    root._restore_axis_settings(axis, self._opening_axes[axis])
+                session.restore()
                 root._appearance_preview_hidden = False
-                if len(self._preview_owners) > 1:
+                if retiring:
                     root.__dict__.pop("_preview_drop_replacement", None)
                     root.show()
-            for window in self._preview_owners[1:]:
+            else:
+                # Closing the plot rejects its editor. Its own view is going
+                # away, but any linked windows still own their original ranges.
+                session.restore(include_root=False)
+            for window in retiring:
                 if not window.__dict__.get("_appearance_closing", False):
                     close_superseded_plot(window)
-            self._session_finishing = False
+            self.axis_edits = None
         super().reject()
 
     def closeEvent(self, event):
         self.reject()
-        if self._session_active:
+        if self.axis_edits is not None:
             event.ignore()
         else:
             event.accept()

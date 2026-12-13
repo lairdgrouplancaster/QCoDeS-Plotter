@@ -95,6 +95,13 @@ def test_projection_change_updates_live_cut_but_preserves_frozen_snapshot(main, 
     volume.freeze_slice()
     wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
     frozen = window.windows[-1]
+    for frozen_buffer, live_buffer in (
+        (frozen.complex_samples.values, volume.complex_samples.values),
+        (frozen.complex_samples.grid_indices, volume.complex_samples.grid_indices),
+        *zip(frozen.complex_samples.coordinates, volume.complex_samples.coordinates, strict=True),
+    ):
+        np.testing.assert_array_equal(frozen_buffer, live_buffer)
+        assert not np.shares_memory(frozen_buffer, live_buffer)
     volume.show_hover_pixel_outline(1, 1)
     volume.openSweep("h")
     wait_for(lambda: len(window.windows) == 3 and window.windows[-1]._qplot_display_synchronized)

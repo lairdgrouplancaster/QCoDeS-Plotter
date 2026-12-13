@@ -13,6 +13,76 @@ from tests.support.windows.plot_integration import (
 )
 
 
+def test_export_stays_with_accepted_plane_until_commit(tmp_path, main, monkeypatch):
+    """Force completion order, including observations inside the render callback."""
+    window, errors = main
+    path = tmp_path / "ordered.db"
+    guid = build_volume(path, array=True)
+    before = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    volume = window.windows[0]
+    volume.spinBox.setValue(0.)
+    controller = volume._refresh_controller()
+    first = volume._planes.accepted
+    assert first.frame.values is first.result.dataGrid
+    assert first.result.source.database_path == volume._dataset_key.database_path
+    queued = []
+    observed = []
+    rendering = volume.plot_state_overlay.rendering
+
+    def inspect_plane(worker):
+        # The refresh mixin has installed the candidate buffers for rendering.
+        # The image, cursor, depth label and export must still refer to A.
+        observed.append((volume.dataGrid[0, 0], volume.heatmap_sample_at(-2., 0.)[-1],
+                         volume.pos_labels["depth"].text(), volume._capture_heatmap_csv()))
+        rendering(worker)
+
+    with monkeypatch.context() as control:
+        control.setattr(controller.host, "submit_worker", queued.append)
+        control.setattr(volume.plot_state_overlay, "rendering", inspect_plane)
+        volume.select_slice(2)
+        old = controller.session
+        volume.select_slice(1)
+        assert old.worker.is_cancelled()
+        assert volume._planes.accepted is first
+        assert dict(volume._capture_heatmap_csv().constants)["field (V)"] == 1.
+        # Navigation reuses the private volume. Run B synchronously then
+        # deliver the superseded completion, as if its Qt event arrived late.
+        queued[1].run()
+        accepted = volume._planes.accepted
+        assert accepted.generation > first.generation
+        assert accepted.frame.values is volume.dataGrid
+        assert accepted.frame.depth == 2.5
+        controller.finish(old, True)
+        assert volume._planes.accepted is accepted
+        assert not controller.busy
+    (candidate, cursor, depth_text, original), = observed
+    assert (candidate, cursor, float(depth_text)) == (254., 104., 1.)
+    assert original.grid[0, 0] == 104.
+    assert dict(original.constants)["field (V)"] == 1.
+    assert volume.heatmap_sample_at(-2., 0.)[-1] == 254.
+    captured = volume._capture_heatmap_csv()
+    assert dict(captured.constants)["field (V)"] == 2.5
+    assert dict(captured.constants)["value_unit"] == "A"
+    assert dict(captured.constants)["database"] == volume._dataset_key.database_path
+    assert dict(captured.constants)["source_revision"] == volume.volume.revision
+    assert not np.shares_memory(captured.grid, accepted.frame.values)
+    volume.freeze_slice()
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+    frozen = window.windows[-1]
+    assert not np.shares_memory(frozen._frozen_result.dataGrid, accepted.frame.values)
+    volume.select_slice(2)
+    wait_for(lambda: loaded(volume) and volume.slice_frame.depth == 4.)
+    assert volume._capture_heatmap_csv().grid[0, 0] == 404.
+    np.testing.assert_array_equal(frozen.dataGrid, captured.grid)
+    assert dict(frozen._capture_heatmap_csv().constants)["field (V)"] == 2.5
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+
+
 @pytest.mark.parametrize("profile", [False, True], ids=["volume", "cut"])
 def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, main, monkeypatch, profile):
     window, errors = main
@@ -62,9 +132,19 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     assert not target._qplot_display_synchronized
     assert not target._refresh_controller().busy
     assert target.worker not in window._plot_workers
+    if not profile:
+        # A failed renderer has removed the old image. The previous buffers
+        # remain available for recovery but must not masquerade as a display.
+        assert target._heatmap_geometry() is None
+        assert target.heatmap_sample_at(-2., 0.) is None
+        assert not target.freeze_slice_action.isEnabled()
+        with pytest.raises(ValueError, match="No slice is ready"):
+            target._capture_heatmap_csv()
     assert target.load_data()
     wait_for(lambda: loaded(target))
     assert records[-1].outcome is PublicationOutcome.COMMITTED
+    if not profile:
+        assert target._capture_heatmap_csv().grid[0, 0] == 104.
     np.testing.assert_array_equal(target.axis_data["y"], previous_axes["y"])
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
@@ -119,7 +199,8 @@ def test_parent_retry_reloads_an_unsuccessful_following_cut(tmp_path, main, monk
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
 
 
-def test_failed_plane_change_keeps_cuts_and_frozen_data_on_visible_axes(tmp_path, main, monkeypatch):
+@pytest.mark.parametrize("stage", ["submit", "before_render"])
+def test_failed_plane_change_keeps_cuts_and_frozen_data_on_visible_axes(tmp_path, main, monkeypatch, stage):
     window, errors = main
     path = tmp_path / "plane.db"
     guid = build_volume(path)
@@ -130,14 +211,37 @@ def test_failed_plane_change_keeps_cuts_and_frozen_data_on_visible_axes(tmp_path
     wait_for(lambda: window.windows and loaded(window.windows[0]))
     volume = window.windows[0]
     volume.spinBox.setValue(0.)
+    previous_labels = (volume.plot.getAxis("bottom").labelText, volume.trace_label.text())
 
     def fail(_worker):
+        if stage == "before_render":
+            raise AttributeError("injected failure after candidate data was installed")
         raise RuntimeError("injected plane submission failure")
 
     with monkeypatch.context() as fault:
-        fault.setattr(volume._refresh_controller().host, "submit_worker", fail)
+        if stage == "submit":
+            fault.setattr(volume._refresh_controller().host, "submit_worker", fail)
+        else:
+            fault.setattr(volume.plot_state_overlay, "rendering", fail)
         volume.axis_dropdown["x"].setCurrentText("field")
-    assert volume.plot_state_overlay.title_label.text() == "Plot could not start"
+        wait_for(lambda: not volume._refresh_controller().busy)
+    expected_title = "Plot could not start" if stage == "submit" else "Refresh skipped"
+    assert volume.plot_state_overlay.title_label.text() == expected_title
+    assert volume.depth_label.text().strip() == "field:"
+    assert (volume.plot.getAxis("bottom").labelText, volume.trace_label.text()) == previous_labels
+    # The selected axes now request gate as depth. Keyboard actions and
+    # coordinate edits must not reinterpret the still-visible field controls.
+    controls = (volume.slice_slider, volume.slice_index, volume.depth_entry)
+    pending = volume._requested_depth
+    navigations = []
+    with monkeypatch.context() as check:
+        check.setattr(volume, "_navigate", lambda: navigations.append(volume._requested_depth))
+        volume.depth_entry.setText("4")
+        volume.depth_entry.returnPressed.emit()
+        volume.step_slice(1)
+    assert not navigations
+    assert volume._requested_depth == pending
+    assert not any(control.isEnabled() for control in controls)
     volume.show_hover_pixel_outline(1, 0)
     volume.openSweep("h")
     volume.freeze_slice()
@@ -151,6 +255,9 @@ def test_failed_plane_change_keeps_cuts_and_frozen_data_on_visible_axes(tmp_path
     volume.refresh_plot_data()
     wait_for(lambda: loaded(volume))
     assert volume.axis_param["x"].name == "field"
+    assert volume.depth_label.text().strip() == "gate:"
+    assert all(control.isEnabled() for control in controls)
+    assert "field" in volume.trace_label.text()
     assert not cut.marker.isVisible()
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)

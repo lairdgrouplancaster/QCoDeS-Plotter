@@ -1,5 +1,5 @@
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias, cast, overload
 
@@ -37,6 +37,7 @@ class OperationsState:
 
     entries: tuple[OperationEntry, ...]
     apply_generation: int
+    cut_input_x: str | None = None
 
 
 class OperationsDock(Protocol):
@@ -49,6 +50,9 @@ class OperationsDock(Protocol):
 
 class OperationsWindow(Protocol):
     oper_dock: OperationsDock
+
+    @property
+    def axis_options(self) -> dict[str, str]: ...
 
 
 def operations_widget(window: Any) -> "operations_options_base":
@@ -86,6 +90,8 @@ def operations_widget(window: Any) -> "operations_options_base":
             "Plot windows must declare operation_kind as "
             "'plot1d', 'plot2d', or 'sweeper'"
             )
+    if operation_kind == "plot1d" and getattr(window, "bind_cut_operations", False):
+        return CutOperations(window)
     out = options_dict[cast(OperationKind, operation_kind)](window)
     
     return out
@@ -504,6 +510,54 @@ class operations_options_common(operations_options_base):
 
 class operations_options_1d(operations_options_common):
     operation_kind = "plot1d"
+
+
+class CutOperations(operations_options_1d):
+    """Keep the applied cut calculation separate from display and draft edits."""
+
+    def __init__(self, main: OperationsWindow):
+        super().__init__(main)
+        self._applied = OperationsState((), 0)
+        self._calls: list[OperationCall] = []
+        self._apply_error: str | None = None
+        self.apply_but.setToolTip(
+            "Recalculate from the original cut samples using the current X and Y axes. "
+            "Swap X/Y alone moves the calculated values without changing them."
+        )
+
+    def _record_apply_request(self) -> None:
+        super()._record_apply_request()
+        # A frozen cut may queue this refresh behind another worker. Bind
+        # the rows and the axes together now, before any further edits.
+        try:
+            calls = super().get_data()
+        except OperationValidationError as error:
+            self._apply_error = str(error)
+            return
+        self._apply_error = None
+        input_x = self._window.axis_options["x"] if calls else None
+        self._applied = replace(super().capture_state(), cut_input_x=input_x)
+        self._calls = calls
+
+    def get_data(self) -> list[OperationCall]:
+        # Report validation through the standard refresh path. An invalid
+        # draft cannot replace the calculation on the next passive update.
+        if self._apply_error is not None:
+            message, self._apply_error = self._apply_error, None
+            raise OperationValidationError(message)
+        return self._calls.copy()
+
+    def capture_state(self, *, transpose: bool = False) -> OperationsState:
+        # A promoted frozen cut keeps its physical input even if displayed
+        # on different sides. Only Apply/Refresh selects a different input.
+        return self._applied
+
+    def restore_state(self, state: OperationsState) -> None:
+        super().restore_state(state)
+        self._apply_error = None
+        self._calls = super().get_data()
+        self._applied = state
+
 
 class operations_options_2d(operations_options_common):
     operation_kind = "plot2d"

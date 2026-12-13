@@ -2,7 +2,6 @@ import math
 import threading
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -23,6 +22,7 @@ from qplot.datahandling.file_identity import (
     database_file_identity,
     database_sidecar_identities,
 )
+from qplot.datahandling.heatmap_reduction import grouped_means, spatial_group
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
 )
@@ -73,9 +73,6 @@ from qplot.tools.plot_processing import (
 from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
 
 from .finite_means import FiniteBinMeans
-from .heatmap_geometry import (
-    spatial_axis_bins,
-)
 
 if TYPE_CHECKING:
     import qcodes
@@ -1322,16 +1319,6 @@ class loader(QtCore.QRunnable):
                     yield stop - start, self.processing._arrays_from_values(*decoded)
 
 
-    def _array_heatmap_visible_values(self, arrays):
-        x_data, y_data, z_data = arrays
-        valid = np.ones(z_data.size, dtype=bool)
-        for axis, values in (("x", x_data), ("y", y_data)):
-            bounds = self.processing._grid_axis_bounds(axis)
-            if bounds is not None:
-                valid &= (values >= bounds[0]) & (values <= bounds[1])
-        return x_data[valid], y_data[valid], z_data[valid]
-
-
     def _read_array_heatmap_arrays(self, conn):
         """Keep a bounded sample buffer, or stream two passes into a mean grid."""
         self._complex_parts = []
@@ -1350,7 +1337,7 @@ class loader(QtCore.QRunnable):
             for size, arrays in chunks:
                 self._check_cancelled()
                 source_count += size
-                arrays = self._array_heatmap_visible_values(arrays)
+                arrays = self.processing.visible_heatmap_values(arrays)
                 matching_count += arrays[2].size
                 if buffered is not None:
                     if matching_count <= MAX_SQL_HEATMAP_SOURCE_ROWS:
@@ -1411,7 +1398,7 @@ class loader(QtCore.QRunnable):
             np.array(sorted(values), dtype=float) if exact[axis] and values is not None
             else self.processing._scaled_axis_indices(
                 np.array([lower[axis], upper[axis]]), bins[axis],
-                (lower[axis], upper[axis]),
+                (lower[axis], upper[axis]), source_count=counts[axis],
             )[0]
             for axis, values in enumerate(unique)
         ]
@@ -1426,11 +1413,12 @@ class loader(QtCore.QRunnable):
             with closing(self._array_heatmap_chunks(conn)) as chunks:
                 for _size, arrays in chunks:
                     self._check_cancelled()
-                    x_data, y_data, z_data = self._array_heatmap_visible_values(arrays)
+                    x_data, y_data, z_data = self.processing.visible_heatmap_values(arrays)
                     indices = [
                         np.searchsorted(axes[axis], values) if exact[axis]
                         else self.processing._scaled_axis_indices(
                             values, bins[axis], (lower[axis], upper[axis]),
+                            source_count=counts[axis],
                         )[1]
                         for axis, values in enumerate((x_data, y_data))
                     ]
@@ -1524,26 +1512,26 @@ class loader(QtCore.QRunnable):
         if x_exact:
             x_group_sql = x_column
         else:
-            x_centres, x_lower_edge, x_width, x_scale = self._spatial_axis_bins(
+            x_centres, x_group_sql, bindings = spatial_group(
+                x_column,
                 float(summary.x_min),
                 float(summary.x_max),
                 summary.x_count,
                 x_bins,
                 )
-            x_group_sql = f"MIN(CAST(({x_column} / ? - ?) / ? AS INTEGER), ?)"
-            query_parameters.extend((x_scale, x_lower_edge, x_width, x_bins - 1))
+            query_parameters.extend(bindings)
 
         if y_exact:
             y_group_sql = y_column
         else:
-            y_centres, y_lower_edge, y_width, y_scale = self._spatial_axis_bins(
+            y_centres, y_group_sql, bindings = spatial_group(
+                y_column,
                 float(summary.y_min),
                 float(summary.y_max),
                 summary.y_count,
                 y_bins,
                 )
-            y_group_sql = f"MIN(CAST(({y_column} / ? - ?) / ? AS INTEGER), ?)"
-            query_parameters.extend((y_scale, y_lower_edge, y_width, y_bins - 1))
+            query_parameters.extend(bindings)
 
         if (
                 (not x_exact and x_centres.size == 0)
@@ -1557,55 +1545,10 @@ class loader(QtCore.QRunnable):
             f"SELECT {x_group_sql} AS x_group, {y_group_sql} AS y_group, "
             f"{z_column} AS z_value FROM {table} WHERE {where_sql}"
         )
-        cursor = conn.execute(
-            (
-                "SELECT x_group, y_group, AVG(z_value), COUNT(*), "
-                "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
-                "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
-                + grouped_source_sql +
-                ") GROUP BY x_group, y_group ORDER BY y_group, x_group"
-                ),
-            (*query_parameters, *parameters),
+        with closing(conn.cursor()) as cursor:
+            x_groups, y_groups, z_values, aggregated_source_rows = grouped_means(
+                cursor, grouped_source_sql, (*query_parameters, *parameters), self._check_cancelled,
             )
-        x_groups = []
-        y_groups = []
-        z_values: list[float | None] = []
-        failed_means = {}
-        aggregated_source_rows = 0
-        for row_number, row in enumerate(cursor):
-            if row_number % 1024 == 0:
-                self._check_cancelled()
-            x_group, y_group, z_value, bin_rows, z_min, z_max, integer, fractional = row
-            largest = max(abs(float(z_min)), abs(float(z_max)))
-            safe_sample = (np.finfo(float).max / 2) / int(bin_rows)
-            # Match the trusted reader. Even a compensated AVG can round a
-            # large integer or mixed fractional total before the division.
-            integer_risk = integer and (largest * bin_rows >= 2**53 or fractional)
-            if (z_value is None or not math.isfinite(z_value) or largest > safe_sample
-                    or z_min < 0 < z_max or (bin_rows > 1 and integer_risk)):
-                failed_means[(x_group, y_group)] = (len(z_values), int(bin_rows))
-            x_groups.append(x_group)
-            y_groups.append(y_group)
-            z_values.append(z_value)
-            aggregated_source_rows += int(bin_rows)
-
-        if failed_means:
-            # SQLite AVG can lose a cancellation residual before a risky sum
-            # overflows. Replay all risky groups from the original values in
-            # one bounded pass, even when AVG happened to return finite data.
-            totals = dict.fromkeys(failed_means, Fraction())
-            cursor = conn.execute(grouped_source_sql, (*query_parameters, *parameters))
-            for row_number, (x_group, y_group, value) in enumerate(cursor):
-                if row_number % 1024 == 0:
-                    self._check_cancelled()
-                key = (x_group, y_group)
-                if key in totals:
-                    totals[key] += Fraction(value)
-            for index, (key, total) in enumerate(totals.items()):
-                if index % 1024 == 0:
-                    self._check_cancelled()
-                position, count = failed_means[key]
-                z_values[position] = float(total / count)
 
         x_group_data = np.asarray(x_groups, dtype=float)
         y_group_data = np.asarray(y_groups, dtype=float)
@@ -1653,11 +1596,6 @@ class loader(QtCore.QRunnable):
             "strategy": "spatial mean",
             })
         return x_centres[x_index_data], y_centres[y_index_data], z_data
-
-
-    @staticmethod
-    def _spatial_axis_bins(lower, upper, source_count, bin_count):
-        return spatial_axis_bins(lower, upper, source_count, bin_count)
 
 
     def _selected_parameter_row_count(self, conn):

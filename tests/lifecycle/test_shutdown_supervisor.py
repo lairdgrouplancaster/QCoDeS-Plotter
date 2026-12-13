@@ -474,6 +474,7 @@ def test_slow_hello_authentication_cannot_commit_ready_after_startup_deadline(
         timeout=3.0,
     )
 
+    print(f"Startup deadline=1.0s elapsed={result.elapsed:.6f}s exit={result.returncode}", result.stderr)
     assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
     assert result.elapsed < 2.25
     assert "deadline expired before READY" in result.stderr

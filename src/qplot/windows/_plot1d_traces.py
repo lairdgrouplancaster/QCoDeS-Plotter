@@ -2043,7 +2043,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not event.spontaneous() and not self.__dict__.get("_session_active", False):
+        if not event.spontaneous() and self.__dict__.get("axis_edits") is None:
             self._opening_styles = deepcopy(self.owner._trace_styles)
             self._opening_order = list(self.owner.__dict__.get("_plot_item_order", []))
             getter = getattr(self.owner, "_current_colorbar_colormap_name", None)

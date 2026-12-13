@@ -259,8 +259,19 @@ restore or discard it. Window observations of this state are read-only.
 The concrete renderers share a publication scope with separate successful and
 exceptional exits. Lines publish their data before updating overlays; heatmaps
 rotate cut markers before installing geometry and restoring interactions.
-Volume annotations, navigation feedback and dependent cuts, and cut coverage
-metadata, finish inside that scope before commit and optional preview reuse.
+Volume annotations, navigation feedback and cut coverage metadata finish
+inside that scope. `windows/_volume_publication.py` associates the displayed
+plane with the refresh generation, worker result, geometry, projection,
+operations and depth parameter. A requested depth belongs to navigation
+until rendering succeeds. A skipped render keeps the accepted plane, while
+clearing the image also invalidates the plane. Dependent cuts follow the
+committed result. Capturing a CSV or freezing a slice detaches its buffers.
+For volume cuts and frozen slice profiles, `CutOperations` captures the
+operation order, validated calls and physical X input together on Apply.
+Both loaders use `_process_cut_line` in `windows/_volume_cut.py` to run that
+calculation on the extracted samples before mapping the result and its
+units to the requested display axes. The worker carries the applied input
+name into the published CSV metadata.
 Normal empty or unsupported-data displays can commit without a preview.
 Source and worker checks surround callbacks that can replace or cancel a job,
 including preparation, labels and final dependent-view updates. Worker result
@@ -376,6 +387,14 @@ synchronization, and cleanup of hidden trace windows.
 and mixed appearance dialogs. Each dialog still owns registry mutation and its
 refresh policy. `_plot_drop_axes.py` uses named axis identities and candidate
 priorities to select compatible axes before mutating the target plot.
+
+`_axis_edit_session.py` keeps the opening axis settings and the edits owned
+by the current dialogue. Temporary replacements and linked windows are held
+weakly. Cancel restores only the linked previews whose settings and range
+revision still match. Cancelling a nested preview returns control to the
+previous editor. A later independent edit survives, even when the user
+navigated back to the same limits. Closing the editor's plot also unwinds
+outstanding previews in surviving windows.
 
 `src/qplot/windows/plot2d.py` extends the shared plot window for heatmaps. It
 owns heatmap rendering, hover pixel display, and marquee colour scaling.
@@ -1257,6 +1276,18 @@ not applied to plot windows.
 
 The worker's internal heatmap spatial summary names its matching-row count and
 coordinate bounds/cardinalities, keeping the SQL result contract explicit.
+
+`tools/heatmap_geometry.py` defines the common spatial bins for reduced
+numeric grids. A viewport filters observations. The outer remaining
+setpoints are cell centres. A power-of-two scale bounds the span, then
+the common offset is removed before extending each end by half a source
+step. Deferring division avoids rounding the pitch before assigning
+observations on a boundary. `datahandling/heatmap_reduction.py` uses the
+same order in bound SQL expressions. It identifies totals that need another
+pass over original samples and shares grouped means between snapshot plots
+and spatial previews. The trusted reader retains its bounded query pages.
+Relative preview colours can preserve steps in a large integer counter even
+when a physical plot must reject unrepresentable coordinates.
 
 `tools/plot_result.py` defines the successful `PlotLoadResult`, its source
 identity, and optional cache update. The worker snapshots output mappings once

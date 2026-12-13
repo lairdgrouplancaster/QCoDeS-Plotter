@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import qplot.tools.worker as worker_module
-from qplot.datahandling import trusted_heatmap
+from qplot.datahandling import heatmap_reduction, trusted_heatmap
 from qplot.datahandling.readonly import sqlite_read_only_connection
 from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 from qplot.tools.finite_means import FiniteBinMeans
@@ -102,7 +102,7 @@ def test_snapshot_sql_only_replays_risky_multiple_sample_bins(tmp_path, monkeypa
         replayed.extend(args)
         return Fraction(*args)
 
-    monkeypatch.setattr(worker_module, "Fraction", counted_fraction)
+    monkeypatch.setattr(heatmap_reduction, "Fraction", counted_fraction)
     values = [2**51 + 1, 2**51 + 1, 2**51 + .5]
     # Include an ordinary integer group, a pure fractional group and a lone
     # large integer. None can need recovery of an integer total before division.

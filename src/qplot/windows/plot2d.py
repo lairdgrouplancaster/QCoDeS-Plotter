@@ -97,10 +97,6 @@ class plot2d(
         Plot2DSweepMixin.change_axis(self, key)
 
 
-    def _heatmap_csv_units(self) -> tuple[tuple[str, str], ...]:
-        return (("x_unit", self.axis_param["x"].unit), ("y_unit", self.axis_param["y"].unit),
-                ("value_unit", self.display_param.unit))
-
     def initAxes(self) -> None:
         """Keep axis-selection state; expose swaps through Appearance."""
         super().initAxes()
@@ -951,7 +947,13 @@ class plot2d(
             ) -> tuple[int, int, float, float, float | complex] | None:
         """Return index, recorded coordinates, and value under a point."""
 
-        geometry = self._heatmap_geometry()
+        return self._sample_heatmap(
+            self._heatmap_geometry(), self.__dict__.get("complex_samples"),
+            self.__dict__.get("dataGrid"), x_value, y_value,
+        )
+
+    @staticmethod
+    def _sample_heatmap(geometry, samples, grid, x_value, y_value):
         if geometry is None:
             return None
         index = geometry.index_at(x_value, y_value)
@@ -959,7 +961,6 @@ class plot2d(
             return None
 
         x_index, y_index = index
-        samples = self.__dict__.get("complex_samples")
         if samples is not None:
             point = samples.cell_index(x_index, y_index)
             if point is None:
@@ -972,7 +973,7 @@ class plot2d(
             y_index,
             geometry.x.centre(x_index),
             geometry.y.centre(y_index),
-            float(self.dataGrid[y_index, x_index]),
+            float(grid[y_index, x_index]),
             )
 
 
