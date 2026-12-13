@@ -266,6 +266,12 @@ operations and depth parameter. A requested depth belongs to navigation
 until rendering succeeds. A skipped render keeps the accepted plane, while
 clearing the image also invalidates the plane. Dependent cuts follow the
 committed result. Capturing a CSV or freezing a slice detaches its buffers.
+For volume cuts and frozen slice profiles, `CutOperations` captures the
+operation order, validated calls and physical X input together on Apply.
+Both loaders use `_process_cut_line` in `windows/_volume_cut.py` to run that
+calculation on the extracted samples before mapping the result and its
+units to the requested display axes. The worker carries the applied input
+name into the published CSV metadata.
 Normal empty or unsupported-data displays can commit without a preview.
 Source and worker checks surround callbacks that can replace or cancel a job,
 including preparation, labels and final dependent-view updates. Worker result

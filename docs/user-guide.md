@@ -856,6 +856,15 @@ An em dash (`—`) marks an unavailable or nonfinite cursor value.
 * The slice navigation commands in the right-click menu are followed by
   **Freeze slice as 2D plot**. Once the slice has loaded, use it to create an
   independent processed snapshot with ordinary appearance, operations, H/V cuts and exports.
+* In a live volume cut or a cut from a frozen slice, **Swap X/Y** exchanges
+  the displayed axes and their units. A slope of 7 nA/s stays 7 nA/s when
+  moved to the horizontal axis. Refreshing the data keeps this calculation
+  and leaves any unfinished edits in **Data operations**.
+* To calculate with the axes reversed, swap them and click **Apply/Refresh**
+  in **Data operations**. qPlot uses the original cut samples in that order.
+  For a straight line with a slope of 7 nA/s, applying `dy/dx` again gives
+  1/7 s/nA. If depth itself is processed, the depth marker and the
+  `finite_cells` export column are unavailable until depth is a coordinate again.
 
 Refresh preserves the selected physical depth, even when new coordinates
 change its index. **Follow latest** instead selects the most recently acquired
@@ -884,6 +893,8 @@ source GUID/revision, fixed coordinates, units and applied operations. The
 Frozen slices and their cuts add `frozen_operations` for processing applied
 after freezing. A frozen cut also adds `cut_operations` for its own processing.
 These two extra columns appear only when the corresponding operations were applied.
+For live and frozen volume cuts with applied operations, `cut_input_x` identifies
+the horizontal input used for the calculation, even after a display swap.
 If a parameter name matches a metadata column such as `run_guid`, the parameter
 keeps its name. The metadata column takes the first available numbered suffix,
 starting with `_2` (for example, `run_guid_2`).

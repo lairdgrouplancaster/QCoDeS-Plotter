@@ -27,9 +27,28 @@ from .plot1d import plot1d
 from .plot2d import plot2d
 
 
+def _process_cut_line(worker, coordinate, values, coordinate_param, value_param, input_x):
+    """Operate on physical inputs, then put the result on the requested axes."""
+    reversed_inputs = input_x == value_param.name
+    if reversed_inputs:
+        coordinate, values = values, coordinate
+        coordinate_param, value_param = value_param, coordinate_param
+    worker.axis_data = {"x": coordinate, "y": values}
+    worker.axis_param = {"x": coordinate_param, "y": copy(value_param)}
+    worker.display_param = worker.axis_param["y"]
+    operated = worker.processing.do_operations()
+    if operated is not None:
+        worker.axis_data = {"x": operated[0], "y": operated[1]}
+        worker.processing._apply_operation_metadata()
+    if worker.axes_dict["x"] != coordinate_param.name:
+        for mapping in (worker.axis_data, worker.axis_param):
+            mapping["x"], mapping["y"] = mapping["y"], mapping["x"]
+    worker.display_param = worker.axis_param["y"]
+
+
 class CutLoader(loader):
     def __init__(self, *args, volume, selection, slice_operations, source_param,
-                 source_params, source_complex_mode="magnitude", **kwargs):
+                 source_params, cut_input_x=None, source_complex_mode="magnitude", **kwargs):
         kwargs["read_data"] = False
         super().__init__(*args, **kwargs)
         self.volume = volume
@@ -38,6 +57,7 @@ class CutLoader(loader):
         self.source_param = source_param
         self.source_params = source_params
         self.source_complex_mode = source_complex_mode
+        self.cut_input_x = cut_input_x
         self.source_signature: tuple[Any, ...] = ()
         self.cut_description = ""
         self.cut_metadata: tuple[tuple[str, object], ...] = ()
@@ -54,7 +74,6 @@ class CutLoader(loader):
                 progress=lambda n, total: setattr(self, "_progress", PlotProgress(
                     "Extracting cut through slices", n, total, stage=2)),
             )
-            self.axis_data = {"x": x, "y": y}
             if self.volume.has_complex_samples and self.selection.kind != "mean":
                 raw_x, raw_values, _, _ = extract_cut(
                     self.volume, self.selection, (), self.source_param, self.source_params,
@@ -64,18 +83,8 @@ class CutLoader(loader):
                     (raw_x,), (self.source_params[self.selection.varying],),
                     raw_values, self.source_complex_mode,
                 )
-            self.axis_param = {"x": self.source_params[self.selection.varying], "y": copy(value_param)}
-            self.display_param = copy(value_param)
-            operated = self.processing.do_operations()
-            if operated is not None:
-                self.axis_data = {"x": operated[0], "y": operated[1]}
-                self.processing._apply_operation_metadata()
-            if self.axes_dict["y"] == self.selection.varying:
-                # Swapping the display preserves extraction, cut operations
-                # and the association between each coordinate and its value.
-                self.axis_data["x"], self.axis_data["y"] = self.axis_data["y"], self.axis_data["x"]
-                self.axis_param["x"], self.axis_param["y"] = self.axis_param["y"], self.axis_param["x"]
-                self.display_param = self.axis_param["y"]
+            _process_cut_line(self, x, y, self.source_params[self.selection.varying], value_param,
+                              self.cut_input_x)
             self.dataset_completed = self.volume.completed
             self.loaded_from_sql_heatmap = True
             self.dataset_length_at_start = self.volume.revision
@@ -105,9 +114,10 @@ class _CutTargetItem(pg.TargetItem):
 
 class VolumeCut(plot1d):
     _requires_volume_source = True
+    bind_cut_operations = True
     _extra_publication_fields = (
         "_displayed_cut_metadata", "_displayed_description", "_coverage_counts", "_coverage_depths",
-        "_coverage_sizes", "_coverage_selection", "_displayed_cut_generation",
+        "_coverage_sizes", "_coverage_selection", "_displayed_cut_generation", "_depth_is_output",
     )
 
     def __init__(self, dataset_key, param, source, selection, config, threadPool,
@@ -124,6 +134,7 @@ class VolumeCut(plot1d):
         self.source_complex_mode = plane.complex_mode
         self._registration = SourceConsumerRegistration(source)
         self._displayed_cut_generation = None
+        self._depth_is_output = False
         self._displayed_cut_metadata = ()
         self._displayed_description = None
         self.marker = None
@@ -291,6 +302,8 @@ class VolumeCut(plot1d):
         return "y" if getattr(vertical, "name", None) == self.selection.depth else "x"
 
     def _depth_navigation_available(self):
+        if self._depth_is_output:
+            return False
         mapped_vertical_depth = self._depth_dimension() == "y" and (
             self.line.opts.get("derivativeMode") or self.line.opts.get("subtractMeanMode")
         )
@@ -403,22 +416,27 @@ class VolumeCut(plot1d):
         self.load_data()
 
     def _create_plot_loader(self, *args, **kwargs):
+        state = self.oper_widget.capture_state()
         worker = CutLoader(*args, volume=self.volume, selection=self.selection,
                            slice_operations=() if self.raw_data.isChecked() else self.slice_operations,
                            source_param=self.source_param, source_params=self.source.param_dict,
-                           source_complex_mode=self.source_complex_mode, **kwargs)
+                           source_complex_mode=self.source_complex_mode, cut_input_x=state.cut_input_x, **kwargs)
         worker.source_signature = self._requested_source_signature()
         worker.cut_description = self._requested_description()
         worker.cut_metadata = (
             ("cut", worker.cut_description), ("database", self._dataset_key.database_path),
             ("run_guid", self._guid), ("source_revision", self.volume.revision),
             ("slice_operations", "raw" if self.raw_data.isChecked() else str(self.slice_operation_state.entries)),
-            ("cut_operations", str(self.oper_widget.capture_state().entries)),
+            ("cut_operations", str(state.entries)),
         )
+        if state.entries:
+            worker.cut_metadata += (("cut_input_x", state.cut_input_x or self.selection.varying),)
         return worker
 
     def _prepare_plot_publication(self, worker, result):
         self._displayed_cut_generation = self._refresh_controller().generation
+        # A derivative or limit applied to depth is not a navigable depth.
+        self._depth_is_output = worker.cut_input_x == self.source_param.name
         self._displayed_cut_metadata = worker.cut_metadata
         self._displayed_description = worker.cut_description
 
@@ -441,6 +459,7 @@ class VolumeCut(plot1d):
         self._coverage_depths = worker.volume.axes[worker.selection.depth].copy()
         self._coverage_sizes = tuple(worker.region_sizes)
         self._coverage_selection = worker.selection
+        self._sync_depth_marker()
         self.coverage_label.setText(
             f" Valid cells per depth: {counts.min()}–{counts.max()}"
             if self.selection.kind == "mean" and counts.size else "")
@@ -460,7 +479,7 @@ class VolumeCut(plot1d):
             _append_annotation(self, self._displayed_description or self._requested_description())
 
     def _add_cut_csv_metadata(self, capture, x_param, y_param):
-        if (self.selection.kind == "mean" and isinstance(capture, CsvColumns)
+        if (self.selection.kind == "mean" and not self._depth_is_output and isinstance(capture, CsvColumns)
                 and len(capture.columns) == 2
                 and np.array_equal(capture.columns[1 if y_param.name == self.selection.depth else 0],
                                    self.__dict__.get("_coverage_depths", []))):
@@ -554,42 +573,50 @@ def _append_annotation(window, text):
 
 
 class FrozenLoader(loader):
-    def __init__(self, *args, frozen_result, operation_entries, **kwargs):
+    def __init__(self, *args, frozen_result, operation_state, **kwargs):
         kwargs["read_data"] = False
         super().__init__(*args, **kwargs)
         self.frozen_result = frozen_result
-        self.operation_entries = operation_entries
+        self.operation_entries = operation_state.entries
+        self.cut_input_x = operation_state.cut_input_x
+
+    def _process_plane(self, original):
+        transposed = self.axes_dict["x"] != original.axis_param["x"].name
+        order = ("y", "x") if transposed else ("x", "y")
+        axes = dict(zip(("x", "y"), order, strict=True))
+        self.axis_data = {axis: original.axis_data[other].copy() for axis, other in axes.items()}
+        self.axis_param = {axis: original.axis_param[other] for axis, other in axes.items()}
+        self.display_param = copy(original.display_param)
+        if self.complex_samples is not None and transposed:
+            self.complex_samples = replace(
+                self.complex_samples,
+                coordinates=self.complex_samples.coordinates[::-1],
+                parameters=self.complex_samples.parameters[::-1],
+            )
+        self.dataGrid = (original.dataGrid.T if transposed else original.dataGrid).copy()
+        operated = self.processing.do_operations()
+        if operated is not None:
+            self.axis_data = {"x": operated[0], "y": operated[1]}
+            self.dataGrid = operated[2]
+            self.processing._apply_operation_metadata()
+        if self.complex_samples is not None:
+            self.complex_samples = self.complex_samples.bind_grid(
+                self.axis_data["x"], self.axis_data["y"], check=self._check_cancelled,
+            )
 
     def _run(self):
         try:
             self._check_cancelled()
             self._require_expected_source_current()
             original = self.frozen_result
-            transposed = self.axes_dict["x"] != original.axis_param["x"].name
-            self.axis_data = {axis: original.axis_data[other].copy() for axis, other in
-                              (("x", "y" if transposed else "x"), ("y", "x" if transposed else "y"))}
-            self.axis_param = {axis: original.axis_param[other] for axis, other in
-                               (("x", "y" if transposed else "x"), ("y", "x" if transposed else "y"))}
-            self.display_param = copy(original.display_param)
             self.complex_samples = original.complex_samples
-            if self.complex_samples is not None and transposed:
-                self.complex_samples = replace(
-                    self.complex_samples,
-                    coordinates=self.complex_samples.coordinates[::-1],
-                    parameters=self.complex_samples.parameters[::-1],
+            if original.dataGrid is None:
+                _process_cut_line(
+                    self, original.axis_data["x"].copy(), original.axis_data["y"].copy(),
+                    original.axis_param["x"], original.axis_param["y"], self.cut_input_x,
                 )
-            if original.dataGrid is not None:
-                self.dataGrid = (original.dataGrid.T if transposed else original.dataGrid).copy()
-            operated = self.processing.do_operations()
-            if operated is not None:
-                self.axis_data = {"x": operated[0], "y": operated[1]}
-                if original.dataGrid is not None:
-                    self.dataGrid = operated[2]
-                self.processing._apply_operation_metadata()
-            if self.complex_samples is not None and original.dataGrid is not None:
-                self.complex_samples = self.complex_samples.bind_grid(
-                    self.axis_data["x"], self.axis_data["y"], check=self._check_cancelled,
-                )
+            else:
+                self._process_plane(original)
             self.dataset_completed = True
             self.loaded_from_sql_heatmap = True
             self.heatmap_full_resolution = True
@@ -614,13 +641,16 @@ class _FrozenPlotMixin(PlotHost):
 
     def _create_plot_loader(self, *args, **kwargs):
         return FrozenLoader(*args, frozen_result=self._frozen_result,
-                            operation_entries=self.oper_widget.capture_state().entries, **kwargs)
+                            operation_state=self.oper_widget.capture_state(), **kwargs)
 
     def _prepare_plot_publication(self, worker, result):
         # Keep inherited provenance immutable across reapplication and removal.
         self._displayed_frozen_metadata = self._frozen_metadata
         if worker.operation_entries:
             self._displayed_frozen_metadata += ((self._operation_column, str(worker.operation_entries)),)
+            if self._frozen_result.dataGrid is None:
+                name = worker.cut_input_x or self._frozen_result.axis_param["x"].name
+                self._displayed_frozen_metadata += (("cut_input_x", name),)
 
     def _refresh_monitor_required(self, dataset=None):
         return False
@@ -700,6 +730,7 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
 
 
 class FrozenLine(_FrozenPlotMixin, plot1d):
+    bind_cut_operations = True
     _operation_column = "cut_operations"
 
     def _frozen_plot_args(self):
