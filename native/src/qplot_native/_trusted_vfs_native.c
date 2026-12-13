@@ -86,6 +86,7 @@
 #define QP_FCNTL_BEGIN_ATOMIC_WRITE 31
 #define QP_FCNTL_COMMIT_ATOMIC_WRITE 32
 #define QP_FCNTL_ROLLBACK_ATOMIC_WRITE 33
+#define QP_FCNTL_LOCK_TIMEOUT 34
 #define QP_FCNTL_CKPT_DONE 37
 #define QP_FCNTL_RESERVE_BYTES 38
 #define QP_FCNTL_CKPT_START 39
@@ -1734,9 +1735,9 @@ static int qp_validate_source_binding_now(QpFile *file,
                       SQLITE_IOERR);
     return SQLITE_IOERR;
   }
-  /* Only page reads inside a bounded reader operation may reuse the path
-   * proof. Retained and actual OS handle identities/permissions above remain
-   * checked on EVERY read. The trusted parent namespace cannot redirect an
+  /* Reuse only the pathname proof inside a bounded reader operation.
+   * Both handle identities and their permissions were checked above on
+   * every call. The trusted parent namespace cannot redirect an
    * already-open handle. Full source/SHM/path validation brackets the operation
    * and rejects replacement before any materialised result can be published.
    * SHM mapping also validates fully; locks and barriers use that established
@@ -1746,6 +1747,15 @@ static int qp_validate_source_binding_now(QpFile *file,
                (strcmp(operation, "read_pre") == 0 ||
                 strcmp(operation, "read_post") == 0);
   if (reuse_path) qp_state.audit.read_path_reused++;
+#ifdef _WIN32
+  /* SQLite repeatedly adjusts the main file's lock timeout while acquiring a
+   * WAL snapshot. Reopening the path here can let a fast writer advance the
+   * header on every retry. Keep read_path_reused specific to page reads. */
+  if (qp_state.read_scope && file->artifact == QP_ARTIFACT_MAIN &&
+      (strcmp(operation, "lock_timeout_pre") == 0 ||
+       strcmp(operation, "lock_timeout_post") == 0))
+    reuse_path = 1;
+#endif
   qp_unlock();
   if (reuse_path) {
     file->actual_identity = actual_now;
@@ -3021,7 +3031,9 @@ static int qp_file_control_is_mutating(int operation) {
 static int qp_file_control(sqlite3_file *sqlite_file, int operation,
                            void *argument) {
   QpFile *file = (QpFile *)sqlite_file;
-  int rc = qp_before_callback(file, "file_control_pre");
+  const int lock_timeout = operation == QP_FCNTL_LOCK_TIMEOUT;
+  int rc = qp_before_callback(file, lock_timeout ? "lock_timeout_pre"
+                                                 : "file_control_pre");
   if (rc != SQLITE_OK) return rc;
   if (file->kind == QP_FILE_SOURCE) {
     if (operation == SQLITE_FCNTL_MMAP_SIZE) {
@@ -3042,12 +3054,13 @@ static int qp_file_control(sqlite3_file *sqlite_file, int operation,
       case 4:  /* SQLITE_FCNTL_LAST_ERRNO */
       case 12: /* SQLITE_FCNTL_VFSNAME */
       case 20: /* SQLITE_FCNTL_HAS_MOVED */
-      case 34: /* SQLITE_FCNTL_LOCK_TIMEOUT */
+      case QP_FCNTL_LOCK_TIMEOUT:
       case 35: /* SQLITE_FCNTL_DATA_VERSION */
       case 40: /* SQLITE_FCNTL_EXTERNAL_READER */
         rc = file->real->pMethods->xFileControl(file->real, operation,
                                                  argument);
-        return qp_after_source_callback(file, "file_control_post", rc);
+        return qp_after_source_callback(file, lock_timeout ? "lock_timeout_post"
+                                                           : "file_control_post", rc);
       default:
         return SQLITE_NOTFOUND;
     }

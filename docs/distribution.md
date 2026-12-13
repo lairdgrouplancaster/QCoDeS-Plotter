@@ -97,11 +97,10 @@ python -m pip install --only-binary=:all: qplotter
 ```
 
 The current development target is the stable application release `1.7.0`,
-with exact native dependency `1.0.1`. Existing candidate tags do not establish
+with exact native dependency `1.0.2`. Existing candidate tags do not establish
 that publication succeeded. Preparing a PR does not publish either package.
 
-The prepared stable application release is `1.7.0`, with exact native
-dependency `1.0.1`. Once published, install that release explicitly:
+Once published, install that release explicitly with
 
 ```console
 python -m pip install --only-binary=:all: qplotter==1.7.0
@@ -126,7 +125,7 @@ wheel paths from this revision's validated artifacts together. For example,
 on Windows x64 (replace the application version when appropriate):
 
 ```console
-python -m pip install --only-binary=:all: dist/qplotter_native-1.0.1-cp311-abi3-win_amd64.whl dist/qplotter-1.7.0-py3-none-any.whl
+python -m pip install --only-binary=:all: dist/qplotter_native-1.0.2-cp311-abi3-win_amd64.whl dist/qplotter-1.7.0-py3-none-any.whl
 ```
 
 Use your platform's native filename on macOS/Linux. Never mix artifacts from
@@ -215,8 +214,9 @@ against an unaudited SQLite. Cross-platform resolution is a prerequisite
 check, not execution on those platforms, and the failure can mask further
 dependency issues.
 
-Consequently this change retains APSW 3.53.4.0 / SQLite 3.53.4, its source ID,
-ABI declarations, runtime guards, and qplotter-native 1.0.1 unchanged. The
+The candidate retains APSW 3.53.4.0 / SQLite 3.53.4, its source ID, ABI
+declarations and runtime guards. The Windows live reader change requires
+new qplotter-native 1.0.2 wheels across all supported platforms. The
 native distribution's `Requires-Python: >=3.11`, build interpreter and
 `cp311-abi3` tag describe its retained stable ABI; they do not advertise
 application support for Python 3.11.
@@ -330,12 +330,13 @@ wheels must build the extension from source.
 
 The native wheel contains the `cp311-abi3` extension
 `qplot_native._trusted_vfs_native` and is platform-specific. The application
-wheel is `py3-none-any`. The application requires exactly native version 1.0.1;
+wheel is `py3-none-any`. The application requires exactly native version 1.0.2;
 both distributions pin APSW 3.53.4.0. Keep these dependencies, the validator's
 pins, and the Python/native SQLite 3.53.4 and source-ID checks coordinated.
 The reader also rejects an incompatible native distribution version, SQLite
-version, or VFS name before loading the extension. The C implementation and
-its database protections are unchanged. The setuptools native build selects
+version, or VFS name before loading the extension. The Windows optimisation
+preserves the [native database protections](trusted-live-reader.md).
+The setuptools native build selects
 C11 mode for MSVC and preserves `Py_LIMITED_API=0x030B0000`, `py_limited_api=True`,
 and the `cp311` wheel setting.
 
@@ -587,8 +588,8 @@ application version from `pyproject.toml`:
 
 | Tag | Native handling | PyPI uploads |
 | --- | --- | --- |
-| `native-and-app/v1.7.0` | Build/validate native `1.0.1` at this revision, if unpublished | Native wheels first, then application wheel/sdist |
-| `v1.7.0` | Fetch/validate the application's exact published native pin | Application wheel/sdist only |
+| `native-and-app/v1.7.0` | Build and validate native `1.0.2` at this revision, if unpublished | Native wheels first, then application wheel/sdist |
+| `v1.7.1` (example future release) | Fetch and validate the application's exact published native pin | Application wheel/sdist only |
 
 The workflow calls the entire CI workflow at the tagged revision. Failure of
 any build, static check, source-distribution suite, database-protection suite,
@@ -622,7 +623,7 @@ Each entry creates two fresh environments outside the original checkout.
 The ordinary path runs `python -m pip install --only-binary=:all:
 qplotter==1.7.0` against the public PyPI index with all runtime dependencies.
 The editable path fetches the exact tested commit into a fresh checkout and
-installs `.[dev]` with `qplotter-native==1.0.1` resolved from public PyPI.
+installs `.[dev]` with `qplotter-native==1.0.2` resolved from public PyPI.
 Neither path installs a local release wheel; the validated artifacts are only
 comparison receipts for the pip report and installed-file hashes. All runtime
 and development dependencies must resolve to public wheels. Both paths disable
@@ -681,30 +682,30 @@ and [pending-publisher instructions](https://docs.pypi.org/trusted-publishers/cr
 
 ### Application 1.7.0 release commands
 
-Version 1.7.0 contains Python-only changes and retains the published native
-1.0.1 dependency. Use the application-only tag below; published native files
-remain unchanged.
+Version 1.7.0 uses native reader 1.0.2 for the Windows WAL polling fix.
+Use a paired release while native 1.0.2 is unpublished.
 
 Complete the account setup and merge the reviewed packaging/release changes
 and this cycle's reviewed screenshot set to `main`. Complete pre-tag screenshot
 verification from [the documentation process](documentation-releases.md#local-generation-and-pre-tag-verification).
-With application `1.7.0` and native `1.0.1`, use the configured
-Git remote/credentials:
+With application `1.7.0` and native `1.0.2`, use the configured Git remote
+and credentials. Replace `RUN_ID/ATTEMPT` with the reviewed generation ID.
 
 ```console
 git fetch origin
 git switch main
 git pull --ff-only origin main
 python scripts/validate_distribution.py --check-clean
-git tag -a v1.7.0 -m "qPlot 1.7.0"
-git push origin refs/tags/v1.7.0
+python scripts/screenshot_support.py verify-release --require-clean --generation-id RUN_ID/ATTEMPT
+git tag -a native-and-app/v1.7.0 -m "qPlot 1.7.0 and qplotter-native 1.0.2"
+git push origin refs/tags/native-and-app/v1.7.0
 ```
 
 Use the activated project venv for Python; on macOS set
 `MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache` for Python commands that may
 import Matplotlib. The tag push is the publication trigger. Review its hosted
-CI results and confirm verification of the published native dependency
-succeeds before approving `pypi-application`. No native publication is needed. The final PyPI
+CI results before approving `pypi-native`. Confirm verification of the published
+native wheels succeeds before approving `pypi-application`. The final PyPI
 verification and all `public-installations` jobs must succeed before announcing the release. No GitHub Release
 object is needed to trigger publication; use the connected GitHub app for any
 subsequent release/PR operations if supported, never `gh`.

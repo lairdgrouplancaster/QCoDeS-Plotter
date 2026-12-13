@@ -32,6 +32,7 @@ TIMING = (
     "tests/lifecycle/test_shutdown_supervisor.py::test_slow_hello_authentication_cannot_commit_ready_after_startup_deadline",
     "tests/datahandling/test_trusted_live_partial_frames.py::test_explicit_cancel_of_partial_job_reply_is_bounded",
     "tests/datahandling/test_export_reader_audit.py",
+    "tests/datahandling/test_trusted_wal_contention.py::test_polling_during_rapid_single_run_flushes",
 )
 # Each change must break one specific assertion in a single named test.
 # A missing target, collection failure, skip, crash or timeout is inconclusive.

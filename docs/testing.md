@@ -155,7 +155,10 @@ python scripts/extended_checks.py mutations --seed 20261212
   tests that prepare Matplotlib before timing a refresh. Shutdown and
   cancellation checks retain their own deadlines. The logs distinguish
   when the child reached the injected fault, when the launcher stopped it
-  and when the parent observed termination.
+  and when the parent observed termination. A separate QCoDeS writer flushes
+  each point in one measurement for longer than the reader's query deadline.
+  A concurrent reader must keep polling the run list. The test checks every
+  saved point, the reader's audit and a checkpoint by the writer.
 - **Mutations** checks the unchanged source first, then changes one expression
   at a time in a disposable source copy. A detection requires the intended
   assertion to fail. A different error, missing source expression, skipped
