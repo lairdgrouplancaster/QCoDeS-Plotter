@@ -276,6 +276,10 @@ _STYLESHEET_TEMPLATE = Template(
         border-radius: 10px;
         background-color: $field_bg;
     }
+    QWidget#plotToolbarStatus QProgressBar {
+        max-height: 1.1em;
+        border-radius: 8px;
+    }
     QProgressBar::chunk {
         background-color: $accent;
         border-radius: 5px;

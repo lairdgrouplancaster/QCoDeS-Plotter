@@ -23,7 +23,7 @@ class PlotStatusWidget(qtw.QWidget):
 
         self.progress_panel = qtw.QWidget(self)
         row = qtw.QHBoxLayout(self.progress_panel)
-        row.setContentsMargins(0, 0, 0, 0)
+        row.setContentsMargins(0, 3, 0, 3)
         row.setSpacing(8)
         self.progress_bar = qtw.QProgressBar(self.progress_panel)
         self.progress_bar.setAccessibleName("Plot loading progress for the current stage")
