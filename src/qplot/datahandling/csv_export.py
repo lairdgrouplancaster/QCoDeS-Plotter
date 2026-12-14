@@ -20,7 +20,7 @@ import numpy as np
 
 from qplot._auxiliary_paths import ensure_safe_auxiliary_path
 
-from ._numeric_arrays import NumericArrayReader, read_npy_header
+from ._numeric_arrays import ArrayBlob, ArraySliceReader, read_npy_header
 from ._sqlite_identifiers import quote_identifier_text as identifier
 from .export_data import exportable_measurement_params
 from .file_identity import (
@@ -49,21 +49,16 @@ class RawCsvExportReceipt:
     watermark: int
 
 
-class _CsvArrayReader(NumericArrayReader):
-    """Use the existing bounded C-order reader for non-pickled CSV arrays."""
+class _CsvArrayReader(ArraySliceReader):
+    """Allow non-numeric arrays such as text and dates in raw exports."""
 
-    def __init__(self, blob):
-        self.blob = blob
+    def __init__(self, blob: ArrayBlob):
         header = read_npy_header(blob)
-        self.shape = header.shape
-        self.fortran_order = header.fortran_order
-        self.dtype = header.dtype
-        self.offset = header.offset
-        self.size = header.size
-        if self.dtype.hasobject or self.dtype.fields or self.dtype.subdtype:
+        if header.dtype.hasobject or header.dtype.fields or header.dtype.subdtype:
             raise ValueError("CSV export does not support object or structured array storage.")
         if header.total_bytes != len(blob):
             raise ValueError("An array payload does not match its stored shape.")
+        super().__init__(blob, header)
 
 
 def _noop_progress(_phase: str, _completed: int, _total: int | None) -> None:
@@ -248,22 +243,22 @@ def _write_rows(staging_path, conn, dataset, parameters, watermark,
         streams = [stack.enter_context(closing(_tree_rows(
             conn, dataset.table_name, tree, watermark, check_cancelled, buffer_bytes,
         ))) for tree in specs]
-        output = stack.enter_context(open(staging_path, "w", encoding="utf-8", newline=""))
-        writer = csv.writer(output, delimiter=separator)
-        writer.writerow(header)
-        progress("Writing CSV", 0, None)
-        for trees in zip_longest(*streams):
-            if row_count % 1024 == 0:
-                check_cancelled()
-            writer.writerow([
-                csv_sample_text(value)
-                for tree, tree_specs in zip(trees, specs, strict=True)
-                for value in (tree if tree is not None else (None,) * len(tree_specs))
-            ])
-            row_count += 1
-            if row_count % 8192 == 0:
-                progress("Writing CSV", row_count, None)
-        check_cancelled()
+        with open(staging_path, "w", encoding="utf-8", newline="") as output:
+            writer = csv.writer(output, delimiter=separator)
+            writer.writerow(header)
+            progress("Writing CSV", 0, None)
+            for trees in zip_longest(*streams):
+                if row_count % 1024 == 0:
+                    check_cancelled()
+                writer.writerow([
+                    csv_sample_text(value)
+                    for tree, tree_specs in zip(trees, specs, strict=True)
+                    for value in (tree if tree is not None else (None,) * len(tree_specs))
+                ])
+                row_count += 1
+                if row_count % 8192 == 0:
+                    progress("Writing CSV", row_count, None)
+            check_cancelled()
     progress("CSV ready", row_count, row_count)
     return row_count
 

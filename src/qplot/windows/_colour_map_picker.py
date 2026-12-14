@@ -47,6 +47,9 @@ class _GradientDelegate(qtw.QStyledItemDelegate):
 class ColourMapButton(qtw.QPushButton):
     """Show the map name and gradient on the button that opens the chooser."""
 
+    _accessible_name = "Colour map: {label}. Choose colour map."
+    _tooltip = "{label}: choose a colour map. Colours run from low to high values."
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._name = "viridis"
@@ -60,8 +63,8 @@ class ColourMapButton(qtw.QPushButton):
         self._name = name
         label = _colorbar_colormap_label(name)
         self.setText(label)
-        self.setAccessibleName(f"Colour map: {label}. Choose colour map.")
-        self.setToolTip(f"{label}: choose a colour map. Colours run from low to high values.")
+        self.setAccessibleName(self._accessible_name.format(label=label))
+        self.setToolTip(self._tooltip.format(label=label))
         self.update()
 
     def paintEvent(self, event):

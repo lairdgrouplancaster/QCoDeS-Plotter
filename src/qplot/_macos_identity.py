@@ -142,11 +142,12 @@ def _verify_interpreter(
     executable: Path, *, prefix: str, python: str, package: str, launcher_python: str,
 ) -> None:
     """Require a signed interpreter copy to start the expected installation."""
+    check = (
+        "import sys, qplot; from pathlib import Path; "
+        "assert (sys.prefix, sys.executable, str(Path(qplot.__file__).absolute())) == tuple(sys.argv[1:])"
+    )
     subprocess.run(
-        [str(executable), "-I", "-c",
-         "import sys, qplot; from pathlib import Path; "
-         "assert (sys.prefix, sys.executable, str(Path(qplot.__file__).absolute())) == tuple(sys.argv[1:])",
-         prefix, python, package],
+        [str(executable), "-I", "-c", check, prefix, python, package],
         env=dict(os.environ, __PYVENV_LAUNCHER__=launcher_python),
         check=True, capture_output=True, timeout=2,
     )

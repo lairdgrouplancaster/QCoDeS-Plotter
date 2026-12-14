@@ -95,7 +95,6 @@ def _populate_demo_database(database_path):
                     (gate, float(gate_value)),
                     (current, float(signal)),
                 )
-            line_guid = datasaver.dataset.guid
 
         heatmap_meas = Measurement(exp=experiment, name="heatmap_demo")
         heatmap_meas.register_parameter(gate)
@@ -119,7 +118,7 @@ def _populate_demo_database(database_path):
                         (bias, float(bias_value)),
                         (conductance, float(peak + ripple)),
                     )
-            heatmap_guid = datasaver.dataset.guid
+
         # Only this freshly generated synthetic database may be written here.
         # Fix visible dates and GUIDs without mocking the application's reader.
         line_guid = "00000000-0000-0000-0000-018cc251f400"

@@ -8,7 +8,8 @@ def publish_resolution(window, result):
     owner = window._publication_owner()
     record = owner.begin(worker, window.__dict__, cache=None, parameter_name="signal")
     window._stage_heatmap_resolution(result)
-    assert owner.commit(record, worker)
+    committed = owner.commit(record, worker)
+    assert committed
     window._sync_heatmap_resolution_warning()
     return window._heatmap_resolution_report
 

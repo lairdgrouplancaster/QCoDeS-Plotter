@@ -56,28 +56,20 @@ def read_npy_header(stream: ArrayStream) -> NpyHeader:
     return NpyHeader(shape, fortran_order, dtype, stream.tell(), prod(shape))
 
 
-class NumericArrayReader:
-    """Read C-ordered numeric slices from a caller-owned, read-only BLOB.
+class ArraySliceReader:
+    """Read C-ordered slices from a caller-owned, read-only BLOB.
 
-    The worker opens the SQLite BLOB with ``readonly=True`` and bounds each
-    requested slice. This reader neither opens nor closes that resource.
+    Subclasses validate the dtype and payload length before passing the header
+    here. The caller bounds each slice and retains ownership of the BLOB.
     """
 
-    def __init__(self, blob: ArrayBlob):
+    def __init__(self, blob: ArrayBlob, header: NpyHeader):
         self.blob = blob
-        try:
-            header = read_npy_header(blob)
-        except UnsupportedNpyVersionError:
-            raise ValueError("Unsupported heatmap array format.") from None
         self.shape = header.shape
         self.fortran_order = header.fortran_order
         self.dtype = header.dtype
         self.offset = header.offset
         self.size = header.size
-        if self.dtype.kind not in "biufc":
-            raise ValueError("Heatmap arrays must contain numeric values.")
-        if header.total_bytes != len(blob):
-            raise ValueError("Heatmap array payload does not match its shape.")
 
     def read(
         self, start: int, stop: int, check_cancelled: Callable[[], None],
@@ -109,3 +101,18 @@ class NumericArrayReader:
                 dtype=self.dtype,
             )
         return values
+
+
+class NumericArrayReader(ArraySliceReader):
+    """Accept only numeric arrays for heatmaps and volumes."""
+
+    def __init__(self, blob: ArrayBlob):
+        try:
+            header = read_npy_header(blob)
+        except UnsupportedNpyVersionError:
+            raise ValueError("Unsupported heatmap array format.") from None
+        if header.dtype.kind not in "biufc":
+            raise ValueError("Heatmap arrays must contain numeric values.")
+        if header.total_bytes != len(blob):
+            raise ValueError("Heatmap array payload does not match its shape.")
+        super().__init__(blob, header)

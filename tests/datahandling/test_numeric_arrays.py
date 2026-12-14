@@ -7,8 +7,10 @@ import pytest
 
 from qplot.datahandling._numeric_arrays import (
     NumericArrayReader,
+    UnsupportedNpyVersionError,
     read_npy_header,
 )
+from qplot.datahandling.csv_export import _CsvArrayReader
 from qplot.datahandling.trusted_array_preview import MAX_SAMPLES, _decode
 from qplot.datahandling.trusted_derived_rendering import _UnsupportedNumericData
 
@@ -64,6 +66,27 @@ def test_scalar_empty_and_boolean_arrays(values):
     np.testing.assert_array_equal(reader.read(0, values.size, _check), values.ravel())
 
 
+@pytest.mark.parametrize("dtype", ["U1", "datetime64[D]"])
+def test_csv_reads_non_numeric_fortran_arrays_in_logical_order(dtype):
+    values = np.arange(6).astype(dtype).reshape((2, 3), order="F")
+    payload = _encoded(values)
+    blob = _Blob(payload)
+    with pytest.raises(ValueError, match="must contain numeric values"):
+        NumericArrayReader(blob)
+    header = read_npy_header(io.BytesIO(payload))
+    assert all(offset + size <= header.offset for offset, size in blob.reads)
+    with pytest.raises(_UnsupportedNumericData):
+        _decode(payload)
+
+    blob.seek(0)
+    reader = _CsvArrayReader(blob)
+    blob.reads.clear()
+    result = reader.read(1, 5, _check)
+    np.testing.assert_array_equal(result, values.ravel()[1:5])
+    assert result.dtype == values.dtype
+    assert sum(size for _offset, size in blob.reads) == result.nbytes
+
+
 @pytest.mark.parametrize("payload_change", [lambda payload: payload[:-1], lambda payload: payload + b"x"])
 def test_payload_length_is_exact_before_reading_samples(payload_change):
     payload = _encoded(np.arange(3))
@@ -71,6 +94,9 @@ def test_payload_length_is_exact_before_reading_samples(payload_change):
     blob = _Blob(payload_change(payload))
     with pytest.raises(ValueError, match="payload does not match its shape"):
         NumericArrayReader(blob)
+    blob.seek(0)
+    with pytest.raises(ValueError, match="payload does not match its stored shape"):
+        _CsvArrayReader(blob)
     assert all(offset + size <= header.offset for offset, size in blob.reads)
     with pytest.raises(_UnsupportedNumericData, match="cannot be decoded safely"):
         _decode(blob.getvalue())
@@ -87,6 +113,10 @@ def test_non_numeric_headers_never_read_or_unpickle_the_payload(dtype):
     blob = _Blob(stream.getvalue())
     with pytest.raises(ValueError, match="must contain numeric values"):
         NumericArrayReader(blob)
+    blob.seek(0)
+    csv_error = "payload does not match" if dtype.kind == "U" else "object or structured array storage"
+    with pytest.raises(ValueError, match=csv_error):
+        _CsvArrayReader(blob)
     assert all(offset + size <= header_size for offset, size in blob.reads)
     with pytest.raises(_UnsupportedNumericData):
         _decode(blob.getvalue())
@@ -104,6 +134,8 @@ def test_unsupported_version_preserves_caller_errors():
     payload = np.lib.format.magic(9, 0)
     with pytest.raises(ValueError, match="Unsupported heatmap array format"):
         NumericArrayReader(_Blob(payload))
+    with pytest.raises(UnsupportedNpyVersionError):
+        _CsvArrayReader(_Blob(payload))
     with pytest.raises(_UnsupportedNumericData, match="cannot be decoded safely"):
         _decode(payload)
 

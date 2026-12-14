@@ -111,6 +111,8 @@ class _PreferenceColourMapButton(ColourMapButton):
     """Preview a pending preference without saving until Preferences applies it."""
 
     valueChanged = QtCore.pyqtSignal(str)
+    _accessible_name = "Default colour map for new plots: {label}. Choose colour map."
+    _tooltip = "{label}: choose the colour map used by new plots. Existing plots keep their own colour maps."
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -118,11 +120,6 @@ class _PreferenceColourMapButton(ColourMapButton):
 
     def value(self):
         return self._name
-
-    def set_colormap(self, name):
-        super().set_colormap(name)
-        self.setAccessibleName(f"Default colour map for new plots: {self.text()}. Choose colour map.")
-        self.setToolTip(f"{self.text()}: choose the colour map used by new plots. Existing plots keep their own colour maps.")
 
     def setValue(self, name):
         if name != self._name:
