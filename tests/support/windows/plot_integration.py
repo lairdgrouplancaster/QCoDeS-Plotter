@@ -90,7 +90,7 @@ def force_snapshot_fallback(monkeypatch):
     )
 
 
-def build_synthetic_database(db_path):
+def build_synthetic_database(db_path, *, shaped_heatmap=False):
     initialise_or_create_database_at(str(db_path), journal_mode="DELETE")
     experiment = load_or_create_experiment("qplot_integration", sample_name="synthetic")
 
@@ -115,6 +115,8 @@ def build_synthetic_database(db_path):
         heatmap_meas.register_parameter(gate)
         heatmap_meas.register_parameter(bias)
         heatmap_meas.register_parameter(conductance, setpoints=(gate, bias))
+        if shaped_heatmap:
+            heatmap_meas.set_shapes({"conductance": (7, 5)})
         with heatmap_meas.run() as datasaver:
             for gate_value in np.linspace(-1.0, 1.0, 7):
                 for bias_value in np.linspace(-0.6, 0.6, 5):

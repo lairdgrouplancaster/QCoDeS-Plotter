@@ -46,6 +46,7 @@ from qplot.datahandling.trusted_heatmap import (
 )
 from qplot.datahandling.trusted_live import TrustedLiveSourceChangedError
 from qplot.diagnostics import log_exception
+from qplot.tools.heatmap_geometry import spatial_singleton_spans
 from qplot.tools.operation_registry import OperationExecutionError
 from qplot.tools.plot_processing import (
     CANCELLATION_CHUNK_SIZE as CANCELLATION_CHUNK_SIZE,
@@ -71,8 +72,6 @@ from qplot.tools.plot_processing import (
     PlotWorkCancelled as PlotWorkCancelled,
 )
 from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
-
-from .finite_means import FiniteBinMeans
 
 if TYPE_CHECKING:
     import qcodes
@@ -653,19 +652,11 @@ class loader(QtCore.QRunnable):
         names = (self.axes_dict['x'], self.axes_dict['y'], self.param.name)
         if any(self.param_dict[name].type != 'numeric' for name in names):
             return None
-        ranges = {}
-        # SQL range filtering accepts either axis independently.
-        for axis, values in (self.heatmap_axis_ranges or {}).items():
-            try:
-                low, high = sorted(float(value) for value in values)
-            except (TypeError, ValueError):
-                continue
-            if np.isfinite(low) and np.isfinite(high) and low != high:
-                ranges[axis] = (low, high)
+        ranges = self.processing.selected_heatmap_ranges() or {}
         return NumericHeatmapPlan(
             *names, self.max_full_heatmap_points, self.max_heatmap_grid_cells,
             self.max_heatmap_grid_side,
-            tuple(tuple(ranges[axis]) if axis in ranges else None for axis in ('x', 'y')),
+            (ranges.get('x'), ranges.get('y')),
             bool(self.operations),
         )
 
@@ -680,6 +671,9 @@ class loader(QtCore.QRunnable):
         indices = np.nonzero(np.isfinite(result.grid))
         self._spatial_heatmap_indices = (indices[1], indices[0])
         self._spatial_heatmap_source_unique_counts = result.unique_counts
+        self.processing.heatmap_singleton_spans = spatial_singleton_spans(
+            result.axes, result.unique_counts, result.bounds,
+        )
         self._array_heatmap_cardinality_exact = result.cardinality_exact
         self._heatmap_aggregated_source_rows = result.matching_count
         self.aggregated_heatmap_source = True
@@ -688,7 +682,7 @@ class loader(QtCore.QRunnable):
             'row_count': result.selected_count, 'estimated_range_rows': result.matching_count,
             'sampled': False, 'aggregated': True, 'sample_limit': None, 'sample_stride': None,
             'strategy': 'spatial mean',
-            'axis_ranges': self._normalised_heatmap_axis_ranges(self.heatmap_axis_ranges),
+            'axis_ranges': self.processing.selected_heatmap_ranges(),
         }
         source_shape = self.heatmap_source_grid_shape or result.unique_counts[::-1]
         _, _, self.dataGrid = self.processing._spatial_aggregation_grid(result.grid[indices], *source_shape)
@@ -1103,9 +1097,7 @@ class loader(QtCore.QRunnable):
                 "sample_limit": MAX_SQL_HEATMAP_SOURCE_ROWS,
                 "sample_stride": None,
                 "strategy": "empty",
-                "axis_ranges": self._normalised_heatmap_axis_ranges(
-                    self.heatmap_axis_ranges
-                    ),
+                "axis_ranges": self.processing.selected_heatmap_ranges(),
                 }
             return (
                 np.array([], dtype=float),
@@ -1137,7 +1129,7 @@ class loader(QtCore.QRunnable):
         if row_count is None:
             row_count = rowid_max - rowid_min + 1
         columns = f"{x_column}, {y_column}, {z_column}, {coordinate_rounding_sql(x_column, y_column)}"
-        axis_ranges = self._normalised_heatmap_axis_ranges(self.heatmap_axis_ranges)
+        axis_ranges = self.processing.selected_heatmap_ranges()
         self.total_point_count_estimate = row_count
         self._heatmap_source_info = {
             "row_count": int(row_count),
@@ -1316,7 +1308,10 @@ class loader(QtCore.QRunnable):
                         decoded[2] = promote_complex_samples(
                             decoded[2], self._complex_heatmap_dtype, self._check_cancelled,
                         )
-                    yield stop - start, self.processing._arrays_from_values(*decoded)
+                    arrays = self.processing._arrays_from_values(*decoded)
+                    if np.iscomplexobj(arrays[2]):
+                        self.processing.record_complex_chunk(*arrays)
+                    yield stop - start, arrays
 
 
     def _read_array_heatmap_arrays(self, conn):
@@ -1379,7 +1374,7 @@ class loader(QtCore.QRunnable):
             "sample_limit": MAX_SQL_HEATMAP_SOURCE_ROWS,
             "sample_stride": None,
             "strategy": "spatial mean" if buffered is None else "all",
-            "axis_ranges": self._normalised_heatmap_axis_ranges(self.heatmap_axis_ranges),
+            "axis_ranges": self.processing.selected_heatmap_ranges(),
         }
         if buffered is not None:
             self._check_cancelled()
@@ -1402,7 +1397,10 @@ class loader(QtCore.QRunnable):
             )[0]
             for axis, values in enumerate(unique)
         ]
-        means = FiniteBinMeans((axes[1].size, axes[0].size), self._check_cancelled)
+        means = self.processing.heatmap_bin_means(
+            (axes[1].size, axes[0].size),
+            self._complex_parts[0][2].dtype if self._complex_parts else np.dtype(float),
+        )
 
         def accumulate(*, replay=False):
             self._complex_parts = []
@@ -1437,6 +1435,9 @@ class loader(QtCore.QRunnable):
         self._spatial_heatmap_axes = (axes[0], axes[1])
         self._spatial_heatmap_indices = (x_indices, y_indices)
         self._spatial_heatmap_source_unique_counts = (counts[0], counts[1])
+        self.processing.heatmap_singleton_spans = spatial_singleton_spans(
+            axes, counts, ((lower[0], upper[0]), (lower[1], upper[1])),
+        )
         self._array_heatmap_cardinality_exact = (unique[0] is not None, unique[1] is not None)
         self._heatmap_aggregated_source_rows = matching_count
         full_ranges = self._normalised_heatmap_axis_ranges(self.heatmap_full_axis_ranges)
@@ -1574,6 +1575,10 @@ class loader(QtCore.QRunnable):
         self._spatial_heatmap_axes = (x_centres, y_centres)
         self._spatial_heatmap_indices = (x_index_data, y_index_data)
         self._spatial_heatmap_source_unique_counts = (summary.x_count, summary.y_count)
+        self.processing.heatmap_singleton_spans = spatial_singleton_spans(
+            self._spatial_heatmap_axes, self._spatial_heatmap_source_unique_counts,
+            ((summary.x_min, summary.x_max), (summary.y_min, summary.y_max)),
+        )
         self._heatmap_aggregated_source_rows = aggregated_source_rows
         full_axis_ranges = self._normalised_heatmap_axis_ranges(
             self.heatmap_full_axis_ranges
@@ -1612,26 +1617,13 @@ class loader(QtCore.QRunnable):
 
 
     def _heatmap_where_clause(self):
-        ranges = self.heatmap_axis_ranges or {}
         clauses: list[str] = []
         parameters: list[float] = []
 
-        for axis in ("x", "y"):
-            axis_range = ranges.get(axis)
-            if axis_range is None:
-                continue
-
-            try:
-                low, high = sorted(float(value) for value in axis_range)
-            except (TypeError, ValueError):
-                continue
-
-            if not (np.isfinite(low) and np.isfinite(high)) or low == high:
-                continue
-
+        for axis, bounds in (self.processing.selected_heatmap_ranges() or {}).items():
             column = _sqlite_identifier(self.axes_dict[axis])
             clauses.append(f"{column} BETWEEN ? AND ?")
-            parameters.extend((low, high))
+            parameters.extend(bounds)
 
         return " AND ".join(clauses), parameters
 

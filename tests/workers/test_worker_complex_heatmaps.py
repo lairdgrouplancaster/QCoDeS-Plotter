@@ -11,8 +11,14 @@ from qcodes.dataset import (
 )
 
 import qplot.tools.worker as worker_module
+from qplot.datahandling.qcodes_cache import update_cache_parameter_data
 from qplot.datahandling.readonly import load_by_id_read_only
 from tests._plot_worker import make_plot_worker
+from tests.support.workers.worker_array_heatmaps import (
+    heatmap_dataset,
+    make_worker,
+    run_worker,
+)
 
 
 def _run_worker(worker):
@@ -36,6 +42,58 @@ def _bare_worker():
         for name in ("slow", "fast")
     }
     return worker
+
+
+@pytest.mark.parametrize("mode", ["phase", "magnitude"])
+@pytest.mark.parametrize("shaped", [False, True])
+@pytest.mark.parametrize("path", ["cache", "buffered", "streamed"])
+@pytest.mark.parametrize("reduced", [False, True], ids=["repeated", "spatial"])
+def test_complex_heatmap_projects_the_finite_cell_mean(
+    tmp_path, monkeypatch, mode, shaped, path, reduced,
+):
+    # Identical grouping by repeated coordinates or by spatial reduction.
+    # The first pair straddles the phase wrap, the second has unequal norms.
+    values = np.array([
+        [-10 + 1j, -10 - 1j, 1, -3],
+        [-10 + 1j, -10 - 1j, 1, -3],
+        [1j, 2j, complex(1, np.inf), np.nan],
+        [3j, np.nan, np.nan, np.nan],
+    ])
+    coords = np.arange(4) if reduced else np.repeat([0, 1], 2)
+    records = [(y, coords, row) for y, row in zip(coords, values, strict=True)]
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 2 if path == "streamed" else 100)
+    with heatmap_dataset(tmp_path, records=records, shaped=shaped, planned_shape=(4, 4)) as dataset:
+        use_cache = path == "cache" and reduced
+        if use_cache:
+            initial = make_worker(dataset)
+            run_worker(initial)
+            assert update_cache_parameter_data(
+                dataset.cache, "signal", initial.updated_read_status,
+                initial.updated_write_status, initial.cache_data,
+            )
+        worker = make_worker(dataset, complex_mode=mode, force_sql_heatmap=path != "cache",
+                             max_heatmap_grid_cells=4, max_full_heatmap_points=8 if reduced else 16,
+                             read_data=not use_cache)
+        run_worker(worker)
+        assert worker.loaded_from_sql_heatmap == (path != "cache")
+        assert worker.aggregated_heatmap_source == (path == "streamed")
+        expected = [[180, 180], [90, np.nan]] if mode == "phase" else [[10, 1], [2, np.nan]]
+        np.testing.assert_allclose(worker.dataGrid, expected)
+        np.testing.assert_array_equal(worker.complex_samples.values, values[np.isfinite(values)])
+
+
+@pytest.mark.parametrize("buffer", [2, 100])
+def test_zoomed_complex_cursor_excludes_offscreen_singleton_samples(tmp_path, monkeypatch, buffer):
+    records = [(y, [x], [1j]) for x, y in ((0, 0), (0, 1), (.25, 5), (0, 10), (0, 11))]
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    with heatmap_dataset(tmp_path, records=records, shaped=False) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_cells=3,
+                             heatmap_axis_ranges={"x": (-.1, .1), "y": (0, 11)})
+        run_worker(worker)
+        assert worker.dataGrid.shape == (3, 1)
+        assert np.isnan(worker.dataGrid[1, 0])
+        assert worker.complex_samples.cell_index(0, 1) is None
+        assert worker.complex_samples.cell_index(0, 0) is not None
 
 
 @pytest.mark.parametrize("complex_axis", ["fast", "slow"])

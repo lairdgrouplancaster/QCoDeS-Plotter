@@ -15,6 +15,23 @@ from qplot.tools.heatmap_resolution import (
 from tests.support.windows.sql_heatmap import idle, sql_heatmap, subset, view
 
 
+def test_single_bin_preserves_both_extents_across_automatic_reload(tmp_path, monkeypatch):
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=1, show=True) as (_window, plot):
+        assert plot._heatmap_resolution_report.aggregated_rows == 35
+        assert plot._viewport_state.displayed is None
+        # The five bias values span -0.6 to 0.6 and the seven gates -1 to 1.
+        # The single cell includes half a source step at each end.
+        for axis in ("x", "y"):
+            radius = 0.75 if plot.axis_param[axis].name == "bias" else 7 / 6
+            geometry = getattr(plot.heatmap_geometry, axis)
+            assert geometry.centres == pytest.approx((0.,))
+            assert geometry.edges == pytest.approx((-radius, radius))
+            assert getattr(plot._viewport_state.full_view, axis) == pytest.approx(geometry.edges)
+        plot._zoom_large_heatmap_to_all()
+        idle(plot)
+        assert plot._heatmap_resolution_report.aggregated_rows == 35
+
+
 @pytest.mark.parametrize("grid_cells, expected", [(4, HEATMAP_GRID_CELLS_KEY), (1000, FULL_HEATMAP_POINTS_KEY)])
 def test_published_report_identifies_the_adjustable_limit(tmp_path, monkeypatch, grid_cells, expected):
     with sql_heatmap(tmp_path, monkeypatch, grid_cells=grid_cells) as (_window, plot):

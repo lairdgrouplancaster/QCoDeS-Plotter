@@ -4,14 +4,15 @@ from fractions import Fraction
 
 import numpy as np
 
+from .plot_tools import _fraction_as_extended_float
 from .sample_statistics import sample_fraction
 
 
 class FiniteBinMeans:
     """Keep only one count/sum per bin, never the original sample history."""
 
-    def __init__(self, shape, check_cancelled=lambda: None):
-        self.sums = np.zeros(shape, dtype=float)
+    def __init__(self, shape, check_cancelled=lambda: None, *, dtype=float):
+        self.sums = np.zeros(shape, dtype=dtype)
         self.counts = np.zeros(shape, dtype=np.int64)
         self.exact = {}
         # Flat membership makes a record's work independent of the number of
@@ -24,12 +25,12 @@ class FiniteBinMeans:
         self._negative = np.zeros(shape, dtype=bool)
         self._integer = np.zeros(shape, dtype=bool)
         self._fractional = np.zeros(shape, dtype=bool)
-        self._absolute_sums = np.zeros(shape, dtype=float)
+        self._absolute_sums = np.zeros_like(self.sums)
 
     def add(self, indices, values):
         self.check_cancelled()
         original = np.asarray(values).ravel()
-        values = original.astype(float)
+        values = original.astype(self.sums.dtype, copy=False)
         if not values.size:
             return
         targets = np.ravel_multi_index(indices, self.sums.shape)
@@ -61,13 +62,13 @@ class FiniteBinMeans:
             (self._absolute_sums.ravel()[targets] >= 2**53)
             | self._fractional.ravel()[targets]
         )
-        self._largest = max(self._largest, float(np.max(np.abs(values))))
+        self._largest = max(self._largest, np.max(np.abs(values)))
         self._samples += values.size
         # Leave headroom for rounded additions at the finite sum boundary.
         # This conservative global bound makes the normal path vectorized.
         # It changes only whether we retain sums for recovery, never scaling
         # the values in other bins (which could erase small measurements).
-        safe_sample = (np.finfo(float).max / 2) / self._samples
+        safe_sample = (np.finfo(self.sums.dtype).max / 2) / self._samples
         sums = self.sums.ravel()
         if self._largest > safe_sample:
             risky |= (np.abs(sums[targets]) > safe_sample) | (np.abs(values) > safe_sample)
@@ -77,7 +78,9 @@ class FiniteBinMeans:
         for index, target in enumerate(new):
             if index % 1024 == 0:
                 self.check_cancelled()
-            self.exact[int(target)] = Fraction(float(sums[target]))
+            self.exact[int(target)] = (
+                sample_fraction(sums[target]) if sums.dtype.itemsize > 8 else Fraction(float(sums[target]))
+            )
         self._promoted[new] = True
         sums[new] = 0.
         np.add.at(self.counts.ravel(), targets, 1)
@@ -119,11 +122,14 @@ class FiniteBinMeans:
 
     def means(self):
         self.check_cancelled()
-        result = np.full(self.sums.shape, np.nan)
+        result = np.full_like(self.sums, np.nan)
         np.divide(self.sums, self.counts, out=result, where=self.counts > 0)
         for index, (target, total) in enumerate(self.exact.items()):
             if index % 1024 == 0:
                 self.check_cancelled()
-            result.ravel()[target] = float(total / int(self.counts.ravel()[target]))
+            mean = total / int(self.counts.ravel()[target])
+            result.ravel()[target] = (
+                _fraction_as_extended_float(mean, result.dtype) if result.dtype.itemsize > 8 else float(mean)
+            )
         self.check_cancelled()
         return result

@@ -28,16 +28,17 @@ def test_posix_command_preserves_executable_and_matches_displayed_instructions(e
     assert f"<code>{escape(message.upgrade_command)}</code>" in message.html
 
 
-def test_windows_command_quotes_interpreter_path():
+def test_windows_command_quotes_interpreter_path_for_powershell():
     message = update_message(
         UpdateResult(Version("1.0"), Version("2.0")), "",
-        source_checkout=False, executable=r"C:\Program Files\qPlot\python.exe", platform="win32",
+        source_checkout=False, executable=r"C:\Program Files\Anne's $lab\python.exe", platform="win32",
     )
 
     assert message.upgrade_command == (
-        r'"C:\Program Files\qPlot\python.exe" -m pip install --upgrade '
+        r"& 'C:\Program Files\Anne''s $lab\python.exe' -m pip install --upgrade "
         "--only-binary=:all: qplotter==2.0"
     )
+    assert "PowerShell" in message.html
     assert f"<code>{escape(message.upgrade_command)}</code>" in message.html
 
 

@@ -110,6 +110,28 @@ def test_equivalent_spatial_means(tmp_path, monkeypatch, route, encoding):
 
 
 @pytest.mark.parametrize("route,encoding", [
+    ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"), ("streamed", "singleton"),
+])
+def test_one_spatial_bin_uses_the_filtered_source_extent(tmp_path, monkeypatch, route, encoding):
+    points = [(0, x, i) for i, x in enumerate([0., 10., 20., 30., 40., 50.])]
+    path = tmp_path / "one_bin.db"
+    run_id, guid = write_scan(path, points, encoding, live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", len(points) if route == "buffered" else 1)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=True, heatmap_axis_ranges={"x": (9., 44.)},
+                             max_heatmap_grid_cells=1, max_full_heatmap_points=1)
+        run_worker(worker)
+        result = worker.result
+        np.testing.assert_array_equal(result.dataGrid, [[2.5]])
+        np.testing.assert_array_equal(result.axis_data["x"], [25.])
+        # Four recorded values occupy [5, 45]. A genuine singleton keeps its default span.
+        assert result.heatmap_singleton_spans == (40., 1.)
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
     ("full", "scalar"), ("paged", "scalar"), ("grouped", "scalar"),
     ("buffered", "singleton"), ("streamed", "singleton"),
 ])

@@ -9,6 +9,7 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import (
+    DEFAULT_SINGLETON_SPANS,
     AxisGeometry,
     HeatmapGeometry,
     canonicalize_heatmap_data,
@@ -185,6 +186,7 @@ class plot2d(
         self.plot.sigRangeChangedManually.connect(
             self._schedule_visible_heatmap_reload
             )
+        self.vb.linked_range_changed.connect(self._schedule_visible_heatmap_reload)
         self.vb.autoRange_triggered.connect(self._zoom_large_heatmap_to_all)
         self.plot.autoBtn.clicked.connect(
             lambda _button: self._zoom_large_heatmap_to_all()
@@ -471,7 +473,7 @@ class plot2d(
                     return
 
                 try:
-                    geometry = self._update_heatmap_geometry()
+                    geometry = self._update_heatmap_geometry(plot_worker.result.heatmap_singleton_spans)
                 except (TypeError, ValueError) as error:
                     self._invalidate_heatmap_geometry()
                     self._emit_heatmap_trace_updated()
@@ -608,7 +610,8 @@ class plot2d(
             if displayed is None or full is None:
                 full = (AxisRanges.normalise(getattr(worker, "heatmap_source_axis_ranges", None))
                         or AxisRanges.normalise(self._axis_ranges_from_data()))
-                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data())
+                spans = getattr(worker, "heatmap_singleton_spans", DEFAULT_SINGLETON_SPANS)
+                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans))
             state = HeatmapViewportState(True, full, full_view, displayed)
         controller.stage(publication, state)
 
@@ -706,11 +709,14 @@ class plot2d(
 
     def _axis_view_ranges_from_data(
             self,
+            spans: tuple[float, float],
             ) -> dict[str, tuple[float, float]] | None:
         try:
             geometry = HeatmapGeometry.from_centres(
                 self.axis_data.get("x", []),
                 self.axis_data.get("y", []),
+                x_singleton_span=spans[0],
+                y_singleton_span=spans[1],
                 )
         except (TypeError, ValueError):
             return None
@@ -750,7 +756,9 @@ class plot2d(
     def _schedule_visible_heatmap_reload(self, *_args: Any) -> None:
         if not self.__dict__.get("_heatmap_layer_view_sync_active", False):
             self._sync_secondary_heatmap_view_ranges()
-        if self._large_heatmap_sql_mode and self._has_plottable_heatmap_data():
+        # An empty region between measured coordinates is still navigable.
+        # The controller retains the full scan bounds across these loads.
+        if self._large_heatmap_sql_mode:
             self._viewport_controller().schedule_visible()
 
 
@@ -793,7 +801,9 @@ class plot2d(
             )
 
 
-    def _update_heatmap_geometry(self) -> HeatmapGeometry:
+    def _update_heatmap_geometry(
+            self, spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS,
+            ) -> HeatmapGeometry:
         """Build and install geometry from the current setpoint centres."""
 
         self.__dict__.pop("heatmap_geometry", None)
@@ -803,8 +813,11 @@ class plot2d(
             self.axis_data["x"],
             self.axis_data["y"],
             self.dataGrid,
+            singleton_spans=spans,
             )
-        geometry = HeatmapGeometry.from_centres(x_centres, y_centres)
+        geometry = HeatmapGeometry.from_centres(
+            x_centres, y_centres, x_singleton_span=spans[0], y_singleton_span=spans[1],
+        )
 
         axis_data = dict(self.axis_data)
         axis_data["x"] = x_centres

@@ -632,6 +632,35 @@ def test_partial_planned_array_viewport_reload_preserves_nonuniform_short_axis(
             np.testing.assert_allclose(row[finite], slow)
 
 
+@pytest.mark.parametrize("arrays", [False, True], ids=["scalar", "array"])
+@pytest.mark.parametrize("buffer", [1, 100], ids=["grouped", "buffered"])
+def test_exact_one_axis_crop_is_not_binned_against_planned_shape(tmp_path, monkeypatch, arrays, buffer):
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    with heatmap_dataset(tmp_path, arrays=arrays) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=1, heatmap_axis_ranges={"x": (0, 1)})
+        run_worker(worker)
+        np.testing.assert_array_equal(worker.dataGrid, [[0, 1], [10, 11]])
+        assert worker.result.heatmap_downsample_info is None
+        assert worker.result.heatmap_full_resolution
+
+
+@pytest.mark.parametrize("buffer", [1, 100], ids=["grouped", "buffered"])
+def test_cropped_averages_at_repeated_coordinates_still_report_aggregation(tmp_path, monkeypatch, buffer):
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    # Three measured positions, one missing pair and a repeat. The number
+    # of readings equals the grid size despite the averaged cell.
+    records = [(0, [0, 1, 2], [0, 1, 2]), (1, [0, 0, 2], [10, 14, 12])]
+    with heatmap_dataset(tmp_path, records=records) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=1, heatmap_axis_ranges={"x": (0, 1)})
+        run_worker(worker)
+        np.testing.assert_array_equal(worker.dataGrid, [[0, 1], [12, np.nan]])
+        info = worker.result.heatmap_downsample_info
+        assert info["source_aggregated"] and not info["grid_binned"]
+        assert info["aggregated_source_row_count"] == 4
+        assert info["source_aggregation_strategy"] == "repeated coordinates"
+        assert info["axis_ranges"] == {"x": (0., 1.)}
+
+
 def test_array_heatmap_aggregates_every_paired_sample_in_bounded_chunks(tmp_path, monkeypatch):
     monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 3)
     monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", 2)
@@ -839,7 +868,8 @@ def test_binned_complex_cursor_prefers_nearest_then_latest_sample(tmp_path, near
         run_worker(worker)
         # Five measured centres span 0 to 4, hence edges at -0.5 and 4.5.
         np.testing.assert_array_equal(worker.axis_data["x"], [.75, 3.25])
-        np.testing.assert_array_equal(worker.dataGrid, [[5, 13]])
+        # Preserve the cursor rule independently of the magnitude of each bin's mean.
+        np.testing.assert_allclose(worker.dataGrid, [[1 / 3, 13 / 3]])
         samples = worker.complex_samples
         # The first bin contains two equally close hits. The second has one and
         # the sample nearest its centre was acquired before its last sample.
@@ -849,7 +879,7 @@ def test_binned_complex_cursor_prefers_nearest_then_latest_sample(tmp_path, near
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["real-first", "complex-first"])
 @pytest.mark.parametrize("limit,buffer", [(6, 6), (5, 6), (5, 2)], ids=["cache", "buffered", "streamed"])
-def test_mixed_heatmap_projects_every_record_before_aggregation(
+def test_mixed_heatmap_projects_every_occupied_cell(
     tmp_path, monkeypatch, reverse, limit, buffer,
 ):
     records = [(0, [0, 1, 2], [-4, 8, -10]), (1, [2, 1, 0], [1+1j, -3j, 1j])]

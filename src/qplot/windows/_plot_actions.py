@@ -54,6 +54,7 @@ from ._subplots.subplot1d import (
     _subplot_axis_order,
     _subplot_shared_parameter,
 )
+from ._subplots.subplot2d import sweeper
 from ._widgets.preview import preview_placeholder_dimensions
 from ._window_controls import sync_close_all_plots_actions
 from .plot1d import plot1d
@@ -847,6 +848,8 @@ class PlotActionsMixin:
                 **kargs,
             )
             if isinstance(win, plotWidget):
+                if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
+                    win.inherit_grid_region(sweep_source)
                 win._initial_refresh_rate = refresh_interval_value(self.spinBox)
                 win.initialize_plot_window()
             window_type = getattr(win, "operation_kind", None)

@@ -16,6 +16,7 @@ import numpy as np
 import numpy.typing as npt
 
 _DEFAULT_SINGLETON_SPAN = 1.0
+DEFAULT_SINGLETON_SPANS = (_DEFAULT_SINGLETON_SPAN, _DEFAULT_SINGLETON_SPAN)
 _DEFAULT_UNIFORM_REL_TOL = 1e-9
 MAX_AGGREGATED_HEATMAP_CELLS = 2_000_000
 
@@ -93,14 +94,33 @@ def spatial_axis_bins(lower, upper, source_count, bin_count) -> SpatialBins:
     exponent = math.frexp(magnitude)[1] - 1 if magnitude else 0
     scale = math.ldexp(1.0, max(-1022, min(1023, exponent)))
     origin = lower / scale
-    if source_count <= 1 or bin_count <= 1 or lower == upper:
+    if source_count <= 1 or lower == upper:
         return SpatialBins(np.array([lower], dtype=float), scale, origin)
+    if bin_count <= 1:
+        # Centre the only bin on the observed extent. Scaling keeps the
+        # midpoint finite even for two coordinates near the float limit.
+        centre = ((origin + upper / scale) / 2) * scale
+        return SpatialBins(np.array([centre], dtype=float), scale, origin)
     span = upper / scale - origin
     intervals = source_count - 1
     # (i + 1/2) bin widths from the first edge, less half a source step.
     centred = (2 * np.arange(bin_count, dtype=float) + 1) * source_count - bin_count
     relative = centred * span / (2 * bin_count * intervals)
     return SpatialBins((origin + relative) * scale, scale, origin, span, intervals)
+
+
+def spatial_singleton_spans(axes, source_counts, bounds) -> tuple[float, float]:
+    """Retain the physical widths that cannot be inferred from one centre."""
+    def width(index):
+        count = source_counts[index]
+        if axes[index].size != 1 or count <= 1:
+            return _DEFAULT_SINGLETON_SPAN
+        lower, upper = bounds[index]
+        span = float(upper) - float(lower)
+        # Extend the interval by half a nominal source step at each end.
+        return span + span / (count - 1)
+
+    return width(0), width(1)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -399,6 +419,8 @@ def canonicalize_heatmap_data(
         x_centres: npt.ArrayLike,
         y_centres: npt.ArrayLike,
         data_grid: npt.ArrayLike,
+        *,
+        singleton_spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS,
         ) -> tuple[
             npt.NDArray[np.float64],
             npt.NDArray[np.float64],
@@ -428,6 +450,6 @@ def canonicalize_heatmap_data(
         y_values = y_values[order]
         grid = grid[order, :]
 
-    AxisGeometry(x_values)
-    AxisGeometry(y_values)
+    AxisGeometry(x_values, singleton_span=singleton_spans[0])
+    AxisGeometry(y_values, singleton_span=singleton_spans[1])
     return x_values, y_values, grid

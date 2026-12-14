@@ -442,7 +442,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         window.plot = type("Plot", (), {})()
         window.plot.sigRangeChangedManually = Signal()
         window.plot.autoBtn = type("AutoButton", (), {"clicked": Signal()})()
-        window.vb = type("ViewBox", (), {"autoRange_triggered": Signal()})()
+        window.vb = type("ViewBox", (), {"autoRange_triggered": Signal(), "linked_range_changed": Signal()})()
         scheduled = []
         zoomed_all = []
         window._schedule_visible_heatmap_reload = (
@@ -748,7 +748,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         window.hide_plot_state = lambda: None
         window._update_large_heatmap_state = lambda _worker: None
         window._has_plottable_heatmap_data = lambda: True
-        window._update_heatmap_geometry = lambda: HeatmapGeometry.from_centres([0., 1.], [0., 1.])
+        window._update_heatmap_geometry = lambda _spans: HeatmapGeometry.from_centres([0., 1.], [0., 1.])
         window._primary_heatmap_viewbox = lambda: SimpleNamespace(width=lambda: 500., height=lambda: 300.)
         window.bar = SimpleNamespace(levels=lambda: (1.0, 4.0), setLevels=lambda _levels: None, show=lambda: None)
         window._sync_colorbar_axis_scaling = lambda: None

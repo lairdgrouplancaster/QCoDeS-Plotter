@@ -1,7 +1,6 @@
 """Update-check messages and copyable commands, independent of Qt and networking."""
 
 import shlex
-import subprocess
 from dataclasses import dataclass
 from html import escape
 
@@ -24,7 +23,12 @@ def _upgrade_command(
         return ""
     arguments = [executable, "-m", "pip", "install", "--upgrade",
                  "--only-binary=:all:", f"qplotter=={result.latest}"]
-    return subprocess.list2cmdline(arguments) if platform == "win32" else shlex.join(arguments)
+    if platform == "win32":
+        # PowerShell needs the call operator for a quoted executable. Literal
+        # strings also preserve dollar signs and backticks in Windows paths.
+        literal = executable.replace("'", "''")
+        return f"& '{literal}' " + " ".join(arguments[1:])
+    return shlex.join(arguments)
 
 
 def update_message(
@@ -59,8 +63,9 @@ def update_message(
                 "using your usual Git workflow.</p>"
             )
         else:
+            shell = "PowerShell" if platform == "win32" else "a terminal"
             html += (
-                "<p>Close qPlot, then run this command in a terminal to upgrade "
+                f"<p>Close qPlot, then run this command in {shell} to upgrade "
                 "the Python environment used by this installation:</p>"
                 f"<p><code>{escape(command)}</code></p>"
             )

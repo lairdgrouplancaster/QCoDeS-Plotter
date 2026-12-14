@@ -34,6 +34,8 @@ def update_plot_title(window: qtw.QWidget) -> None:
                 title += " (2D heatmap)"
             elif "sweep_id" in state:
                 title += f" (cut {state['sweep_id'] + 1})"
+                if state.get("_cut_grid"):
+                    title += f" · {state['_cut_grid']}"
     state["_plot_sources_tooltip"] = "\n".join(f"{db} — Run {run}, {label}" for db, run, label in info)
     if title != window.windowTitle():
         window.setWindowTitle(title)

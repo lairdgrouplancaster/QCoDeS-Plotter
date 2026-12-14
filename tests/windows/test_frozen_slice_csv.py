@@ -134,6 +134,21 @@ def test_slice_csv_keeps_measurement_names_when_provenance_headers_collide(main,
     assert not errors
 
 
+@pytest.mark.parametrize("horizontal", [True, False])
+def test_frozen_menu_uses_captured_cell_after_hover_clears(slices, horizontal):
+    window, _, frozen, _ = slices
+    frozen.show_hover_pixel_outline(0, 2)
+    frozen.vbMenu.popup(QtCore.QPoint(20, 20))
+    frozen.hide_hover_pixel_outline()
+    frozen.vbMenu.hide()
+    action = menu_action(frozen, "Horizontal cut" if horizontal else "Vertical cut")
+    cut = next_plot(window, action.trigger)
+    expected = frozen.dataGrid[2, :] if horizontal else frozen.dataGrid[:, 0]
+    np.testing.assert_array_equal(cut.axis_data["y"], expected)
+    key, value = ("bias (mV)", BIASES[2]) if horizontal else ("delay (s)", DELAYS[0])
+    assert dict(cut._displayed_frozen_metadata)[key] == value
+
+
 def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, monkeypatch):
     _window, live, frozen, guid = slices
     control = export_csv(live, tmp_path / "live.csv", monkeypatch)
@@ -234,6 +249,7 @@ def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(s
 
     rows = export_csv(cut, tmp_path / "both-traces.csv", monkeypatch)
     columns = list(rows[0])
+    assert "reference" in columns[2] and "reference" in columns[3]
     assert {"field (T)", "delay (s)", "run_guid", "value_unit"}.isdisjoint(columns)
     np.testing.assert_allclose([[float(r[key]) for key in columns] for r in rows], [
         [bias, signal(2., bias, -3.), bias, ref] for bias, ref in zip(BIASES, (30., 35., 50.), strict=True)

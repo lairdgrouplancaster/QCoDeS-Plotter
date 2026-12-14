@@ -8,6 +8,7 @@ from fractions import Fraction
 import numpy as np
 
 from qplot.datahandling.complex_data import project_complex
+from qplot.tools.plot_tools import _fraction_as_extended_float
 from qplot.tools.sample_statistics import finite_mean
 
 from ._numeric_arrays import read_npy_header
@@ -95,6 +96,21 @@ def _project_preview_values(values, mode):
     return project_complex(values, mode)
 
 
+def _cell_mean(samples, check):
+    if len(samples) == 1:
+        return samples[0]
+    if any(isinstance(value, (int, Fraction)) for value in samples):
+        # Preserve offsets between neighbouring integer and extended cells
+        # until colour normalisation.
+        total = Fraction()
+        for index, value in enumerate(samples):
+            if index % 1024 == 0:
+                check()
+            total += Fraction(value)
+        return total / len(samples)
+    return finite_mean(np.array(samples), check_cancelled=check)
+
+
 def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
                          width, height, check, *, complex_mode="magnitude"):
     """Render bounded primitive/NPY samples without owning a database handle."""
@@ -125,11 +141,16 @@ def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
 
     records = list(_decoded_records(sample_rows, indexes, check))
     complex_measurement = any(np.iscomplexobj(columns[-1]) for columns, _ in records)
+    complex_grid = complex_measurement and len(dependencies) == 2
+    extended_grid = complex_grid and any(columns[-1].real.dtype.itemsize > 8 for columns, _ in records)
     for columns, size in records:
         check()
         if complex_measurement:
             values = columns[-1]
-            if len(dependencies) == 1 and complex_mode == "imag_vs_real":
+            if complex_grid:
+                # Keep both components until all readings in a cell are known.
+                columns[-1:] = [values.real, values.imag]
+            elif complex_mode == "imag_vs_real":
                 columns[0] = _project_preview_values(values, "real")
                 columns[-1] = _project_preview_values(values, "imag")
             else:
@@ -143,6 +164,9 @@ def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
             record_samples = (column.item(0 if column.size == 1 else index)
                               for column in columns)
             values = tuple(preview_number(value) for value in record_samples)
+            if complex_grid:
+                pair = values[-2:]
+                values = (*values[:-2], pair if None not in pair else None)
             if all(value is not None for value in values[:-1]):
                 points.append(values)
     if not points:
@@ -165,29 +189,48 @@ def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
     for y, x, z in points:
         if z is not None:
             cells.setdefault((y, x), []).append(z)
-    if not cells:
-        raise _UnsupportedNumericData("No finite array measurements are available.")
     values = {}
+    to_project = {}
     for key, samples in cells.items():
         check()
-        if len(samples) == 1:
-            values[key] = samples[0]
+        if not complex_grid:
+            values[key] = _cell_mean(samples, check)
             continue
-        exact_samples = any(isinstance(value, (int, Fraction)) for value in samples)
-        if exact_samples:
-            # A float mean would erase the small differences between nearby
-            # integer or extended cells. Keep their exact offset until color
-            # normalization.
-            total = Fraction()
-            for index, value in enumerate(samples):
-                if index % 1024 == 0:
-                    check()
-                total += Fraction(value)
-            values[key] = total / len(samples)
-            continue
-        # Scaling every source cell by the largest loses small cancellation
-        # residuals. The common finite mean retains the original samples.
-        values[key] = finite_mean(np.array(samples), check_cancelled=check)
+        real, imag = samples[0] if len(samples) == 1 else (
+            _cell_mean(component, check) for component in zip(*samples, strict=True)
+        )
+        if complex_mode == "real":
+            values[key] = real
+        elif complex_mode == "imag":
+            values[key] = imag
+        elif complex_mode == "magnitude" and not imag:
+            # A purely real packet may still need all 64 recorded integer bits.
+            values[key] = abs(real)
+        elif extended_grid:
+            # A Python complex would narrow both components before projection.
+            # Restore exact fractions to the original component precision.
+            to_project[key] = tuple(
+                _fraction_as_extended_float(part, np.dtype(np.longdouble))
+                if isinstance(part, Fraction) else part for part in (real, imag)
+            )
+        else:
+            to_project[key] = complex(real, imag)
+    if to_project:
+        # Project all remaining cells in one NumPy call, including the common
+        # case of a densely sampled map with no repeated coordinates.
+        if extended_grid:
+            samples = np.asarray(list(to_project.values()), dtype=np.longdouble).view(np.clongdouble).ravel()
+        else:
+            samples = np.fromiter(to_project.values(), complex)
+        projected = project_complex(samples, complex_mode)
+        for index, (key, value) in enumerate(zip(to_project, projected.tolist(), strict=True)):
+            if index % 1024 == 0:
+                check()
+            number = preview_number(value)
+            if number is not None:
+                values[key] = number
+    if not values:
+        raise _UnsupportedNumericData("No finite array measurements are available.")
     low, high = min(values.values()), max(values.values())
 
     def pixel_axis(axis, count):
@@ -205,4 +248,4 @@ def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
             value = values.get((y, x))
             color = _MISSING_CELL_RGBA if value is None else _viridis_rgba(value, low, high)
             _pixel(rgba, width, px, py, color)
-    return rgba, sum(len(samples) for samples in cells.values()), complex_mode if complex_measurement else None
+    return rgba, sum(len(cells[key]) for key in values), complex_mode if complex_measurement else None

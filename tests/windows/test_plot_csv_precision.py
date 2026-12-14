@@ -161,6 +161,7 @@ def test_successive_dialog_clicks_keep_shared_x_and_selected_options(
             line.opts["name"] = None
     names = [line.name() for line in lines]
     dialog = _open_csv_dialog(plot)
+    dialog.controls.fields["descriptiveHeaders"].setChecked(False)
     exporter = dialog.currentExporter
     exporter.params["separator"] = "tab" if suffix == "tsv" else "comma"
     shared_rows = None
@@ -193,6 +194,7 @@ def test_dialog_retry_after_partial_csv_write_has_fresh_state(
         line.opts["name"] = None
     dialog = _open_csv_dialog(plot)
     exporter = dialog.currentExporter
+    dialog.controls.fields["descriptiveHeaders"].setChecked(False)
     exporter.params["columnMode"] = "(x,y,y,y) for all plots"
     exporter.params["separator"] = "tab" if suffix == "tsv" else "comma"
     selected_options = exporter.params.saveState()

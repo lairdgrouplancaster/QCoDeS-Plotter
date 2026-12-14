@@ -6,6 +6,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+import qplot.tools.worker as worker_module
 from tests.support.windows.differentiation_integration import (
     apply_operations,
     operation_option,
@@ -25,6 +26,29 @@ from tests.support.workers.worker_array_heatmaps import (
 )
 
 no_callback_errors = _no_callback_errors
+
+
+@pytest.mark.parametrize("path", ["cache", "buffered", "streamed"])
+@pytest.mark.parametrize("mode", ["real", "phase"])
+def test_complex_cells_retain_component_precision_through_projection(tmp_path, monkeypatch, path, mode):
+    # On extended platforms the tiny diagonal rounds to 0j in complex128.
+    # The last pair exercises exact replay after opposite signs cancel.
+    info = np.finfo(np.longdouble)
+    first = np.longdouble(1) + np.array([1, 3, 4], dtype=np.longdouble) * info.eps
+    values = np.empty(6, dtype=np.clongdouble)
+    values.real = [*first, info.tiny, first[0], -1]
+    values.imag = [0, 0, 0, info.tiny, 0, 0]
+    records = [(0, [0, 0, 1], values[:3]), (1, [0, 1, 1], values[3:])]
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 1 if path == "streamed" else 10)
+    with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
+        worker = make_worker(dataset, complex_mode=mode, force_sql_heatmap=path != "cache")
+        run_worker(worker)
+        assert worker.aggregated_heatmap_source == (path == "streamed")
+        if mode == "real":
+            expected = [[np.longdouble(1) + 2 * info.eps, first[2]], [info.tiny, info.eps / 2]]
+            np.testing.assert_array_equal(worker.dataGrid, np.array(expected, dtype=np.longdouble))
+        else:
+            np.testing.assert_allclose(worker.dataGrid, [[0., 0.], [45., 0.]])
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.longdouble, np.int64])

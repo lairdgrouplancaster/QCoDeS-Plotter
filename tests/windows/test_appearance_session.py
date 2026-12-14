@@ -183,6 +183,88 @@ def add(dialog, run, kind):
     dialog.add_item_button.click()
 
 
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_remove_first_of_two_separately_added_traces(mixed_plot, monkeypatch):
+    _main, plot, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    original = list(plot.lines)
+    keys = []
+    for name in ("other_line", "third_line"):
+        editor = plot.open_plot_appearance_dialog()
+        add(editor, runs[name], "trace")
+        keys.append(_added(plot, runs[name]).from_win._trace_key)
+        editor.accept()
+
+    editor = plot.open_plot_appearance_dialog()
+    assert editor.select_trace(keys[0])
+    editor.remove_item_button.click()
+    editor.accept()
+    assert not editor.isVisible()
+    assert list(plot.lines) == [*original, keys[1]]
+    assert plot._trace_controls[keys[1]].option_box.currentData() == keys[1]
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("automatic, swap", [(False, True), (True, True), (True, False)])
+def test_cancel_restores_vacated_right_axis(mixed_plot, qapplication, monkeypatch, automatic, swap):
+    _main, plot, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    editor = plot.open_plot_appearance_dialog()
+    add(editor, runs["other_line"], "trace")
+    right = _added(plot, runs["other_line"]).from_win._trace_key
+    assert editor.select_trace(right)
+    editor.x_axis.setCurrentText("Bottom")
+    editor.accept()
+    if not automatic:
+        plot.right_vb.setYRange(-5, 25, padding=0)
+    qapplication.processEvents()
+    assert plot._trace_styles[right].y_axis == "Right"
+    assert plot._axis_range_state("y2").automatic == automatic
+    before = list(plot.right_vb.viewRange()[1])
+
+    editor = plot.open_plot_appearance_dialog()
+    add(editor, runs["third_line"], "trace")
+    preview = _added(plot, runs["third_line"]).from_win._trace_key
+    assert plot._trace_styles[preview].x_axis == "Top"
+    assert editor.select_trace(right)
+    editor.y_axis.setCurrentText("Left")
+    if swap:
+        editor.swap_axes.click()
+        _wait_for(lambda: not plot.worker.running)
+        assert plot.plot_axes_swapped()
+    editor.reject()
+    _wait_for(lambda: not plot.worker.running)
+    assert preview not in plot.lines
+    assert not plot.plot_axes_swapped()
+    assert plot._trace_styles[right].y_axis == "Right"
+    assert plot._axis_range_state("y2").automatic == automatic
+    if automatic:
+        # Native padding depends on the current plot geometry.
+        low, high = plot.right_vb.viewRange()[1]
+        assert low <= 0 and high >= 2
+    else:
+        assert plot.right_vb.viewRange()[1] == pytest.approx(before)
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_only_trace_on_right_stays_aligned_with_bottom_axis(mixed_plot, qapplication):
+    _main, plot, _runs = mixed_plot
+    plot.resize(900, 640)
+    qapplication.processEvents()
+    editor = plot.open_plot_appearance_dialog()
+    editor.table.selectRow(0)
+    editor.y_axis.setCurrentText("Right")
+    editor.accept()
+    qapplication.processEvents()
+    plot.plot.layout.activate()
+    qapplication.processEvents()
+    host = plot.line.getViewBox()
+    assert host is plot.right_vb
+    assert host.geometry() == plot.vb.sceneBoundingRect()
+    point = QtCore.QPointF(1, 1)
+    assert host.mapViewToScene(point).x() == pytest.approx(plot.vb.mapViewToScene(point).x(), abs=1)
+
+
 def _enter_limit(field, value):
     field.setFocus()
     field.selectAll()

@@ -32,6 +32,13 @@ All notable user-facing changes are recorded here.
 
 ### Changed
 
+- Include run numbers, quantities and units in plot CSV headings by default.
+  Clear **Descriptive headers** in the export dialog for the previous headings.
+- Keep cuts from zoomed heatmaps within the loaded region. Identify zoomed,
+  binned and sampled cuts in the title and individual cut exports.
+- Open complex measurements faster by reading small complex values together
+  in bounded groups.
+
 - Give plots stable numbered titles and compact status feedback in the macOS
   title area or Windows menu bar. Use the main window's **Refresh every**
   control for the run table and all live plots; its refresh button updates both.
@@ -52,6 +59,15 @@ All notable user-facing changes are recorded here.
   fixed-width numeric fields.
 
 ### Fixed
+
+- Average complex heatmap readings before computing phase or magnitude.
+  Keep the full measured extent when an axis reduces to one bin and reload
+  the grid after navigation in a linked plot.
+- Keep the selected row or column when opening a cut from a frozen slice menu.
+- Align a lone right-axis trace with the plot, allow earlier added traces to
+  be removed and restore the right-axis range after cancelling an axis swap.
+- Make the Windows upgrade command work in PowerShell with spaces in the
+  Python installation path.
 
 - Keep the Windows run list responsive while QCoDeS rapidly flushes points
   during a measurement. The reader still checks both read-only handles and

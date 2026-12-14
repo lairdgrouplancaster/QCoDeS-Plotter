@@ -198,6 +198,45 @@ def test_complex_heatmap_pixels_match_selected_projection(mode):
     assert dict(actual["images"][0])["bytes"] == dict(expected["images"][0])["bytes"]
 
 
+@pytest.mark.skipif(np.finfo(np.longdouble).minexp >= np.finfo(float).minexp,
+                    reason="longdouble has no additional exponent range")
+@pytest.mark.parametrize("mode", ["phase", "magnitude"])
+def test_complex_preview_preserves_extended_components_until_projection(mode):
+    observation = _observation(dimensions=2)
+    params = tuple(replace(param, paramtype="array") for param in observation.parameters)
+    values = np.array([1+2j, 1, 1, 1j], dtype=np.clongdouble)
+    axes = (_blob([0, 0, 0, 0]), _blob([0, 0, 1, 2]))
+    source = replace(observation, parameters=params, validated_2d_layouts=(), sample_rows=(
+        (1, *axes, _blob(values * np.finfo(np.longdouble).tiny)),
+    ))
+    reference = replace(source, sample_rows=((1, *axes, _blob(values)),))
+    opts = RenderingOptions.from_mapping({"complex_nd": mode, "width": 64, "height": 64})
+    actual = render_trusted_derived_payload(source, TrustedWorkKind.PREVIEW, opts)
+    expected = render_trusted_derived_payload(reference, TrustedWorkKind.PREVIEW, opts)
+    assert actual["status"] == expected["status"] == "ok"
+    assert dict(actual["images"][0])["bytes"] == dict(expected["images"][0])["bytes"]
+
+
+@pytest.mark.parametrize("mode,mean", [("phase", 180.), ("magnitude", 1.)])
+def test_complex_preview_projects_repeated_cell_mean(mode, mean):
+    observation = _observation(dimensions=2)
+    params = tuple(replace(param, paramtype="array") for param in observation.parameters)
+    data = np.array([-1 + 1j, -1 - 1j, 1j, 3j])
+    source = replace(observation, parameters=params, validated_2d_layouts=(), sample_rows=(
+        (1, _blob([0, 0, 1, 1]), _blob([0, 0, 0, 1]), _blob(data)),
+    ))
+    control = [90., 90.] if mode == "phase" else [1., 3.]
+    reference = replace(source, sample_rows=(
+        (1, _blob([0, 1, 1]), _blob([0, 0, 1]), _blob([mean, *control])),
+    ))
+    opts = RenderingOptions.from_mapping({"complex_nd": mode, "width": 64, "height": 64})
+    actual = render_trusted_derived_payload(source, TrustedWorkKind.PREVIEW, opts)
+    expected = render_trusted_derived_payload(reference, TrustedWorkKind.PREVIEW, opts)
+    assert actual["status"] == expected["status"] == "ok"
+    assert dict(actual["images"][0])["sampled_points"] == 4
+    assert dict(actual["images"][0])["bytes"] == dict(expected["images"][0])["bytes"]
+
+
 def test_complex_nyquist_preview_still_validates_recorded_coordinate_lengths():
     observation = _observation()
     observation = replace(

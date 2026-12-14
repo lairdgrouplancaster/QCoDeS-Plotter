@@ -28,23 +28,26 @@ class _MenuStatus(QtCore.QObject):
         if event.type() in (
             QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show,
             QtCore.QEvent.Type.LayoutRequest, QtCore.QEvent.Type.ActionAdded,
-            QtCore.QEvent.Type.ActionRemoved, QtCore.QEvent.Type.FontChange,
-            QtCore.QEvent.Type.StyleChange,
+            QtCore.QEvent.Type.ActionRemoved, QtCore.QEvent.Type.ActionChanged,
+            QtCore.QEvent.Type.FontChange, QtCore.QEvent.Type.StyleChange,
         ):
             self.timer.start(0)
         return False
 
     def _layout(self):
-        menu_right = max(
-            (self.menu.actionGeometry(action).right() + 1
-             for action in self.menu.actions() if action.isVisible()),
-            default=0,
-        )
-        available = max(0, self.menu.width() - menu_right - 16)
+        items = QtCore.QRect()
+        for action in self.menu.actions():
+            if action.isVisible():
+                items = items.united(self.menu.actionGeometry(action))
+        available = max(0, self.menu.width() - (items.right() + 1) - 16)
         width = min(320, available)
         if width != self.status.sizeHint().width():
             self.status.set_available_width(width)
             self.menu.setCornerWidget(self.status, QtCore.Qt.Corner.TopRightCorner)
+        # QMenuBar puts the corner widget at the top, even on tall menu rows.
+        if items.isValid():
+            centre = items.y() + items.height() // 2
+            self.status.move(self.status.x(), centre - self.status.height() // 2)
 
 
 class _MacTitleArea(qtw.QWidget):

@@ -39,6 +39,41 @@ def test_menu_status_reserves_all_menu_titles(qapplication, width):
         window.deleteLater()
 
 
+def test_menu_status_centres_messages_and_progress_on_menu_items(qapplication):
+    window = QtWidgets.QMainWindow()
+    # Reproduce a tall Windows menu row even with the offscreen Qt style.
+    window.setStyleSheet(light.main + "QMenuBar::item { padding: 12px 5px; }")
+    menu = window.menuBar()
+    menu.setNativeMenuBar(False)
+    action = menu.addMenu("File").menuAction()
+    status = PlotStatusWidget(window)
+    _MenuStatus(window, status)
+
+    def assert_centred(*widgets):
+        QtTest.QTest.qWait(20)
+        centre = menu.actionGeometry(action).center().y()
+        for widget in widgets:
+            assert abs(widget.mapTo(menu, widget.rect().center()).y() - centre) <= 1
+
+    window.resize(600, 400)
+    window.show()
+    try:
+        status.show_message("Plot load complete.")
+        assert_centred(status.status_label)
+
+        status.progress_bar.setValue(0)
+        status.elapsed_label.setText("3s")
+        status.stage_label.setText("Stage 1/2")
+        status.show_progress()
+        window.resize(800, 400)
+        assert_centred(status.progress_bar, status.elapsed_label, status.stage_label)
+        action.setEnabled(False)
+        assert_centred(status.progress_bar, status.elapsed_label, status.stage_label)
+    finally:
+        window.close()
+        window.deleteLater()
+
+
 @pytest.mark.parametrize("theme, percent", [(light, 28), (dark, 100)])
 def test_plot_progress_leaves_vertical_space_for_the_percentage(qapplication, theme, percent):
     status = PlotStatusWidget()

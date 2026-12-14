@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -10,6 +10,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._native_transforms import NativePlotDataItem
 from qplot.windows._plot1d_snap import Plot1DSnapMixin
+from qplot.windows._plot_title import update_plot_title
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._widgets import (
     expandingComboBox,
@@ -104,12 +105,28 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         self.fixed_indep = fixed_indep
         self.fixed_value = float(fixed_value)
         self.fixed_index = 0
+        self._cut_region: dict[str, tuple[float, float]] = {}
+        self._cut_grid = ""
         self._axis_change_serial = 0
         self._axis_change_transaction: _AxisChangeTransaction | None = None
         
         self.line: Any = None
         
         super().__init__(dataset_key, *args, **kargs)
+
+    def inherit_grid_region(self, source: Any) -> None:
+        """Keep the loaded region the user picked, independent of later zooms."""
+        ranges = source._heatmap_last_view_ranges
+        if ranges:
+            self._cut_region = {source.axis_param[axis].name: limits for axis, limits in ranges.items()}
+
+    def _add_cut_csv_metadata(self, capture, x_param, y_param):
+        if not self._cut_grid:
+            return capture
+        return replace(capture, constants=(
+            *capture.constants, ("cut_grid", self._cut_grid), ("fixed_parameter", self.fixed_indep),
+            ("fixed_value", self.fixed_value), ("fixed_unit", self.param_dict[self.fixed_indep].unit),
+        ))
         
         
     def _set_cut_trace_identity(self) -> None:
@@ -476,6 +493,10 @@ class sweeper(Plot1DSnapMixin, plotWidget):
     def load_data(self, *args: Any, **kwargs: Any) -> bool:
         transaction = self.__dict__.get("_axis_change_transaction")
         try:
+            region = self.__dict__.get("_cut_region")
+            if region:
+                kwargs["heatmap_axis_ranges"] = {axis: region[name] for axis, name in self.axis_options.items()}
+                kwargs["force_sql_heatmap"] = True
             launched = super().load_data(*args, **kwargs)
         except Exception:
             if transaction is not None:
@@ -614,6 +635,17 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                     f"{self.param.name} has no cut data yet.",
                     kind="empty",
                     )
+            result = getattr(plot_worker, "result", None)
+            info = getattr(result, "heatmap_downsample_info", None) or {}
+            labels = []
+            if self.__dict__.get("_cut_region"):
+                labels.append("Zoomed")
+            if info.get("grid_binned"):
+                labels.append("Binned")
+            elif info.get("source_sampled"):
+                labels.append("Sampled")
+            self._cut_grid = ", ".join(labels)
+            update_plot_title(self)
             self._mark_display_synchronized(plot_worker)
         except Exception:
             active = self._active_transaction_for_worker(plot_worker)

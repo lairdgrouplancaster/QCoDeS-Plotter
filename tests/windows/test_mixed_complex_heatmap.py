@@ -28,6 +28,20 @@ def test_hover_preserves_both_adjacent_interior_setpoints(tmp_path, monkeypatch)
             assert plot.heatmap_sample_at(position, -1.) == (i, 0, x[0, i], -1., signal[0, i])
 
 
+def test_repeated_complex_cells_share_mean_with_statistics_and_plot_csv(tmp_path, monkeypatch):
+    records = [{"x": np.array([0, 1, 0, 1]), "slow": np.full(4, y),
+                "signal": np.array([1, -1+1j, -3, -1-1j])} for y in range(2)]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (_, plot):
+        np.testing.assert_array_equal(plot.dataGrid, np.ones((2, 2)))
+        assert plot.heatmap_sample_at(0., 0.) == (0, 0, 0., 0., -3+0j)
+        plot.set_marquee_rect(QRectF(-.5, -.5, 2., 2.))
+        assert "Average: 1" in plot._marquee_stats_text()
+        dialog = _open_csv_dialog(plot)
+        dialog.currentExporter.params["separator"] = "comma"
+        grid = _export_from_dialog(monkeypatch, plot, dialog, tmp_path / "grid.csv", ",")
+        np.testing.assert_array_equal([float(row[2]) for row in grid[1:]], np.ones(4))
+
+
 def test_variable_arrays_keep_magnitude_readouts_statistics_and_exports(tmp_path, monkeypatch):
     x, y = np.meshgrid([1., 3., 5.], [-2., 0., 2.])
     signal = np.array([[-5., -7., 2.], [4., -8., -11.], [3+4j, 5-12j, -8-15j]])

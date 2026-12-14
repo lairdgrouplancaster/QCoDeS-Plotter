@@ -309,6 +309,14 @@ class custom_viewbox(pg.ViewBox):
     """
     main_moved = QtCore.pyqtSignal([object])
     autoRange_triggered = QtCore.pyqtSignal()
+    linked_range_changed = QtCore.pyqtSignal()
+
+    def linkedViewChanged(self, view, axis):
+        """Notify the receiving plot for either direction of an axis link."""
+        before = self.viewRange()[axis]
+        super().linkedViewChanged(view, axis)
+        if self.viewRange()[axis] != before:
+            self.linked_range_changed.emit()
 
     def __init__(self, *args, **kargs):
         super().__init__(*args, **kargs)
