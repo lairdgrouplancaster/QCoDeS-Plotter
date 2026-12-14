@@ -61,7 +61,9 @@ def test_first_keyboard_popup_includes_the_native_plot_options(merged_plots, mon
     monkeypatch.setattr(qtw.QMenu, "exec", lambda menu, *_: menus.append(menu))
     for _ in range(2):
         QtTest.QTest.keyClick(plot.widget, QtCore.Qt.Key.Key_F10, QtCore.Qt.KeyboardModifier.ShiftModifier)
-        assert menus.pop() is plot.vbMenu
+        assert len(menus) == 1
+        assert menus[0] is plot.vbMenu
+        menus.clear()
         options = [a.menu() for a in plot.vbMenu.actions() if a.text() == "Plot options"]
         assert options == [plot.plot.ctrlMenu]
 

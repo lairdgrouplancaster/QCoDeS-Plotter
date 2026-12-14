@@ -339,7 +339,9 @@ def test_single_sample_secant_cannot_replace_csv(mixed_plot, tmp_path, monkeypat
         dialog.ui.exportBtn.click()
         _wait_for(lambda: not target.__dict__.get("_export_tasks"))
         assert destination.read_bytes() == original
-        assert errors and "two samples" in errors.pop()[-1]
+        assert len(errors) == 1
+        assert "two samples" in errors[0][-1]
+        errors.clear()
 
     dialog.currentExporter.params["values"] = CSV_UNDERLYING_VALUES
     _, data, _ = _save(target, dialog, destination, monkeypatch)

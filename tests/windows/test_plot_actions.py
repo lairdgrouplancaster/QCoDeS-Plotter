@@ -217,9 +217,12 @@ def test_measurement_field_and_shortcut_follow_declared_output_order(tmp_path):
         harness.measurementBox = _Field("1")
         harness._dataset_for_plot_target = lambda: dataset
         harness.openRun()
-        assert [p.name for p in harness.plot_calls.pop()[1]["params"]] == ["reference"]
+        assert len(harness.plot_calls) == 1
+        assert [p.name for p in harness.plot_calls[0][1]["params"]] == ["reference"]
+        harness.plot_calls.clear()
         harness.open_param_by_index(0)
-        assert [p.name for p in harness.plot_calls[-1][1]["params"]] == ["reference"]
+        assert len(harness.plot_calls) == 1
+        assert [p.name for p in harness.plot_calls[0][1]["params"]] == ["reference"]
     finally:
         experiment.conn.close()
 
