@@ -347,18 +347,30 @@ def test_cancelled_capture_releases_its_request_and_preserves_shared_prefix(tmp_
         assert protected_state(path) == before
 
 
-def test_cancel_during_serialization_stops_at_bounded_chunk(tmp_path):
+def test_cancel_during_serialization_stops_at_bounded_chunk(tmp_path, monkeypatch):
     parameters = [("x", "array", (), ()), ("signal", "array", ("x",), ())]
     with source(tmp_path, parameters, [{"x": np.arange(20_000.), "signal": np.arange(20_000.)}]) as data:
         path, saver, service, before = data
         cancel = threading.Event()
+        # Keep a reference so garbage collection cannot hide a missing close.
+        stage = None
+
+        def open_stage(*args, **kwargs):
+            nonlocal stage
+            stage = open(*args, **kwargs)
+            return stage
+
+        monkeypatch.setattr(csv_export, "open", open_stage, raising=False)
+
         def progress(phase, completed, total):
             if phase == "Writing CSV" and completed >= 8192:
                 cancel.set()
+
         target = tmp_path / "cancelled-stage.csv"
         with pytest.raises(CsvExportCancelled):
             export_raw_csv(target, database_path=path, guid=saver.dataset.guid, service=service,
                            cancelled=cancel.is_set, progress=progress)
+        assert stage is not None and stage.closed
         assert 0 < len(contents(target)) <= 8192
         assert protected_state(path) == before
 
