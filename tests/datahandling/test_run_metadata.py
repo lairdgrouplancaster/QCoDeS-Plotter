@@ -16,16 +16,15 @@ pytestmark = pytest.mark.pure
 
 
 def test_run_metadata_import_does_not_load_database_or_gui_dependencies():
+    check = (
+        "import sys; import qplot.datahandling.run_metadata; "
+        "assert not any(name.split('.')[0] in ('qcodes', 'sqlite3', 'PyQt6') "
+        "for name in sys.modules); "
+        "assert 'qplot.datahandling.readSQL' not in sys.modules; "
+        "assert 'qplot.datahandling.readonly' not in sys.modules"
+    )
     result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; import qplot.datahandling.run_metadata; "
-            "assert not any(name.split('.')[0] in ('qcodes', 'sqlite3', 'PyQt6') "
-            "for name in sys.modules); "
-            "assert 'qplot.datahandling.readSQL' not in sys.modules; "
-            "assert 'qplot.datahandling.readonly' not in sys.modules",
-        ],
+        [sys.executable, "-c", check],
         capture_output=True,
         text=True,
         timeout=20,
