@@ -397,25 +397,20 @@ those files through the same validation/upload/consumer pipeline. No native
 wheel is rebuilt or republished on that path. The native sdist is still built
 for explicit source-build validation, which may use a compiler in CI.
 
-Ordinary pull requests and pushes to `main` run all four full-suite partitions
-on Windows and both partitions on ARM64 macOS with Python 3.14, and
-the compatibility subset with Python 3.12 and 3.13. Intel macOS runs the compatibility
-subset on all three versions. The subset retains database protections,
-concurrent-writer tests and focused Stage 4 coverage. All three desktop
-platforms also run installed-package and compiler-free ordinary/editable
-installation acceptance on Python
-3.12–3.14. Ubuntu Ruff, application/native builds and mypy remain part of every
-run; mypy uses the same run's Linux native wheel and application artifact.
-Ordinary pushes and pull requests use this desktop scope regardless of which
-files changed. Linux tests, coverage and source-distribution validation are
-reserved for releases and explicit full runs.
+Pull requests and pushes to `main` follow the
+[CI selection rules](testing.md#how-github-selects-the-checks). Routine runs
+test the full suite on Windows with Python 3.14 and compatibility on Windows
+with 3.12 and 3.13, ARM64 macOS with 3.14 and Intel macOS with 3.12.
+Compiler-free ordinary and editable installation checks run on Windows and
+ARM64 macOS with 3.14 and Intel macOS with 3.12. Every run includes Ruff,
+application and native builds and mypy against the same run's Linux native
+wheel and application artefact.
 
-Runtime source tests cover both the latest PyQt6 release and the minimum
-declared in `pyproject.toml` (`PyQt6>=6.9.0`). The latest release retains the
-full/compatibility split described above. The minimum runs the compatibility
-suite on every supported Python version and platform in the selected scope:
-Windows and both macOS architectures routinely, with Linux added for full
-validation. CI selects Qt explicitly before installing the audited application
+Routine source tests use the latest PyQt6 release except for Windows with
+Python 3.12, which tests the minimum declared in `pyproject.toml`
+(`PyQt6>=6.9.0`). Full validation includes the minimum compatibility suite and
+the latest release on every supported Python version and platform.
+CI selects Qt explicitly before installing the audited application
 and native wheels, retains that constraint during dependency resolution, and
 reports the installed binding, Qt library and SIP versions. A newer PyQt6
 release is permitted without raising the application's runtime minimum.
@@ -432,7 +427,8 @@ stress cases: the ten-run shape specification, two large interleaved-grid
 prefix checks, the maximum row/cell reply, and the near-limit snapshot.
 All other compatibility checks remain, including database protections,
 concurrent writers, shutdown and real GUI integration. The complete Python
-3.14 suites still run these five cases on Windows and ARM64 macOS on every PR.
+3.14 suite still runs these five cases on Windows on every PR and on ARM64
+macOS during full validation.
 Full validation uses `.github/pytest-compatibility.txt` without exclusions,
 including on Intel macOS and Linux.
 
@@ -450,9 +446,10 @@ minutes reserved for process cleanup within each thirty-minute job. Verbose
 test output identifies the active test if a suite reaches its total deadline.
 
 Full validation runs the complete Windows and ARM64 macOS suites on every
-supported Python version (3.12–3.14), using the same partition counts. It also
-adds Linux compatibility and compiler-free installation checks on Python
-3.12–3.14, the complete Linux coverage suite, and the Linux package job.
+supported Python version (3.12–3.14), using four partitions on Windows and
+two on ARM64 macOS. It runs compatibility checks on Intel macOS and Linux
+and compiler-free installation checks on all four platforms for every Python
+version. It also includes the complete Linux coverage suite and package job.
 The package job compares both sdists and wheels with the source inventory,
 runs the extracted sdists' complete test suite across two disjoint whole-file
 partitions, each in an isolated venv, and exercises the installed wheel pair in
@@ -470,7 +467,7 @@ part of the advertised support matrix.
 Full validation is available through **Actions → CI → Run workflow** with
 **Include full Python matrix, Linux tests, coverage and source-distribution validation**
 selected (the manual-run default). Clear that option for a routine desktop run.
-There is no recurring full-validation schedule. The tag release workflow
+Full validation is scheduled for Mondays at 04:23 UTC. The tag release workflow
 explicitly passes `full-validation: true`, and release tags always require
 full validation, retaining every release gate for that exact tagged revision.
 Ordinary and full runs publish the same aggregate **Required checks** status,

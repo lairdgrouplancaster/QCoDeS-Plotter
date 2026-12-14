@@ -168,7 +168,7 @@ def test_publication_native_builds_are_arch_specific_and_manylinux_repaired(work
 
 
 @pytest.mark.parametrize('full_validation', [False, True], ids=['routine', 'full'])
-def test_every_advertised_python_runs_installed_smoke_on_selected_platforms(
+def test_every_selected_platform_runs_installed_smoke_and_full_covers_all_versions(
     workflow, full_validation,
 ):
     workflows, repository = workflow
@@ -190,9 +190,12 @@ def test_every_advertised_python_runs_installed_smoke_on_selected_platforms(
     platforms = {'macos-arm64', 'macos-intel', 'windows-x64'}
     if full_validation:
         platforms.add('linux-x86_64')
-    expected = {(platform, version) for platform in platforms for version in supported}
-    assert len(entries) == len(expected)
-    assert {(entry['platform'], entry['python-version']) for entry in entries} == expected
+    assert {entry['platform'] for entry in entries} == platforms
+    assert all(entry['python-version'] in supported for entry in entries)
+    if full_validation:
+        expected = {(platform, version) for platform in platforms for version in supported}
+        assert {(entry['platform'], entry['python-version']) for entry in entries} == expected
+    assert len(entries) == len(platforms) * (len(supported) if full_validation else 1)
     for entry in entries:
         assert entry['native-artifact'] == f"qplotter-native-{entry['platform']}"
     assert 'python-version: ${{ matrix.python-version }}' in wheels
@@ -227,11 +230,13 @@ def test_application_matrices_drop_311_but_keep_native_abi_build(workflow, full_
     platforms = {'windows-2025', 'macos-latest', 'macos-15-intel'}
     if full_validation:
         platforms.add('ubuntu-latest')
-    assert {(entry['os'], entry['python-version']) for entry in entries} == {
-        (platform, version)
-        for platform in platforms
-        for version in ('3.12', '3.13', '3.14')
-    }
+    versions = {'3.12', '3.13', '3.14'}
+    assert {entry['os'] for entry in entries} == platforms
+    assert {entry['python-version'] for entry in entries} == versions
+    if full_validation:
+        assert {(entry['os'], entry['python-version']) for entry in entries} == {
+            (platform, version) for platform in platforms for version in versions
+        }
     assert '\n'.join(workflows.values()).count('python-version: "3.11"') == 1
     for filename in ('release.yml', 'revalidate-published.yml'):
         release = (repository / '.github/workflows' / filename).read_text()

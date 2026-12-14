@@ -1,4 +1,4 @@
-"""Ordinary CI keeps full Python and Linux testing for explicit runs and releases."""
+"""Routine CI needs a verified low-risk diff or an explicit manual selection."""
 
 import importlib.util
 import json
@@ -19,12 +19,10 @@ spec.loader.exec_module(plan)
 
 
 @pytest.mark.parametrize("event_name,ref", [
-    ("push", "refs/heads/main"),
-    ("pull_request", "refs/pull/1/merge"),
     ("workflow_dispatch", "refs/heads/topic"),
     ("workflow_call", "refs/heads/main"),
 ])
-def test_ordinary_events_use_routine_validation_without_an_override(event_name, ref):
+def test_explicit_routine_runs_are_available(event_name, ref):
     full, reason = plan.validation_mode(event_name, ref, "false")
     assert not full and reason
 
@@ -49,8 +47,8 @@ def test_missing_or_invalid_override_selects_full_validation(event_name, overrid
     assert plan.validation_mode(event_name, "refs/heads/main", override)[0]
 
 
-@pytest.mark.parametrize("event_name", ["", "schedule", "unexpected"])
-def test_unknown_events_default_to_full_validation(event_name):
+@pytest.mark.parametrize("event_name", ["", "schedule", "unexpected", "push", "pull_request"])
+def test_schedule_unknown_events_and_missing_comparisons_require_full_validation(event_name):
     assert plan.validation_mode(event_name, "refs/heads/main", "false")[0]
 
 
@@ -61,19 +59,22 @@ def test_check_matrix_selects_full_versions_and_keeps_complete_partitions(full):
     actual = {(row["os"], row["python-version"], row["suite"], row.get("partition")) for row in entries}
     expected = {
         (runner, version, "full", partition)
-        for runner in ("windows-2025", "macos-latest")
+        for runner in (("windows-2025", "macos-latest") if full else ("windows-2025",))
         for version in (("3.12", "3.13", "3.14") if full else ("3.14",))
         for partition in (("1/4", "2/4", "3/4", "4/4") if runner == "windows-2025" else ("1/2", "2/2"))
     }
-    if not full:
+    if full:
         expected |= {(runner, version, "compatibility", None)
-                     for runner in ("windows-2025", "macos-latest")
-                     for version in ("3.12", "3.13")}
-    compatibility = ("macos-15-intel", "ubuntu-latest") if full else ("macos-15-intel",)
-    expected |= {(runner, version, "compatibility", None)
-                 for runner in compatibility for version in ("3.12", "3.13", "3.14")}
+                     for runner in ("macos-15-intel", "ubuntu-latest")
+                     for version in ("3.12", "3.13", "3.14")}
+    else:
+        expected |= {
+            ("windows-2025", "3.13", "compatibility", None),
+            ("macos-latest", "3.14", "compatibility", None),
+            ("macos-15-intel", "3.12", "compatibility", None),
+        }
     assert actual == expected
-    assert len(entries) == len(expected) == (24 if full else 13)
+    assert len(entries) == len(expected) == (24 if full else 7)
     artifacts = {
         "windows-2025": "qplotter-native-windows-x64",
         "macos-latest": "qplotter-native-macos-arm64",
@@ -95,14 +96,15 @@ def test_check_matrix_selects_full_versions_and_keeps_complete_partitions(full):
 
 
 @pytest.mark.parametrize("full", [False, True])
-def test_minimum_qt_covers_every_python_platform_pair_without_duplicate_jobs(full):
+def test_minimum_qt_covers_windows_floor_or_every_full_validation_pair(full):
     entries = plan.check_matrix(full)["include"]
     minimum = plan.minimum_pyqt6_version()
     minimum_entries = [row for row in entries if row["qt-version"] == minimum]
     latest_pairs = {(row["os"], row["python-version"]) for row in entries
                     if row["qt-version"] == "latest"}
-    assert {(row["os"], row["python-version"]) for row in minimum_entries} == latest_pairs
-    assert len(minimum_entries) == len(latest_pairs) == (12 if full else 9)
+    expected = latest_pairs if full else {("windows-2025", "3.12")}
+    assert {(row["os"], row["python-version"]) for row in minimum_entries} == expected
+    assert len(minimum_entries) == (12 if full else 1)
     assert all(row["qt-requirement"] == f"PyQt6=={minimum}" for row in minimum_entries)
     assert all(row["suite"] == "compatibility" and "partition" not in row
                for row in minimum_entries)
@@ -111,7 +113,7 @@ def test_minimum_qt_covers_every_python_platform_pair_without_duplicate_jobs(ful
     assert all(row["test-list"] == expected_list for row in minimum_entries)
     identities = {(row["os"], row["python-version"], row["qt-version"],
                    row["suite"], row.get("partition")) for row in entries}
-    assert len(identities) == len(entries) == (36 if full else 22)
+    assert len(identities) == len(entries) == (36 if full else 8)
 
 
 def test_minimum_qt_is_read_from_application_metadata(tmp_path):
@@ -129,15 +131,16 @@ def test_ambiguous_qt_floor_fails_planning_instead_of_silently_omitting_coverage
 
 
 @pytest.mark.parametrize("full", [False, True])
-def test_installation_matrix_keeps_each_platform_and_python_pair(full):
+def test_installation_matrix_keeps_desktop_smokes_and_every_full_pair(full):
     entries = plan.installation_matrix(full)["include"]
     platforms = {"macos-arm64", "macos-intel", "windows-x64"}
     if full:
         platforms.add("linux-x86_64")
-    assert {(row["platform"], row["python-version"]) for row in entries} == {
+    expected = {
         (platform, version) for platform in platforms for version in ("3.12", "3.13", "3.14")
-    }
-    assert len(entries) == (12 if full else 9)
+    } if full else {("macos-arm64", "3.14"), ("macos-intel", "3.12"), ("windows-x64", "3.14")}
+    assert {(row["platform"], row["python-version"]) for row in entries} == expected
+    assert len(entries) == (12 if full else 3)
     for row in entries:
         assert set(row) == {"platform", "os-name", "os", "native-artifact", "python-version"}
         assert row["native-artifact"] == f"qplotter-native-{row['platform']}"
@@ -146,13 +149,34 @@ def test_installation_matrix_keeps_each_platform_and_python_pair(full):
 @pytest.mark.parametrize("path", [
     "pyproject.toml", "MANIFEST.in", "requirements/analysis.txt", "native/src/qplot_native/reader.c",
     "src/qplot/datahandling/trusted_live.py", "src/qplot/datahandling/_trusted_live_helper.py",
+    "src/qplot/datahandling/file_identity.py", "src/qplot/datahandling/readonly.py",
+    "src/qplot/datahandling/readSQL.py", "src/qplot/_auxiliary_paths.py",
+    "src/qplot/windows/_database_export.py", "src/qplot/windows/_trusted_derived_qt.py",
+    "src/qplot/tools/worker.py", "src/qplot/tools/volume_worker.py",
+    "tests/datahandling/test_readonly.py", "tests/conftest.py", "tests/_ci_scheduling.py",
     ".github/workflows/ci.yml", ".github/scripts/ci_plan.py", "scripts/validate_compiler_free_install.py",
     "tests/infrastructure/test_ci_plan.py", "tests/ci_timings.json", "src/qplot/_metadata.py", "new-build-config.toml",
 ])
-def test_sensitive_path_among_application_changes_keeps_all_installations(monkeypatch, path):
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_one_sensitive_or_unknown_path_promotes_the_whole_run(monkeypatch, path, event):
     diff = b"src/qplot/windows/plot3d.py\0" + path.encode() + b"\0"
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, diff))
-    assert not plan.application_only_pr("a" * 40)
+    assert plan.validation_mode(event, "refs/heads/main", "false", "a" * 40)[0]
+
+
+@pytest.mark.parametrize("diff", [b"", b"docs/file.md", b"\0", b"docs/file.md\0\0"])
+def test_malformed_or_empty_diff_never_reduces_coverage(monkeypatch, diff):
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, diff))
+    assert not plan.routine_diff("a" * 40)
+
+
+def test_routine_plan_requires_database_and_desktop_compatibility_tests():
+    root = SCRIPT.parents[2]
+    routine = (root / ".github/pytest-compatibility-routine.txt").read_text().splitlines()
+    assert "@.github/pytest-compatibility.txt" in routine
+    shared = (root / ".github/pytest-compatibility.txt").read_text().splitlines()
+    assert {"tests/datahandling/test_readonly.py", "tests/datahandling/test_trusted_live.py",
+            "tests/windows/test_trusted_live_ui.py", "tests/desktop/test_macos_identity.py"} <= set(shared)
 
 
 def test_cli_uses_whole_pr_and_keeps_full_coverage_for_moved_packaging_inputs(tmp_path):
@@ -166,12 +190,19 @@ def test_cli_uses_whole_pr_and_keeps_full_coverage_for_moved_packaging_inputs(tm
     def matrices(event, base_sha, override="false"):
         output = tmp_path / "ci-output"
         output.write_text("")
+        summary = tmp_path / "summary"
+        summary.write_text("")
         subprocess.run(
             [sys.executable, str(SCRIPT)], cwd=tmp_path, check=True, capture_output=True,
             env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/pull/1/merge",
-                 "QPLOT_FULL_VALIDATION": override, "QPLOT_PR_BASE_SHA": base_sha, "GITHUB_OUTPUT": str(output)},
+                 "QPLOT_FULL_VALIDATION": override, "QPLOT_BASE_SHA": base_sha, "GITHUB_OUTPUT": str(output),
+                 "GITHUB_STEP_SUMMARY": str(summary)},
         )
-        return json.loads(dict(line.split("=", 1) for line in output.read_text().splitlines())["platforms"])
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        full = outputs["full-validation"] == "true"
+        assert json.loads(outputs["platforms"]) == plan.platform_matrices(full)
+        assert outputs["reason"] in summary.read_text()
+        return full
 
     git("init")
     manifest = tmp_path / "MANIFEST.in"
@@ -179,33 +210,33 @@ def test_cli_uses_whole_pr_and_keeps_full_coverage_for_moved_packaging_inputs(tm
     git("add", "MANIFEST.in")
     git("commit", "-m", "Base")
     base = git("rev-parse", "HEAD")
-    app = tmp_path / "src/qplot"
+    app = tmp_path / "src/qplot/windows"
     app.mkdir(parents=True)
     (app / "example.py").write_text("value = 1\n")
-    git("add", "src")
+    (tmp_path / "CHANGELOG.md").write_text("Update\n")
+    git("add", "src", "CHANGELOG.md")
     git("commit", "-m", "Application change")
 
-    expected = plan.platform_matrices(False)
-    assert matrices("push", base) == expected
-    assert matrices("pull_request", "0" * 40) == expected
-    assert matrices("pull_request", base, "true") == plan.platform_matrices(True)
-    reduced = matrices("pull_request", base)
-    arm_installations = reduced["macos-arm64"]["installations"]["include"]
-    assert [row["python-version"] for row in arm_installations] == ["3.14"]
-    assert arm_installations == [expected["macos-arm64"]["installations"]["include"][-1]]
-    reduced["macos-arm64"]["installations"] = expected["macos-arm64"]["installations"]
-    assert reduced == expected
+    assert not matrices("push", base)
+    assert not matrices("pull_request", base)
+    assert matrices("pull_request", "0" * 40)
+    assert matrices("push", "a" * 40)
+    assert matrices("pull_request", base, "true")
+    assert matrices("schedule", base)
 
-    git("mv", "MANIFEST.in", "src/qplot/moved.txt")
+    git("mv", "MANIFEST.in", "src/qplot/windows/moved.txt")
     git("commit", "-m", "Move packaging input")
     (app / "example.py").write_text("value = 2\n")
     git("commit", "-am", "Another application change")
-    assert matrices("pull_request", base) == expected
+    assert matrices("pull_request", base)
+    assert matrices("push", base)
+    assert not matrices("push", git("rev-parse", "HEAD^"))
 
 
 @pytest.mark.parametrize("event_name,ref,override,full", [
-    ("push", "refs/heads/main", "false", False),
-    ("pull_request", "refs/pull/1/merge", "false", False),
+    ("push", "refs/heads/main", "false", True),
+    ("schedule", "refs/heads/main", "false", True),
+    ("pull_request", "refs/pull/1/merge", "false", True),
     ("workflow_dispatch", "refs/heads/main", "false", False),
     ("workflow_call", "refs/heads/main", "false", False),
     ("workflow_dispatch", "refs/heads/main", "true", True),
@@ -222,7 +253,8 @@ def test_cli_emits_complete_matrices_without_git_or_event_payload(
         [sys.executable, str(SCRIPT)], cwd=tmp_path, check=True, capture_output=True, text=True,
         env={**os.environ, "PATH": "", "GITHUB_EVENT_NAME": event_name,
              "GITHUB_EVENT_PATH": str(tmp_path / "missing-event.json"),
-             "GITHUB_REF": ref, "QPLOT_FULL_VALIDATION": override,
+             "GITHUB_REF": ref, "QPLOT_FULL_VALIDATION": override, "QPLOT_BASE_SHA": "a" * 40,
+             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
              "GITHUB_OUTPUT": str(output)},
     )
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -231,8 +263,8 @@ def test_cli_emits_complete_matrices_without_git_or_event_payload(
     assert outputs["reason"]
     platforms = json.loads(outputs["platforms"])
     assert platforms == plan.platform_matrices(full)
-    assert sum(len(row["checks"]["include"]) for row in platforms.values()) == (36 if full else 22)
-    assert sum(len(row["installations"]["include"]) for row in platforms.values()) == (12 if full else 9)
+    assert sum(len(row["checks"]["include"]) for row in platforms.values()) == (36 if full else 8)
+    assert sum(len(row["installations"]["include"]) for row in platforms.values()) == (12 if full else 3)
     assert f"CI mode: {'full' if full else 'routine'}." in result.stdout
 
 
@@ -255,7 +287,7 @@ def test_platform_matrices_preserve_every_check_once_and_bind_matching_artifacts
 def test_workflow_offers_explicit_full_validation_and_keeps_release_gates():
     workflows = SCRIPT.parents[1] / "workflows"
     ci = (workflows / "ci.yml").read_text()
-    assert "\n  schedule:" not in ci
+    assert '\n  schedule:\n    - cron: "23 4 * * 1"' in ci
     dispatch = ci.split("  workflow_dispatch:\n", 1)[1].split("  workflow_call:\n", 1)[0]
     assert "full-validation:" in dispatch
     assert "type: boolean" in dispatch and "default: true" in dispatch
@@ -263,7 +295,7 @@ def test_workflow_offers_explicit_full_validation_and_keeps_release_gates():
     assert "QPLOT_FULL_VALIDATION: ${{ inputs.full-validation || false }}" in planning
     assert "fetch-depth: 0" not in planning
     assert "fetch-depth: 2" in planning
-    assert "QPLOT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}" in planning
+    assert "QPLOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}" in planning
     release = (workflows / "release.yml").read_text()
     validation = release.split("  validate:\n", 1)[1].split("  prepare:\n", 1)[0]
     assert "uses: ./.github/workflows/ci.yml" in validation

@@ -102,19 +102,42 @@ or `..\.venv\Scripts\python.exe` for a neighbouring environment. On macOS use
 `MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python` and reuse
 that cache directory for each command.
 
-The existing GitHub CI workflow uses routine desktop validation for ordinary
-pull requests. A PR confined to application code, ordinary tests or documentation
-runs the macOS ARM64 compiler-free installation check on Python 3.14. Changes to
-packaging, dependencies, the native or trusted reader, or CI run that check on
-Python 3.12, 3.13 and 3.14. The planner also uses all three when it cannot verify
-the changed paths. Both ARM64 full-suite partitions and all Python/PyQt
-compatibility checks still run on ordinary PRs. Pushes to `main` and full
-validation retain all three installation checks.
+### How GitHub selects the checks
 
-For a broad test reorganisation, run CI on the candidate branch
-with **full-validation** enabled as well. That includes the complete Python
-matrix, Linux checks, combined coverage and source-distribution validation.
-A local Windows run cannot substitute for those platform results.
+**Choose validation scope** reports the selection in the Actions summary.
+Each pull request gets one matrix. CI compares the proposed merge with the
+PR base, so a later small edit cannot hide an earlier sensitive change.
+For pushes to `main`, CI compares the pushed tree with the previous branch tip.
+
+**Routine validation** covers recognised UI, plot processing, configuration,
+asset, ordinary test and documentation changes. It also covers edits to
+`README.md`, `CONTRIBUTING.md` and `CHANGELOG.md`. Each desktop platform builds
+its native wheel and tests ordinary and editable installations without a compiler.
+
+| Platform | Full test suite, latest Qt | Compatibility tests | Installation checks |
+| --- | --- | --- | --- |
+| Windows x64 | Python 3.14, four partitions | 3.12 minimum Qt, 3.13 latest Qt | 3.14 |
+| Apple Silicon | — | 3.14 latest Qt | 3.14 |
+| Intel Mac | — | 3.12 latest Qt | 3.12 |
+
+The compatibility tests include the protected reader, concurrent writers,
+shutdown, desktop integration and real Qt windows. The Windows suite runs
+under a standard user account. Every run also builds the application and Linux
+native wheel, checks Ruff and runs mypy against the installed artefacts.
+
+**Full validation** is automatic for native code, database handling, packaging,
+dependencies, CI, infrastructure tests and other paths outside the routine
+allowlist in `.github/scripts/ci_plan.py`. A missing base, failed comparison,
+empty diff or unrecognised event selects full validation. A rename checks both
+paths. This matrix tests all supported Python versions, adds the complete
+Apple Silicon suites, Linux tests, combined coverage and source distribution
+validation. Some Mac-specific regressions may only surface during a full run.
+
+Full validation runs every Monday at 04:23 UTC and for release tags. To request
+it on an otherwise routine branch, use **Actions → CI → Run workflow** with
+**full-validation** selected. Check the automatic selection first to avoid
+duplicating a full run. Clearing the option requests a routine manual run.
+The [distribution guide](distribution.md) describes the release checks.
 
 ## Extended scientific and interaction checks
 

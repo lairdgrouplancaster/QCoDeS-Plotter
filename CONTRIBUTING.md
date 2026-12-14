@@ -260,11 +260,12 @@ shared setup.
 
 ### CI timing and scheduling
 
-Full macOS and Windows jobs each run two disjoint partitions with two xdist
-workers per job. `tests/_ci_scheduling.py` assigns whole files using the committed
+The full test suite uses four disjoint partitions on Windows and two on
+Apple Silicon, each with two xdist workers. `tests/_ci_scheduling.py` assigns
+whole files using the committed
 `tests/ci_timings.json` profile, then starts expensive files first with
 `--dist=loadfile --no-loadscope-reorder`. Tests within a file keep their original
-order. Both partitions and all workers read the same profile from the checkout;
+order. All partitions and workers read the same profile from the checkout;
 CI does not fetch changing timing data while collecting tests.
 
 Known file costs scale with the number of collected tests. New files use the
@@ -276,7 +277,7 @@ benchmark.
 
 Each source-suite job uploads a `qplot-test-timings-*` artifact containing JUnit
 results, including setup and teardown durations. To refresh the profile, download
-reports from successful **full-suite** runs, covering both partitions. Reports
+reports from successful **full-suite** runs, covering every partition. Reports
 from several platforms can be supplied together; the updater keeps the slowest
 observed total for each file:
 
@@ -289,32 +290,24 @@ or interrupted runs, which omit tests. For a local measurement, add
 `-o junit_family=xunit1 --junitxml=/path/to/results.xml` to the test command.
 Failed or malformed reports are rejected before the updater writes the profile.
 
-Ruff runs immediately in an independent required job. Mypy continues to use the
-current revision's installed application and native artifacts. Ordinary pull
-requests and pushes to `main` retain the full Windows and ARM64 macOS suites on
-Python 3.12 and 3.14, their compatibility suites on 3.13, and Intel macOS
-compatibility suites on all three versions. Compiler-free ordinary and editable
-installation checks also run on all three versions for Windows and both macOS
-architectures. Ubuntu still runs Ruff, application/native builds, and mypy; the
-Linux native wheel is needed for installed-artifact type checking.
+The [CI selection rules](docs/testing.md#how-github-selects-the-checks)
+describe the routine and full matrices. Check **Choose validation scope** in
+the Actions summary before requesting a manual run. CI selects one matrix for
+the whole PR. The aggregate **Required checks** job requires every selected job
+to succeed. The scheduled Monday run and tagged releases use full validation.
 
-Full validation additionally runs Linux compatibility and compiler-free
-installation checks on Python 3.12–3.14, the complete Linux coverage suite, and
-the extracted-sdist validation suite. It runs every Monday at 04:23 UTC, can be
-requested through **Actions → CI → Run workflow**, and is explicitly required
-by releases with `full-validation: true`. Changes to native code, database
-readers, packaging, dependencies, or CI paths automatically select full
-validation; an unavailable change comparison also selects full validation.
-The weekly schedule and manual workflow become available once the workflow is
-merged to `main`. The aggregate **Required checks** status keeps its existing
-name and validates every job required by the selected mode.
+To measure turnaround after ten PR runs, use the project environment to run
+`python scripts/report_ci_runs.py`. Compare the routine median with the
+15–20 minute target when runners are available. The report separates queue
+delays and test execution from the elapsed time including retries. Long queue
+delays call for a different response from slow test files.
 
 GitHub Actions is configured to build the application wheel once and separate
 `cp311-abi3` native wheels for Windows x64, macOS ARM64, macOS Intel, and Linux
 x86_64. Linux publication wheels use cibuildwheel's `manylinux_2_28` image and
 auditwheel repair. Each platform exercises the same run's matching native wheel
-and shared application wheel on Python 3.12, 3.13, and 3.14 when its validation
-jobs run. Pytest disables the checkout's `src` import
+and shared application wheel on Python 3.12, 3.13 and 3.14 during full
+validation. Pytest disables the checkout's `src` import
 path in CI and verifies installed file hashes and module origins against the
 downloaded wheels; the native origin is checked before loading the extension.
 Both wheels are explicit local installation arguments, so these jobs do not

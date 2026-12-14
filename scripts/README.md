@@ -11,6 +11,24 @@ reasoned deferrals in `pyproject.toml`. It requires only the standard library
 and fails for untracked modules or stale entries. Run it before mypy; see the
 shared local/CI [analysis setup](../docs/testing.md#static-analysis).
 
+## `report_ci_runs.py`
+
+Compare recent pull request CI runs using the public GitHub Actions API.
+The script only reads workflow data and needs no sign-in.
+
+```console
+python scripts/report_ci_runs.py --limit 10
+```
+
+Each row represents one completed run, including failures and excluding
+cancelled runs. A PR can have several runs. **Total** includes retries.
+**Queue** is the longest wait from job creation to its first step on the
+first attempt. It includes the wait before cancellation for jobs that
+never got a runner, counted under **Unassigned**. **Test** is the longest
+individual source test step on that attempt. The two maxima can come from
+different jobs running in parallel, so do not add them together.
+Compare the median elapsed times for routine and full validation separately.
+
 ## `render_icons.py`
 
 Rebuilds the packaged PNG, Windows ICO, and macOS ICNS icons from the editable

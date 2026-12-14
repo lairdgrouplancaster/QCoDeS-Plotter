@@ -60,7 +60,7 @@ def test_windows_full_matrix_runs_all_partitions_with_existing_containment(
                                     for index in range(1, 5)]
     mac_full = [(entry["python-version"], entry.get("partition", "")) for entry in entries
                 if entry["os"] == "macos-latest" and entry["suite"] == "full"]
-    assert sorted(mac_full) == [(version, f"{index}/2") for version in full_versions
+    assert sorted(mac_full) == [(version, f"{index}/2") for version in (full_versions if full_validation else ())
                                for index in range(1, 3)]
     assert all(not entry.get("partition") for entry in entries if entry["suite"] != "full")
     full_suite = workflow.split(
