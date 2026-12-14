@@ -222,6 +222,26 @@ def test_coordinate_fields_have_equal_stable_fixed_widths(cfg, no_callback_error
         sip.delete(window)
 
 
+def test_coordinate_baseline_tracks_run_description(loaded_plot, no_callback_errors):
+    plot = loaded_plot
+    plot.resize(1200, 400)
+    plot.show()
+    trace = plot.trace_label
+    toolbar = plot.toolbarCo_ord
+
+    def baseline(label):
+        metrics = label.fontMetrics()
+        y = (label.height() - metrics.height()) // 2 + metrics.ascent()
+        return label.mapTo(toolbar, QtCore.QPoint(0, y)).y()
+
+    # Leave space for both fonts even when the offscreen style uses identical metrics.
+    for height in (36, 48):
+        trace.setMinimumHeight(height)
+        qtw.QApplication.processEvents()
+        for label in plot.pos_labels.values():
+            assert abs(baseline(label) - baseline(trace)) <= 1
+
+
 def test_index_space_includes_overlays_and_grows_with_live_data(loaded_plot, no_callback_errors):
     window = loaded_plot
     window.show()

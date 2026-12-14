@@ -263,9 +263,23 @@ class _CursorReadout(qtw.QWidget):
     def minimumSizeHint(self):
         return QtCore.QSize(1, self.content.sizeHint().height())
 
+    def _align_content(self):
+        # Match the baseline of the vertically centred run description, keeping
+        # the fixed-width font's descenders inside the available row.
+        metrics = self.fontMetrics()
+        baseline = (self.height() - metrics.height()) // 2 + metrics.ascent()
+        top = baseline - self.content.fontMetrics().ascent()
+        self.content.move(0, max(0, min(top, self.height() - self.content.height())))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._align_content()
+
     def eventFilter(self, source, event):
         if event.type() == QtCore.QEvent.Type.LayoutRequest:
             self.updateGeometry()
+        if event.type() in (QtCore.QEvent.Type.LayoutRequest, QtCore.QEvent.Type.Resize):
+            self._align_content()
         return super().eventFilter(source, event)
 
 
@@ -873,6 +887,7 @@ class plotWidget(
 
         font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
         container = _CursorReadout()
+        container.content.setFont(font)
         self.cursor_readout = container
         has_depth = getattr(self, "cursor_has_depth", False)
         values = "X, Y, depth, value" if has_depth else (
