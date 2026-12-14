@@ -18,6 +18,7 @@ from tests.support.windows.complex_plots import open_plot
 from tests.support.windows.native_transform_labels import (
     no_callback_errors as no_callback_errors,
 )
+from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.plot_overlay_integration import loaded_plot as loaded_plot
 
 
@@ -237,7 +238,9 @@ def test_coordinate_baseline_tracks_run_description(loaded_plot, no_callback_err
     # Leave space for both fonts even when the offscreen style uses identical metrics.
     for height in (36, 48):
         trace.setMinimumHeight(height)
-        qtw.QApplication.processEvents()
+        # The trace grows immediately. Qt posts the toolbar layout that
+        # resizes its sibling readout for a later event-loop iteration.
+        wait_for(lambda: plot.cursor_readout.height() >= trace.minimumHeight())
         for label in plot.pos_labels.values():
             assert abs(baseline(label) - baseline(trace)) <= 1
 
