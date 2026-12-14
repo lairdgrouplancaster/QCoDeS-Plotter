@@ -94,11 +94,30 @@ def test_bounded_cache_filters_before_grid_reduction(shaped, empty):
     assert result.loaded_point_count == (0 if empty else 3)
     if empty:
         assert result.dataGrid.size == 0
+        assert not info["source_aggregated"] and not info["grid_binned"]
     else:
         assert info["axis_ranges"] == {"x": (.9, 3.9), "y": (-1., 1.)}
         np.testing.assert_array_equal(result.axis_data["x"], [1.25, 2.75])
         np.testing.assert_array_equal(result.axis_data["y"], [0.])
         np.testing.assert_array_equal(result.dataGrid, [[1., 2.5]])
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_exact_cache_crop_distinguishes_a_missing_cell_from_a_repeat(repeat):
+    processing = processor(dimensions=2, max_full_heatmap_points=4, heatmap_axis_ranges={"x": (0., 1.)})
+    arrays = {
+        "x": np.array([0, 1, 0, 2, 0] if repeat else [0, 1, 0, 2]),
+        "y": np.array([0, 0, 1, 1, 1] if repeat else [0, 0, 1, 1]),
+        "signal": np.array([0, 1, 10, 12, 14] if repeat else [0, 1, 10, 12]),
+    }
+    result = processing.process(PlotProcessingInput(arrays, {"signal": len(arrays["signal"])}))
+    np.testing.assert_array_equal(result.dataGrid, [[0, 1], [12 if repeat else 10, np.nan]])
+    if repeat:
+        assert result.heatmap_downsample_info["source_aggregated"]
+        assert not result.heatmap_downsample_info["grid_binned"]
+    else:
+        assert result.heatmap_downsample_info is None
+        assert result.heatmap_full_resolution
 
 
 def test_failed_transform_does_not_change_prepared_data_or_call_later_operations():

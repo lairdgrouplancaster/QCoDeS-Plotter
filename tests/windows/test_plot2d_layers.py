@@ -7,6 +7,7 @@ import pytest
 from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.tools.heatmap_geometry import HeatmapGeometry
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._plot2d_colorbar import Plot2DColorbarMixin
 from qplot.windows._plot2d_layers import (
@@ -290,6 +291,21 @@ def test_swapped_layer_transposes_grid_and_geometry(tmp_path):
         assert layer.geometry.x.centres == (1.0, 2.0)
         assert layer.geometry.y.centres == (10.0, 20.0, 30.0)
         np.testing.assert_array_equal(source.dataGrid, source_grid)
+    finally:
+        host.close()
+        source.spinBox.deleteLater()
+
+
+def test_transposed_layer_preserves_width_of_a_single_spatial_bin(tmp_path):
+    host, source, layer = _new_layer(
+        tmp_path, source_axes={"x": "gate", "y": "field"},
+        x_values=(25.,), y_values=(1., 2.), data_grid=[[3.], [4.]],
+    )
+    try:
+        source.heatmap_geometry = HeatmapGeometry.from_centres([25.], [1., 2.], x_singleton_span=40.)
+        source.trace_updated.emit()
+        assert layer.geometry.y.edges == (5., 45.)
+        assert layer.geometry.x.edges == (0.5, 1.5, 2.5)
     finally:
         host.close()
         source.spinBox.deleteLater()

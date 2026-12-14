@@ -712,7 +712,17 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
     def openSweep(self, side):
         if self.__dict__.get("dataGrid") is None or not self.dataGrid.size:
             return
-        i, j = self.__dict__.get("z_index") or (len(self.axis_data["x"])//2, len(self.axis_data["y"])//2)
+        # A popup can clear hover before the chosen action runs. Only a
+        # non-menu invocation without a pointer defaults to the centre.
+        if "_context_cut_index" in self.__dict__:
+            target = self.__dict__["_context_cut_index"]
+            if target is None:
+                return
+        else:
+            target = self.__dict__.get("z_index") or (len(self.axis_data["x"])//2, len(self.axis_data["y"])//2)
+        i, j = target
+        if not (0 <= j < self.dataGrid.shape[0] and 0 <= i < self.dataGrid.shape[1]):
+            return
         role = "x" if side == "h" else "y"
         values = self.dataGrid[j, :] if side == "h" else self.dataGrid[:, i]
         fixed = self.axis_param["y" if side == "h" else "x"]

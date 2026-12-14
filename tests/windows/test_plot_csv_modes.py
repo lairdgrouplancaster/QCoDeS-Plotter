@@ -83,6 +83,29 @@ def test_csv_dialog_names_values_and_scope(real_plot):
     assert "measurements" not in dialog.controls.fields
 
 
+def test_default_csv_headers_identify_run_and_processed_quantity(real_plot, tmp_path, monkeypatch):
+    plot, _, errors, dimensions = real_plot
+    if dimensions == 2:
+        options = plot.oper_widget.list_options
+        operation = next(options.item(i) for i in range(options.count())
+                         if options.item(i).operation_row.spec.key == "derivative_y")
+        operation.input.click()
+        previous = plot.worker
+        plot.oper_widget.apply_but.click()
+        wait_for(lambda: plot.worker is not previous and plot._qplot_display_synchronized)
+    dialog = select_exporter(plot, CSVExporter)
+    path = tmp_path / "descriptive.csv"
+    monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *_a, **_kw: (str(path), ""))
+    dialog.ui.exportBtn.click()
+    wait_for(lambda: path.exists() and not plot._export_tasks)
+    headers, _ = read_csv(path)
+    assert all(f"Run {plot.ds.run_id}" in header for header in headers)
+    quantity = plot.display_param if dimensions == 2 else plot.axis_param["y"]
+    assert quantity.label in headers[-1] and f"[{quantity.unit}]" in headers[-1]
+    assert plot.axis_param["x"].label in headers[0]
+    assert not errors
+
+
 def test_plot_csv_worker_can_cancel_without_publishing(real_plot, tmp_path, monkeypatch):
     plot, _database, errors, dimensions = real_plot
     target = tmp_path / "cancelled.csv"

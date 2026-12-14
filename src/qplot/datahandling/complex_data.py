@@ -95,7 +95,7 @@ class ComplexSamples:
     mode: str
     grid_indices: np.ndarray | None = None
 
-    def bind_grid(self, x, y, *, check=lambda: None):
+    def bind_grid(self, x, y, *, check=lambda: None, bounds=(None, None), singleton_spans=(1., 1.)):
         """Index source samples off the GUI thread for constant-time hover."""
         if not len(x) or not len(y):
             return self
@@ -108,18 +108,21 @@ class ComplexSamples:
             xs, ys = (np.asarray(axis[start:stop], dtype=float) for axis in self.coordinates)
             valid = np.isfinite(xs) & np.isfinite(ys) & numeric_isfinite(self.values[start:stop])
             positions, distances = [], []
-            for axis, values in ((x, xs), (y, ys)):
+            for axis, values, limits, span in zip((x, y), (xs, ys), bounds, singleton_spans, strict=True):
+                # Cell edges can extend past a zoom selection. Match only
+                # readings eligible to contribute to the displayed grid.
+                if limits is not None:
+                    valid &= (values >= limits[0]) & (values <= limits[1])
                 middle = axis[:-1] / 2 + axis[1:] / 2
-                edges = np.r_[axis[0] - (middle[0] - axis[0]) if middle.size else axis[0] - .5,
+                edges = np.r_[axis[0] - (middle[0] - axis[0]) if middle.size else axis[0] - span / 2,
                               middle,
-                              axis[-1] + (axis[-1] - middle[-1]) if middle.size else axis[-1] + .5]
+                              axis[-1] + (axis[-1] - middle[-1]) if middle.size else axis[-1] + span / 2]
                 position = np.searchsorted(middle, values, side="right")
                 # A midpoint can round down to the left centre. Keep that
                 # recorded sample in its own cell, even though an ordinary
                 # boundary hit belongs to the bin on the right.
                 position[(position > 0) & (values == axis[position - 1])] -= 1
-                if axis.size > 1:
-                    valid &= (values >= edges[0]) & (values <= edges[-1])
+                valid &= (values >= edges[0]) & (values <= edges[-1])
                 positions.append(position)
                 with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
                     distances.append((values / 2 - axis[position] / 2)

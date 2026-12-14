@@ -19,10 +19,10 @@ from tests.support.windows.plot_integration import (
 
 
 @contextmanager
-def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False):
+def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False, shaped=False):
     configure_temp_qplot(monkeypatch, tmp_path)
     path = tmp_path / "viewport.db"
-    build_synthetic_database(path)
+    build_synthetic_database(path, shaped_heatmap=shaped)
     protected = trusted_database_artifact_state(path)
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args))

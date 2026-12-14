@@ -45,6 +45,19 @@ def narrow_worker(**kwargs):
     )
 
 
+@pytest.mark.parametrize("transpose", [False, True])
+def test_sparse_in_memory_scan_retains_single_bin_width(transpose):
+    worker = narrow_worker(max_full_heatmap_points=40)
+    x, y = np.arange(30) % 2, np.arange(30)
+    if transpose:
+        x, y = y, x
+    axes, _, _ = worker.processing.for_unshaped_2d(
+        {"x": x, "y": y}, np.ones(30, dtype=bool), np.arange(30),
+    )
+    np.testing.assert_array_equal(axes["y" if transpose else "x"], [0.5])
+    assert worker.processing.heatmap_singleton_spans == ((1., 2.) if transpose else (2., 1.))
+
+
 def test_oversized_legacy_budget_cannot_allocate_an_unbounded_grid():
     from qplot.tools.operation_registry import OperationExecutionError
 
@@ -92,9 +105,13 @@ def test_streaming_coordinate_tracking_has_its_own_bound(monkeypatch):
     arrays = (np.arange(2000, dtype=float), np.zeros(2000), np.full(2000, 7.))
     monkeypatch.setattr(worker, "_array_heatmap_chunks",
                         lambda conn: (chunk for chunk in [(2000, arrays)]))
-    worker._read_array_heatmap_arrays(None)
+    grouped = worker._read_array_heatmap_arrays(None)
     assert worker._array_heatmap_cardinality_exact == (False, True)
     assert worker._spatial_heatmap_axes[0].size == 5
+    # The lower bound on the coordinate count equals the displayed width,
+    # but the axis contains spatial bins rather than recorded coordinates.
+    worker.processing._heatmap_grid_from_arrays(*grouped)
+    assert worker.processing._heatmap_downsample_info()["grid_binned"]
 
 
 @pytest.mark.parametrize("transpose", [False, True])

@@ -230,6 +230,7 @@ def test_select_secondary_heatmap_uses_its_grid_and_coordinate_names(
     assert "hidden" not in dialog.csv_scope.text()
     layer.set_visible(False)
     assert "Includes the hidden measurement." in dialog.csv_scope.text()
+    dialog.controls.fields["descriptiveHeaders"].setChecked(False)
     headers, data, _choices = _save(target, dialog, tmp_path / "heatmap.csv", monkeypatch)
     assert headers == ["u", "v", "q"]
     x, y = np.meshgrid(layer.axis_data["x"], layer.axis_data["y"])
@@ -260,6 +261,9 @@ def test_all_traces_option_and_hidden_individual_trace(mixed_plot, tmp_path, mon
     assert "[hidden]" in dialog.csv_scope.text()
     headers, data, _choices = _save(target, dialog, tmp_path / "all.csv", monkeypatch)
     assert len(headers) == 4 and data.shape == (3, 4)
+    assert len(set(headers)) == 4
+    assert all("Run 1" in header for header in headers[:2])
+    assert all("Run 3" in header for header in headers[2:])
     _select(dialog, line)
     assert "columnMode" not in dialog.controls.fields
     assert "Includes the hidden measurement." in dialog.csv_scope.text()

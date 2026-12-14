@@ -1,6 +1,7 @@
 import os
 import weakref
 from contextlib import nullcontext
+from dataclasses import replace
 from os import path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -59,7 +60,7 @@ from ._plot_export_controls import (
     MAX_IMAGE_DIMENSION,
     PlotExportControls,
 )
-from ._plot_transform_labels import native_axis_quantities
+from ._plot_transform_labels import native_axis_quantities, quantity_text
 from ._preferences import (
     COPY_PLOT_IMAGE_RESOLUTION_300_DPI,
     COPY_PLOT_IMAGE_RESOLUTION_KEY,
@@ -90,6 +91,50 @@ def _without_hover_highlight(window: Any):
     return highlight.suspended() if highlight is not None else nullcontext()
 
 
+def _descriptive_headers(exporter: CSVExporter) -> bool:
+    option = exporter.params.names.get("descriptiveHeaders")
+    return option is not None and bool(option.value())
+
+
+def _quantity_header(source: Any, parameter: Any, fallback: str) -> str:
+    """Use the published quantity and source, including for hidden overlays."""
+    info = source.__dict__.get("_plot_source_info")
+    parts = [f"Run {info[1]}"] if info else []
+    if "sweep_id" in source.__dict__:
+        parts.append(f"cut {source.sweep_id + 1}")
+        if source._cut_grid:
+            parts.append(source._cut_grid)
+    return " · ".join((*parts, quantity_text(parameter) or fallback))
+
+
+def _trace_parameters(owner: Any, trace: Any) -> dict[str, Any]:
+    parameter = getattr(owner, "_trace_input_axis_parameter", None)
+    if callable(parameter):
+        return {axis: parameter(trace, axis) for axis in ("x", "y")}
+    return getattr(trace, "axis_param", None) or getattr(owner, "axis_param", {})
+
+
+def _trace_header(owner: Any, trace: Any, parameter: Any, fallback: str, number: int | None) -> str:
+    source = owner if trace is owner.__dict__.get("line") else getattr(trace, "from_win", None)
+    # A user-added reference curve need not belong to any measurement.
+    label = _quantity_header(source, parameter, fallback) if source is not None else fallback
+    return f"Trace {number} · {label}" if number is not None else label
+
+
+def _describe_heatmap(snapshot: HeatmapCsv, owner: Any, layer: Any) -> HeatmapCsv:
+    if snapshot.constants:
+        # Slice exports already carry run, processing and unit columns.
+        return snapshot
+    source = owner if layer is owner else layer.from_win
+    order = ("x", "y") if layer is owner else layer.source_axis_order()
+    x, y, value = snapshot.headers
+    return replace(snapshot, headers=(
+        _quantity_header(source, source.axis_param[order[0]], x),
+        _quantity_header(source, source.axis_param[order[1]], y),
+        _quantity_header(source, source.display_param, value),
+    ))
+
+
 def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | TransformedCsv,
                            quantities: dict[str, Any] | None = None) -> CsvColumns | TransformedCsv:
     """Only one exported trace can supply row-wide cut provenance."""
@@ -101,7 +146,7 @@ def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | T
     if not callable(attach):
         return capture
     if quantities is None:
-        quantities = {axis: owner._trace_input_axis_parameter(trace, axis) for axis in ("x", "y")}
+        quantities = _trace_parameters(owner, trace)
     return attach(capture, quantities["x"], quantities["y"])
 
 
@@ -322,6 +367,10 @@ if (
                 params.child("separator").setOpts(title="Separator")
                 params.child("columnMode").setOpts(title="Columns")
                 params.removeChild(params.child("precision"))
+                params.addChild({
+                    "name": "descriptiveHeaders", "title": "Descriptive headers", "type": "bool",
+                    "value": saved.get("descriptiveHeaders", True),
+                })
                 choice = saved.get("measurements")
                 if isinstance(choice, weakref.ReferenceType):
                     choice = choice()
@@ -346,6 +395,7 @@ if (
                 "background": "Choose the export background colour, including its transparency.",
                 "invertValue": "Invert image brightness while retaining colour hues.",
                 "separator": "Choose the character separating values in the exported text file.",
+                "descriptiveHeaders": "Include run numbers, quantities and units in plot column headings.",
                 "columnMode": "Use separate X columns for each trace, or share one X column when coordinates match.",
                 "values": "Choose which plot values to export. The description below explains the selected scope.",
                 "measurements": "Choose all traces or an individual measurement, including hidden datasets.",
@@ -1091,10 +1141,11 @@ class PlotExportMixin(_PlotExportBase):
         items = [item for item in items if isinstance(item, ErrorBarItem)
                  or (hasattr(item, "implements") and item.implements("plotData"))]
         shared_x = exporter.params["columnMode"] == "(x,y,y,y) for all plots"
+        descriptive = _descriptive_headers(exporter)
         if transformed:
             traces: list[TransformedTrace] = []
             quantities = None
-            for item in items:
+            for trace_index, item in enumerate(items, 1):
                 if isinstance(item, ErrorBarItem):
                     raise ValueError(
                         "Transformed export does not transform error bars. "
@@ -1105,15 +1156,12 @@ class PlotExportMixin(_PlotExportBase):
                 if x is None:
                     continue
                 options = dict(getattr(item, "opts", {}))
-                parameter = getattr(self, "_trace_input_axis_parameter", None)
-                axis_params = getattr(self, "axis_param", {})
-                x_param = parameter(item, "x") if callable(parameter) else axis_params.get("x")
-                y_param = parameter(item, "y") if callable(parameter) else axis_params.get("y")
+                inputs = _trace_parameters(self, item)
                 label_options = dict(options)
                 if label_options.get("derivativeMode"):
                     # NativePlotDataItem's secant branch resets to input X.
                     label_options["fftMode"] = False
-                quantities = native_axis_quantities(x_param, y_param, label_options)
+                quantities = native_axis_quantities(inputs.get("x"), inputs.get("y"), label_options)
                 name = item.name() or f"trace{len(traces):04}"
                 labels = [
                     f"{name}: {quantities[axis].label or axis}"
@@ -1121,6 +1169,10 @@ class PlotExportMixin(_PlotExportBase):
                     for axis in ("x", "y")
                 ]
                 headers = (labels[0], labels[1])
+                if descriptive:
+                    number = trace_index if len(items) > 1 else None
+                    headers = (_trace_header(self, item, quantities["x"], labels[0], number),
+                               _trace_header(self, item, quantities["y"], labels[1], number))
                 traces.append(TransformedTrace(
                     frozen_array(x), frozen_array(y), headers,
                     fft=bool(options.get("fftMode")),
@@ -1133,7 +1185,7 @@ class PlotExportMixin(_PlotExportBase):
         collector = CSVExporter(exporter.item)
         collector.params.restoreState(exporter.params.saveState())
         coordinates = []
-        for item in items:
+        for trace_index, item in enumerate(items, 1):
             if isinstance(item, ErrorBarItem):
                 collector._exportErrorBarItem(item)
             else:
@@ -1141,7 +1193,16 @@ class PlotExportMixin(_PlotExportBase):
                            else item.getData())
                 if dataset[0] is not None:
                     coordinates.append(frozen_array(dataset[0]))
+                start = len(collector.header)
                 collector._exportPlotDataItem(item)
+                if descriptive and len(collector.header) > start:
+                    parameters = _trace_parameters(self, item)
+                    number = trace_index if len(items) > 1 else None
+                    axes = ("x", "y") if len(collector.header) - start == 2 else ("y",)
+                    for index, axis in enumerate(axes, start):
+                        collector.header[index] = _trace_header(
+                            self, item, parameters.get(axis), collector.header[index], number,
+                        )
         columns = tuple(frozen_array(column) for dataset in collector.data for column in dataset)
         if shared_x and collector.data:
             # Error bars can supply the first coordinate column too.
@@ -1242,6 +1303,8 @@ class PlotExportMixin(_PlotExportBase):
                     layer = selection[0].item if selection else self
                     snapshot = (self._capture_heatmap_csv() if layer is self
                                 else self._capture_heatmap_csv(layer=layer))
+                    if _descriptive_headers(exporter):
+                        snapshot = _describe_heatmap(snapshot, self, layer)
                 else:
                     mode = exporter.parameters().names.get("values")
                     snapshot = self._capture_line_csv(

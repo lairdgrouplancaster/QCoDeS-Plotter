@@ -2017,6 +2017,7 @@ def render_displayed_plot_preview(worker, parameter, size):
     # places it on Y. An Im vs Re plot has the measured parameter on both axes.
     vertical_param = getattr(worker, "axis_param", {}).get("y")
     swapped = getattr(vertical_param, "name", None) == axes[-1]
+    complex_samples = getattr(worker, "complex_samples", None)
     size = int(size)
     if len(axes) == 1:
         x = np.asarray(axis_data.get("x", [])).ravel()
@@ -2043,16 +2044,18 @@ def render_displayed_plot_preview(worker, parameter, size):
             return None
         if swapped:
             grid = grid.T
-        # The plot worker may have a high resolution grid; bound the reuse
-        # work before the preview's spatial reduction runs on the GUI thread.
-        max_axis = max(1, 4 * size)
-        row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
-        column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
-        image = render_heatmap_grid_preview(
-            grid[::row_step, ::column_step], size=size,
-        )
+        if complex_samples is not None:
+            # Only projected values remain here. Sample the displayed cells
+            # directly so averaging or filling cannot invent a phase at ±180°.
+            rows, columns = (np.linspace(0, n - 1, min(n, size)).round().astype(np.intp) for n in grid.shape)
+            image = render_heatmap_grid_preview(grid[np.ix_(rows, columns)], size=size, projected=True)
+        else:
+            # Bound the spatial reduction work on the GUI thread.
+            max_axis = max(1, 4 * size)
+            row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
+            column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
+            image = render_heatmap_grid_preview(grid[::row_step, ::column_step], size=size)
     name = str(parameter.name)
-    complex_samples = getattr(worker, "complex_samples", None)
     return {
         "parameter": name,
         "axes": axes,
@@ -2181,7 +2184,7 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
     return render_heatmap_grid_preview(grid, size=size)
 
 
-def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE):
+def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False):
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
@@ -2189,7 +2192,9 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE):
     if grid.size == 0 or np.all(np.isnan(grid)):
         return image
 
-    grid = _prepare_heatmap_display_grid(_relative_preview_signal(grid), size)
+    grid = _relative_preview_signal(grid)
+    if not projected:
+        grid = _prepare_heatmap_display_grid(grid, size)
     rgb = _viridis_rgb(grid)
     rgb = np.flipud(rgb)
     rgb_bytes = rgb.tobytes()

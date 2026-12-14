@@ -227,6 +227,11 @@ class PlotExportControls(qtw.QWidget):
                     ("X and Y for each trace", "(x,y) per plot"),
                     ("Shared X for all traces", "(x,y,y,y) for all plots"),
                 ])
+            if selection and (selection[0].kind != "heatmap" or not (
+                getattr(selection[0].source, "cursor_has_depth", False)
+                or hasattr(selection[0].source, "_heatmap_csv_metadata")
+            )):
+                self._check(form, "Descriptive headers", "descriptiveHeaders")
             self._combo(form, "File format", "separator", [("CSV (comma-separated)", "comma"),
                                                            ("TSV (tab-separated)", "tab")])
         else:

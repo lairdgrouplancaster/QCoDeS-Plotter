@@ -372,7 +372,13 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
                  "x_axis": controls.x_axis.currentText(), "y_axis": controls.y_axis.currentText()}[name]
         for kind, key in self._selected_entries():
             if kind == "trace":
-                setattr(self.owner._trace_styles[key], name, value)
+                style = self.owner._trace_styles[key]
+                if name in ("x_axis", "y_axis") and getattr(style, name) != value:
+                    # Moving the last trace off a side drops its automatic
+                    # range. A later swap can also overwrite the vacant view.
+                    axis = self.owner._axis_scale_normalise_axis(getattr(style, name))
+                    self.owner._remember_axis_edit(axis)
+                setattr(style, name, value)
                 self.owner._apply_trace_style(key, self.owner.lines[key])
             else:
                 layer = self.owner.heatmaps[key]

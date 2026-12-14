@@ -437,6 +437,7 @@ Common actions:
   checkout using your usual Git workflow; for installed releases, the dialog
   provides a command targeting the Python environment running qPlot. Use
   `Copy upgrade command` to copy it exactly, then close qPlot before running it.
+  On Windows, paste the command into PowerShell, including the leading `&`.
 * `Help -> Copy path to diagnostic log` copies the log file location for support
   or troubleshooting.
 * `Help -> Show diagnostic log in Finder` reveals the log on macOS. On Windows,
@@ -491,6 +492,12 @@ Phase is in degrees. Applying a preference
 refreshes open plots, run-table thumbnails and the Preview pane. A small ℂ
 badge identifies complex measurements; its tooltip names the displayed
 component. Frozen snapshots retain their captured display.
+
+For a 2D heatmap, qPlot averages the finite complex readings in each cell
+before calculating the selected component. This applies both to repeated
+coordinates and to spatial bins. For example, two equal-magnitude readings
+at +179° and −179° give a phase of 180° or −180°. When the complex mean is
+exactly zero, the phase has no physical meaning and qPlot displays 0°.
 
 The lower-left readout retains the original complex value and recorded
 setpoints, including in Im vs Re plots. Complex readouts select a recorded
@@ -603,6 +610,8 @@ Common plot controls:
 * Under **Axis behaviour**, **Log scale** switches a line-plot axis to
   base-10 logarithmic scaling. Non-positive values are omitted. **Link range
   to** lists other plot axes by plot title, axis position and quantity.
+  When a linked range changes, large heatmaps reload the new region after
+  navigation settles. Wait for loading to finish before exporting the grid.
   Select **None** to control the range independently.
 * Scroll over an axis to scale that axis. Right-drag on the plot has no scaling action.
 * The bottom toolbar shows cursor coordinates and array indices.
@@ -766,6 +775,13 @@ Colour-scale controls:
 
 * Right-click the heatmap and select **Horizontal cut** or **Vertical cut**.
 * A cut window opens, with a cursor shown on the heatmap.
+* A **Zoomed** cut uses the region loaded in the heatmap when you opened the
+  cut. Its slider and trace cover that region, even if you later pan or zoom
+  the heatmap. Open another cut to use a different region.
+* **Binned** means the cut uses spatial averages at bin centres. **Sampled**
+  means the cut uses a subset of the readings. These indicators remain in
+  the window title. To inspect individual readings, zoom in on the heatmap,
+  wait for the finer grid to load and open a new cut.
 * Close the cut window to remove its probe. In heatmaps and 3D slices, double-click a probe
   line to close its cut, or Shift+double-click a probe line to close all cuts on
   that heatmap. Double-clicking elsewhere on the heatmap opens **Plot settings → Datasets**.
@@ -1045,6 +1061,13 @@ measurement selection. The initial choice is all measurement traces for a line
 plot, or the primary grid for a heatmap plot.
 This is a single-choice list: choose one measurement or **All traces**.
 **Columns** is shown only when exporting multiple traces.
+
+**Descriptive headers** includes run numbers, quantity labels and units in
+line and heatmap column headings. Multiple traces are numbered in export
+order. Clear this option for the previous short headings. Slice grids retain
+their parameter names and separate metadata columns. A single zoomed,
+binned or sampled heatmap cut also records `cut_grid`, `fixed_parameter`,
+`fixed_value` and `fixed_unit` in either header mode.
 
 Check **Values** for the selected measurements:
 

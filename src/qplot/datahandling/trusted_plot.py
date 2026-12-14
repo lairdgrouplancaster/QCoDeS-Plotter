@@ -23,6 +23,7 @@ from .trusted_live import TrustedLiveQueryError, TrustedQuery
 
 PAGE_ROWS = 8192
 BLOB_CHUNK_BYTES = 256 * 1024
+INLINE_COMPLEX_BYTES = 256
 RECORD_PROGRESS_UNITS = 1_000_000
 MAX_PARAMETERS = 256
 
@@ -135,6 +136,28 @@ class PlotPrefix:
         return conn
 
 
+def _page_projection(names, specs):
+    # QCoDeS stores even a scalar complex reading as a one-element NPY BLOB.
+    # Include small ones in the page, budgeting for every column in every
+    # row to be populated. Arrays and larger BLOBs still travel in chunks.
+    page_size = min(PAGE_ROWS, max(1, 65536 // (2 * len(names))))
+    complex_columns = sum(spec.type == "complex" for spec in specs)
+    inline_per_row = complex_columns * INLINE_COMPLEX_BYTES
+    if 0 < inline_per_row <= BLOB_CHUNK_BYTES:
+        page_size = min(page_size, BLOB_CHUNK_BYTES // inline_per_row)
+    columns = []
+    for index, (name, spec) in enumerate(zip(names, specs, strict=True)):
+        chunked = f"typeof({name})='blob'"
+        if spec.type == "complex" and inline_per_row <= BLOB_CHUNK_BYTES:
+            chunked += f" AND length({name})>{INLINE_COMPLEX_BYTES}"
+        # Keep the broker's result names short even for long parameters.
+        columns.append(
+            f"CASE WHEN {chunked} THEN NULL ELSE {name} END AS v{index}, "
+            f"CASE WHEN {chunked} THEN length({name}) END AS n{index}"
+        )
+    return ", ".join(columns), page_size
+
+
 def plot_prefix(executor, dataset, heatmap_plan=None):
     """Capture a run in resumable steps, returning its immutable private spool.
 
@@ -214,15 +237,8 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
             target.execute("INSERT INTO runs VALUES (?, ?)", (dataset.run_id, completed))
             columns = ", ".join(f"{name} {spec.type}" for name, spec in zip(names, specs, strict=True))
             target.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, {columns})")
-            # BLOB lengths travel separately; even a multi-gigabyte array never
-            # becomes a scalar in the reader, IPC, or this process.
-            values_sql = ", ".join(
-                f"CASE WHEN typeof({name})='blob' THEN NULL ELSE {name} END, "
-                f"CASE WHEN typeof({name})='blob' THEN length({name}) ELSE NULL END"
-                for name in names
-            )
+            values_sql, page_size = _page_projection(names, specs)
             last_id = 0
-            page_size = min(PAGE_ROWS, max(1, 65536 // (2 * len(names))))
             while last_id < watermark:
                 rows = executor.query(
                     f"SELECT id, {values_sql} FROM {table} "
@@ -240,8 +256,11 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
                         value, size = row[1 + 2 * index:3 + 2 * index]
                         expressions.append("?" if size is None else "zeroblob(?)")
                         bindings.append(value if size is None else size)
-                        prefix.decode_bytes += 128 + (size or 0) + (
-                            4 * len(value) if isinstance(value, str) else 0)
+                        prefix.decode_bytes += 128 + (size or 0)
+                        if isinstance(value, bytes):
+                            prefix.decode_bytes += len(value)
+                        elif isinstance(value, str):
+                            prefix.decode_bytes += 4 * len(value)
                     target.execute(
                         f"INSERT INTO {table} VALUES ({','.join(expressions)})", bindings,
                     )

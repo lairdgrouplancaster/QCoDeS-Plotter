@@ -557,7 +557,7 @@ def test_old_invalid_heatmap_callback_cannot_overwrite_reentrant_newer_state(
     plot._update_large_heatmap_state = lambda _worker: None
     plot.refresh_secondary_heatmaps = lambda: None
     plot._has_plottable_heatmap_data = lambda: True
-    plot._update_heatmap_geometry = lambda: (_ for _ in ()).throw(
+    plot._update_heatmap_geometry = lambda _spans: (_ for _ in ()).throw(
         ValueError("older invalid geometry")
     )
     plot._invalidate_heatmap_geometry = lambda: setattr(

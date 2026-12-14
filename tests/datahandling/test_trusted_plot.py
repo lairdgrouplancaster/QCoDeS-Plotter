@@ -240,6 +240,71 @@ def test_capture_releases_reader_between_pages(tmp_path, monkeypatch, cancel):
         writer.close()
 
 
+@pytest.mark.parametrize("inline_limit", [256, 128])
+def test_complex_scalars_travel_in_bounded_pages_unless_oversized(tmp_path, monkeypatch, inline_limit):
+    from contextlib import closing
+
+    from qcodes.dataset import (
+        Measurement,
+        initialise_or_create_database_at,
+        load_or_create_experiment,
+    )
+
+    from qplot.datahandling import trusted_plot
+    from qplot.datahandling.trusted_live_service import _BrokerQueryExecutor
+
+    path = tmp_path / "complex.db"
+    initialise_or_create_database_at(str(path), journal_mode="WAL")
+    experiment = load_or_create_experiment("plots", sample_name="disposable")
+    measurement = Measurement(exp=experiment)
+    measurement.register_custom_parameter("x")
+    # The broker bounds result names. A long parameter name repeated in
+    # an unaliased CASE expression can make the generated name too long.
+    first = "a" * 350
+    for name in (first, "b"):
+        measurement.register_custom_parameter(name, setpoints=("x",), paramtype="complex")
+    with measurement.run() as saver:
+        for i in range(6):
+            saver.add_result(("x", i), (first if i % 2 else "b", complex(i, -i - 1)))
+        guid, table = saver.dataset.guid, saver.dataset.table_name
+    saver.dataset.conn.close()
+    experiment.conn.close()
+    before = protected_state(path)
+    prohibit_snapshots(monkeypatch)
+    monkeypatch.setattr(trusted_plot, "BLOB_CHUNK_BYTES", 1024)
+    monkeypatch.setattr(trusted_plot, "INLINE_COMPLEX_BYTES", inline_limit)
+    original = _BrokerQueryExecutor.query
+    pages, chunks = [], []
+
+    def observe(self, sql, *args, **kwargs):
+        result = original(self, sql, *args, **kwargs)
+        if "WHERE id>? AND id<=?" in sql:
+            pages.append(sum(len(v) for row in result.rows for v in row if isinstance(v, bytes)))
+        if "qplot_read_blob" in sql:
+            chunks.append(len(result.rows[0][0]))
+        return result
+
+    monkeypatch.setattr(_BrokerQueryExecutor, "query", observe)
+    service = TrustedLiveReadService(path)
+    try:
+        dataset = service.submit_plot_dataset(guid).wait()
+        prefix = service.submit_plot_prefix(dataset).wait()
+        with closing(prefix.connect(decode_arrays=True)) as connection:
+            rows = connection.execute(f'SELECT x,"{first}",b FROM "{table}" ORDER BY id').fetchall()
+        assert rows == [(i, complex(i, -i - 1), None) if i % 2 else (i, None, complex(i, -i - 1))
+                        for i in range(6)]
+        assert prefix.decode_bytes == 128 * 3 * len(rows) + sum(pages) + sum(chunks)
+        assert max(pages + chunks) <= trusted_plot.BLOB_CHUNK_BYTES
+        if inline_limit == 256:
+            # Even sparse rows must budget for both complex columns.
+            assert not chunks and len(pages) == 3 and all(pages)
+        else:
+            assert chunks and not any(pages)
+    finally:
+        service.close()
+    assert protected_state(path) == before
+
+
 def test_large_blob_is_chunked_and_precision_is_preserved(tmp_path, monkeypatch):
     from io import BytesIO
     path = tmp_path / "arrays.db"

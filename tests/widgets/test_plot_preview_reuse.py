@@ -44,6 +44,14 @@ def test_completed_plot_preview_uses_loaded_line_and_grid():
     assert grid["image"].size().width() == 64
 
 
+def test_complex_preview_reuse_does_not_average_projected_angles():
+    grid = np.array([[179., -179., 20., 20.], [0., 0., -60., -60.]])
+    worker = SimpleNamespace(axis_data={}, dataGrid=grid, complex_samples=SimpleNamespace(mode="phase"))
+    parameter = SimpleNamespace(name="phase", depends_on_=("slow", "fast"))
+    preview = render_displayed_plot_preview(worker, parameter, 2)
+    assert preview["image"] == render_heatmap_grid_preview(grid[:, [0, -1]], size=2)
+
+
 def test_swapped_heatmap_preview_keeps_acquisition_axes():
     field = SimpleNamespace(name="field")
     gate = SimpleNamespace(name="gate")

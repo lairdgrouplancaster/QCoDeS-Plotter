@@ -7,6 +7,7 @@ import numpy as np
 
 from qplot.datahandling.complex_data import ComplexSamples
 from qplot.datahandling.file_identity import DatabaseFileIdentity
+from qplot.tools.heatmap_geometry import DEFAULT_SINGLETON_SPANS
 from qplot.tools.plot_processing import PlotProcessingResult
 
 
@@ -59,6 +60,7 @@ class PlotLoadResult:
     slice_volume: Any = None
     slice_frame: Any = None
     complex_samples: ComplexSamples | None = None
+    heatmap_singleton_spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS
 
 
 def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None = None) -> PlotLoadResult:
@@ -111,4 +113,5 @@ def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None =
         _heatmap_aggregated_source_rows=getattr(worker, "_heatmap_aggregated_source_rows", None),
         _heatmap_source_sample_stride=getattr(worker, "_heatmap_source_sample_stride", None),
         complex_samples=processed.complex_samples,
+        heatmap_singleton_spans=processed.heatmap_singleton_spans,
     )

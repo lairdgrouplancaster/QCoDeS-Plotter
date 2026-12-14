@@ -209,7 +209,9 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         if not self.__dict__.get("_trace_axis_viewboxes_connected", False):
             self.vb.main_moved.connect(self.updateViews)
-            self.vb.sigResized.connect(self.updateViews)
+            # Moving the only trace to Right can shift the plot by an axis
+            # width without resizing it. Overlays live in scene coordinates.
+            self.vb.geometryChanged.connect(self.updateViews)
             self._trace_axis_viewboxes_connected = True
 
         install_range_handlers = getattr(
@@ -765,6 +767,11 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             request(dataset_key, parameter_name)
             return
 
+        self._select_trace_picker(label, trace_key)
+        self.add_line(label, trace_key)
+
+    def _select_trace_picker(self, label: str, trace_key: Any) -> None:
+        """Reserve a free picker. Only its combo is disabled on selection."""
         selected_box = next(
             (
                 box
@@ -778,7 +785,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             self.add_option_box()
             selected_box = self.option_boxes[-1]
 
-        selected_box.option_box.blockSignals(True)
+        blocked = selected_box.option_box.blockSignals(True)
         try:
             selected_box.option_box.clear()
             selected_box.option_box.addItem(label, userData=trace_key)
@@ -786,9 +793,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             selected_box.option_box.setEnabled(False)
             selected_box.del_box.setEnabled(True)
         finally:
-            selected_box.option_box.blockSignals(False)
-
-        self.add_line(label, trace_key)
+            selected_box.option_box.blockSignals(blocked)
 
     def available_trace_candidates(self) -> list[tuple[str, Any]]:
         """Offer database traces and compatible open cuts on line plots."""
@@ -948,20 +953,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         key = self._window_trace_key(source)
         if source not in self.mergable:
             self.mergable.append(source)
-        selected = next((box for box in self.option_boxes if box.isEnabled()), None)
-        if selected is None:
-            self.add_option_box()
-            selected = self.option_boxes[-1]
-        combo = selected.option_box
-        blocked = combo.blockSignals(True)
-        try:
-            combo.clear()
-            combo.addItem(source.label, key)
-            combo.setCurrentIndex(0)
-            combo.setEnabled(False)
-            selected.del_box.setEnabled(True)
-        finally:
-            combo.blockSignals(blocked)
+        self._select_trace_picker(source.label, key)
         self.add_line(source.label, key, axis_plan=axis_plan)
         return key in self.lines
         
@@ -1019,8 +1011,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                 option.setParent(None)
                 option.deleteLater()
             break
-        assert side is not None
-        assert selected_key is not None
+        if side is None or selected_key is None:
+            raise ValueError(f"Could not find the trace controls for {label}.")
         
         # Remove line from viewbox
         line = self.lines[selected_key]
@@ -1206,36 +1198,30 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             update()
     
     
+    @QtCore.pyqtSlot()
     @QtCore.pyqtSlot(object)
-    def updateViews(self, ev: object | None) -> None:
-        """
-        When moving main viewbox move/scale right viewbox but the same
-        relative amount.
-
-        Parameters
-        ----------
-        ev : PyQt6.<something?>
-            
-        """
+    def updateViews(self, ev: object | None = None) -> None:
+        """Align overlays with the plot and relay any navigation gesture."""
         geometry = self.vb.sceneBoundingRect()
         for name in ("right_vb", "top_vb", "top_right_vb"):
             viewbox = self.__dict__.get(name)
             if viewbox is not None:
                 viewbox.setGeometry(geometry)
+        if ev is None:
+            return
         right_vb = self.__dict__.get("right_vb")
         top_vb = self.__dict__.get("top_vb")
         constrained_axis = getattr(self.vb, "_main_moved_axis", None)
-        if ev is not None:
-            if ev.__class__.__name__ == "QGraphicsSceneWheelEvent":
-                if right_vb is not None:
-                    right_vb.wheelEvent(ev, axis=1)
-                if top_vb is not None:
-                    top_vb.wheelEvent(ev, axis=0)
-            elif ev.__class__.__name__ == "MouseDragEvent":
-                if right_vb is not None and constrained_axis in (None, 1):
-                    right_vb.mouseDragEvent(ev, axis=1)
-                if top_vb is not None and constrained_axis in (None, 0):
-                    top_vb.mouseDragEvent(ev, axis=0)
+        if ev.__class__.__name__ == "QGraphicsSceneWheelEvent":
+            if right_vb is not None:
+                right_vb.wheelEvent(ev, axis=1)
+            if top_vb is not None:
+                top_vb.wheelEvent(ev, axis=0)
+        elif ev.__class__.__name__ == "MouseDragEvent":
+            if right_vb is not None and constrained_axis in (None, 1):
+                right_vb.mouseDragEvent(ev, axis=1)
+            if top_vb is not None and constrained_axis in (None, 0):
+                top_vb.mouseDragEvent(ev, axis=0)
 
         # Prevent lines in overlay viewboxes from escaping the plot rectangle.
         for name in ("right_vb", "top_vb", "top_right_vb"):
