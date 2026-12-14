@@ -7,10 +7,27 @@ from PyQt6 import QtCore, QtTest
 from PyQt6 import QtWidgets as qtw
 
 from qplot.windows._colour_map_picker import ColourMapButton, ColourMapChooser
-from qplot.windows._preferences import PreferencesDialog
+from qplot.windows._preferences import PreferencesDialog, _PreferenceColourMapButton
 from tests.support.windows.preferences import FakeConfig
 
 MAP_KEY = "user_preference.bar_colour"
+
+
+def test_colour_map_buttons_describe_their_scope_from_construction(qapplication):
+    current = ColourMapButton()
+    default = _PreferenceColourMapButton(None)
+    try:
+        for name, label in (("viridis", "Viridis"), ("plasma", "Plasma")):
+            if name != "viridis":
+                current.set_colormap(name)
+                default.setValue(name)
+            assert current.accessibleName() == f"Colour map: {label}. Choose colour map."
+            assert default.accessibleName() == f"Default colour map for new plots: {label}. Choose colour map."
+            assert current.toolTip().startswith(f"{label}: choose a colour map.")
+            assert default.toolTip().startswith(f"{label}: choose the colour map used by new plots.")
+    finally:
+        current.close()
+        default.close()
 
 
 @pytest.fixture
