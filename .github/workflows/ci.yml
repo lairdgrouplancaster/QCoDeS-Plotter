@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "23 4 * * 1"
   workflow_dispatch:
     inputs:
       full-validation:
@@ -43,7 +45,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # The PR merge commit and its parents are enough to compare the whole PR.
+          # Includes the PR base or the previous main tip for a single push.
+          # If a longer push needs more history, the planner selects full CI.
           fetch-depth: 2
       - uses: actions/setup-python@v6
         with:
@@ -52,7 +55,7 @@ jobs:
         id: plan
         env:
           QPLOT_FULL_VALIDATION: ${{ inputs.full-validation || false }}
-          QPLOT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QPLOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python .github/scripts/ci_plan.py
 
   lint:
