@@ -163,10 +163,17 @@ def test_install_preflights_every_destination_for_database_safety(candidate, nam
     approved.mkdir()
     protected = approved / name
     protected.write_bytes(b"SQLite format 3\x00" + b"protected bytes")
+    original = protected.read_bytes()
     state = protected.stat()
     with pytest.raises(OSError, match="SQLite"):
         support.install_set(staged, approved)
-    assert protected.stat() == state
+    # Reading the SQLite header can legitimately advance the access time.
+    # Check the file identity, metadata and actual bytes independently of it.
+    current = protected.stat()
+    for field in ("st_dev", "st_ino", "st_mode", "st_nlink", "st_uid", "st_gid", "st_size",
+                  "st_mtime_ns", "st_ctime_ns"):
+        assert getattr(current, field) == getattr(state, field), field
+    assert protected.read_bytes() == original
     assert list(approved.iterdir()) == [protected]
 
 

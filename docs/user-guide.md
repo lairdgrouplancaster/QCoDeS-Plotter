@@ -1081,6 +1081,9 @@ Check **Values** for the selected measurements:
   including applied operations and spatial averaging. It retains the loaded
   extent and resolution and excludes other measurements. Secondary heatmaps use
   their own grid coordinates and measurement names.
+  During a live refresh, a zoomed heatmap keeps its previous grid until the
+  updated grid is ready. To export newly acquired points, wait for them to
+  appear in the plot before choosing the destination.
 
 Plot CSV values are captured from the plot after the destination is chosen;
 later refreshes do not change the queued export. No plot CSV mode reads fresh

@@ -267,6 +267,35 @@ def test_generated_writer_baseline_fails_if_artifacts_do_not_settle():
     assert observe.call_count == 9
 
 
+def test_supervisor_artifact_checks_settle_only_after_writer_activity():
+    """Allow delayed Windows metadata only before an audited reader interval."""
+    module = ast.parse(wheel_smoke_code())
+    observations = {}
+    for scope in module.body:
+        if not isinstance(scope, ast.FunctionDef) or scope.name not in {
+            "exercise_installed_public_api_boundary", "exercise_spawned_supervisor",
+        }:
+            continue
+        for node in ast.walk(scope):
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+                continue
+            fn = node.value.func
+            if isinstance(fn, ast.Name) and fn.id in {"protected_artifact_state", "settled_writer_artifact_state"}:
+                observations[scope.name, node.targets[0].id] = fn.id
+
+    public = "exercise_installed_public_api_boundary"
+    spawned = "exercise_spawned_supervisor"
+    assert {key for key, kind in observations.items() if kind == "settled_writer_artifact_state"} == {
+        (public, "before"), (public, "before_interruption"), (public, "before_caller_eof"),
+        (spawned, "before"), (spawned, "switch_before"),
+        (spawned, "after_writer_commit"), (spawned, "after_writer_checkpoint"),
+    }
+    for name in ("after", "after_interruption", "after_caller_eof"):
+        assert observations[public, name] == "protected_artifact_state"
+    for name in ("after_initial_reads", "after_stage4_later_reads", "after", "switch_after"):
+        assert observations[spawned, name] == "protected_artifact_state"
+
+
 def test_wheel_smoke_exercises_installed_exact_process_supervision() -> None:
     smoke = wheel_smoke_code()
     compile(smoke, "<qplot-wheel-smoke>", "exec")

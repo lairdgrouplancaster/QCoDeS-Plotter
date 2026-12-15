@@ -506,7 +506,7 @@ def test_public_launcher_cleans_tree_when_api_caller_disappears(
 
         ShutdownSupervisorClient.from_environment().connect()
         Path(os.environ["_QPLOT_TEST_GUI_PID_PATH"]).write_text(
-            str(os.getpid()), encoding="utf-8"
+            str(os.getpid()) + "\\n", encoding="utf-8"
         )
         subprocess.Popen(
             [
@@ -514,7 +514,7 @@ def test_public_launcher_cleans_tree_when_api_caller_disappears(
                 "-c",
                 (
                     "import os,sys,time; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text(str(os.getpid()), "
+                    "Path(sys.argv[1]).write_text(str(os.getpid()) + '\\\\n', "
                     "encoding='utf-8'); time.sleep(30.0)"
                 ),
                 os.environ["_QPLOT_TEST_HELPER_PID_PATH"],
@@ -543,7 +543,7 @@ def test_public_launcher_cleans_tree_when_api_caller_disappears(
             stderr=subprocess.DEVNULL,
         )
         Path(os.environ["_QPLOT_TEST_SENTINEL_PID_PATH"]).write_text(
-            str(sentinel.pid), encoding="utf-8"
+            str(sentinel.pid) + "\\n", encoding="utf-8"
         )
         supervisor._public_api_gui_child_argv = lambda _argv: [
             sys.executable,
@@ -555,7 +555,7 @@ def test_public_launcher_cleans_tree_when_api_caller_disappears(
         def capture_spawn(argv, environment):
             launcher = original_spawn(argv, environment)
             Path(os.environ["_QPLOT_TEST_LAUNCHER_PID_PATH"]).write_text(
-                str(launcher.pid), encoding="utf-8"
+                str(launcher.pid) + "\\n", encoding="utf-8"
             )
             return launcher
 
@@ -587,7 +587,9 @@ def test_public_launcher_cleans_tree_when_api_caller_disappears(
     recorded_pids: list[int] = []
     try:
         readiness_deadline = time.monotonic() + 5.0
-        while not all(path.exists() for path in paths):
+        # The directory entry can be visible before the PID is written.
+        # Only a complete line is safe to use for the process checks below.
+        while not all(path.exists() and path.read_bytes().endswith(b"\n") for path in paths):
             if caller.poll() is not None:
                 stdout, stderr = caller.communicate()
                 raise AssertionError(

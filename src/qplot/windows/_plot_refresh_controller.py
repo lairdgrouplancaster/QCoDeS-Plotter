@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from qplot.diagnostics import log_exception
+
+if TYPE_CHECKING:
+    from ._heatmap_viewport import HeatmapOverview
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,7 @@ class PlotRefreshRequest:
     heatmap_axis_ranges: dict[str, tuple[float, float]] | None = None
     heatmap_full_axis_ranges: dict[str, tuple[float, float]] | None = None
     status_message: str | None = None
+    heatmap_overview: HeatmapOverview | None = None
 
 
 @dataclass(eq=False)
@@ -26,6 +30,7 @@ class PlotRefreshSession:
     starting: bool = True
     publishing: bool = False
     completion: bool | None = None
+    request: PlotRefreshRequest | None = None
 
 
 class PlotRefreshHost(Protocol):
@@ -122,7 +127,7 @@ class PlotRefreshController:
     def start(self, request: PlotRefreshRequest) -> bool:
         previous = self.session
         self.generation += 1
-        session = PlotRefreshSession(self.generation)
+        session = PlotRefreshSession(self.generation, request=request)
         self.session = session
         self._scheduled = None
         if previous is not None and previous.active:
