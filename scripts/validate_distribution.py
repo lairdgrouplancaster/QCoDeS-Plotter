@@ -1892,7 +1892,7 @@ def exercise_installed_public_api_boundary(temporary):
                 f"{sentinel.stderr.read()}"
             )
         assert json.loads(sentinel_ready) == {"ready": True}
-        before = protected_artifact_state(database_path)
+        before = settled_writer_artifact_state(database_path)
         forced_result = run_installed_public_api_child(
             forced_script,
             forced_record_path,
@@ -1926,7 +1926,7 @@ def exercise_installed_public_api_boundary(temporary):
             "SELECT COUNT(*) FROM acquisition_writer"
         ).fetchone() == (2,)
 
-        before_interruption = protected_artifact_state(database_path)
+        before_interruption = settled_writer_artifact_state(database_path)
         run_installed_public_api_interruption(
             interrupted_script,
             interrupted_record_path,
@@ -1945,7 +1945,7 @@ def exercise_installed_public_api_boundary(temporary):
                 "VALUES(3, 'after interrupted qplot.run')"
             )
 
-        before_caller_eof = protected_artifact_state(database_path)
+        before_caller_eof = settled_writer_artifact_state(database_path)
         exercise_installed_public_api_caller_eof(
             interrupted_script,
             eof_record_path,
@@ -3326,12 +3326,12 @@ def exercise_spawned_supervisor():
             shm_path = Path(f"{database_path}-shm")
             assert wal_path.is_file() and wal_path.stat().st_size > 0
             assert shm_path.is_file()
-            before = protected_artifact_state(database_path)
+            before = settled_writer_artifact_state(database_path)
             switch_wal_path = Path(f"{switch_database_path}-wal")
             switch_shm_path = Path(f"{switch_database_path}-shm")
             assert switch_wal_path.is_file() and switch_wal_path.stat().st_size > 0
             assert switch_shm_path.is_file()
-            switch_before = protected_artifact_state(switch_database_path)
+            switch_before = settled_writer_artifact_state(switch_database_path)
 
             exercise_installed_shutdown_supervision(
                 database_path,
@@ -3485,7 +3485,7 @@ def exercise_spawned_supervisor():
                             f"WAL writer failed before commit: {writer.stderr.read()}"
                         )
                     assert json.loads(commit_line) == {"committed": True}
-                    after_writer_commit = protected_artifact_state(database_path)
+                    after_writer_commit = settled_writer_artifact_state(database_path)
 
                     refresh = service.submit_refresh().wait(20.0)
                     assert refresh.data_version_changed
@@ -3637,7 +3637,7 @@ def exercise_spawned_supervisor():
                 assert checkpoint[0] == 0
                 assert checkpoint[1] == checkpoint[2]
                 assert checkpoint[2] > 0
-                after_writer_checkpoint = protected_artifact_state(database_path)
+                after_writer_checkpoint = settled_writer_artifact_state(database_path)
 
             assert not supervisor.helper_alive
             with TrustedLiveReaderSupervisor.open(
