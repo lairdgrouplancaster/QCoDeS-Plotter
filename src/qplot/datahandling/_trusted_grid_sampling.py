@@ -14,6 +14,7 @@ from qplot.datahandling.trusted_query_types import (
     Trusted2DDependentRowPattern,
     Trusted2DGridLayout,
     Trusted2DLayoutProof,
+    band_index,
 )
 
 
@@ -123,6 +124,7 @@ def _representative_grid_sample(
     first_row_id: int = 1,
     fast_id_stride: int = 1,
     slow_id_stride: int | None = None,
+    band_size: int = 0,
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
     """Return bounded physical PK probes spread across a complete 2D grid."""
 
@@ -136,7 +138,8 @@ def _representative_grid_sample(
     if slow_id_stride is None:
         slow_id_stride = fast_count * fast_id_stride
     ids = tuple(
-        first_row_id + slow_index * slow_id_stride + fast_index * fast_id_stride
+        first_row_id + slow_index * slow_id_stride
+        + band_index(fast_index, fast_count, band_size) * fast_id_stride
         for slow_index in slow_indexes
         for fast_index in fast_indexes
     )
@@ -148,7 +151,7 @@ def _representative_grid_sample(
         or type(slow_id_stride) is not int
         or slow_id_stride <= 0
         or len(ids) > maximum_rows
-        or ids[-1] > (1 << 63) - 1
+        or max(ids) > (1 << 63) - 1
     ):
         raise ValueError("A representative grid sample exceeds bounded row ids.")
     return ids, slow_indexes, fast_indexes
@@ -202,6 +205,7 @@ def _trusted_2d_sample_plans(
                 first_row_id=pattern.first_row_id,
                 fast_id_stride=pattern.fast_id_stride,
                 slow_id_stride=pattern.slow_id_stride,
+                band_size=proof.band_size,
             )
             samples[physical_pattern] = sample
         plans.append(_Trusted2DSamplePlan(proof, pattern, *sample))
@@ -315,6 +319,7 @@ def _validated_sampled_grid_layout(
         if not math.isfinite(finite_slow) or not math.isfinite(finite_fast):
             return None
         slow_index, fast_index = grid_index
+        fast_index = band_index(fast_index, fast_count, proof.band_size)
         grouped.setdefault(slow_index, []).append(
             (fast_index, finite_slow, finite_fast)
         )
@@ -429,4 +434,5 @@ def _validated_sampled_grid_layout(
         serpentine=serpentine,
         complete=bool(completed and last_row_id <= result_watermark),
         source=proof.source,
+        band_size=proof.band_size,
     )

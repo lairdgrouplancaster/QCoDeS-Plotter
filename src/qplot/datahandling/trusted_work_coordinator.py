@@ -2124,6 +2124,7 @@ class TrustedWorkCoordinator:
                     layout.slow_reversed,
                     layout.fast_reversed,
                     layout.serpentine,
+                    layout.band_size,
                     layout.complete,
                     layout.source,
                 )

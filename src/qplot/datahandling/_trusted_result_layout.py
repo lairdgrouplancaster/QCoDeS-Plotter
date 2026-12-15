@@ -425,6 +425,7 @@ class ResultLayoutQueries:
                         else None
                     ),
                     page_is_shared=use_independent_layouts,
+                    allow_bands=bool(metadata.get("is_completed")) and not use_independent_layouts,
                 )
             if regular_observation is not None:
                 self._observations[run_id] = regular_observation
@@ -1406,6 +1407,7 @@ class ResultLayoutQueries:
         candidate: _RegularSetpointObservation | None = None,
         shared_page: tuple[_RegularLayoutRow, ...] | None = None,
         page_is_shared: bool = False,
+        allow_bands: bool = False,
     ) -> _RegularSetpointObservation | None:
         """Verify exactly one bounded full-prefix keyset page per invocation."""
 
@@ -1462,6 +1464,14 @@ class ResultLayoutQueries:
         ):
             self._progress.pop(run_id, None)
             return None
+        proof = state.observation.proof_2d
+        if proof is not None and proof.band_size:
+            next_state = self._advance_banded_page(table_name, state, proof) if allow_bands else None
+            if next_state is not None and next_state.after_row_id < result_watermark:
+                self._progress[run_id] = next_state
+                return None
+            self._progress.pop(run_id, None)
+            return next_state.observation if next_state is not None else None
         if page is None:
             page = self._progressive_regular_layout_page(
                 table_name,
@@ -1479,6 +1489,10 @@ class ResultLayoutQueries:
         if not state.viable:
             self._progress.pop(run_id, None)
             self._verified.pop(run_id, None)
+            if allow_bands:
+                banded = self._start_banded_layout(state)
+                if banded is not None:
+                    self._progress[run_id] = banded
             return None
         if state.after_row_id < result_watermark:
             self._progress[run_id] = state
@@ -1491,6 +1505,82 @@ class ResultLayoutQueries:
             return None
         self._verified[run_id] = state
         return observation
+
+    @staticmethod
+    def _start_banded_layout(state: _ProgressiveRegularLayout) -> _ProgressiveRegularLayout | None:
+        """A first-row turn suggests a band width. It proves nothing on its own."""
+        obs = state.observation
+        proof = obs.proof_2d
+        if (
+            proof is None or obs.storage_kind != "dense" or len(state.dependents) != 1
+            or state.result_watermark != math.prod(proof.shape)
+        ):
+            return None
+        axis = state.axis_states[0]
+        width = axis.next_fast_index
+        count = proof.shape[proof.fast_axis_index]
+        if (
+            axis.next_slow_index or not axis.current_fast_direction
+            or not 2 <= width < count or count % width or state.after_row_id != width + 1
+        ):
+            return None
+        # The ordinary verifier proved the first band. Recheck the turning
+        # point itself and every remaining coordinate before publishing.
+        return replace(
+            state, viable=True, after_row_id=width,
+            observation=replace(obs, proof_2d=replace(proof, band_size=width)),
+        )
+
+    def _advance_banded_page(
+        self, table_name: str, state: _ProgressiveRegularLayout, proof: Trusted2DLayoutProof,
+    ) -> _ProgressiveRegularLayout | None:
+        """Prove disjoint bands and repeated identical vectors in bounded SQL pages."""
+        fast = quote_sqlite_identifier(proof.dependencies[proof.fast_axis_index])
+        slow = quote_sqlite_identifier(proof.dependencies[1 - proof.fast_axis_index])
+        table = quote_sqlite_identifier(table_name)
+        width = proof.band_size
+        count = proof.shape[proof.fast_axis_index]
+        start = state.after_row_id
+        base = start // count * count
+        # As in a heatmap coordinate summary, return one aggregate, never a
+        # page of Python objects. Yield to the scheduler between ID ranges.
+        stop = min(start + 65_536, base + count, state.result_watermark)
+        axis = state.axis_states[0]
+        if base == 0:
+            # Inside each band, compare each value to its successor. At the
+            # end, compare it to the START of the preceding physical band.
+            # Strict separation rules out overlaps and duplicated endpoints.
+            reference = f"CASE WHEN a.id % {width} = 0 THEN a.id - {2 * width - 1} ELSE a.id + 1 END"
+            comparison = "<" if axis.current_fast_direction > 0 else ">"
+        else:
+            # Other sweeps must match the entire first vector exactly.
+            reference = f"a.id - {base}"
+            comparison = "="
+        rows = self._executor.query(
+            f"SELECT COUNT(*), MIN(a.{slow}), MAX(a.{slow}) FROM {table} AS a "
+            f"CROSS JOIN {table} AS b ON b.id = {reference} "
+            f"WHERE a.id > ? AND a.id <= ? "
+            f"AND typeof(a.{fast}) IN ('integer','real') AND typeof(a.{slow}) IN ('integer','real') "
+            f"AND a.{fast} BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 "
+            f"AND a.{fast} {comparison} b.{fast}",
+            (start, stop),
+        ).rows
+        if len(rows) != 1:
+            return None
+        matched, low, high = rows[0]
+        if (
+            matched != stop - start or low != high or type(low) not in (float, int)
+            or not math.isfinite(low) or axis.current_slow_value is None
+        ):
+            return None
+        if start == base:
+            direction = _strict_numeric_direction(axis.current_slow_value, low)
+            if not direction or (axis.slow_direction and direction != axis.slow_direction):
+                return None
+            axis = replace(axis, current_slow_value=low, slow_direction=direction)
+        elif low != axis.current_slow_value:
+            return None
+        return replace(state, after_row_id=stop, axis_states=(axis,))
 
     @staticmethod
     def _progressive_fast_axis_index(
@@ -1576,6 +1666,8 @@ class ResultLayoutQueries:
         previous: _ProgressiveRegularLayout,
         candidate: _RegularSetpointObservation,
     ) -> _ProgressiveRegularLayout | None:
+        if previous.observation.proof_2d is not None and previous.observation.proof_2d.band_size:
+            return None
         if not cls._progressive_candidates_compatible(
             previous.observation,
             candidate,
@@ -1737,7 +1829,8 @@ class ResultLayoutQueries:
             )
             axis_states[pattern_index] = updated_axis
             if not updated_axis.viable:
-                return replace(current, after_row_id=row.row_id, viable=False)
+                return replace(current, after_row_id=row.row_id, viable=False,
+                               axis_states=tuple(axis_states))
             if event is not None:
                 current = cls._consume_progressive_cross_event(
                     current,

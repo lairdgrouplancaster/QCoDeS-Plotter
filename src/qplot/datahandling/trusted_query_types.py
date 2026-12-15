@@ -266,6 +266,7 @@ class Trusted2DLayoutProof:
     fast_axis_index: int
     dependent_rows: tuple[Trusted2DDependentRowPattern, ...]
     source: str
+    band_size: int = 0
 
     def __post_init__(self) -> None:
         if (
@@ -294,6 +295,11 @@ class Trusted2DLayoutProof:
             raise ValueError("A 2D layout proof has an invalid source.")
         slow_count = self.shape[1 - self.fast_axis_index]
         fast_count = self.shape[self.fast_axis_index]
+        if type(self.band_size) is not int or (
+            self.band_size != 0
+            and (not 2 <= self.band_size < fast_count or fast_count % self.band_size)
+        ):
+            raise ValueError("A banded sweep must contain complete, equal-width bands.")
         for pattern in self.dependent_rows:
             if (
                 fast_count > 1
@@ -307,6 +313,18 @@ class Trusted2DLayoutProof:
             )
             if last_row_id > (1 << 63) - 1:
                 raise ValueError("A 2D row pattern exceeds SQLite integer ids.")
+
+
+def band_index(index: int, count: int, band_size: int) -> int:
+    """Reverse band order while preserving order inside each band.
+
+    The mapping is its own inverse, so probes and rendering use the same
+    conversion between physical row positions and monotone grid positions.
+    """
+    if not band_size:
+        return index
+    band, offset = divmod(index, band_size)
+    return count - (band + 1) * band_size + offset
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +353,7 @@ class Trusted2DGridLayout:
     serpentine: bool
     complete: bool
     source: str
+    band_size: int = 0
 
     def __post_init__(self) -> None:
         proof = Trusted2DLayoutProof(
@@ -350,6 +369,7 @@ class Trusted2DGridLayout:
                 ),
             ),
             self.source,
+            self.band_size,
         )
         del proof
         slow_count = self.shape[1 - self.fast_axis_index]

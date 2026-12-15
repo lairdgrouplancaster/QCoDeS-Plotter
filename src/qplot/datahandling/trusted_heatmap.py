@@ -157,7 +157,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                               np.empty((0, 0)), counts, exact, tuple(zip(lower, upper, strict=True)))
 
     # Use the same geometry as the existing SQL heatmap renderer.
-    bins = bounded_grid_shape(*counts, max_cells=plan.max_cells, max_side=plan.max_side)
+    bins = bounded_grid_shape(*counts, max_cells=plan.max_cells, max_side=plan.max_side, exact=exact)
     if bins[0] * bins[1] > MAX_NUMERIC_HEATMAP_CELLS:
         raise TrustedLiveResultLimitError(
             "The numeric heatmap exceeds its bounded aggregation memory budget. "

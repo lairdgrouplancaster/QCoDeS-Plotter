@@ -1386,7 +1386,7 @@ class loader(QtCore.QRunnable):
 
         counts = tuple(len(values) if values is not None else axis_limit + 1
                        for values in unique)
-        bins = self.processing._bounded_grid_shape(*counts)
+        bins = self.processing._bounded_grid_shape(*counts, exact=tuple(v is not None for v in unique))
         exact = [values is not None and len(values) <= count
                  for values, count in zip(unique, bins, strict=True)]
         axes = [

@@ -700,8 +700,12 @@ The coordinator keeps continuation readiness/fairness in `_ContinuationState`
 and retry attempts/deadlines in `_RetryState`. Reset and append paths share these
 records without expanding compact per-run arrays into individual objects.
 
-A progressive full-prefix verifier consumes at most one 4,096-row page per
-owner turn and re-evaluates the exact base priority at every boundary.
+A progressive full-prefix verifier consumes at most one page per owner turn
+and re-evaluates priority at every boundary. Ordinary pages carry up to
+4,096 rows. For completed, dense, single-signal 2D sweeps in reversed bands,
+the verifier checks up to 65,536 IDs per aggregate query and retains a single
+summary. Sampling and rendering reverse the order of the bands while
+preserving the acquisition order within each band.
 Progressive metadata is a per-run dependency. Strictly higher-tier work and a
 ready selected thumbnail or preview always win. Within the same tier, ordinary
 work receives at most three claims (one sibling metadata/thumbnail/preview

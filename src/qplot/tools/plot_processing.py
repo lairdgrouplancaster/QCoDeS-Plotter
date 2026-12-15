@@ -1142,7 +1142,7 @@ class PlotProcessor:
 
         return low, high
 
-    def _bounded_grid_shape(self, x_count, y_count, max_cells=None):
+    def _bounded_grid_shape(self, x_count, y_count, max_cells=None, *, exact=(True, True)):
         max_cells = (
             getattr(self, "max_heatmap_grid_cells", MAX_SQL_HEATMAP_GRID_CELLS)
             if max_cells is None
@@ -1154,7 +1154,7 @@ class PlotProcessor:
             MAX_SQL_HEATMAP_GRID_SIDE,
         )
         shape = bounded_grid_shape(
-            x_count, y_count, max_cells=max_cells, max_side=max_side
+            x_count, y_count, max_cells=max_cells, max_side=max_side, exact=exact
         )
         if shape[0] * shape[1] > MAX_AGGREGATED_HEATMAP_CELLS:
             raise OperationExecutionError(

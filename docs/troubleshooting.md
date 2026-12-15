@@ -277,8 +277,11 @@ second worker, and if left idle the schedule fully drains.
 
 A large current-QCoDeS regular run may need resumable full-prefix verification
 before qPlot can distinguish physical result rows from logical scientific
-points. It reads at most one 4,096-row metadata-only page per owner turn and
-yields and re-evaluates priority at every page boundary. Progressive metadata is
+points. It checks one page per turn and re-evaluates priority at every page
+boundary. Ordinary pages contain up to 4,096 rows. For completed spectra
+acquired in reversed bands, SQLite checks up to 65,536 rows at a time and
+returns a summary. **Pending** means verification is still in progress.
+**Unknown** means qPlot could not establish a reliable count. Progressive metadata is
 a dependency only for that run. Strictly higher-tier work and ready selected
 images always win; within the same tier, ordinary work receives at most three
 claims (one sibling metadata/thumbnail/preview sequence) before one paced
