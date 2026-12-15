@@ -63,12 +63,13 @@ All notable user-facing changes are recorded here.
 - Average complex heatmap readings before computing phase or magnitude.
   Keep the full measured extent when an axis reduces to one bin and reload
   the grid after navigation in a linked plot.
+- Keep a zoomed live heatmap at the selected resolution during refresh. Plot
+  CSV exports no longer switch briefly to the averaged grid for the whole scan.
 - Keep the selected row or column when opening a cut from a frozen slice menu.
 - Align a lone right-axis trace with the plot, allow earlier added traces to
   be removed and restore the right-axis range after cancelling an axis swap.
 - Make the Windows upgrade command work in PowerShell with spaces in the
   Python installation path.
-
 - Keep the Windows run list responsive while QCoDeS rapidly flushes points
   during a measurement. The reader still checks both read-only handles and
   validates the database and its sidecars before returning results.
@@ -90,8 +91,8 @@ All notable user-facing changes are recorded here.
 - Distinguish an exactly cancelling mean from a nonzero mean that underflows to
   zero, reporting unsupported statistics explicitly while retaining valid zero
   means and recorded sample precision.
-- Keep heatmap-cut color changes safe before data arrives or after a failed or
-  empty load. During an axis change, recolor the existing cut and marker using
+- Keep heatmap-cut colour changes safe before data arrives or after a failed or
+  empty load. During an axis change, recolour the existing cut and marker using
   their committed axes until the new data is ready.
 - Keep source heatmap markers at the committed cut position while cut axes are
   changing, preserving merged traces and correct rollback after cancellation.
@@ -108,7 +109,7 @@ All notable user-facing changes are recorded here.
 - Protect existing databases and sidecars from documentation screenshot outputs,
   including output paths that link to measurement files.
 - Close a cut's Custom Color dialog when its plot closes or a replaced database
-  invalidates the source, without applying a new color to the retired cut.
+  invalidates the source, without applying a new colour to the retired cut.
 - Keep valid visible samples in descending, reversing and phase-map traces when
   Clip to View is enabled, preserving acquisition order and full CSV data.
 - Plot the selected measurement when Return, keypad Enter or Ctrl+Return is
@@ -135,8 +136,8 @@ All notable user-facing changes are recorded here.
 - Prevent stale Window-menu actions from showing retired plots, including
   Minimize, Maximize and Full Screen after automatic source replacement.
 - Keep ready heatmap layers renderable while a promoted primary plot loads or
-  retries, using shared color limits that preserve manual ranges and include
-  the first primary data even when automatic color refresh is disabled.
+  retries, using shared colour limits that preserve manual ranges and include
+  the first primary data even when automatic colour refresh is disabled.
 - Close native plot-control menus with retired plots and ignore delayed copy,
   PDF and export actions, avoiding stale clipboard images and callback errors
   after database replacement.
@@ -147,7 +148,7 @@ All notable user-facing changes are recorded here.
   marker-size controls, including commits by Return, Tab or changing selection.
 - Preserve unrelated styles and axis assignments when changing one Appearance
   property across selected traces or heatmaps, including independent opacity
-  and visibility and the intended dots/markers toggle behavior.
+  and visibility and the intended dots/markers toggle behaviour.
 
 This release requires `qplotter-native==1.0.2`. No settings migrations are
 introduced.

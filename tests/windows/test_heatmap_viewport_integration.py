@@ -192,3 +192,36 @@ def test_nested_newer_sql_publication_owns_accepted_range_and_preview(tmp_path, 
             # Cropped detail results must never replace the full-run preview.
             assert previews == []
         assert_source_values(plot)
+
+
+def test_refresh_keeps_zoomed_grid_available_throughout_publication(tmp_path, monkeypatch):
+    """The monitor and Refresh button must never publish an intermediate overview."""
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=12) as (_window, plot):
+        overview = plot._viewport_state
+        zoom = subset(overview.full, .3, .7)
+        view(plot, zoom)
+        plot._reload_visible_heatmap_data()
+        idle(plot)
+        assert plot._viewport_state.displayed.matches(zoom)
+        assert_source_values(plot)
+        shape = plot.dataGrid.shape
+        published = []
+        original = plot._complete_plot_publication
+
+        def observe(worker):
+            original(worker)
+            published.append((plot.dataGrid.shape, worker.result.heatmap_axis_ranges))
+
+        monkeypatch.setattr(plot, "_complete_plot_publication", observe)
+        plot.refreshWindow(force=True)
+        idle(plot)
+        assert len(published) == 1
+        assert published[0][0] == shape
+        assert zoom.matches(AxisRanges.normalise(published[0][1]))
+        assert plot._viewport_state.full == overview.full
+        assert plot._viewport_state.full_view == overview.full_view
+        assert_source_values(plot)
+        plot._zoom_large_heatmap_to_all()
+        idle(plot)
+        assert plot._viewport_state.displayed is None
+        assert plot._viewport_state.full == overview.full

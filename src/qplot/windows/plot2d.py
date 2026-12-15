@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -32,6 +33,7 @@ from ._heatmap_resolution_state import HeatmapResolutionState
 from ._heatmap_resolution_ui import HeatmapResolutionUi
 from ._heatmap_viewport import (
     AxisRanges,
+    HeatmapOverview,
     HeatmapViewportController,
     HeatmapViewportState,
 )
@@ -42,6 +44,7 @@ from ._plot2d_sweeps import Plot2DSweepMixin
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
 from ._plot_marquee import _snapped_span
 from ._plot_publication import PublicationOutcome
+from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
 
 
@@ -397,6 +400,8 @@ class plot2d(
             is not ran.
         """
         plot_worker = worker if worker is not None else self.worker
+        if finished and self._viewport_state.displayed is not None and self._refine_heatmap_refresh(plot_worker):
+            return
         if not super().refreshPlot(finished, worker=worker):
             plot_worker.running = False
             return
@@ -597,6 +602,62 @@ class plot2d(
                 self._schedule_visible_heatmap_reload()
 
 
+    def _refine_heatmap_refresh(self, worker: Any) -> bool:
+        """Keep the committed zoom on screen until its replacement is ready.
+
+        Monitor ticks must rediscover the full extent of a growing scan. Do
+        not expose that intermediate grid to the renderer, cuts or CSV export.
+        Explicit viewport requests (including Zoom all) already specify the
+        desired display and must not be redirected.
+        """
+        controller = self._refresh_controller()
+        session = controller.session
+        if (session is None or not controller.publishing(worker) or session.request is None
+                or worker.is_cancelled()):
+            return False
+        request = session.request
+        result = worker.result
+        if result is None or not result.loaded_from_sql_heatmap:
+            return False
+        overview = request.heatmap_overview
+        if overview is not None:
+            # The final append may land between the two reads. Recheck the
+            # completed extent before this plot stops polling permanently.
+            if result.dataset_completed and not overview.completed:
+                controller.start(PlotRefreshRequest(request.operations))
+                return True
+            return False
+        if request.force_sql_heatmap or result.heatmap_axis_ranges is not None:
+            return False
+        if any(result.axis_param[k].name != self.axis_param[k].name for k in ("x", "y")):
+            return False
+        full = (AxisRanges.normalise(result.heatmap_source_axis_ranges)
+                or AxisRanges.normalise(self._axis_ranges_from_data(result.axis_data)))
+        edges = AxisRanges.normalise(self._axis_view_ranges_from_data(
+            result.heatmap_singleton_spans, result.axis_data,
+        ))
+        if full is None or edges is None:
+            return False
+
+        # Read the current view, not the previous query's clipped limits. A
+        # manual axis may extend into new rows while Auto follows the scan.
+        x, y = self._primary_heatmap_viewbox().viewRange()
+        visible = AxisRanges.normalise({
+            "x": full.x if self._axis_range_state("x").automatic else tuple(x),
+            "y": full.y if self._axis_range_state("y").automatic else tuple(y),
+        })
+        ranges = visible.visible_within(full) if visible is not None else None
+        if ranges is None or not controller.accepts(session) or worker.is_cancelled():
+            return False
+        controller.start(replace(
+            request, force_sql_heatmap=True, heatmap_axis_ranges=ranges.as_dict(),
+            heatmap_full_axis_ranges=full.as_dict(),
+            heatmap_overview=HeatmapOverview(full, edges, bool(result.dataset_completed)),
+            status_message=f"Loading visible data for {self.param.name}...",
+        ))
+        return True
+
+
     def _update_large_heatmap_state(self, worker: Any) -> None:
         publication = self._refresh_publication
         if publication is None:
@@ -607,11 +668,16 @@ class plot2d(
             displayed = AxisRanges.normalise(getattr(worker, "heatmap_axis_ranges", None))
             accepted = controller.accepted
             full, full_view = accepted.full, accepted.full_view
-            if displayed is None or full is None:
+            session = self._refresh_controller().session
+            request = session.request if session is not None else None
+            overview = request.heatmap_overview if request is not None else None
+            if displayed is not None and overview is not None:
+                full, full_view = overview.full, overview.full_view
+            elif displayed is None or full is None:
                 full = (AxisRanges.normalise(getattr(worker, "heatmap_source_axis_ranges", None))
-                        or AxisRanges.normalise(self._axis_ranges_from_data()))
+                        or AxisRanges.normalise(self._axis_ranges_from_data(self.axis_data)))
                 spans = getattr(worker, "heatmap_singleton_spans", DEFAULT_SINGLETON_SPANS)
-                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans))
+                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans, self.axis_data))
             state = HeatmapViewportState(True, full, full_view, displayed)
         controller.stage(publication, state)
 
@@ -689,10 +755,11 @@ class plot2d(
         return super().eventFilter(source, event)
 
 
-    def _axis_ranges_from_data(self) -> dict[str, tuple[float, float]] | None:
+    @staticmethod
+    def _axis_ranges_from_data(axis_data: Mapping[str, Any]) -> dict[str, tuple[float, float]] | None:
         ranges = {}
         for axis in ("x", "y"):
-            values = np.asarray(self.axis_data.get(axis, []), dtype=float)
+            values = np.asarray(axis_data.get(axis, []), dtype=float)
             finite = values[np.isfinite(values)]
             if finite.size == 0:
                 return None
@@ -707,14 +774,15 @@ class plot2d(
         return ranges
 
 
+    @staticmethod
     def _axis_view_ranges_from_data(
-            self,
             spans: tuple[float, float],
+            axis_data: Mapping[str, Any],
             ) -> dict[str, tuple[float, float]] | None:
         try:
             geometry = HeatmapGeometry.from_centres(
-                self.axis_data.get("x", []),
-                self.axis_data.get("y", []),
+                axis_data.get("x", []),
+                axis_data.get("y", []),
                 x_singleton_span=spans[0],
                 y_singleton_span=spans[1],
                 )

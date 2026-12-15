@@ -70,6 +70,15 @@ class HeatmapViewportState:
 
 
 @dataclass(frozen=True)
+class HeatmapOverview:
+    """Bounds of a fresh full read awaiting a matching zoomed display."""
+
+    full: AxisRanges
+    full_view: AxisRanges
+    completed: bool
+
+
+@dataclass(frozen=True)
 class ViewportRequest:
     ranges: AxisRanges | None
     full: AxisRanges
