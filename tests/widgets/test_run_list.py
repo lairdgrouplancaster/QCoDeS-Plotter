@@ -31,6 +31,10 @@ class RunListTooltipTestCase(unittest.TestCase):
             run_list.set_metadata_loading(("pending",))
 
             self.assertEqual(item.text(duration), "Loading…")
+            points = column("Setpoints")
+            self.assertEqual(item.text(points), "Pending")
+            self.assertTrue(item.data(points, treeWidgets.METADATA_LOADING_ROLE))
+            self.assertIn("Pending", item.data(points, QtCore.Qt.ItemDataRole.AccessibleTextRole))
             self.assertEqual(item.text(column("Status")), "Completed")
             self.assertEqual(item.text(column("Name")), "unknown")
             self.assertTrue(item.data(duration, treeWidgets.METADATA_LOADING_ROLE))
@@ -48,6 +52,8 @@ class RunListTooltipTestCase(unittest.TestCase):
 
             run_list.set_metadata_loading(("pending",), loading=False)
             self.assertEqual(item.text(duration), "2.0 s")
+            self.assertEqual(item.text(points), "Unknown")
+            self.assertFalse(item.data(points, treeWidgets.METADATA_LOADING_ROLE))
             self.assertFalse(item.loading_columns)
         finally:
             run_list.deleteLater()

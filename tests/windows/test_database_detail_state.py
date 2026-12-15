@@ -60,14 +60,16 @@ def test_metadata_loading_tracks_independent_snapshot_stages(tmp_path, monkeypat
                 window, path, [1], None, {}, expensive=expensive,
             )
         assert len(workers) == 2
-        assert all(text(name) == "Loading…" for name in ("Status", "Setpoints", "Size"))
+        assert text("Status") == text("Size") == "Loading…"
+        assert text("Setpoints") == "Pending"
 
         DatabaseActionsMixin._detail_batch_ready(
             window, 1, path, {1: {"guid": "pending", "is_completed": True}}, expensive=False,
         )
         assert text("Status") == "Completed"
         assert text("Duration") == "Unknown"
-        assert text("Setpoints") == text("Size") == "Loading…"
+        assert text("Setpoints") == "Pending"
+        assert text("Size") == "Loading…"
         DatabaseActionsMixin._detail_finished(window, 1, path, None, expensive=False)
         assert text("Size") == "Loading…"
 

@@ -627,12 +627,14 @@ class RunList(qtw.QTreeWidget):
             column = self.cols.index(name)
             value = values[column]
             pending = name in item.loading_columns and value in ("Unknown", "")
-            item.setText(column, "Loading…" if pending else value)
+            pending_text = "Pending" if name == "Setpoints" else "Loading…"
+            description = "Pending setpoint count" if name == "Setpoints" else "Loading run metadata"
+            item.setText(column, pending_text if pending else value)
             item.setData(column, METADATA_LOADING_ROLE, pending)
             item.setData(column, QtCore.Qt.ItemDataRole.AccessibleTextRole,
-                         "Loading run metadata" if pending else None)
+                         description if pending else None)
             if pending:
-                item.setToolTip(column, "Loading run metadata…")
+                item.setToolTip(column, description + "…")
 
     def updateRuns(self, runs):
         """

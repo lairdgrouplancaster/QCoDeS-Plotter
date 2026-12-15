@@ -780,6 +780,9 @@ class PlotActionsMixin:
                 return
         elif preview.database_instance != instance:
             return
+        if getattr(result, "dataset_completed", None) is True:
+            # Physical rows identify the displayed prefix, not the setpoint count.
+            plot_preview["_completed_result_count"] = getattr(result, "dataset_length_at_start", None)
         preview.publish_plot_preview(key.guid, plot_preview)
 
     @QtCore.pyqtSlot(object, object, tuple)

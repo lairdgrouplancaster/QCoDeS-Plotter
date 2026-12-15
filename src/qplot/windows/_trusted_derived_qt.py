@@ -725,6 +725,9 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if status not in {"ok", "empty"} and not previews:
             previews = [self._unavailable_preview(guid, description)]
         if kind is TrustedWorkKind.THUMBNAIL:
+            fill = getattr(self._window.infoBox.preview, "fill_plot_placeholders", None)
+            if callable(fill):
+                previews = fill(guid, previews)
             self._window.RunList.set_run_previews(guid, previews)
             self._window.RunList.set_run_preview_generating(guid, False)
         elif kind is TrustedWorkKind.PREVIEW:

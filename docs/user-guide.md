@@ -357,6 +357,9 @@ progress.
 
 The run table gives a compact view of each run, including measurements,
 setpoints, start time, completion state, duration, and estimated size.
+**Pending** means qPlot is still checking the setpoint count. **Unknown**
+means it could not verify the count. Opening a plot can supply a missing
+thumbnail and preview even when the number of setpoints remains unknown.
 Regular scalar measurements with three or more dimensions also report
 setpoint counts. For runs containing different measurement grids, the table
 shows the largest measurement's count. The info pane also shows per-axis

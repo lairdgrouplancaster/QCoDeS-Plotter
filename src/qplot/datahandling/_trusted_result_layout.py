@@ -2664,7 +2664,11 @@ class ResultLayoutQueries:
                 slow_count,
                 min(slow_count, _TRUSTED_REGULAR_LAYOUT_ANCHOR_ROWS),
             )
-            fast_indexes = tuple(sorted({0, fast_count // 2, fast_count - 1}))
+            # Mirroring an even-width sweep exchanges the two central
+            # coordinates. Probe both so a reversed row can match its peer.
+            fast_indexes = tuple(sorted({
+                0, (fast_count - 1) // 2, fast_count // 2, fast_count - 1,
+            }))
         requests = tuple(
             (
                 pattern,

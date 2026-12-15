@@ -70,6 +70,9 @@ now include run numbers, quantities and units by default. Clear
 
 ### Fixed
 
+- Restore missing previews from opened plots and recognise wide 2D sweeps
+  that reverse direction on alternate rows. The Setpoints column shows
+  **Pending** while qPlot checks a count and **Unknown** if it cannot verify it.
 - Average complex heatmap readings before computing phase or magnitude.
   Keep the full measured extent when an axis reduces to one bin and reload
   the grid after navigation in a linked plot.
