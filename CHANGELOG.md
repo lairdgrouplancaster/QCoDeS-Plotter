@@ -76,6 +76,8 @@ now include run numbers, quantities and units by default. Clear
   show their previews in frequency order. When a long axis exceeds the
   coordinate memory limit, preserve the individual settings on a short axis
   where the display budget allows.
+- Keep the run thumbnail and preview labelled **3D** when taking a cut
+  or freezing a slice.
 - Restore missing previews from opened plots and recognise wide 2D sweeps
   that reverse direction on alternate rows. The Setpoints column shows
   **Pending** while qPlot checks a count and **Unknown** if it cannot verify it.

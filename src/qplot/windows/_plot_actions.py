@@ -884,7 +884,11 @@ class PlotActionsMixin:
 
         self.windows.append(win)
         sync_close_all_plots_actions(self)
-        win._plot_preview_sink = self._publish_displayed_plot_preview
+        # Only original measurements can supply a missing run preview.
+        # Cuts and frozen planes subclass these plots and reuse the source
+        # parameter name, but represent only a subset of its coordinates.
+        if widget in (plot1d, plot2d):
+            win._plot_preview_sink = self._publish_displayed_plot_preview
 
         win.closed.connect(self.onClose)
         database_replaced = getattr(win, "database_replaced", None)

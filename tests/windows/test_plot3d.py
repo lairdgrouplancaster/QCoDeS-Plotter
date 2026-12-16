@@ -673,6 +673,47 @@ def test_live_probes_follow_slice_axes_and_retire_on_close(tmp_path, main, qappl
     assert not errors
 
 
+@pytest.mark.parametrize("view", ["horizontal", "vertical", "depth", "frozen"])
+def test_slice_and_cut_keep_volume_thumbnail_and_preview(tmp_path, main, view):
+    window, errors = main
+    path = tmp_path / "volume.db"
+    guid = build_volume(path)
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    preview = window.infoBox.preview
+    window.infoBox.setCurrentWidget(preview)
+    window.RunList.setCurrentItem(window.RunList._item_for_guid(guid))
+    wait_for(lambda: preview.current_guid == guid and guid in preview.cache)
+
+    def check_volume():
+        cell = window.RunList.preview_cells[guid]
+        for widget, name in ((cell, "measurementPreviewUnsupported"), (preview, "previewUnsupported")):
+            label = widget.findChild(qtw.QLabel, name)
+            assert label is not None and label.text() == "3D", name
+        assert preview.cache[guid][0]["unsupported"]
+        assert guid not in preview._plot_previews
+
+    check_volume()
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    source = window.windows[0]
+    check_volume()
+    if view == "frozen":
+        source.freeze_slice_action.trigger()
+        wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[1]))
+        check_volume()
+        window.windows[1].openSweep("h")
+    else:
+        source._context_menu_action(f"{view.title()} cut").trigger()
+    expected = 3 if view == "frozen" else 2
+    wait_for(lambda: len(window.windows) == expected and loaded(window.windows[-1]))
+    assert len(window.windows[-1].axis_data["y"]) > 1
+    check_volume()
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+    assert not errors
+
+
 def test_cuts_follow_pin_processed_depth_and_csv(tmp_path, main):
     window, errors = main
     path = tmp_path / "volume.db"
