@@ -11,18 +11,30 @@ import pytest
 
 pytestmark = pytest.mark.pure
 
-# Jobs that must succeed in both scopes.
+# Jobs that must succeed in every tier.
 CORE_JOBS = (
     "ci-plan", "lint", "application-artifacts", "native-linux", "native-windows",
     "static-analysis", "platform-windows", "platform-macos-arm64",
     "platform-macos-intel",
 )
-# Jobs that must succeed in full validation and be skipped in routine runs. The
+# Jobs that must succeed in both higher tiers and be skipped in routine runs. The
 # macOS native builds are inline in the routine macOS check rows.
-FULL_JOBS = (
+HIGHER_TIER_JOBS = (
     "native-macos-arm64", "native-macos-intel", "platform-linux", "coverage",
     "coverage-report", "package",
 )
+
+
+def test_gate_depends_on_every_other_job():
+    path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+    if not path.is_file():
+        pytest.skip("Hosted workflow is not included in sdists")
+    body = path.read_text().split("\njobs:\n", 1)[1]
+    jobs = set(re.findall(r"^  ([a-z0-9-]+):$", body, re.M))
+    gate_job = body.split("  required-checks:\n", 1)[1]
+    needs = set(re.search(r"needs: \[([^]]+)\]", gate_job)[1].split(", "))
+    assert needs == jobs - {"required-checks"} == {*CORE_JOBS, *HIGHER_TIER_JOBS}
+    assert all(f"needs.{name}.result" in gate_job for name in needs)
 
 
 @pytest.fixture
@@ -37,12 +49,12 @@ def gate():
     assert "if: always()" in job
     script = textwrap.dedent(job.split("        run: |\n", 1)[1])
 
-    def run(scope, overrides=None):
+    def run(tier, overrides=None):
         results = {f"needs.{name}.result": "success" for name in CORE_JOBS}
         results.update({
-            "needs.ci-plan.outputs.full-validation": scope,
-            **{f"needs.{name}.result": "success" if scope == "true" else "skipped"
-               for name in FULL_JOBS},
+            "needs.ci-plan.outputs.tier": tier,
+            **{f"needs.{name}.result": "skipped" if tier == "routine" else "success"
+               for name in HIGHER_TIER_JOBS},
         })
         results.update(overrides or {})
         expanded = re.sub(
@@ -55,36 +67,37 @@ def gate():
     return run
 
 
-@pytest.mark.parametrize("scope", ["true", "false"])
-def test_gate_accepts_the_complete_selected_scope(gate, scope):
-    result = gate(scope)
+@pytest.mark.parametrize("tier", ["routine", "intermediate", "comprehensive"])
+def test_gate_accepts_the_complete_selected_tier(gate, tier):
+    result = gate(tier)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("scope", ["true", "false"])
+@pytest.mark.parametrize("tier", ["routine", "intermediate", "comprehensive"])
 @pytest.mark.parametrize("job", CORE_JOBS)
-@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
-def test_core_checks_cannot_be_skipped_or_fail_in_either_scope(gate, scope, job, result):
-    assert gate(scope, {f"needs.{job}.result": result}).returncode != 0
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", ""])
+def test_core_checks_cannot_be_skipped_or_fail_in_any_tier(gate, tier, job, result):
+    assert gate(tier, {f"needs.{job}.result": result}).returncode != 0
 
 
-@pytest.mark.parametrize("scope", ["true", "false"])
-@pytest.mark.parametrize("job", FULL_JOBS)
+@pytest.mark.parametrize("tier", ["routine", "intermediate", "comprehensive"])
+@pytest.mark.parametrize("job", HIGHER_TIER_JOBS)
 @pytest.mark.parametrize("result", ["failure", "cancelled", ""])
-def test_optional_checks_never_hide_a_failure(gate, scope, job, result):
-    assert gate(scope, {f"needs.{job}.result": result}).returncode != 0
+def test_optional_checks_never_hide_a_failure(gate, tier, job, result):
+    assert gate(tier, {f"needs.{job}.result": result}).returncode != 0
 
 
-@pytest.mark.parametrize("job", FULL_JOBS)
-def test_full_validation_requires_every_full_only_job(gate, job):
-    assert gate("true", {f"needs.{job}.result": "skipped"}).returncode != 0
+@pytest.mark.parametrize("tier", ["intermediate", "comprehensive"])
+@pytest.mark.parametrize("job", HIGHER_TIER_JOBS)
+def test_higher_tiers_reject_an_unexpectedly_skipped_job(gate, tier, job):
+    assert gate(tier, {f"needs.{job}.result": "skipped"}).returncode != 0
 
 
-@pytest.mark.parametrize("scope", ["", "unknown", "TRUE"])
-def test_missing_or_invalid_scope_cannot_pass(gate, scope):
-    assert gate(scope).returncode != 0
+@pytest.mark.parametrize("tier", ["", "unknown", "true", "false", "full", "Routine"])
+def test_missing_or_invalid_tier_cannot_pass(gate, tier):
+    assert gate(tier).returncode != 0
 
 
-@pytest.mark.parametrize("job", ["native-macos-arm64", "native-macos-intel"])
-def test_routine_scope_rejects_an_unexpected_dedicated_macos_native_build(gate, job):
-    assert gate("false", {f"needs.{job}.result": "success"}).returncode != 0
+@pytest.mark.parametrize("job", HIGHER_TIER_JOBS)
+def test_routine_tier_rejects_jobs_that_should_not_have_run(gate, job):
+    assert gate("routine", {f"needs.{job}.result": "success"}).returncode != 0

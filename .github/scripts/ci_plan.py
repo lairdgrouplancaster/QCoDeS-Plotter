@@ -1,4 +1,8 @@
-"""Keep routine desktop CI lean; validate every Python fully before releases."""
+"""Choose the routine, intermediate or comprehensive CI tier for one run.
+
+Each path belongs to the lowest tier whose allowlist names it, and a run uses
+the highest tier of any changed path. Unlisted paths need comprehensive CI.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,58 @@ from pathlib import Path
 
 PYTHON_VERSIONS = ("3.12", "3.13", "3.14")
 PROJECT_FILE = Path(__file__).resolve().parents[2] / "pyproject.toml"
+# Ordered from least to most coverage.
+TIERS = ("routine", "intermediate", "comprehensive")
+
+# Application modules outside the routine allowlist that only compute, plan
+# bounded reads or present results. Modules that open databases, protect files,
+# choose writable paths or supervise processes must stay out of this list.
+# Calling the protected readers is fine: they own the boundary. The three modules
+# that use SQLite directly open only private temporary or in-memory data.
+INTERMEDIATE_MODULES = frozenset(f"src/qplot/{name}.py" for name in (
+    "_desktop_associations", "_desktop_bootstrap", "_desktop_shortcut", "_desktop_sidecars",
+    "_icons", "_macos_identity", "_macos_window", "_metadata", "_number_formatting",
+    "_testdata_samples", "_testdata_specifications", "_update_presentation", "_version", "_windows_launcher",
+    "desktop", "diagnostics", "updates",
+    "datahandling/_database_info", "datahandling/_numeric_arrays",
+    "datahandling/_trusted_cache_codec", "datahandling/_trusted_grid_sampling",
+    "datahandling/_trusted_preview_raster", "datahandling/_trusted_query_metadata",
+    "datahandling/_trusted_result_layout", "datahandling/complex_data",
+    "datahandling/csv_export", "datahandling/dimensions", "datahandling/export_data",
+    "datahandling/heatmap_reduction", "datahandling/measurement_exception",
+    "datahandling/numeric_samples", "datahandling/parameter_data",
+    "datahandling/plot_progress", "datahandling/run_metadata", "datahandling/source_activity",
+    "datahandling/trusted_array_preview", "datahandling/trusted_derived_rendering",
+    "datahandling/trusted_heatmap", "datahandling/trusted_live_queries",
+    "datahandling/trusted_plot", "datahandling/trusted_presentation", "datahandling/trusted_query_types",
+    "datahandling/trusted_snapshot", "datahandling/trusted_work_coordinator",
+    "datahandling/trusted_work_scheduler", "datahandling/volume",
+    "tools/volume_worker", "tools/worker",
+    "windows/_database_actions", "windows/_database_detail_controller",
+    "windows/_database_detail_state", "windows/_database_detail_ui",
+    "windows/_database_load_controller", "windows/_database_load_publication",
+    "windows/_database_load_state", "windows/_database_load_ui",
+    "windows/_database_observation", "windows/_database_refresh_controller",
+    "windows/_database_refresh_ui", "windows/_snapshot_session", "windows/_trusted_derived_qt",
+))
+# Development files whose whole effect is exercised by intermediate CI, which
+# keeps every packaging and installation check, or that no CI tier runs. The CI
+# matrix, release tools and Windows privilege scripts are deliberately absent.
+INTERMEDIATE_FILES = frozenset({
+    ".github/coverage-combine.toml", ".github/coverage-subprocess.toml",
+    ".github/pytest-compatibility.txt", ".github/pytest-compatibility-routine.txt",
+    ".github/pytest-subprocess-coverage.txt",
+    ".github/workflows/documentation.yml", ".github/workflows/extended-checks.yml",
+    ".gitattributes", ".gitignore", "MANIFEST.in",
+    ".readthedocs.yaml", "mkdocs.yml", "debug.log", "limits-mockup.html",
+    "requirements/analysis.txt", "requirements/docs.txt",
+    "requirements/images.txt", "requirements/screenshots.txt",
+    "scripts/README.md", "scripts/benchmark_metrics.py", "scripts/benchmark_plot_launch.py",
+    "scripts/capture_demo_screenshots.py", "scripts/check_typing_inventory.py",
+    "scripts/docs_hooks.py", "scripts/extended_checks.py", "scripts/render_icons.py",
+    "scripts/report_ci_runs.py", "scripts/update_ci_timings.py",
+    "scripts/validate_distribution.py", "scripts/write_build_info.py",
+})
 
 
 def minimum_pyqt6_version(project_file: Path = PROJECT_FILE) -> str:
@@ -42,21 +98,77 @@ def routine_path(path: str) -> bool:
     ))
 
 
-def routine_diff(base_sha: str) -> bool:
+def path_tier(path: str) -> str:
+    """Return the lowest tier that adequately checks a change to one path."""
+    if routine_path(path):
+        return "routine"
+    if (
+        path in INTERMEDIATE_MODULES or path in INTERMEDIATE_FILES
+        # Full suites on Windows, Apple Silicon and Linux exercise test changes.
+        or path.startswith("tests/")
+        # Repository notes such as AGENTS.md.
+        or ("/" not in path and path.endswith(".md"))
+    ):
+        return "intermediate"
+    return "comprehensive"
+
+
+def git_output(*arguments: str) -> bytes | None:
+    try:
+        return subprocess.run(["git", *arguments], capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def only_typing_lists_changed(base_sha: str) -> bool:
+    """Every new module edits the mypy lists, which all tiers check identically."""
+    remaining = []
+    for revision in (base_sha, "HEAD"):
+        text = git_output("show", f"{revision}:pyproject.toml")
+        try:
+            project = tomllib.loads((text or b"").decode("utf-8"))
+        except ValueError:
+            return False
+        if "project" not in project:
+            return False
+        # Only the two inventory entries are exempt, never mypy settings or overrides.
+        try:
+            files = project["tool"]["mypy"]["files"]
+            deferred = project["tool"]["qplot"]["typing"]["deferred"]
+        except (KeyError, TypeError):
+            return False
+        if not isinstance(files, list) or not all(isinstance(path, str) for path in files):
+            return False
+        if not isinstance(deferred, dict) or not all(isinstance(reason, str) for reason in deferred.values()):
+            return False
+        del project["tool"]["mypy"]["files"]
+        del project["tool"]["qplot"]["typing"]["deferred"]
+        # repr distinguishes values such as true and 1, which compare equal.
+        remaining.append(repr(project))
+    return remaining[0] == remaining[1]
+
+
+def diff_tier(base_sha: str) -> str:
     """Require a complete, non-empty comparison before reducing coverage."""
     if not re.fullmatch(r"[0-9a-f]{40}", base_sha) or base_sha == "0" * 40:
-        return False
+        return "comprehensive"
     # Include both paths of a rename, even when a build input moves into docs.
-    try:
-        result = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD", "--"],
-            capture_output=True, check=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return False
-    if not result.stdout.endswith(b"\0"):
-        return False
-    return all(routine_path(path) for path in os.fsdecode(result.stdout[:-1]).split("\0"))
+    diff = git_output("diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD", "--")
+    if not diff or not diff.endswith(b"\0"):
+        return "comprehensive"
+    tiers = {
+        "intermediate" if path == "pyproject.toml" and only_typing_lists_changed(base_sha)
+        else path_tier(path)
+        for path in os.fsdecode(diff[:-1]).split("\0")
+    }
+    return max(tiers, key=TIERS.index)
+
+
+DIFF_REASONS = {
+    "routine": "Only routine application, test or documentation files changed.",
+    "intermediate": "Substantial changes outside the routine and comprehensive-only areas.",
+    "comprehensive": "Sensitive or unrecognised changes, or no reliable comparison.",
+}
 
 
 def validation_mode(
@@ -64,23 +176,26 @@ def validation_mode(
     ref: str,
     full_validation: str,
     base_sha: str = "",
-) -> tuple[bool, str]:
+    intermediate_validation: str = "false",
+) -> tuple[str, str]:
     """A release, schedule or explicit full request always wins over the diff."""
     if ref.startswith("refs/tags/"):
-        return True, "Release tag requires full validation."
+        return "comprehensive", "Release tag requires comprehensive validation."
     if event_name == "schedule":
-        return True, "Weekly validation."
+        return "comprehensive", "Weekly validation."
     if full_validation == "true":
-        return True, "Full validation explicitly requested."
-    if full_validation != "false":
-        return True, "Validation override unavailable or invalid."
+        return "comprehensive", "Comprehensive validation explicitly requested."
+    if full_validation != "false" or intermediate_validation not in {"true", "false"}:
+        return "comprehensive", "Validation override unavailable or invalid."
+    requested = "intermediate" if intermediate_validation == "true" else "routine"
     if event_name in {"push", "pull_request"}:
-        if routine_diff(base_sha):
-            return False, "Only routine application, test or documentation files changed."
-        return True, "Sensitive or unrecognised changes, or no reliable comparison."
+        tier = diff_tier(base_sha)
+        if TIERS.index(requested) > TIERS.index(tier):
+            return requested, "Intermediate validation explicitly requested."
+        return tier, DIFF_REASONS[tier]
     if event_name in {"workflow_dispatch", "workflow_call"}:
-        return False, "Routine validation explicitly requested."
-    return True, "Unknown event requires full validation."
+        return requested, f"{requested.capitalize()} validation explicitly requested."
+    return "comprehensive", "Unknown event requires comprehensive validation."
 
 
 # macOS runners are the scarce resource, so each macOS runner also performs the
@@ -90,8 +205,8 @@ def validation_mode(
 # platforms keep separate installation jobs.
 FOLDED_INSTALLATIONS = frozenset({"macos-arm64", "macos-intel"})
 # Routine runs build the native wheel inside the single macOS job instead of
-# waiting for a separate runner. Full and release runs keep the dedicated native
-# jobs, which publish the artifacts that release preparation consumes.
+# waiting for a separate runner. Higher tiers have several consumers of each wheel
+# and keep the dedicated native jobs, whose artifacts release preparation consumes.
 INLINE_NATIVE_BUILDS = {
     "macos-arm64": ("cp311-macosx_arm64", "arm64"),
     "macos-intel": ("cp311-macosx_x86_64", "x86_64"),
@@ -106,7 +221,7 @@ PARTITIONS = {"windows-x64": 4, "macos-arm64": 2}
 ROUTINE_INSTALLATIONS = {"windows-x64": ("3.14",)}
 
 
-def check_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]]:
+def check_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
     minimum = minimum_pyqt6_version()
     entries = []
 
@@ -129,30 +244,50 @@ def check_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]]:
             entries.extend({**row, "suite": "full", "partition": f"{index}/{partitions}"}
                            for index in range(1, partitions + 1))
         else:
-            test_list = "pytest-compatibility.txt" if full_validation else "pytest-compatibility-routine.txt"
+            test_list = "pytest-compatibility-routine.txt" if tier == "routine" else "pytest-compatibility.txt"
             entries.append({**row, "suite": "compatibility", "test-list": f".github/{test_list}"})
 
-    if full_validation:
+    def add_all_versions(platform: str) -> None:
+        for version in PYTHON_VERSIONS:
+            add(platform, version, "latest", PARTITIONS.get(platform, 0))
+        for version in PYTHON_VERSIONS:
+            add(platform, version, minimum, installation=platform in FOLDED_INSTALLATIONS)
+
+    if tier == "comprehensive":
         for platform in RUNNERS:
-            for version in PYTHON_VERSIONS:
-                add(platform, version, "latest", PARTITIONS.get(platform, 0))
-            for version in PYTHON_VERSIONS:
-                add(platform, version, minimum, installation=platform in FOLDED_INSTALLATIONS)
-    else:
+            add_all_versions(platform)
+    elif tier == "intermediate":
+        # Contains every routine combination. The full suites run on the newest
+        # Python; Linux coverage and packaging add full suites on 3.14 and 3.12.
+        add("windows-x64", "3.14", "latest", PARTITIONS["windows-x64"])
+        add("windows-x64", "3.12", minimum)
+        add("windows-x64", "3.13", "latest")
+        add("macos-arm64", "3.14", "latest", PARTITIONS["macos-arm64"])
+        for version in PYTHON_VERSIONS:
+            add("macos-arm64", version, minimum, installation=True)
+        # Intel has no full suite, so these rows alternate the two Qt versions.
+        add("macos-intel", "3.12", "latest", installation=True)
+        add("macos-intel", "3.13", minimum, installation=True)
+        add("macos-intel", "3.14", "latest", installation=True)
+        # Linux runners are plentiful and these jobs last about three minutes.
+        add_all_versions("linux-x86_64")
+    elif tier == "routine":
         add("windows-x64", "3.14", "latest", PARTITIONS["windows-x64"])
         add("windows-x64", "3.12", minimum)
         add("windows-x64", "3.13", "latest")
         add("macos-arm64", "3.14", "latest", inline_native=True, installation=True)
         add("macos-intel", "3.12", "latest", inline_native=True, installation=True)
+    else:
+        raise ValueError(f"Unknown CI tier: {tier!r}")
     return {"include": entries}
 
 
-def installation_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]]:
+def installation_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
     entries = []
     for platform, (runner, name) in RUNNERS.items():
         if platform in FOLDED_INSTALLATIONS:
             continue  # Performed by that platform's check rows marked "installation".
-        versions = PYTHON_VERSIONS if full_validation else ROUTINE_INSTALLATIONS.get(platform, ())
+        versions = ROUTINE_INSTALLATIONS.get(platform, ()) if tier == "routine" else PYTHON_VERSIONS
         entries.extend({
             "platform": platform,
             "os-name": name,
@@ -163,10 +298,10 @@ def installation_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]
     return {"include": entries}
 
 
-def platform_matrices(full_validation: bool) -> dict[str, dict]:
+def platform_matrices(tier: str) -> dict[str, dict]:
     """Keep each consumer dependent only on its own platform's native build."""
-    checks = check_matrix(full_validation)["include"]
-    installations = installation_matrix(full_validation)["include"]
+    checks = check_matrix(tier)["include"]
+    installations = installation_matrix(tier)["include"]
     result = {}
     for platform in RUNNERS:
         rows = [row for row in installations if row["platform"] == platform]
@@ -182,22 +317,22 @@ def platform_matrices(full_validation: bool) -> dict[str, dict]:
 
 def main() -> None:
     event = os.environ.get("GITHUB_EVENT_NAME", "")
-    full_validation, reason = validation_mode(
+    tier, reason = validation_mode(
         event,
         os.environ.get("GITHUB_REF", ""),
         os.environ.get("QPLOT_FULL_VALIDATION", ""),
         os.environ.get("QPLOT_BASE_SHA", ""),
+        os.environ.get("QPLOT_INTERMEDIATE_VALIDATION", ""),
     )
-    platforms = platform_matrices(full_validation)
     outputs = {
-        "full-validation": str(full_validation).lower(),
-        "platforms": json.dumps(platforms, separators=(",", ":")),
+        "tier": tier,
+        "platforms": json.dumps(platform_matrices(tier), separators=(",", ":")),
         "reason": reason,
     }
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         for key, value in outputs.items():
             output.write(f"{key}={value}\n")
-    summary = f"CI mode: {'full' if full_validation else 'routine'}. {reason}"
+    summary = f"CI tier: {tier}. {reason}"
     print(summary)
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary_path).open("a", encoding="utf-8") as output:

@@ -394,7 +394,9 @@ jobs:
   platform-wheels:
     name: ${{ matrix.os-name }} compiler-free installations Python ${{ matrix.python-version }}
     # macOS installation checks run inside its check rows (see "installation").
-    if: ${{ inputs.has-installations == 'true' }}
+    # Only an explicit "false" may skip them. Any other value runs this job, so a
+    # planning error fails on an empty matrix instead of passing as a skip.
+    if: ${{ inputs.has-installations != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:

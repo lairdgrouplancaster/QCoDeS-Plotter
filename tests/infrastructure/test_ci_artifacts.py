@@ -8,6 +8,9 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.pure
+HIGHER_TIERS = (
+    "if: needs.ci-plan.outputs.tier == 'intermediate' || needs.ci-plan.outputs.tier == 'comprehensive'"
+)
 
 
 @pytest.fixture
@@ -59,7 +62,7 @@ def test_each_platform_waits_only_for_its_own_native_build(workflow, name, platf
     if name.startswith('macos'):
         # Routine runs build the macOS native wheel inside the one macOS check row.
         assert 'needs: [ci-plan]' in native
-        assert "if: needs.ci-plan.outputs.full-validation == 'true'" in native
+        assert HIGHER_TIERS in native
     else:
         assert 'needs:' not in native
         assert '\n    if:' not in native
@@ -80,14 +83,14 @@ def test_each_platform_waits_only_for_its_own_native_build(workflow, name, platf
     assert "['has-installations']" in consumer
     assert 'reuse-native: ${{ inputs.reuse-native || false }}' in consumer
     if name == 'linux':
-        assert "if: needs.ci-plan.outputs.full-validation == 'true'" in consumer
+        assert HIGHER_TIERS in consumer
     elif name.startswith('macos'):
         condition = consumer.split('\n    if: >-\n', 1)[1].split('\n    uses:', 1)[0]
         assert '!cancelled()' in condition
         assert "needs.ci-plan.result == 'success'" in condition
         assert "needs.application-artifacts.result == 'success'" in condition
         assert f"needs.native-{name}.result == 'success'" in condition
-        assert "needs.ci-plan.outputs.full-validation == 'false'" in condition
+        assert "needs.ci-plan.outputs.tier == 'routine'" in condition
         assert f"needs.native-{name}.result == 'skipped'" in condition
     else:
         assert '\n    if:' not in consumer
@@ -183,9 +186,9 @@ def test_publication_native_builds_are_arch_specific_and_manylinux_repaired(work
     assert 'macos-15-intel' in text
 
 
-@pytest.mark.parametrize('full_validation', [False, True], ids=['routine', 'full'])
-def test_every_selected_platform_runs_installed_smoke_and_full_covers_all_versions(
-    workflow, full_validation,
+@pytest.mark.parametrize('tier', ['routine', 'intermediate', 'comprehensive'])
+def test_every_selected_platform_runs_installed_smoke_and_higher_tiers_cover_all_versions(
+    workflow, tier,
 ):
     workflows, repository = workflow
     project = tomllib.loads((repository / 'pyproject.toml').read_text())['project']
@@ -202,22 +205,22 @@ def test_every_selected_platform_runs_installed_smoke_and_full_covers_all_versio
     wheels = job(workflows['platform'], 'platform-wheels')
     assert 'matrix: ${{ fromJSON(inputs.installations) }}' in wheels
     planner = runpy.run_path(str(repository / '.github/scripts/ci_plan.py'))
-    entries = planner['installation_matrix'](full_validation)['include']
+    entries = planner['installation_matrix'](tier)['include']
     # macOS runs its installation checks inside its check rows, in their own venvs.
     folded = {
         ('macos-arm64' if row['os'] == 'macos-latest' else 'macos-intel', row['python-version'])
-        for row in planner['check_matrix'](full_validation)['include'] if row.get('installation')
+        for row in planner['check_matrix'](tier)['include'] if row.get('installation')
     }
-    separate = {'windows-x64'} | ({'linux-x86_64'} if full_validation else set())
+    separate = {'windows-x64'} | (set() if tier == 'routine' else {'linux-x86_64'})
     assert {entry['platform'] for entry in entries} == separate
     assert all(entry['python-version'] in supported for entry in entries)
     selected = {(entry['platform'], entry['python-version']) for entry in entries} | folded
     platforms = separate | {'macos-arm64', 'macos-intel'}
-    if full_validation:
+    if tier != 'routine':
         assert selected == {(platform, version) for platform in platforms for version in supported}
     else:
         assert selected == {('windows-x64', '3.14'), ('macos-arm64', '3.14'), ('macos-intel', '3.12')}
-    assert len(entries) + len(folded) == len(platforms) * (len(supported) if full_validation else 1)
+    assert len(entries) + len(folded) == len(platforms) * (1 if tier == 'routine' else len(supported))
     for entry in entries:
         assert entry['native-artifact'] == f"qplotter-native-{entry['platform']}"
     assert 'python-version: ${{ matrix.python-version }}' in wheels
@@ -242,20 +245,20 @@ def test_pytest_cannot_shadow_the_installed_pair(workflow):
     assert '"-m", "pytest", "-o", "pythonpath="' in windows
 
 
-@pytest.mark.parametrize('full_validation', [False, True], ids=['routine', 'full'])
-def test_application_matrices_drop_311_but_keep_native_abi_build(workflow, full_validation):
+@pytest.mark.parametrize('tier', ['routine', 'intermediate', 'comprehensive'])
+def test_application_matrices_drop_311_but_keep_native_abi_build(workflow, tier):
     workflows, repository = workflow
     checks = job(workflows['platform'], 'checks')
     assert 'matrix: ${{ fromJSON(inputs.checks) }}' in checks
     planner = runpy.run_path(str(repository / '.github/scripts/ci_plan.py'))
-    entries = planner['check_matrix'](full_validation)['include']
+    entries = planner['check_matrix'](tier)['include']
     platforms = {'windows-2025', 'macos-latest', 'macos-15-intel'}
-    if full_validation:
+    if tier != 'routine':
         platforms.add('ubuntu-latest')
     versions = {'3.12', '3.13', '3.14'}
     assert {entry['os'] for entry in entries} == platforms
     assert {entry['python-version'] for entry in entries} == versions
-    if full_validation:
+    if tier != 'routine':
         assert {(entry['os'], entry['python-version']) for entry in entries} == {
             (platform, version) for platform in platforms for version in versions
         }
