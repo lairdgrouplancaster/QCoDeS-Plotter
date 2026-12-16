@@ -703,14 +703,15 @@ records without expanding compact per-run arrays into individual objects.
 A progressive full-prefix verifier consumes at most one page per owner turn
 and re-evaluates priority at every boundary. Ordinary pages carry up to
 4,096 rows. For completed, dense, single-signal 2D sweeps in reversed bands,
-the verifier checks up to 65,536 IDs per aggregate query and retains a single
+the verifier checks up to 262,144 IDs per aggregate query and retains a single
 summary. Sampling and rendering reverse the order of the bands while
 preserving the acquisition order within each band.
 Progressive metadata is a per-run dependency. Strictly higher-tier work and a
 ready selected thumbnail or preview always win. Within the same tier, ordinary
 work receives at most three claims (one sibling metadata/thumbnail/preview
-sequence) before one paced continuation page is aged in. Eligible pages rotate,
-and newly selected work pre-empts at the next boundary. Without a ready selected
+sequence) before one paced continuation page is aged in. The selected run gets
+extra pages while the other runs retain their turns in the rotation.
+Newly selected work pre-empts at the next boundary. Without a ready selected
 image, bounded aging admits a remaining-run metadata claim within eight
 foreground claims. A
 dedicated 10 ms coalesced wakeup paces continuation progress without zero-delay

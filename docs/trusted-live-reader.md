@@ -869,15 +869,17 @@ The verifier checks strict ordering within each band, strict separation from
 the previous band and exact agreement with the first coordinate vector on
 every subsequent sweep. The slow axis must be constant within each sweep and
 strictly monotone across sweeps. These checks use an indexed range of at most
-65,536 IDs per turn with a primary-key lookup per row. Only a count and the
-slow-axis extrema cross the reader boundary. Missing IDs, overlapping bands
+262,144 IDs per turn with a primary-key lookup per row. The first page of a
+new sweep returns the count and slow-axis extrema. Subsequent pages compare
+the slow coordinate directly with the known setting and return only a count. Missing IDs, overlapping bands
 or inconsistent vectors invalidate the candidate. No partial result is used
 to request preview samples. Progressive metadata is a dependency only for that run. Strictly
 higher-tier work and a ready selected thumbnail or preview always win. Within
 the same tier, ordinary work receives at most three claims (one sibling
 metadata/thumbnail/preview sequence) before one paced continuation page is aged
-in. Eligible pages rotate, and newly selected work pre-empts at the next
-boundary. When no selected image is ready, bounded aging admits a remaining-run
+in. Each eligible run retains its turn in the rotation. The selected run can
+also take extra pages until it has received six consecutive continuation
+pages. A new selection takes priority at the next page boundary. When no selected image is ready, bounded aging admits a remaining-run
 metadata claim within eight foreground claims. A dedicated 10 ms coalesced
 continuation wakeup prevents
 zero-delay polling while preserving full drain. An inconclusive page is parked

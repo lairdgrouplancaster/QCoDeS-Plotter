@@ -70,6 +70,8 @@ now include run numbers, quantities and units by default. Clear
 
 ### Fixed
 
+- Prioritise the selected run when checking large scans. Keep pending counts
+  and sizes legible when hovering over a selected row.
 - Verify completed 2D spectra acquired in equal, non-overlapping bands and
   show their previews in frequency order. When a long axis exceeds the
   coordinate memory limit, preserve the individual settings on a short axis

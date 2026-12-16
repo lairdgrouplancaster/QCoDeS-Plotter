@@ -61,6 +61,8 @@ TRUSTED_DERIVED_MAX_REUSED_SOURCE_BYTES = 8 * 1024 * 1024
 TRUSTED_DERIVED_MAX_REUSED_SOURCES = 512
 TRUSTED_DERIVED_BACKGROUND_AGING_CLAIM_BOUND = 8
 TRUSTED_DERIVED_SAME_TIER_PROGRESSIVE_CLAIM_BOUND = 3
+# Leave room for visible runs before the eight-claim background deadline.
+_SELECTED_PAGE_BURST = 6
 TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS = 0.01
 _PROGRESSIVE_ACTIVE_BIT = 1
 _PROGRESSIVE_SERVED_BIT = 2
@@ -83,6 +85,7 @@ class _ContinuationState:
     foreground_claims_since_background_metadata: int = 0
     age_background_next: bool = True
     ordinary_claims_since_page: int = 0
+    consecutive_selected_pages: int = 0
 
     def append_runs(self, run_count: int) -> None:
         self.ready.extend(b"\0" * (run_count - len(self.ready)))
@@ -448,6 +451,7 @@ class TrustedWorkCoordinator:
         self._cancel_selected_detail_attempt()
         self._selection_generation += 1
         self._selected_index = run_index
+        self._continuations.consecutive_selected_pages = 0
         self._accepted_selected_detail = None
         self._continuations.remaining_cursor = 0
         if run_index is not None and self._progressive_is_active(run_index):
@@ -1162,7 +1166,13 @@ class TrustedWorkCoordinator:
             and selected is not None
             and selected != exclude_index
             and (admissible is None or admissible(selected))
-            and self._progressive_is_unserved(selected)
+            and self._progressive_is_active(selected)
+            # The selected run keeps its normal turn in each round. Extra
+            # pages never consume the turn of another eligible run.
+            and (
+                self._progressive_is_unserved(selected)
+                or self._continuations.consecutive_selected_pages < _SELECTED_PAGE_BURST
+            )
         ):
             return selected
         if required_tier in {None, TrustedRunTier.VISIBLE}:
@@ -1964,6 +1974,12 @@ class TrustedWorkCoordinator:
         run_index: int,
         snapshot: SchedulerSnapshot,
     ) -> None:
+        if run_index == snapshot.selected_index:
+            self._continuations.consecutive_selected_pages = min(
+                _SELECTED_PAGE_BURST, self._continuations.consecutive_selected_pages + 1,
+            )
+        else:
+            self._continuations.consecutive_selected_pages = 0
         served_marker = _PROGRESSIVE_SERVED_BIT if self._continuations.round_epoch else 0
         self._continuations.ready[run_index] = _PROGRESSIVE_ACTIVE_BIT | served_marker
         if self._tier_for_snapshot(snapshot, run_index) is TrustedRunTier.REMAINING:

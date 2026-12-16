@@ -321,7 +321,9 @@ class RunMetadataDelegate(qtw.QStyledItemDelegate):
     """Keep pending text muted even when a theme overrides item colours."""
 
     def paint(self, painter, option, index):
-        if not index.data(METADATA_LOADING_ROLE):
+        # The theme may change both colours when the pointer hovers over
+        # a selection. Let Qt match the rest of the selected row.
+        if not index.data(METADATA_LOADING_ROLE) or option.state & qtw.QStyle.StateFlag.State_Selected:
             super().paint(painter, option, index)
             return
 
@@ -335,12 +337,8 @@ class RunMetadataDelegate(qtw.QStyledItemDelegate):
             return
         style.drawControl(qtw.QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
         text_rect = style.subElementRect(qtw.QStyle.SubElement.SE_ItemViewItemText, opt, widget)
-        selected = bool(opt.state & qtw.QStyle.StateFlag.State_Selected)
-        colour = opt.palette.color(
-            QtGui.QPalette.ColorRole.HighlightedText if selected else QtGui.QPalette.ColorRole.Text,
-        )
-        if not selected:
-            colour.setAlpha(170)
+        colour = opt.palette.color(QtGui.QPalette.ColorRole.Text)
+        colour.setAlpha(170)
         painter.save()
         painter.setFont(opt.font)
         painter.setPen(colour)

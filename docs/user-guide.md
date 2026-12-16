@@ -86,17 +86,17 @@ recognises equal, non-overlapping bands acquired in reverse band order.
 For example, a spectrum analyser may sweep upwards within each frequency
 band and then step down to the next band. qPlot checks that each gate setting
 uses the same frequencies and displays the preview in frequency order.
-Large scans can stay **Pending** for several minutes during verification.
+Select the run to give its count and preview priority. Other runs continue
+in the background. Large scans can stay **Pending** for several minutes.
 
 Regular verification uses resumable 4,096-row metadata pages. Once a band
-boundary is found, each step checks up to 65,536 rows in SQLite and returns
+boundary is found, each step checks up to 262,144 rows in SQLite and returns
 only a summary. Only one page runs per UI owner turn, and priority is re-evaluated at
 every boundary. Progressive metadata is a dependency only for its own run.
 Strictly higher-tier work and ready selected images always win; within the same
 tier, ordinary work receives at most three claims (one sibling
 metadata/thumbnail/preview sequence) before one paced continuation page is aged
-in. Pages rotate between eligible runs, and selecting a new run pre-empts at the
-next boundary. When no selected image is ready, qPlot admits remaining-run
+in. Selecting a new run gives it priority at the next page boundary. When no selected image is ready, qPlot admits remaining-run
 metadata within eight foreground claims.
 One 10 ms coalesced continuation wakeup avoids zero-delay polling while the
 schedule still fully drains. Inconclusive pages do not render, publish, or write

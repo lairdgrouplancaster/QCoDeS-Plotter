@@ -19,6 +19,43 @@ from qplot.windows._widgets.preview import (
 
 
 class RunListTooltipTestCase(unittest.TestCase):
+    def test_hovered_pending_selection_uses_the_same_colours_as_ordinary_cells(self):
+        tree = treeWidgets.RunList()
+        try:
+            tree.setStyleSheet(
+                "QTreeView::item:selected:hover { background: #dcecff; color: black; }"
+            )
+            tree.addRuns({1: {"guid": "pending", "is_completed": True}})
+            tree.set_metadata_loading(("pending",))
+            tree.ensurePolished()
+            item = tree._item_for_guid("pending")
+            state = qtw.QStyle.StateFlag
+            option = qtw.QStyleOptionViewItem()
+            option.initFrom(tree)
+            option.widget = tree
+            option.state = state.State_Enabled | state.State_Selected | state.State_MouseOver
+            option.rect = QtCore.QRect(0, 0, 180, 32)
+
+            def render(delegate, index):
+                image = QtGui.QImage(180, 32, QtGui.QImage.Format.Format_RGB32)
+                image.fill(QtGui.QColor("white"))
+                painter = QtGui.QPainter(image)
+                try:
+                    delegate.paint(painter, option, index)
+                finally:
+                    painter.end()
+                return image
+
+            for column in ("Setpoints", "Size"):
+                index = tree.indexFromItem(item, tree.cols.index(column))
+                self.assertTrue(index.data(treeWidgets.METADATA_LOADING_ROLE))
+                self.assertEqual(
+                    render(tree.itemDelegateForIndex(index), index),
+                    render(qtw.QStyledItemDelegate(tree), index),
+                )
+        finally:
+            tree.close()
+
     def test_pending_metadata_is_muted_without_changing_known_values_or_run_data(self):
         run_list = treeWidgets.RunList()
         runs = {1: {"guid": "pending", "name": "unknown", "is_completed": True, "result_count": 12}}

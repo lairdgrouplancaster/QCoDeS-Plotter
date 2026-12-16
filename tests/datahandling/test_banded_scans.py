@@ -5,7 +5,7 @@ from contextlib import closing
 import numpy as np
 import pytest
 
-from qplot.datahandling import trusted_heatmap
+from qplot.datahandling import _trusted_result_layout, trusted_heatmap
 from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.trusted_derived_rendering import render_trusted_derived_payload
 from qplot.datahandling.trusted_live_queries import TrustedMetadataQueryAdapter
@@ -42,8 +42,8 @@ def _observe(path, points):
             pytest.fail("Banded verification did not finish")
         for query in executor.queries:
             if "CROSS JOIN" in query.sql:
-                start, stop = query.bindings
-                assert 0 < stop - start <= 65_536
+                start, stop = query.bindings[:2]
+                assert 0 < stop - start <= 262_144
     assert protected_state(path) == before
     return observation
 
@@ -84,6 +84,19 @@ def test_inconclusive_bands_do_not_claim_exact_counts(tmp_path, defect):
     observation = _observe(tmp_path / "bad.db", points)
     assert dict(observation.run_fields).get("read_setpoint_count") is None
     assert not observation.validated_2d_layouts
+
+
+@pytest.mark.parametrize("defect", [None, "gate", "frequency"])
+def test_banded_pages_validate_interiors_after_the_gate_is_known(tmp_path, monkeypatch, defect):
+    monkeypatch.setattr(_trusted_result_layout, "_BANDED_LAYOUT_PAGE_ROWS", 11)
+    points = [(y, x, x - y) for y in range(3) for x in [*range(30, 60), *range(30)]]
+    if defect:
+        y, x, z = points[79]
+        points[79] = (y + (defect == "gate"), x + (defect == "frequency"), z)
+    observation = _observe(tmp_path / "paged.db", points)
+    expected = None if defect else len(points)
+    assert dict(observation.run_fields).get("read_setpoint_count") == expected
+    assert bool(observation.validated_2d_layouts) == (defect is None)
 
 
 def test_known_gate_axis_is_preserved_when_frequency_cardinality_saturates(tmp_path, monkeypatch):

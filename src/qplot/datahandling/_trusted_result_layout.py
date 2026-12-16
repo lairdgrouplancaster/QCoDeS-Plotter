@@ -35,6 +35,8 @@ _TRUSTED_REGULAR_LAYOUT_MAX_SEARCH_PROBES = 63
 _TRUSTED_REGULAR_LAYOUT_ANCHOR_ROWS = 16
 _TRUSTED_REGULAR_LAYOUT_MAX_DEPENDENTS = 8
 _TRUSTED_PROGRESSIVE_LAYOUT_PAGE_ROWS = 4_096
+# Like the heatmap aggregate, this returns one summary, never raw rows.
+_BANDED_LAYOUT_PAGE_ROWS = 262_144
 _TRUSTED_VECTOR_FINGERPRINT_BITS = 256
 _TRUSTED_VECTOR_FINGERPRINT_MASK = (1 << _TRUSTED_VECTOR_FINGERPRINT_BITS) - 1
 _TRUSTED_VECTOR_FINGERPRINT_BASE = (
@@ -1544,7 +1546,7 @@ class ResultLayoutQueries:
         base = start // count * count
         # As in a heatmap coordinate summary, return one aggregate, never a
         # page of Python objects. Yield to the scheduler between ID ranges.
-        stop = min(start + 65_536, base + count, state.result_watermark)
+        stop = min(start + _BANDED_LAYOUT_PAGE_ROWS, base + count, state.result_watermark)
         axis = state.axis_states[0]
         if base == 0:
             # Inside each band, compare each value to its successor. At the
@@ -1556,30 +1558,35 @@ class ResultLayoutQueries:
             # Other sweeps must match the entire first vector exactly.
             reference = f"a.id - {base}"
             comparison = "="
+        # After the first page of each sweep the gate is known. Compare
+        # directly instead of accumulating two extrema for every row.
+        first_page = start == base
+        summary = f"COUNT(*), MIN(a.{slow}), MAX(a.{slow})" if first_page else "COUNT(*)"
+        gate = "" if first_page else f"AND a.{slow} = ? "
+        bindings = (start, stop) if first_page else (start, stop, axis.current_slow_value)
+        # Equality with the verified first vector already implies finiteness.
+        finite = (
+            f"AND a.{fast} BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 "
+            if base == 0 else ""
+        )
         rows = self._executor.query(
-            f"SELECT COUNT(*), MIN(a.{slow}), MAX(a.{slow}) FROM {table} AS a "
+            f"SELECT {summary} FROM {table} AS a "
             f"CROSS JOIN {table} AS b ON b.id = {reference} "
             f"WHERE a.id > ? AND a.id <= ? "
             f"AND typeof(a.{fast}) IN ('integer','real') AND typeof(a.{slow}) IN ('integer','real') "
-            f"AND a.{fast} BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 "
-            f"AND a.{fast} {comparison} b.{fast}",
-            (start, stop),
+            f"{gate}{finite}AND a.{fast} {comparison} b.{fast}",
+            bindings,
         ).rows
-        if len(rows) != 1:
+        if len(rows) != 1 or rows[0][0] != stop - start or axis.current_slow_value is None:
             return None
-        matched, low, high = rows[0]
-        if (
-            matched != stop - start or low != high or type(low) not in (float, int)
-            or not math.isfinite(low) or axis.current_slow_value is None
-        ):
-            return None
-        if start == base:
+        if first_page:
+            _, low, high = rows[0]
+            if low != high or type(low) not in (float, int) or not math.isfinite(low):
+                return None
             direction = _strict_numeric_direction(axis.current_slow_value, low)
             if not direction or (axis.slow_direction and direction != axis.slow_direction):
                 return None
             axis = replace(axis, current_slow_value=low, slow_direction=direction)
-        elif low != axis.current_slow_value:
-            return None
         return replace(state, after_row_id=stop, axis_states=(axis,))
 
     @staticmethod
