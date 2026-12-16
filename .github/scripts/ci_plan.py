@@ -83,7 +83,19 @@ def validation_mode(
     return True, "Unknown event requires full validation."
 
 
-# Keep installation jobs separate from tests so they retain fresh environments.
+# macOS runners are the scarce resource, so each macOS runner also performs the
+# compiler-free installation checks for its Python version. Those checks create
+# their own virtual environment, scrub PIP_*/PYTHON* variables and install only
+# the audited wheels, so sharing a runner does not share an environment. Other
+# platforms keep separate installation jobs.
+FOLDED_INSTALLATIONS = frozenset({"macos-arm64", "macos-intel"})
+# Routine runs build the native wheel inside the single macOS job instead of
+# waiting for a separate runner. Full and release runs keep the dedicated native
+# jobs, which publish the artifacts that release preparation consumes.
+INLINE_NATIVE_BUILDS = {
+    "macos-arm64": ("cp311-macosx_arm64", "arm64"),
+    "macos-intel": ("cp311-macosx_x86_64", "x86_64"),
+}
 RUNNERS = {
     "windows-x64": ("windows-2025", "Windows x64"),
     "macos-arm64": ("macos-latest", "macOS ARM64"),
@@ -91,16 +103,17 @@ RUNNERS = {
     "linux-x86_64": ("ubuntu-latest", "Linux x86_64"),
 }
 PARTITIONS = {"windows-x64": 4, "macos-arm64": 2}
-ROUTINE_INSTALLATIONS = {
-    "windows-x64": ("3.14",), "macos-arm64": ("3.14",), "macos-intel": ("3.12",),
-}
+ROUTINE_INSTALLATIONS = {"windows-x64": ("3.14",)}
 
 
 def check_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]]:
     minimum = minimum_pyqt6_version()
     entries = []
 
-    def add(platform: str, version: str, qt: str, partitions: int = 0) -> None:
+    def add(platform: str, version: str, qt: str, partitions: int = 0, *,
+            inline_native: bool = False, installation: bool = False) -> None:
+        assert not (inline_native or installation) or platform in FOLDED_INSTALLATIONS
+        assert not installation or not partitions
         row = {
             "os": RUNNERS[platform][0],
             "python-version": version,
@@ -108,6 +121,10 @@ def check_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]]:
             "qt-version": qt,
             "qt-requirement": "PyQt6" if qt == "latest" else f"PyQt6=={qt}",
         }
+        if inline_native:
+            row["native-build"], row["native-arch"] = INLINE_NATIVE_BUILDS[platform]
+        if installation:
+            row["installation"] = True
         if partitions:
             entries.extend({**row, "suite": "full", "partition": f"{index}/{partitions}"}
                            for index in range(1, partitions + 1))
@@ -120,19 +137,21 @@ def check_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]]:
             for version in PYTHON_VERSIONS:
                 add(platform, version, "latest", PARTITIONS.get(platform, 0))
             for version in PYTHON_VERSIONS:
-                add(platform, version, minimum)
+                add(platform, version, minimum, installation=platform in FOLDED_INSTALLATIONS)
     else:
         add("windows-x64", "3.14", "latest", PARTITIONS["windows-x64"])
         add("windows-x64", "3.12", minimum)
         add("windows-x64", "3.13", "latest")
-        add("macos-arm64", "3.14", "latest")
-        add("macos-intel", "3.12", "latest")
+        add("macos-arm64", "3.14", "latest", inline_native=True, installation=True)
+        add("macos-intel", "3.12", "latest", inline_native=True, installation=True)
     return {"include": entries}
 
 
 def installation_matrix(full_validation: bool) -> dict[str, list[dict[str, str]]]:
     entries = []
     for platform, (runner, name) in RUNNERS.items():
+        if platform in FOLDED_INSTALLATIONS:
+            continue  # Performed by that platform's check rows marked "installation".
         versions = PYTHON_VERSIONS if full_validation else ROUTINE_INSTALLATIONS.get(platform, ())
         entries.extend({
             "platform": platform,
@@ -148,15 +167,17 @@ def platform_matrices(full_validation: bool) -> dict[str, dict]:
     """Keep each consumer dependent only on its own platform's native build."""
     checks = check_matrix(full_validation)["include"]
     installations = installation_matrix(full_validation)["include"]
-    return {
-        platform: {
+    result = {}
+    for platform in RUNNERS:
+        rows = [row for row in installations if row["platform"] == platform]
+        result[platform] = {
             "checks": {"include": [row for row in checks
                                    if row["native-artifact"] == f"qplotter-native-{platform}"]},
-            "installations": {"include": [row for row in installations
-                                          if row["platform"] == platform]},
+            "installations": {"include": rows},
+            # A reusable workflow cannot run a job over an empty matrix.
+            "has-installations": bool(rows),
         }
-        for platform in RUNNERS
-    }
+    return result
 
 
 def main() -> None:

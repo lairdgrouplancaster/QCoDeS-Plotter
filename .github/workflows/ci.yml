@@ -120,7 +120,10 @@ jobs:
       artifact-name: qplotter-native-windows-x64
       reuse-native: ${{ inputs.reuse-native || false }}
 
+  # Routine runs build this wheel inside the single macos-arm64 job instead.
   native-macos-arm64:
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.full-validation == 'true'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: macos-latest
@@ -130,7 +133,10 @@ jobs:
       artifact-name: qplotter-native-macos-arm64
       reuse-native: ${{ inputs.reuse-native || false }}
 
+  # Routine runs build this wheel inside the single macos-intel job instead.
   native-macos-intel:
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.full-validation == 'true'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: macos-15-intel
@@ -147,6 +153,8 @@ jobs:
     with:
       checks: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['linux-x86_64'].checks) }}
       installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['linux-x86_64'].installations) }}
+      has-installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['linux-x86_64']['has-installations']) }}
+      reuse-native: ${{ inputs.reuse-native || false }}
 
   platform-windows:
     needs: [ci-plan, application-artifacts, native-windows]
@@ -154,20 +162,48 @@ jobs:
     with:
       checks: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['windows-x64'].checks) }}
       installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['windows-x64'].installations) }}
+      has-installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['windows-x64']['has-installations']) }}
+      reuse-native: ${{ inputs.reuse-native || false }}
 
   platform-macos-arm64:
     needs: [ci-plan, application-artifacts, native-macos-arm64]
+    # Full runs need the dedicated native job. Routine runs skip it and the
+    # check row builds its own native wheel. Anything else, including a failed
+    # or cancelled prerequisite or an unreadable scope, skips this job and
+    # fails Required checks.
+    if: >-
+      ${{ !cancelled()
+      && needs.ci-plan.result == 'success'
+      && needs.application-artifacts.result == 'success'
+      && (needs.native-macos-arm64.result == 'success'
+      || (needs.ci-plan.outputs.full-validation == 'false'
+      && needs.native-macos-arm64.result == 'skipped')) }}
     uses: ./.github/workflows/ci-platform.yml
     with:
       checks: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-arm64'].checks) }}
       installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-arm64'].installations) }}
+      has-installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-arm64']['has-installations']) }}
+      reuse-native: ${{ inputs.reuse-native || false }}
 
   platform-macos-intel:
     needs: [ci-plan, application-artifacts, native-macos-intel]
+    # Full runs need the dedicated native job. Routine runs skip it and the
+    # check row builds its own native wheel. Anything else, including a failed
+    # or cancelled prerequisite or an unreadable scope, skips this job and
+    # fails Required checks.
+    if: >-
+      ${{ !cancelled()
+      && needs.ci-plan.result == 'success'
+      && needs.application-artifacts.result == 'success'
+      && (needs.native-macos-intel.result == 'success'
+      || (needs.ci-plan.outputs.full-validation == 'false'
+      && needs.native-macos-intel.result == 'skipped')) }}
     uses: ./.github/workflows/ci-platform.yml
     with:
       checks: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-intel'].checks) }}
       installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-intel'].installations) }}
+      has-installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-intel']['has-installations']) }}
+      reuse-native: ${{ inputs.reuse-native || false }}
 
   static-analysis:
     name: Static analysis
@@ -435,12 +471,12 @@ jobs:
             echo "Required job native-windows did not succeed."
             exit 1
           fi
-          if [ "${{ needs.native-macos-arm64.result }}" != "success" ]; then
-            echo "Required job native-macos-arm64 did not succeed."
+          if [ "${{ needs.native-macos-arm64.result }}" != "$expected_full_result" ]; then
+            echo "native-macos-arm64 result does not match the required validation scope."
             exit 1
           fi
-          if [ "${{ needs.native-macos-intel.result }}" != "success" ]; then
-            echo "Required job native-macos-intel did not succeed."
+          if [ "${{ needs.native-macos-intel.result }}" != "$expected_full_result" ]; then
+            echo "native-macos-intel result does not match the required validation scope."
             exit 1
           fi
           if [ "${{ needs.static-analysis.result }}" != "success" ]; then

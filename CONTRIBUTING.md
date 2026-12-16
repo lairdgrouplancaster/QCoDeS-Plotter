@@ -323,8 +323,12 @@ of the exact tagged revision on Linux, ARM64 macOS, Intel macOS, and
 unprivileged Windows; a successful ordinary pull-request run does not establish
 that release acceptance.
 
-The platform installation jobs require compiler-free ordinary and editable
-acceptance in separate fresh environments. Run
+The platform installation checks require compiler-free ordinary and editable
+acceptance in separate fresh environments. Windows and Linux run them in
+dedicated jobs. macOS runs them after the compatibility tests on the same
+runner to reduce scarce runner allocations; each exercise still creates its own
+virtual environment from the audited wheels, clears pip and Python path
+variables and does not reuse the test environment. Run
 `python scripts/validate_compiler_free_install.py --mode wheel dist` and
 `python scripts/validate_compiler_free_install.py --mode editable dist` to
 exercise them locally. Every runtime/development dependency must be a wheel;

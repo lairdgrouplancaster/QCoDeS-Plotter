@@ -113,6 +113,11 @@ For pushes to `main`, CI compares the pushed tree with the previous branch tip.
 asset, ordinary test and documentation changes. It also covers edits to
 `README.md`, `CONTRIBUTING.md` and `CHANGELOG.md`. Each desktop platform builds
 its native wheel and tests ordinary and editable installations without a compiler.
+Each Mac uses a single runner, because Mac runner availability dominates
+turnaround. That runner builds the native wheel, runs the compatibility tests and
+then runs both installation checks. The installation checks create their own
+virtual environment, clear `PIP_*`, `PYTHONPATH` and `PYTHONHOME`, and install
+only the audited wheels, so the earlier test installation is not reused.
 
 | Platform | Full test suite, latest Qt | Compatibility tests | Installation checks |
 | --- | --- | --- | --- |
@@ -132,6 +137,9 @@ empty diff or unrecognised event selects full validation. A rename checks both
 paths. This matrix tests all supported Python versions, adds the complete
 Apple Silicon suites, Linux tests, combined coverage and source distribution
 validation. Some Mac-specific regressions may only surface during a full run.
+Full validation keeps the dedicated native build jobs, whose artefacts release
+preparation consumes. Each Mac installation check runs on the runner that runs
+the minimum-Qt compatibility tests for the same Python version.
 
 Full validation runs every Monday at 04:23 UTC and for release tags. To request
 it on an otherwise routine branch, use **Actions → CI → Run workflow** with

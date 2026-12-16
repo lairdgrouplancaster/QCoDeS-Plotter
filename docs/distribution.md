@@ -449,7 +449,7 @@ Full validation runs the complete Windows and ARM64 macOS suites on every
 supported Python version (3.12–3.14), using four partitions on Windows and
 two on ARM64 macOS. It runs compatibility checks on Intel macOS and Linux
 and compiler-free installation checks on all four platforms for every Python
-version. It also includes the complete Linux coverage suite and package job.
+version (macOS checks run within the minimum-Qt compatibility jobs). It also includes the complete Linux coverage suite and package job.
 The package job compares both sdists and wheels with the source inventory,
 runs the extracted sdists' complete test suite across two disjoint whole-file
 partitions, each in an isolated venv, and exercises the installed wheel pair in
