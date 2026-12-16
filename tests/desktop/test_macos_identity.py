@@ -316,10 +316,16 @@ def test_native_finder_open_reaches_launcher_while_gui_is_running(tmp_path):
         assert not received.exists(), "The command-line document was forwarded twice"
         subprocess.run(["/usr/bin/open", "-a", str(bundle), str(database)],
                        check=True, timeout=10)
-        deadline = time.monotonic() + 5
+        # Launch Services starts a cold applet, which starts a shell and a
+        # Python interpreter. Use the same ceiling as the GUI start-up wait
+        # above; the poll returns as soon as the launcher records its arguments.
+        deadline = time.monotonic() + 30
         while not received.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert received.exists(), "Finder did not forward the document to the launcher"
+        assert received.exists(), (
+            "Finder did not forward the document to the launcher within 30 s "
+            f"(GUI exit code: {child.poll()})"
+        )
         assert [Path(value).resolve() for value in json.loads(received.read_text())] == [database.resolve()]
         assert child.poll() is None, "Opening a document replaced the existing GUI"
     finally:

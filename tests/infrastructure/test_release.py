@@ -344,7 +344,14 @@ def test_workflow_gates_uploads_and_verifies_native_before_application():
     assert "if: ${{ !inputs.reuse-native }}" in native
     assert "if: inputs.reuse-native" in native
     assert "python scripts/release.py fetch-native" in native
-    assert ci.count("reuse-native: ${{ inputs.reuse-native || false }}") == 4
+    # Every native build job, and every platform job that could build inline.
+    assert ci.count("reuse-native: ${{ inputs.reuse-native || false }}") == 8
+    line = "reuse-native: ${{ inputs.reuse-native || false }}"
+    assert ci.split("\n  platform-linux:\n", 1)[0].count(line) == 4
+    assert ci.split("\n  platform-linux:\n", 1)[1].count(line) == 4
+    platform = (REPOSITORY / ".github/workflows/ci-platform.yml").read_text()
+    assert "if: matrix.native-build && inputs.reuse-native" in platform
+    assert "if: matrix.native-build && !inputs.reuse-native" in platform
     public = text.split('  public-installations:\n', 1)[1]
     assert 'needs: [prepare, verify-application]' in public
     assert 'python-version: ["3.12", "3.13", "3.14"]' in public

@@ -26,7 +26,7 @@ def workflow():
 
 def job(text, name):
     body = text.split(f'\n  {name}:\n', 1)[1]
-    return re.split(r'\n  [a-z-]+:\n', body, maxsplit=1)[0]
+    return re.split(r'\n  [a-z0-9-]+:\n', body, maxsplit=1)[0]
 
 
 def test_application_wheel_is_built_once_and_consumed_by_all_jobs(workflow):
@@ -56,7 +56,13 @@ def test_each_platform_waits_only_for_its_own_native_build(workflow, name, platf
     workflows, _ = workflow
     native = job(workflows['ci'], f'native-{name}')
     assert 'uses: ./.github/workflows/ci-native.yml' in native
-    assert 'needs:' not in native
+    if name.startswith('macos'):
+        # Routine runs build the macOS native wheel inside the one macOS check row.
+        assert 'needs: [ci-plan]' in native
+        assert "if: needs.ci-plan.outputs.full-validation == 'true'" in native
+    else:
+        assert 'needs:' not in native
+        assert '\n    if:' not in native
     assert f'artifact-name: qplotter-native-{platform}' in native
     assert 'reuse-native: ${{ inputs.reuse-native || false }}' in native
     consumer = job(workflows['ci'], f'platform-{name}')
@@ -71,8 +77,18 @@ def test_each_platform_waits_only_for_its_own_native_build(workflow, name, platf
         assert expression is not None
         assert 'needs.ci-plan.outputs.platforms' in expression[1]
         assert platform in expression[1] and f'.{matrix}' in expression[1]
+    assert "['has-installations']" in consumer
+    assert 'reuse-native: ${{ inputs.reuse-native || false }}' in consumer
     if name == 'linux':
         assert "if: needs.ci-plan.outputs.full-validation == 'true'" in consumer
+    elif name.startswith('macos'):
+        condition = consumer.split('\n    if: >-\n', 1)[1].split('\n    uses:', 1)[0]
+        assert '!cancelled()' in condition
+        assert "needs.ci-plan.result == 'success'" in condition
+        assert "needs.application-artifacts.result == 'success'" in condition
+        assert f"needs.native-{name}.result == 'success'" in condition
+        assert "needs.ci-plan.outputs.full-validation == 'false'" in condition
+        assert f"needs.native-{name}.result == 'skipped'" in condition
     else:
         assert '\n    if:' not in consumer
 
@@ -187,15 +203,21 @@ def test_every_selected_platform_runs_installed_smoke_and_full_covers_all_versio
     assert 'matrix: ${{ fromJSON(inputs.installations) }}' in wheels
     planner = runpy.run_path(str(repository / '.github/scripts/ci_plan.py'))
     entries = planner['installation_matrix'](full_validation)['include']
-    platforms = {'macos-arm64', 'macos-intel', 'windows-x64'}
-    if full_validation:
-        platforms.add('linux-x86_64')
-    assert {entry['platform'] for entry in entries} == platforms
+    # macOS runs its installation checks inside its check rows, in their own venvs.
+    folded = {
+        ('macos-arm64' if row['os'] == 'macos-latest' else 'macos-intel', row['python-version'])
+        for row in planner['check_matrix'](full_validation)['include'] if row.get('installation')
+    }
+    separate = {'windows-x64'} | ({'linux-x86_64'} if full_validation else set())
+    assert {entry['platform'] for entry in entries} == separate
     assert all(entry['python-version'] in supported for entry in entries)
+    selected = {(entry['platform'], entry['python-version']) for entry in entries} | folded
+    platforms = separate | {'macos-arm64', 'macos-intel'}
     if full_validation:
-        expected = {(platform, version) for platform in platforms for version in supported}
-        assert {(entry['platform'], entry['python-version']) for entry in entries} == expected
-    assert len(entries) == len(platforms) * (len(supported) if full_validation else 1)
+        assert selected == {(platform, version) for platform in platforms for version in supported}
+    else:
+        assert selected == {('windows-x64', '3.14'), ('macos-arm64', '3.14'), ('macos-intel', '3.12')}
+    assert len(entries) + len(folded) == len(platforms) * (len(supported) if full_validation else 1)
     for entry in entries:
         assert entry['native-artifact'] == f"qplotter-native-{entry['platform']}"
     assert 'python-version: ${{ matrix.python-version }}' in wheels
@@ -237,7 +259,13 @@ def test_application_matrices_drop_311_but_keep_native_abi_build(workflow, full_
         assert {(entry['os'], entry['python-version']) for entry in entries} == {
             (platform, version) for platform in platforms for version in versions
         }
-    assert '\n'.join(workflows.values()).count('python-version: "3.11"') == 1
+    # Python 3.11 only hosts the stable-ABI native build: the native job and the
+    # identical inline build in routine macOS check rows.
+    assert workflows['native'].count('python-version: "3.11"') == 1
+    inline = workflows['platform'].split('- name: Set up Python 3.11 for the native build\n', 1)[1]
+    assert inline.startswith('        if: matrix.native-build\n')
+    assert workflows['platform'].count('python-version: "3.11"') == 1
+    assert '\n'.join(workflows.values()).count('python-version: "3.11"') == 2
     for filename in ('release.yml', 'revalidate-published.yml'):
         release = (repository / '.github/workflows' / filename).read_text()
         assert '"3.11"' not in release

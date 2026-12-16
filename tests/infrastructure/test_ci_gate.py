@@ -11,12 +11,18 @@ import pytest
 
 pytestmark = pytest.mark.pure
 
+# Jobs that must succeed in both scopes.
 CORE_JOBS = (
     "ci-plan", "lint", "application-artifacts", "native-linux", "native-windows",
-    "native-macos-arm64", "native-macos-intel", "static-analysis",
-    "platform-windows", "platform-macos-arm64", "platform-macos-intel",
+    "static-analysis", "platform-windows", "platform-macos-arm64",
+    "platform-macos-intel",
 )
-FULL_JOBS = ("platform-linux", "coverage", "coverage-report", "package")
+# Jobs that must succeed in full validation and be skipped in routine runs. The
+# macOS native builds are inline in the routine macOS check rows.
+FULL_JOBS = (
+    "native-macos-arm64", "native-macos-intel", "platform-linux", "coverage",
+    "coverage-report", "package",
+)
 
 
 @pytest.fixture
@@ -70,10 +76,15 @@ def test_optional_checks_never_hide_a_failure(gate, scope, job, result):
 
 
 @pytest.mark.parametrize("job", FULL_JOBS)
-def test_full_validation_requires_both_linux_full_suites(gate, job):
+def test_full_validation_requires_every_full_only_job(gate, job):
     assert gate("true", {f"needs.{job}.result": "skipped"}).returncode != 0
 
 
 @pytest.mark.parametrize("scope", ["", "unknown", "TRUE"])
 def test_missing_or_invalid_scope_cannot_pass(gate, scope):
     assert gate(scope).returncode != 0
+
+
+@pytest.mark.parametrize("job", ["native-macos-arm64", "native-macos-intel"])
+def test_routine_scope_rejects_an_unexpected_dedicated_macos_native_build(gate, job):
+    assert gate("false", {f"needs.{job}.result": "success"}).returncode != 0

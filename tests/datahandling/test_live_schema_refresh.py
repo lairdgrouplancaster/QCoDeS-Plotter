@@ -44,6 +44,14 @@ def test_first_native_select_after_qcodes_metadata_change_has_current_columns(
     try:
         with _measurement(experiment) as saver:
             dataset = saver.dataset
+            # QCoDeS opens the background writer's connection inside its own
+            # thread, asynchronously. This in-process reader uses a different
+            # SQLite library copy (apsw), whose POSIX locks do not exclude the
+            # writer's. Opening both at once can truncate the writer's mapped
+            # -shm file mid-open, so wait until the thread has connected and
+            # committed. Production viewing reads from a separate process.
+            saver.add_result(("x", 1.0), ("y", 2.0))
+            saver.flush_data_to_database(block=True)
             sql = "SELECT * FROM runs" + (" WHERE 0" if empty else "")
             with TrustedLiveReader.open(database) as reader:
                 original = reader.query(sql)
