@@ -389,7 +389,18 @@ class PreviewTab(qtw.QWidget):
         for guid, metadata in self._normalise_runs(runs).items():
             old = self.run_metadata.get(guid)
             if old is not None and self._metadata_signature(old) != self._metadata_signature(metadata):
-                self._plot_previews.pop(guid, None)
+                # The first metadata result can arrive after the plot. Keep
+                # only images of the very same completed physical prefix.
+                count = metadata.get("result_count")
+                partial = self._plot_previews.get(guid, {})
+                if not (
+                    old.get("result_count") is None
+                    and old.get("result_table_name") == metadata.get("result_table_name")
+                    and metadata.get("is_completed")
+                    and type(count) is int
+                    and all(p.get("_completed_result_count") == count for p in partial.values())
+                ):
+                    self.discard_plot_previews(guid)
             self.run_metadata[guid] = metadata
 
 
@@ -403,6 +414,12 @@ class PreviewTab(qtw.QWidget):
         valid_guids = set(normalised)
         for guid in tuple(self.cache):
             if guid not in valid_guids:
+                self._drop_cached(guid)
+            elif (
+                any(p.get("_from_plot") for p in self.cache[guid])
+                and self._metadata_signature(self.run_metadata.get(guid, {}))
+                != self._metadata_signature(normalised[guid])
+            ):
                 self._drop_cached(guid)
         for guid in tuple(self._plot_previews):
             if (
@@ -459,7 +476,8 @@ class PreviewTab(qtw.QWidget):
             self._drop_cached(guid)
         else:
             self.errors.pop(guid, None)
-            self._store_cached(guid, list(previews or []))
+            previews = self.fill_plot_placeholders(guid, list(previews or []))
+            self._store_cached(guid, previews)
             self._plot_previews.pop(guid, None)
         if guid != self.current_guid:
             return
@@ -468,33 +486,64 @@ class PreviewTab(qtw.QWidget):
         else:
             self._show_previews(previews)
 
+    def fill_plot_placeholders(self, guid, previews):
+        """Keep real background images and fill unavailable measurements individually."""
+        plotted = {
+            p["parameter"]: p for p in self.cache.get(guid, ()) if p.get("_from_plot")
+        }
+        plotted.update(self._plot_previews.get(guid, {}))
+        if not plotted:
+            return previews
+        if not previews:
+            return list(plotted.values())
+        return [
+            plotted.get(p.get("parameter"), p) if p.get("unsupported") else p
+            for p in previews
+        ]
+
     def publish_plot_preview(self, guid, preview):
-        """Display one plotted measurement before the run job finishes."""
+        """Use an unmodified plot when its run preview is pending or unavailable."""
 
         guid = str(guid or "")
         parameter = str(preview.get("parameter") or "")
         if (
             self._shutting_down or not guid or not parameter
-            or guid not in self.run_metadata or guid in self.cache
+            or guid not in self.run_metadata or preview.get("image") is None
         ):
             return
-        partial = self._plot_previews.setdefault(guid, {})
-        partial[parameter] = preview
-        previews = list(partial.values())
+        plotted = dict(preview, _from_plot=True)
+        cached = self.cache.get(guid)
+        if cached is not None:
+            if cached and not any(
+                p.get("parameter") == parameter and p.get("unsupported") for p in cached
+            ):
+                return
+            previews = [
+                plotted if p.get("parameter") == parameter else p for p in cached
+            ] or [plotted]
+            self._store_cached(guid, previews)
+        else:
+            partial = self._plot_previews.setdefault(guid, {})
+            partial[parameter] = plotted
+            previews = list(partial.values())
         generation = self.generation
         self.previewsReady.emit(guid, previews)
-        if (
-            generation == self.generation
-            and self._plot_previews.get(guid) is partial
-            and guid == self.current_guid
-        ):
+        if generation != self.generation or guid != self.current_guid:
+            return
+        if cached is not None:
+            if self.cache.get(guid) is previews:
+                self._show_previews(previews)
+        elif self._plot_previews.get(guid) is partial:
             self._show_previews(previews)
 
     def discard_plot_previews(self, guid):
         """Forget a plot image after its trusted source changes."""
 
         guid = str(guid or "")
-        if self._plot_previews.pop(guid, None) is None:
+        had_partial = self._plot_previews.pop(guid, None) is not None
+        if any(p.get("_from_plot") for p in self.cache.get(guid, ())):
+            self._drop_cached(guid)
+        elif not had_partial:
             return False
         if guid == self.current_guid and guid not in self.cache:
             self._show_message("Generating preview...")
@@ -997,6 +1046,7 @@ class PreviewTab(qtw.QWidget):
         if error:
             (self.thumbnail_errors if is_thumbnail else self.errors)[guid] = str(error)
         else:
+            previews = self.fill_plot_placeholders(guid, previews)
             if is_thumbnail:
                 self.thumbnail_cache[guid] = previews
                 if (

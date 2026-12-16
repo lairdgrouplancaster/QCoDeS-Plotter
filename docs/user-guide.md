@@ -81,14 +81,22 @@ exact shape appears only after the captured rectangular prefix is verified.
 Irregular or inconclusive acquired shape/count values remain unknown rather
 than being guessed, and storage stays labelled as estimated.
 
-Large regular prefixes are verified through resumable 4,096-row metadata-only
-pages. Only one page runs per UI owner turn, and priority is re-evaluated at
+For completed 2D measurements with a single scalar signal, qPlot also
+recognises equal, non-overlapping bands acquired in reverse band order.
+For example, a spectrum analyser may sweep upwards within each frequency
+band and then step down to the next band. qPlot checks that each gate setting
+uses the same frequencies and displays the preview in frequency order.
+Select the run to give its count and preview priority. Other runs continue
+in the background. Large scans can stay **Pending** for several minutes.
+
+Regular verification uses resumable 4,096-row metadata pages. Once a band
+boundary is found, each step checks up to 262,144 rows in SQLite and returns
+only a summary. Only one page runs per UI owner turn, and priority is re-evaluated at
 every boundary. Progressive metadata is a dependency only for its own run.
 Strictly higher-tier work and ready selected images always win; within the same
 tier, ordinary work receives at most three claims (one sibling
 metadata/thumbnail/preview sequence) before one paced continuation page is aged
-in. Pages rotate between eligible runs, and selecting a new run pre-empts at the
-next boundary. When no selected image is ready, qPlot admits remaining-run
+in. Selecting a new run gives it priority at the next page boundary. When no selected image is ready, qPlot admits remaining-run
 metadata within eight foreground claims.
 One 10 ms coalesced continuation wakeup avoids zero-delay polling while the
 schedule still fully drains. Inconclusive pages do not render, publish, or write
@@ -357,6 +365,9 @@ progress.
 
 The run table gives a compact view of each run, including measurements,
 setpoints, start time, completion state, duration, and estimated size.
+**Pending** means qPlot is still checking the setpoint count. **Unknown**
+means it could not verify the count. Opening a plot can supply a missing
+thumbnail and preview even when the number of setpoints remains unknown.
 Regular scalar measurements with three or more dimensions also report
 setpoint counts. For runs containing different measurement grids, the table
 shows the largest measurement's count. The info pane also shows per-axis
@@ -719,7 +730,7 @@ focus stays on the **Performance** tab. The report updates while you use the plo
 
 `Preferences -> Performance -> Maximum heatmap grid cells` sets the total
 cell budget for aggregated heatmaps (250,000 by default). A grid that fits is
-kept at its available resolution; larger grids reduce both dimensions
+kept at its available resolution. Larger grids normally reduce both dimensions
 proportionally. If one dimension reaches one bin, the other can use the
 remaining budget. For example, 2,000 by 100 fits unchanged, while 1,000 by
 1,000 becomes 500 by 500. Window resizing does not change this budget.
@@ -730,7 +741,10 @@ settings files but is no longer used by the application. `Full-resolution
 heatmap limit` remains a separate control for full-resolution loading and
 operations. Streaming coordinate discovery has its own bounded memory: after
 262,144 distinct values on an axis it uses spatial bins and a lower-bound
-coordinate count, so extreme shapes can use less than the requested budget.
+coordinate count. If only one axis exceeds this limit, qPlot keeps each
+setting on the other axis separate when the square of its size fits in the
+cell budget. With 16 gate settings and 250,000 cells, for example, qPlot
+keeps all 16 gates and uses up to 15,625 frequency bins per gate.
 Aggregated grids have an internal limit of two million cells; Preferences
 allows budgets up to that limit. Older settings requesting larger grids remain
 readable, but a plot that would exceed this allocation limit reports an error.

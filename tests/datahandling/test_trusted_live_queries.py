@@ -1434,6 +1434,27 @@ def test_irregular_tail_probe_prevents_guessed_exact_shape(tmp_path):
     assert fields["setpoint_shape_source"] is None
 
 
+@pytest.mark.parametrize("width", [4096, 4097, 5500])
+def test_serpentine_grid_with_first_turn_beyond_first_page(tmp_path, width):
+    adapter, executor = _adapter(tmp_path, (1,))
+    table = _configure_regular_result(
+        executor, shape=(3, width), fast_axis_index=1, serpentine=True,
+    )
+    bootstrap = adapter.bootstrap()
+    _load_basic_pages(adapter, 0, bootstrap.run_id_watermark)
+    executor.clear_history()
+
+    fields = _drain_expensive_run(adapter, 1, maximum_pages=5)
+
+    assert fields["read_setpoint_count"] == 3 * width
+    assert tuple(fields["setpoint_shape"]) == (3, width)
+    proof = adapter._layouts.grid_proof(1)
+    assert proof is not None and proof.shape == (3, width)
+    assert [q.bindings[0] for q in _progressive_layout_queries(executor, table)] == list(
+        range(0, 3 * width, 4096)
+    )
+
+
 def test_progressive_full_vector_rejects_changed_interior_with_same_endpoints(
     tmp_path,
     monkeypatch,

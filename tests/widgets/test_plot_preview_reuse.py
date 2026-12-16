@@ -119,6 +119,68 @@ def test_partial_plot_previews_fill_selected_run_then_yield_to_full_result(qappl
         tab.deleteLater()
 
 
+@pytest.mark.parametrize("plot_first", [False, True])
+def test_completed_grid_replaces_only_its_unavailable_preview(qapplication, plot_first):
+    tab = PreviewTab(preview_size=64)
+    run = {"guid": "run", "is_completed": True, "measure_parameters": ["a", "b"]}
+    tab.set_trusted_derived_runs({1: run})
+    tab.set_current_guid("run")
+    ready = []
+    tab.previewsReady.connect(lambda guid, previews: ready.append(previews))
+    grid = render_displayed_plot_preview(
+        SimpleNamespace(
+            axis_data={"x": [0, 1], "y": [0, 1]},
+            dataGrid=np.array([[1., 2.], [3., np.nan]]),
+        ),
+        SimpleNamespace(name="b", depends_on_=("y", "x")),
+        64,
+    )
+    grid["_completed_result_count"] = 3
+    sibling = _preview("a")
+    missing = {"parameter": "b", "axes": ["y", "x"], "unsupported": True}
+    try:
+        if plot_first:
+            tab.publish_plot_preview("run", grid)
+        tab.add_trusted_derived_runs({1: {**run, "result_count": 3}})
+        tab.publish_trusted_previews("run", [sibling, missing])
+        if not plot_first:
+            tab.publish_plot_preview("run", grid)
+        assert ready[-1][-1]["image"] == grid["image"]
+        assert tab.fill_plot_placeholders("run", [missing])[0]["image"] == grid["image"]
+        assert tab.cache["run"][0] is sibling
+        assert tab.cache["run"][1]["image"] == grid["image"]
+        assert tab.cache_bytes == tab._preview_bytes([sibling, grid])
+        assert "run" not in tab._plot_previews
+        tab.clear_current_run()
+        tab.set_current_guid("run")
+        card = tab.content_layout.itemAt(1).widget()
+        assert card.parameter == "b"
+        assert card.layout().itemAt(0).widget().objectName() == "previewImage"
+        assert tab.discard_plot_previews("run")
+        assert "run" not in tab.cache
+        assert tab.cache_bytes == 0
+    finally:
+        tab.shutdown()
+        tab.deleteLater()
+
+
+def test_stale_plot_cannot_fill_a_different_result_prefix(qapplication):
+    tab = PreviewTab(preview_size=64)
+    run = {"guid": "run", "is_completed": True, "measure_parameters": ["a"]}
+    tab.set_trusted_derived_runs({1: run})
+    try:
+        tab.publish_plot_preview("run", dict(_preview("a"), _completed_result_count=12))
+        tab.add_trusted_derived_runs({1: {**run, "result_count": 13}})
+        missing = {"parameter": "a", "axes": ["x"], "unsupported": True}
+        tab.publish_trusted_previews("run", [missing])
+        assert tab.cache["run"] == [missing]
+        assert not tab._plot_previews
+        assert tab.cache_bytes == 0
+    finally:
+        tab.shutdown()
+        tab.deleteLater()
+
+
 def test_completed_plot_publishes_only_unmodified_committed_data():
     published = []
     plot = PlotRefreshMixin()

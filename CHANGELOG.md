@@ -2,7 +2,22 @@
 
 All notable user-facing changes are recorded here.
 
-## 1.7.0 — Unreleased
+## 1.7.0
+
+You can now explore a 3D measurement one slice at a time, compare a frozen
+slice with a live scan and plot the signal along the depth axis. For complex
+measurements, switch between magnitude, phase, real and imaginary components
+without losing the original samples. You can also plot the imaginary part
+against the real part for 1D sweeps.
+
+**Upgrading from 1.6** requires standard CPython 3.12–3.14. If you use
+Python 3.11, create a new environment with a supported Python version.
+Installing `qplotter==1.7.0` also installs the matching `qplotter-native==1.0.2`
+wheel on supported platforms.
+
+**If you process plot CSVs in a script**, check the column headings. They
+now include run numbers, quantities and units by default. Clear
+**Descriptive headers** in the export dialog to keep the previous headings.
 
 ### Added
 
@@ -11,11 +26,9 @@ All notable user-facing changes are recorded here.
   the original complex samples. Matching thumbnails and previews carry a ℂ badge.
 - Drag all highlighted measurement thumbnails into a plot together, in display
   order, including selections spanning multiple runs.
-
 - Combine 1D traces, 2D heatmaps and one 3D measurement in a plot window, in
   any insertion order. Slice controls appear with the volume and affect only
-  that dataset; removing it preserves the remaining plots.
-
+  that dataset. Removing it preserves the remaining plots.
 - Add symmetric colour limits around zero to the shared 2D/3D colour-scale dialog,
   including mirrored manual endpoint edits. Keep 3D colour scope controls in sync
   between the toolbar and dialog.
@@ -32,13 +45,10 @@ All notable user-facing changes are recorded here.
 
 ### Changed
 
-- Include run numbers, quantities and units in plot CSV headings by default.
-  Clear **Descriptive headers** in the export dialog for the previous headings.
 - Keep cuts from zoomed heatmaps within the loaded region. Identify zoomed,
   binned and sampled cuts in the title and individual cut exports.
 - Open complex measurements faster by reading small complex values together
   in bounded groups.
-
 - Give plots stable numbered titles and compact status feedback in the macOS
   title area or Windows menu bar. Use the main window's **Refresh every**
   control for the run table and all live plots; its refresh button updates both.
@@ -60,6 +70,17 @@ All notable user-facing changes are recorded here.
 
 ### Fixed
 
+- Prioritise the selected run when checking large scans. Keep pending counts
+  and sizes legible when hovering over a selected row.
+- Verify completed 2D spectra acquired in equal, non-overlapping bands and
+  show their previews in frequency order. When a long axis exceeds the
+  coordinate memory limit, preserve the individual settings on a short axis
+  where the display budget allows.
+- Keep the run thumbnail and preview labelled **3D** when taking a cut
+  or freezing a slice.
+- Restore missing previews from opened plots and recognise wide 2D sweeps
+  that reverse direction on alternate rows. The Setpoints column shows
+  **Pending** while qPlot checks a count and **Unknown** if it cannot verify it.
 - Average complex heatmap readings before computing phase or magnitude.
   Keep the full measured extent when an axis reduces to one bin and reload
   the grid after navigation in a linked plot.
@@ -150,8 +171,7 @@ All notable user-facing changes are recorded here.
   property across selected traces or heatmaps, including independent opacity
   and visibility and the intended dots/markers toggle behaviour.
 
-This release requires `qplotter-native==1.0.2`. No settings migrations are
-introduced.
+This release introduces no settings migrations.
 
 ## 1.6.2 — 2026-10-22
 

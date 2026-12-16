@@ -1027,7 +1027,15 @@ class TrustedMetadataQueryAdapter:
             ]
         else:
             sample_queries = []
-        if not grid_sample_plans or needs_other_samples or array_columns:
+        pending = self._layouts.pending_state(run_id)
+        # While validating a banded scalar sweep the coordinator cannot use
+        # or cache any images. Keep the identity and watermark checks below,
+        # but avoid re-reading the same signal windows on every page.
+        verifying_bands = (
+            pending is not None and pending.observation.proof_2d is not None
+            and pending.observation.proof_2d.band_size != 0
+        )
+        if not verifying_bands and (not grid_sample_plans or needs_other_samples or array_columns):
             window_rows = (
                 TRUSTED_DERIVED_ROWS_PER_WINDOW // (TRUSTED_DERIVED_SAMPLE_WINDOWS + 1)
                 if grid_sample_plans

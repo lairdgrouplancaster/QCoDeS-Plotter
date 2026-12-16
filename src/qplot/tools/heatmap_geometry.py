@@ -21,7 +21,7 @@ _DEFAULT_UNIFORM_REL_TOL = 1e-9
 MAX_AGGREGATED_HEATMAP_CELLS = 2_000_000
 
 
-def bounded_grid_shape(x_count, y_count, *, max_cells, max_side=None):
+def bounded_grid_shape(x_count, y_count, *, max_cells, max_side=None, exact=(True, True)):
     """Fit the source shape to a cell budget without clipping its aspect ratio.
 
     A smaller explicit ``max_side`` remains supported for legacy API callers.
@@ -35,6 +35,13 @@ def bounded_grid_shape(x_count, y_count, *, max_cells, max_side=None):
         y_bins = min(y_bins, max(1, int(max_side)))
     if x_bins * y_bins <= max_cells:
         return x_bins, y_bins
+    # A saturated axis has only a lower bound, so its apparent aspect
+    # ratio is arbitrary. Keep the known, short axis distinct and spend
+    # the remaining cells on the unresolved axis (for example, frequency).
+    if exact[0] and not exact[1] and x_bins == x_count and x_bins * x_bins <= max_cells:
+        return x_bins, max_cells // x_bins
+    if exact[1] and not exact[0] and y_bins == y_count and y_bins * y_bins <= max_cells:
+        return max_cells // y_bins, y_bins
     # Integer arithmetic avoids rounding over budget or overflowing for large
     # Cartesian counts. If one dimension would fall below one, spend the
     # remaining budget on the other rather than wasting it through clamping.

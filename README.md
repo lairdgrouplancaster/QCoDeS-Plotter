@@ -120,10 +120,12 @@ source builds, and release validation.
 
 ## Install
 
-Install qPlot inside a supported Python virtual environment. This checkout
-prepares the stable application release `1.7.0`, with native `1.0.2`.
-The installation examples below work after publication; until then, use
-validated local artifacts as described in [Distribution](docs/distribution.md).
+Install qPlot in a virtual environment with standard CPython 3.12–3.14.
+For [qPlot 1.7.0](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/blob/main/CHANGELOG.md#170),
+pip installs the matching `qplotter-native==1.0.2` wheel automatically.
+The commands below use PyPI. To try a candidate before publication, use the
+[local installation instructions](docs/distribution.md) for both wheels
+from the same build.
 
 ### Prelude
 #### Windows

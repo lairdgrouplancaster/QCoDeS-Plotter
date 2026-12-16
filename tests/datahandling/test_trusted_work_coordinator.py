@@ -906,6 +906,34 @@ def test_remaining_append_stream_cannot_starve_same_tier_progressive_page(
         coordinator.close()
 
 
+def test_selected_pages_accelerate_without_skipping_other_runs(tmp_path: Path) -> None:
+    instance = _instance(46)
+    observations = {i: _progressive_observation(i, instance) for i in range(1, 5)}
+    coordinator = coordinator_module.TrustedWorkCoordinator(
+        instance,
+        _runs(observations),
+        _Service(instance, observations),
+        cache=TrustedDerivedDiskCache(tmp_path / "disabled", enabled=False),
+    )
+    try:
+        coordinator.set_priority(1, (0, 1, 2), pump=False)
+        for observation in observations.values():
+            coordinator._adopt_observation(
+                observation,
+                trusted_derived_source_revision(observation),
+                coordinator._observation_size(observation),
+            )
+        snapshot = coordinator.snapshot()
+        turns = [coordinator._next_progressive_run_index(snapshot) for _ in range(48)]
+        assert turns.count(1) >= 36
+        assert [i for i in turns if i != 1][:6] == [0, 2, 3, 0, 2, 3]
+        assert all(set(turns[i:i + 8]) != {1} for i in range(len(turns) - 7))
+        coordinator.set_priority(2, (0, 1, 2), pump=False)
+        assert coordinator._next_progressive_run_index(coordinator.snapshot()) == 2
+    finally:
+        coordinator.close()
+
+
 def test_newly_progressive_selected_guid_enters_existing_round_next(
     tmp_path: Path,
 ) -> None:
@@ -2535,11 +2563,9 @@ def test_progressive_metadata_pages_are_tier_fair_and_owner_preemptible(
     else:
         raise AssertionError("The tiered progressive coordinator did not drain")
 
-    # The newly selected run's ordinary first page and one continuation precede
-    # lower tiers.  Thereafter each progressive round gives selected, visible,
-    # and remaining exactly one page.  A conclusive run completes its own M/T/P
-    # sequence before the next lower-tier output sequence.
-    assert service.submissions == [3, 1, 1, 2, 2, 3, 1, 2, 3]
+    # The new selection fits in one burst. The old selection still has
+    # its turn in the original round before the visible run resumes.
+    assert service.submissions == [3, 1, 1, 1, 2, 3, 2, 2, 3]
     assert [
         (publication.key.run_guid, publication.key.kind) for publication in publications
     ] == [(f"guid-{run_id}", kind) for run_id in (1, 2, 3) for kind in TrustedWorkKind]

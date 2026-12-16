@@ -23,6 +23,7 @@ from qplot.datahandling._trusted_preview_raster import (
 from qplot.datahandling.trusted_query_types import (
     Trusted2DGridLayout,
     TrustedDerivedSourceObservation,
+    band_index,
 )
 from qplot.datahandling.trusted_work_scheduler import (
     RenderingOptions,
@@ -478,7 +479,7 @@ def _layout_grid_index(
     fast_index = remainder // layout.fast_id_stride
     if slow_index >= slow_count or fast_index >= fast_count:
         return None
-    return slow_index, fast_index
+    return slow_index, band_index(fast_index, fast_count, layout.band_size)
 
 
 def _scaled_grid_index(index: int, source_count: int, target_count: int) -> int:
