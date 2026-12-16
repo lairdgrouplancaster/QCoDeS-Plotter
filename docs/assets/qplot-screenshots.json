@@ -79,7 +79,7 @@
       "ptyprocess": "0.7.0",
       "pure_eval": "0.2.4",
       "pyarrow": "26.0.1",
-      "pyparsing": "3.3.3",
+      "pyparsing": "3.3.4",
       "pyqtgraph": "0.14.0",
       "python-dateutil": "4.0.0",
       "pyzmq": "27.3.0",
@@ -113,8 +113,8 @@
     "theme": "light",
     "timezone": "UTC"
   },
-  "generated_at": "2026-12-15T23:46:29.336755+00:00",
-  "generation_id": "49676885622/1",
+  "generated_at": "2026-12-16T10:59:20.721212+00:00",
+  "generation_id": "49780546197/1",
   "images": {
     "qplot-color-scale-dialog.png": {
       "dimensions": [
@@ -230,7 +230,7 @@
       "src/qplot/datahandling/_trusted_live_protocol.py": "7fc5a595b8db83e271fbf89e9196a1b13679b3f0edb6d19ce1bd47af0561d06a",
       "src/qplot/datahandling/_trusted_preview_raster.py": "99dc89fbcd8c95a20fc1d572afdfa1e7cddb050f55d63f9485a4cc49989ad488",
       "src/qplot/datahandling/_trusted_query_metadata.py": "40dcbbe2045a4e7c0abe1092d797f849edfc56238a458f3e95355cac5ca68ccd",
-      "src/qplot/datahandling/_trusted_result_layout.py": "7e1db0549500c9328a96649db6f9f2ed04cfcc27faffe75719e1aafafcaa299a",
+      "src/qplot/datahandling/_trusted_result_layout.py": "0a27f993530b21cfbe49e9a16c19ea0726706dcdfc3d6104bd25fbc856c012df",
       "src/qplot/datahandling/cloud_files.py": "f411659be6bf8561a7fa1abce222e84c8405e2759a10e3b02ee4a42078c37fb2",
       "src/qplot/datahandling/complex_data.py": "03170b0089c7a49ea2b00cd36c0e2153a78e321203a1925cd58c7a2d95320ac8",
       "src/qplot/datahandling/csv_export.py": "4cd030706f2d9a57af03b804f47bc019d3850e796ea8ce574d7b79e82a812186",
@@ -262,7 +262,7 @@
       "src/qplot/datahandling/trusted_presentation.py": "6880ac388f8d64567763554ceb2f8377d408588dfa5e8eb018fe120ae39c2a5c",
       "src/qplot/datahandling/trusted_query_types.py": "b43b7e35e0273ddb5d14a6c37e601dbd078f69c6050a32e06e7ddb44aa5c83fe",
       "src/qplot/datahandling/trusted_snapshot.py": "04381ce2e1520d24b6ecd8db471566f9e8776749a04b5dfb375a41a197f79a5f",
-      "src/qplot/datahandling/trusted_work_coordinator.py": "e31ebc020d3a1fe99f4081e9148121e0a88c1daa9f1a033c4334118600a1ad1f",
+      "src/qplot/datahandling/trusted_work_coordinator.py": "f34371bc6415f18596f03b382ac646cd4b830643936da3975e905d48eabbbee0",
       "src/qplot/datahandling/trusted_work_scheduler.py": "c2624a61455050fccc2bde7b6c0d3786c4235cd398bd84729225272123483cc6",
       "src/qplot/datahandling/volume.py": "3d0db3c4eeb6307b708ac070b76dac8dd881821f8bb5e450423508348c1f769c",
       "src/qplot/desktop.py": "2aa9cf67990b7ede68aafab22a9bdddb9402c58c77cca683898bca6c829365e6",
@@ -410,7 +410,7 @@
       "src/qplot/windows/_widgets/dropbox.py": "cae6965996d82b35331a8f85434eb32ca498790b205197e8449a5a4ee4423c3c",
       "src/qplot/windows/_widgets/operations.py": "e625beab090aeae53496865f2781ef1bb858eec861769d067966c89978cebc10",
       "src/qplot/windows/_widgets/preview.py": "470b8515a3a210a77ad7efd9e3eb6c160cdfe3c14a91865403f67728bc68b7aa",
-      "src/qplot/windows/_widgets/run_list_items.py": "338f86ad6bc1b7f48b724b82e9aecb24121c8703aeb9d633eff2e55902745a57",
+      "src/qplot/windows/_widgets/run_list_items.py": "853de0414ca39309ef36e9e6128f7bcb72fbb7a049e5affb3ceb3104d2629c3f",
       "src/qplot/windows/_widgets/toolbar.py": "07e465dc6300a8ea1a0b31f47f0a85e0b9a3506fb40fd3bbff307c4ca9352a8c",
       "src/qplot/windows/_widgets/treeWidgets.py": "c4797f2a7aec1efb6937b71130361f80c9b8d9dabef3327916706c86b3f4b903",
       "src/qplot/windows/_window_controls.py": "9ad60616a182f26edf8bfa4af484af3882e0202e315a7ab29a302ea7b9fe8e07",
@@ -419,16 +419,16 @@
       "src/qplot/windows/plot2d.py": "9ac0e920d23262f0687151e96a00b1b793d0c06b62fbf8b3fe453a8231fc352a",
       "src/qplot/windows/plot3d.py": "d88c17c8d2eee8ff5d9ded6021082b1a3ef63c4cc0f8adcb097ad9d1ba815b2c"
     },
-    "sha256": "2b6fd05475e105c54a09fec9c7e97bd034f444e3cc4589b584cf4ace9f9cc827"
+    "sha256": "21aab0a859fe83bb642f5c207e8601cbb1b4b55fc2c5fdcf97b73503e932b52d"
   },
   "schema": 1,
-  "source_commit": "fc409c7f772c0b5bb42ead9b20cee2d42d143a41",
+  "source_commit": "072ea411ac26f70e2ac3107e47462f111ffb0c0a",
   "source_dirty": false,
   "workflow_run": {
     "attempt": "1",
-    "id": "49676885622",
+    "id": "49780546197",
     "repository": "lairdgrouplancaster/QCoDeS-Plotter",
-    "url": "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/49676885622",
+    "url": "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/49780546197",
     "workflow": "Prepare release documentation"
   }
 }
