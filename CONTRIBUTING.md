@@ -277,7 +277,8 @@ benchmark.
 
 Each source-suite job uploads a `qplot-test-timings-*` artifact containing JUnit
 results, including setup and teardown durations. To refresh the profile, download
-reports from successful **full-suite** runs, covering every partition. Reports
+reports from successful **full-suite** jobs, covering every partition. Comprehensive runs
+have them on every Python version, and intermediate runs on Python 3.14. Reports
 from several platforms can be supplied together; the updater keeps the slowest
 observed total for each file:
 
@@ -291,10 +292,10 @@ or interrupted runs, which omit tests. For a local measurement, add
 Failed or malformed reports are rejected before the updater writes the profile.
 
 The [CI selection rules](docs/testing.md#how-github-selects-the-checks)
-describe the routine and full matrices. Check **Choose validation scope** in
+describe the routine, intermediate and comprehensive tiers. Check **Choose validation scope** in
 the Actions summary before requesting a manual run. CI selects one matrix for
 the whole PR. The aggregate **Required checks** job requires every selected job
-to succeed. The scheduled Monday run and tagged releases use full validation.
+to succeed. The scheduled Monday run and tagged releases use comprehensive validation.
 
 To measure turnaround after ten PR runs, use the project environment to run
 `python scripts/report_ci_runs.py`. Compare the routine median with the
@@ -306,8 +307,8 @@ GitHub Actions is configured to build the application wheel once and separate
 `cp311-abi3` native wheels for Windows x64, macOS ARM64, macOS Intel, and Linux
 x86_64. Linux publication wheels use cibuildwheel's `manylinux_2_28` image and
 auditwheel repair. Each platform exercises the same run's matching native wheel
-and shared application wheel on Python 3.12, 3.13 and 3.14 during full
-validation. Pytest disables the checkout's `src` import
+and shared application wheel on Python 3.12, 3.13 and 3.14 during
+intermediate and comprehensive validation. Pytest disables the checkout's `src` import
 path in CI and verifies installed file hashes and module origins against the
 downloaded wheels; the native origin is checked before loading the extension.
 Both wheels are explicit local installation arguments, so these jobs do not
@@ -318,7 +319,7 @@ the same artifact pipeline; paired releases build new native wheels. Because
 the trusted reader requires an unprivileged
 process, its Windows tests and wheel exercise run through a disposable local
 standard account; a separate probe confirms that the hosted runner's elevated
-token is rejected. Release acceptance still requires successful full validation
+token is rejected. Release acceptance still requires successful comprehensive validation
 of the exact tagged revision on Linux, ARM64 macOS, Intel macOS, and
 unprivileged Windows; a successful ordinary pull-request run does not establish
 that release acceptance.

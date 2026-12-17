@@ -42,10 +42,16 @@ def test_wait_for_unassigned_job_is_not_test_time():
         "completed_at": "2026-12-01T10:35:00Z",
     }
     row = report.timing(RUN, [job])
-    assert row["scope"] == "full"
+    assert row["scope"] == "intermediate"
     assert row["wait"] == 30
     assert row["test"] is None
     assert row["unassigned"] == 1
+
+
+def test_full_suites_on_an_older_python_identify_comprehensive_runs():
+    names = ("Coverage (1/2)", "platform-windows / windows-2025 Python 3.13 PyQt6 latest (full 1/4)")
+    jobs = [{"name": name, "conclusion": "skipped"} for name in names]
+    assert report.timing(RUN, jobs)["scope"] == "comprehensive"
 
 
 def test_report_excludes_superseded_runs_and_rejects_incomplete_data(monkeypatch, capsys):

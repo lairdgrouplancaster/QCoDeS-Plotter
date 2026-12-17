@@ -44,23 +44,23 @@ def test_windows_source_suite_has_its_own_bounded_time_budget(
     assert '"-v"' in source_suite  # Persist the active test if the suite times out.
 
 
-@pytest.mark.parametrize("full_validation", [False, True], ids=["routine", "full"])
+@pytest.mark.parametrize("tier", ["routine", "intermediate", "comprehensive"])
 def test_windows_full_matrix_runs_all_partitions_with_existing_containment(
-    github_directory: Path, full_validation: bool,
+    github_directory: Path, tier: str,
 ) -> None:
     workflow = (github_directory / "workflows/ci-platform.yml").read_text(encoding="utf-8")
     checks = workflow.split("\n  checks:\n", 1)[1].split("    env:\n", 1)[0]
     assert 'matrix: ${{ fromJSON(inputs.checks) }}' in checks
     planner = runpy.run_path(str(github_directory / "scripts/ci_plan.py"))
-    entries = planner["check_matrix"](full_validation)["include"]
-    full_versions = ("3.12", "3.13", "3.14") if full_validation else ("3.14",)
+    entries = planner["check_matrix"](tier)["include"]
+    full_versions = ("3.12", "3.13", "3.14") if tier == "comprehensive" else ("3.14",)
     windows_full = [(entry["python-version"], entry.get("partition", "")) for entry in entries
                     if entry["os"] == "windows-2025" and entry["suite"] == "full"]
     assert sorted(windows_full) == [(version, f"{index}/4") for version in full_versions
                                     for index in range(1, 5)]
     mac_full = [(entry["python-version"], entry.get("partition", "")) for entry in entries
                 if entry["os"] == "macos-latest" and entry["suite"] == "full"]
-    assert sorted(mac_full) == [(version, f"{index}/2") for version in (full_versions if full_validation else ())
+    assert sorted(mac_full) == [(version, f"{index}/2") for version in (() if tier == "routine" else full_versions)
                                for index in range(1, 3)]
     assert all(not entry.get("partition") for entry in entries if entry["suite"] != "full")
     full_suite = workflow.split(
@@ -77,13 +77,15 @@ def test_windows_full_matrix_runs_all_partitions_with_existing_containment(
     assert "-TimeoutSeconds 1500" in full_suite
     assert "timeout-minutes: 30" in checks
     assert "invoke-bounded-unprivileged-windows.ps1" in full_suite
-    # Every selected matrix entry remains required. Full validation retains
+    # Every selected matrix entry remains required. Both higher tiers retain
     # the complete Linux coverage suite with explicit instrumentation.
     parent = (github_directory / "workflows/ci.yml").read_text(encoding="utf-8")
     required = parent.split("  required-checks:\n", 1)[1]
     assert 'needs.platform-windows.result' in required
     coverage = parent.split("  coverage:\n", 1)[1].split("  coverage-report:\n", 1)[0]
-    assert "if: needs.ci-plan.outputs.full-validation == 'true'" in coverage
+    assert (
+        "if: needs.ci-plan.outputs.tier == 'intermediate' || needs.ci-plan.outputs.tier == 'comprehensive'"
+    ) in coverage
     assert "python -m pytest -o pythonpath= -n 2 --dist=loadfile --no-loadscope-reorder" in coverage
     assert "--cov=qplot" in coverage
     assert "--no-cov" not in coverage

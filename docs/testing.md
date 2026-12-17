@@ -85,7 +85,7 @@ python -m pytest --cov=qplot --cov-config=.github/coverage-subprocess.toml --cov
 ```
 
 Use separate `COVERAGE_FILE` paths if retaining both reports for comparison.
-The full CI coverage job does this and appends the child measurements to each
+The CI coverage job does this and appends the child measurements to each
 parent partition before uploading it. Ordinary platform and deadline tests
 continue to run without subprocess instrumentation.
 
@@ -104,7 +104,8 @@ that cache directory for each command.
 
 ### How GitHub selects the checks
 
-**Choose validation scope** reports the selection in the Actions summary.
+**Choose validation scope** reports the routine, intermediate or comprehensive
+tier in the Actions summary.
 Each pull request gets one matrix. CI compares the proposed merge with the
 PR base, so a later small edit cannot hide an earlier sensitive change.
 For pushes to `main`, CI compares the pushed tree with the previous branch tip.
@@ -130,21 +131,64 @@ shutdown, desktop integration and real Qt windows. The Windows suite runs
 under a standard user account. Every run also builds the application and Linux
 native wheel, checks Ruff and runs mypy against the installed artefacts.
 
-**Full validation** is automatic for native code, database handling, packaging,
-dependencies, CI, infrastructure tests and other paths outside the routine
-allowlist in `.github/scripts/ci_plan.py`. A missing base, failed comparison,
-empty diff or unrecognised event selects full validation. A rename checks both
-paths. This matrix tests all supported Python versions, adds the complete
-Apple Silicon suites, Linux tests, combined coverage and source distribution
-validation. Some Mac-specific regressions may only surface during a full run.
-Full validation keeps the dedicated native build jobs, whose artefacts release
-preparation consumes. Each Mac installation check runs on the runner that runs
-the minimum-Qt compatibility tests for the same Python version.
+**Intermediate validation** covers substantial changes outside that list:
+bounded query plans, decoding, rendering, loading workers, database window
+controls, desktop integration, shared and database tests, packaging inputs and
+most development scripts. It runs every check in the routine tier, and adds the
+complete Apple Silicon suite, every Python version on each platform, Linux
+tests, combined coverage and source distribution validation.
 
-Full validation runs every Monday at 04:23 UTC and for release tags. To request
-it on an otherwise routine branch, use **Actions → CI → Run workflow** with
-**full-validation** selected. Check the automatic selection first to avoid
-duplicating a full run. Clearing the option requests a routine manual run.
+| Platform | Full test suite, latest Qt | Compatibility tests | Installation checks |
+| --- | --- | --- | --- |
+| Windows x64 | Python 3.14, four partitions | 3.12 minimum Qt, 3.13 latest Qt | 3.12, 3.13, 3.14 |
+| Apple Silicon | Python 3.14, two partitions | 3.12, 3.13 and 3.14 minimum Qt | 3.12, 3.13, 3.14 |
+| Intel Mac | — | 3.12 latest Qt, 3.13 minimum Qt, 3.14 latest Qt | 3.12, 3.13, 3.14 |
+| Linux x86_64 | 3.14 with coverage, 3.12 from the source distributions | 3.12, 3.13 and 3.14, each with minimum and latest Qt | 3.12, 3.13, 3.14 |
+
+**Comprehensive validation** (the `full-validation` input) runs the full suite on
+every supported Python version on Windows and Apple Silicon, and compatibility
+tests with both Qt versions on every platform and Python version. It is automatic
+for the native reader, database access and protection, choosing which files qPlot
+may write, process supervision and startup, dependencies, release tools, Windows
+privilege scripts and the CI matrix itself. Changes to `ci.yml`,
+`ci-platform.yml`, `ci-native.yml` and `ci_plan.py` need it because releases reuse
+them, and a smaller run cannot exercise every job they define.
+
+| Example change | Tier |
+| --- | --- |
+| `windows/plot3d.py`, `configuration/`, `docs/`, `tests/windows/` | Routine |
+| `tools/worker.py`, `datahandling/trusted_live_queries.py`, `windows/_database_actions.py` | Intermediate |
+| `tests/datahandling/`, `tests/conftest.py`, `MANIFEST.in`, `validate_distribution.py` | Intermediate |
+| `pyproject.toml`, when only its mypy and deferred-typing lists change | Intermediate |
+| `pyproject.toml`, any other change | Comprehensive |
+| `native/`, `datahandling/trusted_live.py`, `datahandling/readonly.py`, `windows/_export_paths.py` | Comprehensive |
+| `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/release.py` | Comprehensive |
+| A new module in `datahandling/`, or any other unlisted path | Comprehensive |
+
+The lists are in `.github/scripts/ci_plan.py`. The highest tier of any changed
+path applies to the whole run, and a rename counts both paths. A missing base,
+failed comparison, empty diff, unrecognised event or invalid input selects
+comprehensive validation. To move a new module to the intermediate tier, add its
+exact path to `INTERMEDIATE_MODULES`. A test rejects listed modules that open
+databases directly or control processes; review the module for the other
+comprehensive-only responsibilities as well.
+
+Some regressions specific to one platform and an older Python version can only
+surface in a comprehensive run. It runs every Monday at 04:23 UTC and for
+release tags. Both higher tiers use dedicated native build jobs, whose artefacts
+release preparation consumes. Each Mac installation check shares a runner with
+the compatibility tests for the same Python version.
+
+To choose a tier yourself, use **Actions → CI → Run workflow**:
+
+| Tier | `full-validation` | `intermediate-validation` |
+| --- | --- | --- |
+| Comprehensive (default) | selected | either |
+| Intermediate | cleared | selected |
+| Routine | cleared | cleared |
+
+Check the automatic selection first to avoid duplicating a run. A manual run
+does not replace the checks selected for a pull request.
 The [distribution guide](distribution.md) describes the release checks.
 
 ## Extended scientific and interaction checks

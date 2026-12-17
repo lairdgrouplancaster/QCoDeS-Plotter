@@ -27,7 +27,7 @@ first attempt. It includes the wait before cancellation for jobs that
 never got a runner, counted under **Unassigned**. **Test** is the longest
 individual source test step on that attempt. The two maxima can come from
 different jobs running in parallel, so do not add them together.
-Compare the median elapsed times for routine and full validation separately.
+Compare the median elapsed times for each validation tier separately.
 
 ## `render_icons.py`
 

@@ -385,7 +385,7 @@ and auditwheel repair rather than publishing an ordinary Ubuntu
 `linux_x86_64` wheel. cibuildwheel also audits the stable ABI. The Linux build
 produces the native sdist. Each platform has an independent build job and its
 test and installation jobs wait only for that platform's native wheel and the
-shared application artifacts. Linux analysis and full validation can therefore
+shared application artifacts. Linux analysis and the higher validation tiers can therefore
 start even when a macOS runner is queued. The build and platform validation
 steps live in reusable workflows called from the same revision as CI.
 These jobs upload immutable artifacts; every consumer
@@ -408,7 +408,7 @@ wheel and application artefact.
 
 Routine source tests use the latest PyQt6 release except for Windows with
 Python 3.12, which tests the minimum declared in `pyproject.toml`
-(`PyQt6>=6.9.0`). Full validation includes the minimum compatibility suite and
+(`PyQt6>=6.9.0`). Comprehensive validation includes the minimum compatibility suite and
 the latest release on every supported Python version and platform.
 CI selects Qt explicitly before installing the audited application
 and native wheels, retains that constraint during dependency resolution, and
@@ -428,8 +428,8 @@ prefix checks, the maximum row/cell reply, and the near-limit snapshot.
 All other compatibility checks remain, including database protections,
 concurrent writers, shutdown and real GUI integration. The complete Python
 3.14 suite still runs these five cases on Windows on every PR and on ARM64
-macOS during full validation.
-Full validation uses `.github/pytest-compatibility.txt` without exclusions,
+macOS during intermediate and comprehensive validation.
+Both of those tiers use `.github/pytest-compatibility.txt` without exclusions,
 including on Intel macOS and Linux.
 
 Both full and compatibility suites start expensive files first using the
@@ -445,7 +445,12 @@ Both retain two workers and a ninety-second individual-test timeout, with two
 minutes reserved for process cleanup within each thirty-minute job. Verbose
 test output identifies the active test if a suite reaches its total deadline.
 
-Full validation runs the complete Windows and ARM64 macOS suites on every
+Intermediate validation keeps the Linux coverage and package jobs and every
+installation check described below. It runs the complete Windows and ARM64 macOS
+suites on Python 3.14 only. The [tier tables](testing.md#how-github-selects-the-checks)
+list each combination.
+
+Comprehensive validation runs the complete Windows and ARM64 macOS suites on every
 supported Python version (3.12–3.14), using four partitions on Windows and
 two on ARM64 macOS. It runs compatibility checks on Intel macOS and Linux
 and compiler-free installation checks on all four platforms for every Python
@@ -464,13 +469,13 @@ from all partitions. Each platform reuses its same
 stable-ABI wheel across Python versions. Free-threaded CPython and PyPy are not
 part of the advertised support matrix.
 
-Full validation is available through **Actions → CI → Run workflow** with
-**Include full Python matrix, Linux tests, coverage and source-distribution validation**
-selected (the manual-run default). Clear that option for a routine desktop run.
-Full validation is scheduled for Mondays at 04:23 UTC. The tag release workflow
+Comprehensive validation is available through **Actions → CI → Run workflow** with
+`full-validation` selected (the manual-run default). Clear that option for a routine
+run, or also select `intermediate-validation` for an intermediate run.
+Comprehensive validation is scheduled for Mondays at 04:23 UTC. The tag release workflow
 explicitly passes `full-validation: true`, and release tags always require
-full validation, retaining every release gate for that exact tagged revision.
-Ordinary and full runs publish the same aggregate **Required checks** status,
+comprehensive validation, retaining every release gate for that exact tagged revision.
+All three tiers publish the same aggregate **Required checks** status,
 which checks the jobs required by the selected mode.
 
 The validator writes a real `if __name__ == "__main__"`-guarded smoke script
@@ -522,7 +527,7 @@ exercises append, completion, new-run reconciliation, helper restart, active
 database switching and reselection, later writer commits, PASSIVE/TRUNCATE
 checkpoints, cache separation, and protected-artifact audits. Release acceptance
 requires the hosted Linux, ARM64 macOS, Intel macOS, and unprivileged Windows
-checks to pass for the exact final revision under full validation.
+checks to pass for the exact final revision under comprehensive validation.
 
 The installed-wheel checks also invoke the installed shutdown launcher rather
 than substituting a source-tree module. They exercise both the unchanged CLI
