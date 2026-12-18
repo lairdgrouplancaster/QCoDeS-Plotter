@@ -39,7 +39,7 @@ def seed_load(owner, **values):
     loader = owner._database_loader
     for name, value in values.items():
         if name == "generation":
-            loader._generation = value
+            loader._fence.generation = value
         elif name == "active":
             if value and loader.session is None:
                 loader._session = DatabaseLoadSession("", database_instance(""))
