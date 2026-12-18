@@ -327,7 +327,7 @@ def generation_database_view(window):
             getattr(item, "guid", None) for item in window.RunList.watching
         ),
         "selected_run_id": window.run_selection.run_id,
-        "selected_guid": getattr(window, "_selected_run_guid", None),
+        "selected_guid": window.run_selection.guid,
         "selected_dataset_name": getattr(window.run_selection.dataset, "name", None),
         "run_id_text": window.run_idBox.text(),
         "details_overview": table_contents(window.infoBox.overview),
@@ -574,12 +574,12 @@ def release_test_database_readers(window, database_path, *extra_datasets):
 
     source_path = Path(database_path).resolve()
     datasets = list(extra_datasets)
-    selected_key = getattr(window, "_selected_dataset_key", None)
+    selected_key = window.run_selection.dataset_key
     if selected_key is not None and (
         Path(selected_key.database_path).resolve() == source_path
         or Path(selected_key.resolved_database_path) == source_path
     ):
-        datasets.append(getattr(window, "ds", None))
+        datasets.append(window.run_selection.dataset)
     for dataset_key, handle in getattr(window, "dataset_holder", {}).items():
         if (
             Path(dataset_key.database_path).resolve() == source_path
