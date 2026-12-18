@@ -196,3 +196,85 @@ def test_deferred_completion_keeps_none_and_can_be_discarded():
     deferred.clear()
     deferred.release(delivered.append)
     assert delivered == [None]
+
+
+def test_fence_generation_cannot_be_assigned():
+    fence = WorkFence()
+    fence.advance()
+    with pytest.raises(AttributeError):
+        fence.generation = 0
+    assert fence.generation == 1
+
+
+def test_work_superseded_during_the_last_step_belongs_to_its_pool():
+    fence = WorkFence()
+    token = fence.advance()
+    calls = []
+
+    def submit():
+        calls.append("submit")
+        fence.advance()
+
+    started, worker = _startup(fence, token, calls, [lambda: calls.append("create"), submit])
+    assert started
+    assert calls == ["create", "submit"]
+    assert worker.cancelled == 0
+
+
+def test_first_step_runs_without_a_currency_check():
+    fence = WorkFence()
+    token = fence.advance()
+    fence.advance()
+    calls = []
+    started, worker = _startup(fence, token, calls, [
+        lambda: calls.append("status"), lambda: calls.append("create"),
+    ])
+    assert not started
+    assert calls == ["status", "abandon"]
+    assert worker.cancelled == 1
+
+
+def test_completion_held_during_delivery_is_kept_for_the_next_release():
+    deferred = DeferredCompletion()
+    delivered = []
+
+    def deliver(result):
+        delivered.append(result)
+        if result == "first":
+            deferred.hold("nested")
+
+    deferred.hold("first")
+    deferred.release(deliver)
+    assert delivered == ["first"]
+    assert deferred.held
+    deferred.release(deliver)
+    assert delivered == ["first", "nested"]
+    assert not deferred.held
+
+
+@pytest.mark.parametrize("path", ["superseded", "failed"])
+def test_abandon_failure_propagates_without_retry(path):
+    fence = WorkFence()
+    token = fence.advance()
+    abandoned = []
+    reported = []
+
+    def step():
+        if path == "superseded":
+            fence.advance()
+        else:
+            raise RuntimeError("step failed")
+
+    def abandon():
+        abandoned.append(True)
+        raise ValueError("abandon failed")
+
+    with pytest.raises(ValueError, match="abandon failed"):
+        run_startup(
+            [step, lambda: reported.append("next")],
+            current=lambda: fence.current(token),
+            abandon=abandon,
+            failed=reported.append,
+        )
+    assert abandoned == [True]
+    assert reported == []

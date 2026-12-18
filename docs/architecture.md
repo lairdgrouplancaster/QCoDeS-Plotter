@@ -156,12 +156,16 @@ share lifecycle operations while retaining source checks around publication.
 
 `_fenced_work.py` holds the mechanism shared by the controllers that own
 background work: database load, refresh and detail, plot refresh and preview.
-`WorkFence` advances a generation whenever work starts or is invalidated, so
-earlier tokens stop being current. `run_startup` runs a controller's startup
-steps in order; it abandons superseded or failed work once and reports a
-failure only if the work was still current when the step raised.
-`DeferredCompletion` holds a completion that arrives during startup or
-publication and delivers it exactly once. `quietly` and `cancel_quietly` log
+`WorkFence` is a forward-only generation and the single currency check:
+starting or invalidating work advances it, and `current(token)` rejects every
+earlier token. `run_startup` runs a controller's startup steps in order,
+checking currency between steps; it abandons superseded or failed work once and
+reports a failure only if the work was still current when the step raised.
+Work superseded during its last step, normally submission, belongs to its pool.
+`DeferredCompletion` holds the first completion that arrives during startup or
+publication and delivers it exactly once. Detail channels keep their own
+deferred completion, because a later completion or publication failure replaces
+an earlier one. `quietly` and `cancel_quietly` log
 cleanup and feedback failures instead of raising them. The module has no Qt
 dependency. Each controller keeps its own policy: what happens to superseded
 work, how failures are reported, retries and coalescing, and source and path
