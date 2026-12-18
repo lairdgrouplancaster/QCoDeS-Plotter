@@ -31,7 +31,8 @@ class DetailWorker(Protocol):
 
 @dataclass
 class DetailLoadChannel:
-    fence: WorkFence = field(default_factory=WorkFence)
+    # Private and set once, so the channel's generation can only move forward.
+    _fence: WorkFence = field(default_factory=WorkFence, init=False, repr=False)
     active: bool = False
     worker: DetailWorker | None = None
     instance: DatabaseInstance | None = None
@@ -43,11 +44,15 @@ class DetailLoadChannel:
     deferred_completion: tuple[object] | None = None
 
     @property
+    def fence(self) -> WorkFence:
+        return self._fence
+
+    @property
     def generation(self) -> int:
-        return self.fence.generation
+        return self._fence.generation
 
     def invalidate(self) -> None:
-        self.fence.advance()
+        self._fence.advance()
         self.clear()
 
     def clear(self) -> None:
@@ -61,7 +66,7 @@ class DetailLoadChannel:
         self.deferred_completion = None
 
     def accepts(self, generation: int) -> bool:
-        return self.active and self.fence.current(generation)
+        return self.active and self._fence.current(generation)
 
 
 @dataclass
