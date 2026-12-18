@@ -22,7 +22,7 @@ def seed_refresh(owner, **values):
     controller = owner._database_refresher
     for name, value in values.items():
         if name == "generation":
-            controller._generation = value
+            controller._fence.generation = value
             if controller.session:
                 controller.session.generation = value
         elif name == "active":
