@@ -105,7 +105,7 @@ class DatabaseLoadPublication:
         window = self.window
         # Old metadata jobs must not merge into a staged model during Qt yields.
         window._cancel_database_detail_load()
-        window._cancel_selected_run_detail()
+        window.run_selection.fence.advance()
         window._cancel_database_info()
         if self.derived_bridge is not None:
             self.derived_bridge.suspend_publications()

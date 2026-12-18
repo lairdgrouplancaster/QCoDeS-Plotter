@@ -452,10 +452,6 @@ class DatabaseActionsMixin:
         return True
 
 
-    def _cancel_selected_run_detail(self):
-        """Invalidate synchronous selection publication; the bridge owns work."""
-        self.run_selection.fence.advance()
-
     def _database_generation_transaction_blocks_path(self, database_path=None):
         """Return whether a publication transaction blocks database actions.
 
@@ -724,7 +720,7 @@ class DatabaseActionsMixin:
         if callable(cancel_detail_load):
             cancel_detail_load()
         DatabaseActionsMixin._cancel_database_refresh(self)
-        DatabaseActionsMixin._cancel_selected_run_detail(self)
+        self.run_selection.fence.advance()
         DatabaseActionsMixin._cancel_database_info(self)
         DatabaseActionsMixin._retire_all_trusted_read_services(self)
 
@@ -1943,7 +1939,7 @@ class DatabaseActionsMixin:
         self._loaded_database_instance = None
         DatabaseActionsMixin._cancel_database_refresh(self)
         self._cancel_database_detail_load()
-        DatabaseActionsMixin._cancel_selected_run_detail(self)
+        self.run_selection.fence.advance()
         DatabaseActionsMixin._cancel_database_info(self)
         active_service = getattr(self, "_trusted_read_service", None)
         self._trusted_read_service = None
@@ -2746,7 +2742,7 @@ class DatabaseActionsMixin:
         Keep the captured generation through dataset-release and widget
         callbacks. Each caller still revalidates it at its publication fences.
         """
-        DatabaseActionsMixin._cancel_selected_run_detail(self)
+        self.run_selection.fence.advance()
         generation = self.run_selection.fence.generation
         metadata = dict(getattr(item, "run_metadata", {}) or {})
         metadata.setdefault("run_id", run_id)

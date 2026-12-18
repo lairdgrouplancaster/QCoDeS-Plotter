@@ -167,7 +167,11 @@ class RunSelection:
         return RunSelectionSnapshot(self._run_id, self._guid, self._dataset, self._dataset_key)
 
     def restore(self, snapshot: RunSelectionSnapshot) -> None:
-        """Reinstate a captured selection verbatim, without closing anything."""
+        """Reinstate a captured selection verbatim, without closing anything.
+
+        Only a snapshot taken by ``snapshot()`` is known to keep the invariants;
+        nothing checks a snapshot built by hand.
+        """
         self._run_id = snapshot.run_id
         self._guid = snapshot.guid
         self._dataset = snapshot.dataset

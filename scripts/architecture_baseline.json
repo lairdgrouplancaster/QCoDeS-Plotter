@@ -128,7 +128,7 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_database_actions.py": {
-    "explicit-class-dispatch": 87,
+    "explicit-class-dispatch": 84,
     "foreign-private-access": 10,
     "manual-signal-blocking": 4,
     "self-getattr-default": 144,
@@ -144,7 +144,7 @@
     "foreign-private-access": 6
   },
   "src/qplot/windows/_database_load_publication.py": {
-    "foreign-private-access": 19,
+    "foreign-private-access": 18,
     "manual-signal-blocking": 2
   },
   "src/qplot/windows/_database_load_ui.py": {

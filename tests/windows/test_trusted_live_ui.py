@@ -1266,9 +1266,6 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
             plot_actions.PlotActionsMixin._defer_trusted_plot_action
         )
         open_selected_run_all = plot_actions.PlotActionsMixin.open_selected_run_all
-        _cancel_selected_run_detail = (
-            database_actions.DatabaseActionsMixin._cancel_selected_run_detail
-        )
 
         def __init__(self) -> None:
             self.RunList = RunList()

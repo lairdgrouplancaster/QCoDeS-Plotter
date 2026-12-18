@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from qplot.windows._run_selection import RunSelection, RunSelectionSnapshot
+from qplot.windows._run_selection import RunSelection
 
 _UNCHANGED = object()
 
@@ -16,9 +16,13 @@ def run_selection(window, *, close_dataset=None):
     """Return the window's selection, installing an empty one on a test double.
 
     A double that provides the window's closing policy keeps it; otherwise a
-    released dataset is dropped without being closed.
+    released dataset is dropped without being closed. A closing policy can only
+    be chosen when the selection is installed, so passing one for a window that
+    already has a selection is an error.
     """
     selection = getattr(window, "run_selection", None)
+    if selection is not None and close_dataset is not None:
+        raise ValueError("The window's selection already has a closing policy.")
     if selection is None:
         if close_dataset is None:
             close_dataset = getattr(window, "_close_dataset_if_unowned", None) or _keep_open
@@ -56,4 +60,4 @@ def seed_run_selection(
     return selection
 
 
-__all__ = ["RunSelectionSnapshot", "run_selection", "seed_run_selection"]
+__all__ = ["run_selection", "seed_run_selection"]

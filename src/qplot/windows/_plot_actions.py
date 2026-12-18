@@ -439,10 +439,6 @@ class PlotActionsMixin:
         self.run_selection.attach_dataset(dataset, dataset_key)
 
 
-    def _release_selected_dataset(self):
-        return self.run_selection.release_dataset()
-
-
     def _release_trusted_action_dataset(self, dataset):
         """End a trusted plot/export dataset's GUI-thread ownership.
 
