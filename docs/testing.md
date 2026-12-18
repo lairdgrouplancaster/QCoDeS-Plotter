@@ -295,6 +295,36 @@ CI installs its current-revision application/native wheels before the same
 analysis requirements. No extracted stubs or `PYTHONPATH` overrides are needed.
 Keep runtime tests in the development venv.
 
+### Architecture ratchet
+
+`scripts/check_architecture_ratchet.py` counts known complexity patterns in
+each `src/qplot` module and compares them with
+`scripts/architecture_baseline.json`. The counted patterns are
+`self.__dict__.get(...)`, defensive `getattr`/`hasattr` on `self`, access to
+another object's private members, explicit `Class.method(self, ...)` dispatch,
+manual `blockSignals(True)`, hand-built SQLite URIs and private imports across
+packages. A count above its baseline fails. So does a count below it, until
+`--update` records the improvement. `--update` only lowers counts and removes
+cleared files. It refuses to raise a count or add a file, so a renamed module's
+entry must be moved by hand. The check also rejects any import of
+`qplot.windows`, including lazy imports, from `qplot.datahandling`,
+`qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
+
+The check uses only the standard library, so run it from the development venv.
+CI runs it in the `lint` job after Ruff:
+
+```powershell
+.venv\Scripts\python.exe scripts/check_architecture_ratchet.py
+.venv\Scripts\python.exe scripts/check_architecture_ratchet.py --update
+```
+
+On macOS/Linux:
+
+```bash
+.venv-mac/bin/python scripts/check_architecture_ratchet.py
+.venv-mac/bin/python scripts/check_architecture_ratchet.py --update
+```
+
 ## Isolation and measurement safety
 
 `tests/conftest.py` provides the process-wide QApplication, restores QCoDeS's

@@ -95,6 +95,26 @@ On macOS/Linux, prefer:
 .venv-mac/bin/python -m qplot
 ```
 
+## Architecture ratchet
+
+`scripts/check_architecture_ratchet.py` freezes per-module counts of known
+complexity patterns in `scripts/architecture_baseline.json`. It also forbids any
+import of `qplot.windows` from `qplot.datahandling`, `qplot.tools` or
+`qplot.configuration`.
+
+- Run `python scripts/check_architecture_ratchet.py` after changing `src/qplot`.
+- Never raise a baseline count to make a change pass. If a fix appears to need
+  a new instance of a counted pattern, find the owner of the invariant and fix
+  it there. If that is not feasible, stop and explain to the user instead.
+- Do not add `self.__dict__.get(...)`, defensive `getattr`/`hasattr` on `self`,
+  access to another object's private members, explicit `Class.method(self)`
+  dispatch, manual `blockSignals(True)` (use `blocked_signals`) or hand-built
+  SQLite URIs (use `sqlite_read_only_uri`).
+- When the same fix would apply at more than one site, consolidate it in one
+  owner.
+- When a change lowers counts, run the check with `--update` and commit the
+  lowered baseline.
+
 ## Matplotlib cache
 
 On macOS, prefix every Python command that may import Matplotlib with the same

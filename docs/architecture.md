@@ -1370,6 +1370,20 @@ QSS blocks.
 The user-facing key reference and contributor checklist for config changes live
 in `docs/configuration.md`.
 
+## Architecture Ratchet
+
+`scripts/check_architecture_ratchet.py` keeps package boundaries and known
+complexity patterns from growing. `qplot.datahandling`, `qplot.tools` and
+`qplot.configuration` must not import `qplot.windows`, even lazily. Per-module
+counts of patterns such as `self.__dict__.get`, private access to other
+objects, explicit mixin dispatch, manual signal blocking and hand-built SQLite
+URIs are frozen in `scripts/architecture_baseline.json`, so they can only fall.
+When a fix seems to need another counted pattern, move the invariant into the
+object that owns it: `blocked_signals` in `windows/_signal_blocking.py` for
+signal suppression, and `sqlite_read_only_uri` in `datahandling/readonly.py` for
+read-only URIs. The [testing guide](testing.md#architecture-ratchet) lists the
+commands.
+
 ## Tests
 
 Tests are grouped by area:
