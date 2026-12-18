@@ -9,6 +9,8 @@ from typing import Any, Protocol
 
 from qplot.diagnostics import log_exception
 
+from .._fenced_work import DeferredCompletion, WorkFence, cancel_quietly, quietly
+
 PreviewKey = tuple[int, str]
 
 PREVIEW_REMAINING_PRIORITY = 0
@@ -30,7 +32,7 @@ class PreviewJob:
     worker: Any = None
     starting: bool = True
     publishing: bool = False
-    completion: tuple[Any, Any] | None = None
+    completion: DeferredCompletion[tuple[Any, Any]] = field(default_factory=DeferredCompletion)
     is_thumbnail: bool = field(init=False)
 
     def __post_init__(self) -> None:
@@ -57,12 +59,16 @@ class PreviewController:
     def __init__(self, host: PreviewHost, *, max_workers: int) -> None:
         self.host = host
         self.max_workers = max_workers
-        self.generation = 0
+        self._fence = WorkFence()
         self.closed = False
         self._queue: dict[str, int] = {}
         self._jobs: dict[PreviewKey, PreviewJob] = {}
         self._scheduled: object | None = None
         self._pumping = False
+
+    @property
+    def generation(self) -> int:
+        return self._fence.generation
 
     @property
     def queue(self) -> Mapping[str, int]:
@@ -88,23 +94,19 @@ class PreviewController:
         return self._scheduled is not None
 
     def accepts(self, job: PreviewJob) -> bool:
-        return (not self.closed and job.generation == self.generation
+        return (not self.closed and self._fence.current(job.generation)
                 and self._jobs.get(job.key) is job)
 
     @staticmethod
     def cancel_worker(worker: Any) -> None:
-        if worker is not None:
-            try:
-                worker.cancel()
-            except Exception as error:
-                log_exception("Preview cancellation failed", error, __name__)
+        cancel_quietly(worker, "Preview cancellation failed", __name__)
 
     def cancel_workers(self) -> None:
         for job in tuple(self._jobs.values()):
             self.cancel_worker(job.worker)
 
     def reset(self, *, close: bool = False) -> None:
-        self.generation += 1
+        self._fence.advance()
         self.closed = self.closed or close
         self._queue.clear()
         self._scheduled = None
@@ -142,7 +144,7 @@ class PreviewController:
         generation = self.generation
 
         def run() -> None:
-            if self._scheduled is token and self.generation == generation:
+            if self._scheduled is token and self._fence.current(generation):
                 self._scheduled = None
                 self.host.settled()
 
@@ -159,7 +161,7 @@ class PreviewController:
         self._pumping = True
         generation = self.generation
         try:
-            while not self.closed and self.generation == generation:
+            while not self.closed and self._fence.current(generation):
                 active = self.active
                 if len(active) >= self.max_workers:
                     break
@@ -169,21 +171,18 @@ class PreviewController:
                 self.start(max(available, key=lambda guid: self._queue[guid]))
         finally:
             self._pumping = False
-            if generation != self.generation and self._queue and not self.closed:
+            if not self._fence.current(generation) and self._queue and not self.closed:
                 self.host.settled()
 
     def _forget(self, job: PreviewJob) -> None:
         if self._jobs.get(job.key) is job:
             del self._jobs[job.key]
-        job.completion = None
+        job.completion.clear()
 
     def _failed(self, job: PreviewJob, error: Exception) -> None:
         log_exception("Preview job failed", error, __name__)
         if self.accepts(job):
-            try:
-                self.host.failed(job, error)
-            except Exception as feedback_error:
-                log_exception("Preview failure feedback failed", feedback_error, __name__)
+            quietly(lambda: self.host.failed(job, error), "Preview failure feedback failed", __name__)
 
     def start(self, guid: str) -> None:
         if self.closed or guid not in self._queue or (self.generation, guid) in self._jobs:
@@ -208,18 +207,17 @@ class PreviewController:
             self.cancel_worker(job.worker)
             self._failed(job, error)
             if self.accepts(job):
-                try:
-                    self.host.activity(job, False)
-                except Exception as feedback_error:
-                    log_exception("Preview activity feedback failed", feedback_error, __name__)
+                quietly(
+                    lambda: self.host.activity(job, False),
+                    "Preview activity feedback failed", __name__,
+                )
             self._forget(job)
             return
         finally:
             job.starting = False
-        if job.completion is not None:
-            previews, completion_error = job.completion
-            job.completion = None
-            self.finish(job.generation, guid, job.worker, previews, completion_error)
+        job.completion.release(
+            lambda completion: self.finish(job.generation, guid, job.worker, *completion),
+        )
 
     def finish(self, generation: int, guid: str, worker: Any,
                previews: Any, error: Any) -> None:
@@ -227,8 +225,7 @@ class PreviewController:
         if job is None or (worker is not None and worker is not job.worker):
             return
         if job.starting:
-            if job.completion is None:
-                job.completion = (previews, error)
+            job.completion.hold((previews, error))
             return
         if job.publishing:
             return
