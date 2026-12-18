@@ -106,7 +106,7 @@ def timed_plots(tmp_path, monkeypatch, qapplication, request):
         window.updateSelected(guid)
         wait_for(
             lambda: (
-                window._selected_run_guid == guid
+                window.run_selection.guid == guid
             )
         )
         for parameter in ("signal", "other"):

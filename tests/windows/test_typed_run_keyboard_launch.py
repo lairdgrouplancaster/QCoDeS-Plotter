@@ -123,7 +123,7 @@ def test_export_description_tracks_row_selection(typed_run_window, route):
         table.setFocus()
         move = QtCore.Qt.Key.Key_Home if item is table.topLevelItem(0) else QtCore.Qt.Key.Key_End
         QtTest.QTest.keyClick(table, move)
-    assert window._selected_run_guid == guid
+    assert window.run_selection.guid == guid
     assert button.isEnabled()
     assert f"measurement 2 from run {run_id} " in button.toolTip()
     assert button.accessibleDescription() == button.toolTip()

@@ -104,7 +104,7 @@ def test_shift_f10_targets_focused_thumbnail_or_table(typed_run_window, monkeypa
     QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.LeftButton,
                             QtCore.Qt.KeyboardModifier.ControlModifier)
     assert label._selected
-    assert window._selected_run_guid == runs[1][1]
+    assert window.run_selection.guid == runs[1][1]
     target = label if focus == "thumbnail" else table
     target.setFocus()
     assert target.hasFocus()
@@ -190,7 +190,7 @@ def test_preview_export_selection_survives_progressive_run_details(
     monkeypatch.setattr(coordinator, "_on_selected_detail", delay_current_detail)
     select_one = QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect
     window.RunList.setCurrentItem(window.RunList._item_for_guid(guid), 0, select_one)
-    wait_for(lambda: window._selected_run_guid == guid)
+    wait_for(lambda: window.run_selection.guid == guid)
     wait_for(lambda: held, 40)
     wait_for(lambda: guid in preview.cache and guid in bridge._metadata_by_guid)
     wait_for(lambda: not coordinator.active and not coordinator.snapshot().pending_count, 40)

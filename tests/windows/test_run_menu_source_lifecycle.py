@@ -126,12 +126,12 @@ def test_replacement_cannot_retarget_open_run_menu(color_cut, tmp_path, keyboard
             replacement.rename(source)
             protected[source] = replacement_state
             state["replaced"] = True
-        elif not main._database_load_active and main._selected_run_guid == new_guid:
+        elif not main._database_load_active and main.run_selection.guid == new_guid:
             state["survived_replacement"] = menu.isVisible()
             _choose(menu, parameter, keyboard)
 
     state = _run_menu(main, old_guid, replace)
-    wait_for(lambda: not main._database_load_active and main._selected_run_guid == new_guid)
+    wait_for(lambda: not main._database_load_active and main.run_selection.guid == new_guid)
     _drain(main)
     assert state["replaced"]
     assert not state.get("survived_replacement", False)

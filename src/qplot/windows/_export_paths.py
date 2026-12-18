@@ -548,7 +548,6 @@ def _collect_owner_database_sources(
             add_source(source)
     for attribute in (
         "_dataset_key",
-        "_selected_dataset_key",
         "_loaded_database_instance",
         "_database_refresh_instance",
         "_database_load_worker",
@@ -562,6 +561,13 @@ def _collect_owner_database_sources(
             # Deleted Qt owners cannot supply more paths; continue collecting the
             # remaining independent source attributes.
             pass
+
+    try:
+        run_selection = getattr(owner, "run_selection", None)
+        if run_selection is not None:
+            add_source(run_selection.dataset_key)
+    except RuntimeError:
+        pass
 
     try:
         detail_loader = getattr(owner, "_database_detail_loader", None)

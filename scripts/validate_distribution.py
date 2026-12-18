@@ -2329,8 +2329,7 @@ def exercise_stage5c_qt_bridge(service, record):
         window.RunList.setRuns(runs)
         window._loaded_database_instance = service.database_instance
         window._trusted_read_service = service
-        window._selected_run_guid = guid
-        window.selected_run_id = record.run_id
+        window.run_selection.select_run(record.run_id, guid)
         bridge.bind_database(service.database_instance, runs, service)
         bridge.select_run(guid)
         process_until(
@@ -2381,7 +2380,7 @@ def exercise_stage5c_qt_bridge(service, record):
             channel = detail_channel(window, expensive)
             assert channel.worker is None
             assert not channel.active
-        assert window.ds is None
+        assert window.run_selection.dataset is None
 
         coordinator_before_reselection = bridge.coordinator
         timers_before_reselection = tuple(bridge.findChildren(QtCore.QTimer))
@@ -3065,7 +3064,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
         window.RunList.clearSelection()
         window.RunList.setCurrentItem(selected_item)
         selected_item.setSelected(True)
-        process_until(lambda: window._selected_run_guid == selected_guid)
+        process_until(lambda: window.run_selection.guid == selected_guid)
         window.RunList.scrollToItem(
             visible_item,
             QtWidgets.QAbstractItemView.ScrollHint.PositionAtTop,

@@ -50,6 +50,7 @@ from ._plot_source_promotion import promote_plot_source
 from ._plot_tiling import place_plot_window
 from ._plotWin import plotWidget
 from ._refresh_interval import refresh_interval_value
+from ._run_selection import RunSelection
 from ._subplots.subplot1d import (
     _subplot_axis_order,
     _subplot_shared_parameter,
@@ -121,7 +122,7 @@ class PlotActionsMixin:
     helpers.
     """
 
-    _selected_dataset_key: DatasetKey | None
+    run_selection: RunSelection
 
     def _cancel_pending_plot_launches(self):
         """Retire requests accepted before Close All, retaining future launches."""
@@ -142,17 +143,15 @@ class PlotActionsMixin:
         # Both spellings select the current run, just as openPlot does.
         if target == "":
             target = None
-        selection = ((getattr(self, "selected_run_id", None),
-                      getattr(self, "_selected_run_guid", None))
-                     if target is None else None)
+        selected = self.run_selection
+        selection = (selected.run_id, selected.guid) if target is None else None
         if target is None:
-            metadata = self._run_metadata_for_id(getattr(self, "selected_run_id", None))
-            target = metadata.get("guid") or getattr(self, "_selected_run_guid", None)
+            metadata = self._run_metadata_for_id(selected.run_id)
+            target = metadata.get("guid") or selected.guid
         if not target:
             return False
         key = target if isinstance(target, DatasetKey) else self._current_dataset_key(target)
-        if (getattr(self, "ds", None) is not None
-                and getattr(self, "_selected_dataset_key", None) == key):
+        if selected.dataset is not None and selected.dataset_key == key:
             return False
         if not self._generation_gate_allows_action(key.database_path, "opening plots"):
             return True
@@ -192,9 +191,8 @@ class PlotActionsMixin:
                      or launch_generation != getattr(self, "_plot_launch_generation", 0)
                      or getattr(target_window, "_closed", False)
                      or service is not getattr(self, "_trusted_read_service", None)
-                     or (selection is not None and selection != (
-                         getattr(self, "selected_run_id", None),
-                         getattr(self, "_selected_run_guid", None)))
+                     or (selection is not None
+                         and selection != (selected.run_id, selected.guid))
                      or not self._dataset_key_is_current(key))
             if stale:
                 request.cancel()
@@ -383,10 +381,7 @@ class PlotActionsMixin:
 
     def _discard_dataset_handle(self, dataset_key, handle):
         """Remove and close one handle that cannot represent its key safely."""
-        if handle.dataset is getattr(self, "ds", None):
-            self.ds = None
-            self._selected_dataset_key = None
-            self.selected_run_id = None
+        self.run_selection.forget_discarded_dataset(handle.dataset)
         dataset_registry(self).discard(dataset_key, handle)
 
 
@@ -441,25 +436,11 @@ class PlotActionsMixin:
 
 
     def _replace_selected_dataset(self, dataset, dataset_key):
-        previous = getattr(self, "ds", None)
-        self.ds = dataset
-        self._selected_dataset_key = dataset_key
-        self._selected_run_guid = dataset_key.guid
-        if previous is not dataset:
-            self._close_dataset_if_unowned(
-                previous,
-                context="Previous selected dataset cleanup failed",
-                )
+        self.run_selection.attach_dataset(dataset, dataset_key)
 
 
     def _release_selected_dataset(self):
-        previous = getattr(self, "ds", None)
-        self.ds = None
-        self._selected_dataset_key = None
-        return self._close_dataset_if_unowned(
-            previous,
-            context="Selected dataset cleanup failed",
-            )
+        return self.run_selection.release_dataset()
 
 
     def _release_trusted_action_dataset(self, dataset):
@@ -475,9 +456,7 @@ class PlotActionsMixin:
                 != TRUSTED_LIVE_MODE
                 ):
             return False
-        if getattr(self, "ds", None) is dataset:
-            self.ds = None
-            self._selected_dataset_key = None
+        self.run_selection.detach_dataset(dataset)
         return self._close_dataset_if_unowned(
             dataset,
             context="Explicit plot dataset cleanup failed",
@@ -486,12 +465,8 @@ class PlotActionsMixin:
 
     def _clear_selected_run_state(self, *, clear_table_selection=True):
         """Clear run actions and UI after a selected dataset cannot be loaded."""
-        cancel_detail = getattr(self, "_cancel_selected_run_detail", None)
-        if callable(cancel_detail):
-            cancel_detail()
-        self._release_selected_dataset()
-        self.selected_run_id = None
-        self._selected_run_guid = None
+        self.run_selection.fence.advance()
+        self.run_selection.clear()
 
         run_id_box = getattr(self, "run_idBox", None)
         if run_id_box is not None:
@@ -628,7 +603,7 @@ class PlotActionsMixin:
     def _invalidate_database_runtime_state(self, database_source):
         """Close datasets and plot windows backed by a replaced database."""
         self._detach_replaced_secondary_traces(database_source)
-        selected_key = getattr(self, "_selected_dataset_key", None)
+        selected_key = self.run_selection.dataset_key
         if (
                 selected_key is not None
                 and self._dataset_key_matches_replaced_instance(
@@ -636,8 +611,7 @@ class PlotActionsMixin:
                     database_source,
                 )
                 ):
-            self._release_selected_dataset()
-            self.selected_run_id = None
+            self.run_selection.release_replaced_dataset()
 
         for win in list(getattr(self, "windows", [])):
             dataset_key = getattr(win, "_dataset_key", None)
@@ -1109,8 +1083,8 @@ class PlotActionsMixin:
                 operation="opening plots",
                 ):
             return
-        guid = getattr(self, "_selected_run_guid", None)
-        if self.ds is None and not guid:
+        guid = self.run_selection.guid
+        if self.run_selection.dataset is None and not guid:
             self.show_status("Select a run before plotting all measurements.", 5000)
             return
 
@@ -1162,12 +1136,13 @@ class PlotActionsMixin:
 
     @QtCore.pyqtSlot(str)
     def show_preview_stats(self, parameter_name):
-        guid = getattr(self, "_selected_run_guid", None)
-        dataset = getattr(self, "ds", None)
+        selection = self.run_selection
+        guid = selection.guid
+        dataset = selection.dataset
         if not guid and dataset is not None:
             guid = dataset.guid
         if guid:
-            key = getattr(self, "_selected_dataset_key", None)
+            key = selection.dataset_key
             self._show_preview_stats(
                 key or self._current_dataset_key(guid), parameter_name,
             )
@@ -1206,14 +1181,15 @@ class PlotActionsMixin:
                 operation="exporting preview data",
                 ):
             return
-        guid = getattr(self, "_selected_run_guid", None)
-        if self.ds is None and not guid:
+        selection = self.run_selection
+        guid = selection.guid
+        if selection.dataset is None and not guid:
             self.show_status("Select a run before exporting a preview.", 5000)
             return
 
-        dataset_key = getattr(self, "_selected_dataset_key", None)
+        dataset_key = selection.dataset_key
         if dataset_key is None:
-            dataset_key = self._current_dataset_key(guid or self.ds.guid)
+            dataset_key = self._current_dataset_key(guid or selection.dataset.guid)
         self._export_preview_csv(dataset_key, parameter_name)
 
 
@@ -1357,8 +1333,9 @@ class PlotActionsMixin:
         # replacement race) may have deliberately released that old read-only
         # connection before this requested DatasetKey is invalidated.  Presence
         # of a selected dataset is the relevant check here, not its row count.
-        selected_guid = getattr(self, "_selected_run_guid", None)
-        if self.ds is None and not guid and not selected_guid:
+        selection = self.run_selection
+        selected_guid = selection.guid
+        if selection.dataset is None and not guid and not selected_guid:
             self.show_status("Select a run before opening plots.", 5000)
             return
 
@@ -1368,7 +1345,7 @@ class PlotActionsMixin:
             dataset_key = guid
             guid = dataset_key.guid
         else:
-            target_guid = guid or selected_guid or getattr(self.ds, "guid", "")
+            target_guid = guid or selected_guid or getattr(selection.dataset, "guid", "")
             dataset_key = self._current_dataset_key(target_guid)
 
         loaded_by_open_plot = False
@@ -1378,8 +1355,8 @@ class PlotActionsMixin:
             else:
                 self._ensure_dataset_key_can_be_read(dataset_key)
             if (
-                self.ds is None
-                or getattr(self, "_selected_dataset_key", None) != dataset_key
+                selection.dataset is None
+                or selection.dataset_key != dataset_key
             ):
                 handle = self._dataset_handle_for_key(dataset_key)
                 if handle is None:
@@ -1388,7 +1365,7 @@ class PlotActionsMixin:
                 else:
                     ds = handle.dataset
             else:
-                ds = self.ds
+                ds = selection.dataset
 
             prior_key = dataset_key
             if retained_dataset_key:
@@ -1400,12 +1377,7 @@ class PlotActionsMixin:
                         "The database or its SQLite sidecars changed while "
                         "the plot dataset was being acquired."
                     )
-                if (
-                        self.ds is ds
-                        and getattr(self, "_selected_dataset_key", None)
-                        == prior_key
-                        ):
-                    self._selected_dataset_key = dataset_key
+                selection.rebind_dataset_key(ds, prior_key, dataset_key)
                 self._plot_target_dataset_key = dataset_key
         except Exception as err:
             if loaded_by_open_plot and "ds" in locals():
@@ -1486,7 +1458,7 @@ class PlotActionsMixin:
             dataset_is_held = dataset_key in self.dataset_holder or any(
                 handle.dataset is ds for handle in self.dataset_holder.values()
             )
-            if loaded_by_open_plot and self.ds is not ds and not dataset_is_held:
+            if loaded_by_open_plot and selection.dataset is not ds and not dataset_is_held:
                 self._close_dataset_if_unowned(
                     ds,
                     context="Unused plot dataset cleanup failed",
@@ -1504,7 +1476,7 @@ class PlotActionsMixin:
                 operation="opening a plot",
                 ):
             return
-        if self.ds is None:
+        if self.run_selection.dataset is None:
             dataset = self._dataset_for_plot_target()
             if dataset is None:
                 return
@@ -1516,7 +1488,7 @@ class PlotActionsMixin:
                 dataset,
                 dataset_key,
             )
-        action_dataset = self.ds
+        action_dataset = self.run_selection.dataset
         try:
             params = dependent_measurement_params(action_dataset)
             if index >= len(params):
@@ -1540,7 +1512,7 @@ class PlotActionsMixin:
                 operation="opening a preview plot",
                 ):
             return
-        if self.ds is None:
+        if self.run_selection.dataset is None:
             dataset = self._dataset_for_plot_target()
             if dataset is None:
                 return
@@ -1552,7 +1524,7 @@ class PlotActionsMixin:
                 dataset,
                 dataset_key,
             )
-        action_dataset = self.ds
+        action_dataset = self.run_selection.dataset
         try:
             for param in action_dataset.get_parameters():
                 if param.name == parameter_name and param.depends_on != "":
@@ -1587,9 +1559,10 @@ class PlotActionsMixin:
 
         dataset_key = self._current_dataset_key(guid)
         try:
-            if (self.ds is not None
-                    and getattr(self, "_selected_dataset_key", None) == dataset_key):
-                dataset = self.ds
+            selection = self.run_selection
+            if (selection.dataset is not None
+                    and selection.dataset_key == dataset_key):
+                dataset = selection.dataset
             else:
                 dataset = self._dataset_for_key(dataset_key)
         except Exception as err:
@@ -2185,7 +2158,7 @@ class PlotActionsMixin:
             self.show_status("Load a database before plotting or exporting.", 5000)
             return None
 
-        if getattr(self, "selected_run_id", None) is None:
+        if self.run_selection.run_id is None:
             self.show_status("Enter a Run ID before plotting or exporting.", 5000)
             return None
 
@@ -2201,7 +2174,7 @@ class PlotActionsMixin:
             )
             return None
 
-        run_id = self.selected_run_id
+        run_id = self.run_selection.run_id
         metadata = self._run_metadata_for_id(run_id)
         guid = metadata.get("guid")
         if not guid:
@@ -2243,7 +2216,7 @@ class PlotActionsMixin:
             log_exception("Run ID load failed", error, __name__)
             self.show_error(
                 "Run Load Failed",
-                f"Could not load Run ID {self.selected_run_id}.",
+                f"Could not load Run ID {self.run_selection.run_id}.",
                 str(error),
             )
             return None
@@ -2331,8 +2304,8 @@ class PlotActionsMixin:
         if callable(run_id_for_guid):
             run_id = run_id_for_guid(dataset_key.guid)
 
-        selected_key = getattr(self, "_selected_dataset_key", None)
-        selected_dataset = getattr(self, "ds", None)
+        selected_key = self.run_selection.dataset_key
+        selected_dataset = self.run_selection.dataset
         if run_id is None and selected_key == dataset_key and selected_dataset is not None:
             run_id = getattr(selected_dataset, "run_id", None)
 

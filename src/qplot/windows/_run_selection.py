@@ -25,16 +25,20 @@ but keep the GUID.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from ._fenced_work import WorkFence
 
 if TYPE_CHECKING:
     from ._dataset_handle import DatasetKey
 
-CloseDataset = Callable[[object, str], object]
+
+class CloseDataset(Protocol):
+    """The window's policy for a dataset the selection no longer holds."""
+
+    def __call__(self, dataset: object, *, context: str) -> object: ...
+
 
 SELECTED_DATASET_CLEANUP = "Selected dataset cleanup failed"
 PREVIOUS_DATASET_CLEANUP = "Previous selected dataset cleanup failed"
@@ -109,7 +113,7 @@ class RunSelection:
         self._dataset_key = dataset_key
         self._guid = dataset_key.guid
         if previous is not dataset:
-            self._close_dataset(previous, PREVIOUS_DATASET_CLEANUP)
+            self._close_dataset(previous, context=PREVIOUS_DATASET_CLEANUP)
 
     def rebind_dataset_key(
         self,
@@ -126,7 +130,7 @@ class RunSelection:
     def release_dataset(self) -> object:
         """Detach the dataset and offer it for closing."""
         previous = self._detach()
-        return self._close_dataset(previous, SELECTED_DATASET_CLEANUP)
+        return self._close_dataset(previous, context=SELECTED_DATASET_CLEANUP)
 
     def detach_dataset(self, dataset: object | None) -> bool:
         """Detach ``dataset`` without closing it if it is the selected one."""

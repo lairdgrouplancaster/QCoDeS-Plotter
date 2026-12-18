@@ -69,7 +69,7 @@ def slices(main, tmp_path):
     protected = trusted_database_artifact_state(path)
     window, errors = main
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     live = next_plot(window, window.plotRunButton.click)
     frozen = next_plot(window, menu_action(live, "Freeze slice as 2D plot").trigger)
     yield window, live, frozen, guid
@@ -121,7 +121,7 @@ def test_slice_csv_keeps_measurement_names_when_provenance_headers_collide(main,
     protected = trusted_database_artifact_state(path)
     window, errors = main
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     live = next_plot(window, window.plotRunButton.click)
     frozen = next_plot(window, live.freeze_slice)
     for plot, filename in ((live, "live.csv"), (frozen, "frozen.csv")):

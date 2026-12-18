@@ -259,7 +259,7 @@ def test_real_wal_mixed_size_tiers_do_not_starve_selected_images(
             window.RunList.clearSelection()
             window.RunList.setCurrentItem(small_item)
             small_item.setSelected(True)
-            _process_until(lambda: window._selected_run_guid == small_guid)
+            _process_until(lambda: window.run_selection.guid == small_guid)
             window.RunList.scrollToItem(
                 visible_item,
                 QtWidgets.QAbstractItemView.ScrollHint.PositionAtTop,

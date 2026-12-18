@@ -9,6 +9,7 @@ from qplot.windows._shutdown_coordinator import ShutdownCoordinator
 from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows.main import MainWindow
 from tests._database_load_fakes import seed_load
+from tests.support.windows.run_selection import run_selection
 
 
 class Pool:
@@ -74,6 +75,7 @@ def shutdown(monkeypatch):
         close_database=lambda **_kwargs: None,
     )
     seed_load(window, generation=7)
+    run_selection(window)
     window._shutdown = ShutdownCoordinator(
         window,
         timeout_seconds=15.0,

@@ -146,7 +146,7 @@ def test_mixed_run_csv_is_identical_before_and_after_opening_plot(
             )
         )
         window.monitor.stop()
-        assert window.selected_run_id == run_id
+        assert window.run_selection.run_id == run_id
         # Export enumerates the full run even while progressive metadata may
         # still omit standalone measurements from the run list.
         assert window._run_csv_export_request()[1] is None
@@ -326,9 +326,9 @@ def generation_database_view(window):
         "watching_guids": tuple(
             getattr(item, "guid", None) for item in window.RunList.watching
         ),
-        "selected_run_id": window.selected_run_id,
+        "selected_run_id": window.run_selection.run_id,
         "selected_guid": getattr(window, "_selected_run_guid", None),
-        "selected_dataset_name": getattr(window.ds, "name", None),
+        "selected_dataset_name": getattr(window.run_selection.dataset, "name", None),
         "run_id_text": window.run_idBox.text(),
         "details_overview": table_contents(window.infoBox.overview),
         "details_parameters": table_contents(window.infoBox.parameters),
@@ -437,7 +437,7 @@ def select_nondefault_run_and_finish_previews(window):
 
     run_ids = sorted(window.RunList.all_run_metadata())
     assert len(run_ids) >= 2
-    selected_run_id = window.selected_run_id
+    selected_run_id = window.run_selection.run_id
     target_run_id = next(run_id for run_id in run_ids if run_id != selected_run_id)
     matches = window.RunList.findItems(
         str(target_run_id),
@@ -453,9 +453,9 @@ def select_nondefault_run_and_finish_previews(window):
     )
     wait_for(
         lambda: (
-            window.selected_run_id == target_run_id
-            and window._selected_run_guid == target_guid
-            and window.ds is None
+            window.run_selection.run_id == target_run_id
+            and window.run_selection.guid == target_guid
+            and window.run_selection.dataset is None
         )
     )
     wait_for(
@@ -613,9 +613,9 @@ def assert_same_path_generation_consumers_released(window):
     assert window._database_refresh_worker is None
     assert not window._plot_workers
     assert window.dataset_holder == {}
-    assert window.ds is None
-    assert window._selected_dataset_key is None
-    assert window.selected_run_id is None
+    assert window.run_selection.dataset is None
+    assert window.run_selection.dataset_key is None
+    assert window.run_selection.run_id is None
     assert window.windows == []
     assert window.RunList.topLevelItemCount() == 0
     preview = window.infoBox.preview
@@ -1469,8 +1469,8 @@ def test_main_window_close_releases_private_wal_snapshot_before_qt_cleanup(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        guid = window._selected_run_guid
+        assert window.run_selection.dataset is None
+        guid = window.run_selection.guid
         assert guid
 
         # Ordinary selection is database-free.  Retaining an explicit plot is
@@ -1667,8 +1667,8 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         assert window.infoBox.preview.database_path == ""
         wait_for(
             lambda: (
@@ -1784,8 +1784,8 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
         with pytest.raises(RuntimeError, match="replaced"):
             window._dataset_for_key(old_key)
 
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         window.openPlot(guid=guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
         new_plot = window.windows[-1]
@@ -1859,8 +1859,8 @@ def test_symlinked_database_replacement_retires_the_accepted_instance(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
 
         window.openPlot(guid=guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
@@ -1903,8 +1903,8 @@ def test_symlinked_database_replacement_retires_the_accepted_instance(
 
         metadata = next(iter(window.RunList.all_run_metadata().values()))
         assert metadata["result_count"] == 4
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         assert old_plot not in window.windows
         assert old_handle.closed
         assert old_key not in window.dataset_holder
@@ -1970,8 +1970,8 @@ def test_atomic_replacement_of_live_wal_uses_new_main_without_source_writes(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        old_guid = window._selected_run_guid
+        assert window.run_selection.dataset is None
+        old_guid = window.run_selection.guid
         assert old_guid
         window.openPlot(guid=old_guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
@@ -2053,9 +2053,9 @@ def test_atomic_replacement_of_live_wal_uses_new_main_without_source_writes(
         assert old_plot not in window.windows
         assert old_handle.closed
         assert window._database_access_mode == database_module.SNAPSHOT_FALLBACK_MODE
-        assert window.ds is None
+        assert window.run_selection.dataset is None
         replacement_guid = metadata["guid"]
-        assert window._selected_run_guid == replacement_guid
+        assert window.run_selection.guid == replacement_guid
         window.openPlot(guid=replacement_guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
         new_plot = window.windows[-1]
@@ -2098,8 +2098,8 @@ def test_existing_live_plot_refresh_quarantines_replaced_wal_before_worker_read(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        old_guid = window._selected_run_guid
+        assert window.run_selection.dataset is None
+        old_guid = window.run_selection.guid
         assert old_guid
         window.openPlot(guid=old_guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
@@ -2211,8 +2211,8 @@ def test_replaced_background_plot_does_not_switch_current_database(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        assert window._selected_run_guid == guid_a
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid_a
         window.openPlot(guid=guid_a, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
         source_plot = window.windows[-1]
@@ -2229,8 +2229,8 @@ def test_replaced_background_plot_does_not_switch_current_database(
         )
         window.monitor.stop()
         assert window.fileTextbox.text() == str(database_b)
-        assert window.ds is None
-        assert window._selected_run_guid == guid_b
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid_b
         assert source_plot in window.windows
 
         window.openPlot(guid=guid_b, show=False)
@@ -2278,8 +2278,8 @@ def test_replaced_background_plot_does_not_switch_current_database(
         np.testing.assert_array_equal(target_plot.line.getData()[1], [10.0, 11.0])
         assert window.fileTextbox.text() == str(database_b)
         assert window._loaded_database_identity == database_file_identity(database_b)
-        assert window.ds is None
-        assert window._selected_run_guid == guid_b
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid_b
         assert (
             symlink_source_artifact_state(
                 source_view,
@@ -2340,8 +2340,8 @@ def test_live_wal_update_keeps_real_qcodes_instance_and_cached_handle(
             )
             window.monitor.stop()
             assert window.RunList.watching
-            assert window.ds is None
-            assert window._selected_run_guid == guid
+            assert window.run_selection.dataset is None
+            assert window.run_selection.guid == guid
 
             window.openPlot(guid=guid, show=False)
             wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
@@ -2451,8 +2451,8 @@ def test_live_wal_preview_exports_use_fresh_per_run_captures(
                 )
             )
             window.monitor.stop()
-            assert window.ds is None
-            assert window._selected_run_guid == guid
+            assert window.run_selection.dataset is None
+            assert window.run_selection.guid == guid
             assert window.infoBox.preview.database_path == ""
             assert window.infoBox.preview._workers == {}
 
@@ -2517,7 +2517,7 @@ def test_live_wal_preview_exports_use_fresh_per_run_captures(
             # Trusted selection remains DB-free and the explicit plot retains
             # its last displayed data; exporting must neither refresh nor
             # evict that handle.
-            assert window.ds is None
+            assert window.run_selection.dataset is None
             assert window.dataset_holder[dataset_key] is held_handle
             assert not held_handle.closed
             assert (
@@ -2573,8 +2573,8 @@ def test_preview_export_dialog_replacement_precedes_fresh_run_capture(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         window.openPlot(guid=guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
         plot = window.windows[-1]
@@ -2646,8 +2646,8 @@ def test_preview_export_dialog_replacement_precedes_fresh_run_capture(
         assert held_handle.closed
         assert getattr(held_dataset, "conn", None) is None
         assert held_dataset.service.closed
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         wait_for(
             lambda: any(
                 run_metadata.get("result_count") == 2
@@ -2706,8 +2706,8 @@ def test_preview_export_capture_replacement_preserves_existing_csv(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         window.openPlot(guid=guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
         plot = window.windows[-1]
@@ -2772,8 +2772,8 @@ def test_preview_export_capture_replacement_preserves_existing_csv(
         assert replacement_loads
         assert replacement_loads[0][1] == {"force": True, "replacement": True}
         assert held_handle.closed
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         wait_for(
             lambda: any(
                 run_metadata.get("result_count") == 2
@@ -2830,8 +2830,8 @@ def test_preview_export_rejects_database_replacement_during_fresh_capture(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         # Isolate this export from thumbnail work and periodic plot refreshes
         # that can independently retire the replaced source on a slow runner.
         wait_for_trusted_derived_work(window)
@@ -2962,8 +2962,8 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
                 and not window._plot_workers
             )
         )
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         window.openPlot(guid=guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
         old_plot = window.windows[-1]
@@ -3076,8 +3076,8 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         assert window.spinBox.isEnabled()
         assert window.monitor.isActive()
         assert window.monitor.interval() == expected_monitor_interval
-        assert window.ds is None
-        selected_guid = window._selected_run_guid
+        assert window.run_selection.dataset is None
+        selected_guid = window.run_selection.guid
         assert selected_guid
         expected_result_count = 5 if outcome == "success" else 2
         wait_for(
@@ -3200,7 +3200,7 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         )
         unrelated_instance = database_instance(unrelated_path)
         assert window._loaded_database_instance == unrelated_instance
-        assert window.ds is None
+        assert window.run_selection.dataset is None
         wait_for(
             lambda: any(
                 run_metadata.get("result_count") == 3
@@ -3216,7 +3216,7 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         assert window.RunList.isEnabled()
         assert window.infoBox.isEnabled()
 
-        unrelated_guid = window._selected_run_guid
+        unrelated_guid = window.run_selection.guid
         assert unrelated_guid
         window.openPlot(guid=unrelated_guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
@@ -3231,7 +3231,7 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         qtw.QApplication.processEvents()
         assert window.fileTextbox.text() == str(unrelated_path)
         assert window._loaded_database_instance == unrelated_instance
-        assert window.ds is None
+        assert window.run_selection.dataset is None
         assert window.dataset_holder[unrelated_plot._dataset_key] is unrelated_handle
         assert window._test_database_replacement_state is None
         assert not window._database_view_released_for_generation
@@ -3279,7 +3279,7 @@ def test_same_path_generation_prepublication_failure_restores_static_view(
         window.spinBox.setValue(2.4)
         expected_monitor_interval = 2400
         selected_run_id = select_nondefault_run_and_finish_previews(window)
-        assert window.ds is None
+        assert window.run_selection.dataset is None
         assert window.monitor.isActive()
         assert window.monitor.interval() == expected_monitor_interval
         assert not replacement_wal_is_quarantined(database_path)
@@ -3417,7 +3417,7 @@ def test_same_path_generation_prepublication_failure_restores_live_wal_view(
         window.spinBox.setValue(2.4)
         expected_monitor_interval = 2400
         selected_run_id = select_nondefault_run_and_finish_previews(window)
-        assert window.ds is None
+        assert window.run_selection.dataset is None
         assert window.RunList.all_run_metadata()[selected_run_id]["name"] == "NEW_WAL"
         assert window.monitor.isActive()
         assert window.monitor.interval() == expected_monitor_interval
@@ -3519,8 +3519,8 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         )
         window.spinBox.setValue(2.4)
         expected_monitor_interval = 2400
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
         window.openPlot(guid=guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
         old_plot = window.windows[-1]
@@ -3551,7 +3551,7 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         assert old_handle.closed
         assert old_plot not in window.windows
         assert window.RunList.topLevelItemCount() == 1
-        assert window.ds is None
+        assert window.run_selection.dataset is None
         wait_for(
             lambda: any(
                 run_metadata.get("result_count") == 5
@@ -3566,7 +3566,7 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         assert window.monitor.isActive()
         assert window.monitor.interval() == expected_monitor_interval
 
-        replacement_guid = window._selected_run_guid
+        replacement_guid = window.run_selection.guid
         assert replacement_guid
         window.openPlot(guid=replacement_guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
@@ -3639,8 +3639,8 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        initial_guid = window._selected_run_guid
+        assert window.run_selection.dataset is None
+        initial_guid = window.run_selection.guid
         assert initial_guid
         window.spinBox.setValue(0)
         window.openPlot(guid=initial_guid, show=False)
@@ -3685,7 +3685,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
 
         assert old_handle.closed
         assert old_plot not in window.windows
-        assert window.ds is None
+        assert window.run_selection.dataset is None
         wait_for(
             lambda: any(
                 run_metadata.get("result_count") == 4
@@ -3700,7 +3700,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
         )
         assert database_artifact_state(database_path) == generated_artifacts
 
-        replacement_guid = window._selected_run_guid
+        replacement_guid = window.run_selection.guid
         assert replacement_guid
         window.openPlot(guid=replacement_guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
@@ -3803,8 +3803,8 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        selected_guid = window._selected_run_guid
+        assert window.run_selection.dataset is None
+        selected_guid = window.run_selection.guid
         assert selected_guid
 
         # Opening the selected GUID is the explicit boundary that creates the
@@ -4222,8 +4222,8 @@ def test_threaded_wal_direct_sql_heatmap_completes_without_source_writes(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        selected_guid = window._selected_run_guid
+        assert window.run_selection.dataset is None
+        selected_guid = window.run_selection.guid
         assert selected_guid
         window.openPlot(guid=selected_guid, show=False)
         wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))

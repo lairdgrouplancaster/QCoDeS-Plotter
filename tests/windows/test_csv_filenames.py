@@ -8,6 +8,7 @@ from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._run_csv_export import _filename_names
 from tests.support.windows.preferences import FakeConfig
+from tests.support.windows.run_selection import run_selection
 
 
 @pytest.mark.parametrize("style", ["current", "qcodes"])
@@ -25,6 +26,7 @@ def test_csv_suggestions_use_captured_id_for_qcodes(style, tmp_path):
         ),
         _safe_filename=lambda name: name,
     )
+    run_selection(host)
     dataset = SimpleNamespace(run_id=7, captured_run_id=42, guid=guid)
     key = DatasetKey(str(tmp_path / "data.db"), guid)
     params = [SimpleNamespace(name="signal")]

@@ -55,7 +55,7 @@ def test_first_refresh_preserves_browsing_but_snapshot_edit_replaces_it(main, tm
         tree = window.infoBox.snapshot
         window.infoBox.setCurrentWidget(tree)
         _process_until(lambda: not window._database_load_active and
-                       window._selected_run_guid == dataset.guid and
+                       window.run_selection.guid == dataset.guid and
                        window._trusted_derived_bridge._detail_display_guid == dataset.guid)
         prefix = "/Snapshot/station/metadata"
         _process_until(lambda: any(item.text(0) == "metadata" for item in _tree_items(tree)))
@@ -199,7 +199,7 @@ def test_real_qcodes_large_snapshot_is_paged_beyond_old_node_limit(
             window.RunList.clearSelection()
             window.RunList.setCurrentItem(item)
             item.setSelected(True)
-            _process_until(lambda: window._selected_run_guid == guid)
+            _process_until(lambda: window.run_selection.guid == guid)
 
             bridge = window._trusted_derived_bridge
             _process_until(

@@ -26,7 +26,7 @@ class _Closer:
         self.calls = []
         self.selection = None
 
-    def __call__(self, dataset, context):
+    def __call__(self, dataset, *, context):
         selection = self.selection
         self.calls.append((dataset, context, selection.dataset, selection.dataset_key))
         return dataset is not None

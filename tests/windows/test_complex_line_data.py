@@ -85,7 +85,7 @@ def test_complex_measurement_actual_plot_error_export_and_recovery(tmp_path, mon
         assert window.load_file(str(path))
         wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
         window.monitor.stop()
-        assert window.selected_run_id == run_id
+        assert window.run_selection.run_id == run_id
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             prior_plot_count = len(window.windows)

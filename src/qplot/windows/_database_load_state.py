@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from qplot.datahandling.database import DatabaseLoadWorker
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 
-    from ._dataset_handle import DatasetKey
+    from ._run_selection import RunSelectionSnapshot
 
 
 @dataclass
@@ -38,10 +38,7 @@ class DatabaseViewSnapshot:
     runs: dict[int, dict[str, Any]]
     run_id_text: str
     measurement_text: str
-    selected_run_id: int | None
-    selected_run_guid: str | None
-    selected_dataset: object | None
-    selected_dataset_key: DatasetKey | None
+    selection: RunSelectionSnapshot
     local_last_file: str | None
     preview_path: str
     trusted_service: TrustedLiveReadService | None

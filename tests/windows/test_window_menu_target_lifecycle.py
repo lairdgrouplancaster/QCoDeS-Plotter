@@ -109,13 +109,13 @@ def test_automatic_replacement_retires_window_menu_commands(
             protected[retired] = protected.pop(source)
             replacement.rename(source)
             protected[source] = replacement_state
-        elif main._selected_run_guid == new_guid and not main._database_load_active:
+        elif main.run_selection.guid == new_guid and not main._database_load_active:
             assert target._closed and target not in main.windows
             assert sip.isdeleted(target) or not target.isVisible()
             _choose(menu, state["action"], keyboard)
 
     menu, state = _popup(owner, replace)
-    wait_for(lambda: not main._database_load_active and main._selected_run_guid == new_guid)
+    wait_for(lambda: not main._database_load_active and main.run_selection.guid == new_guid)
     if owner is target:
         assert sip.isdeleted(menu) or not menu.isVisible()
         # Qt deletes plot-owned actions with the window. Any action still

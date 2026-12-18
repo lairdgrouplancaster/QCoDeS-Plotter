@@ -11,6 +11,7 @@ from qplot.windows._shutdown_coordinator import (
 )
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
+from tests.support.windows.run_selection import run_selection
 
 
 def attach_shutdown(window, *, waiting=False):
@@ -18,6 +19,7 @@ def attach_shutdown(window, *, waiting=False):
     if "_database_loader" not in window.__dict__:
         seed_load(window, generation=getattr(window, "_database_load_generation", 0))
     seed_refresh(window)
+    run_selection(window)
     if not hasattr(window, "_shutdown"):
         window._shutdown = ShutdownCoordinator(
             window,

@@ -33,7 +33,7 @@ def test_phase_and_original_readings_across_depths(main, tmp_path, mixed_integer
     window, errors = main
     window.config.update("user_preference.complex_nd", "phase")
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
     wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
     plot = window.windows[0]

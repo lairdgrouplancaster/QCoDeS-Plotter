@@ -78,7 +78,7 @@ def drop_plots(request, tmp_path, monkeypatch):
     try:
         window.close_database(status=False)
         assert window.load_file(str(path))
-        _wait_for(lambda: not window._database_load_active and window._selected_run_guid)
+        _wait_for(lambda: not window._database_load_active and window.run_selection.guid)
         class PlotSources(dict):
             def __missing__(self, name):
                 guid = next(guid for guid, parameter in runs if parameter == name)

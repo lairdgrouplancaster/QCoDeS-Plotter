@@ -47,7 +47,7 @@ def test_dropped_heatmap_tracks_processed_colour_units(main, tmp_path, monkeypat
     assert window.load_file(str(path))
     _wait_for(lambda: (
         not window._database_load_active
-        and window._selected_run_guid == guid
+        and window.run_selection.guid == guid
         and window.run_idBox.text() == str(run_id)
         and window.plotRunButton.isEnabled()
     ))
@@ -149,8 +149,8 @@ def test_preview_drop_adds_and_removes_real_secondary_heatmap(
             )
         )
         window.monitor.stop()
-        assert window.ds is None
-        assert window._selected_run_guid == guid
+        assert window.run_selection.dataset is None
+        assert window.run_selection.guid == guid
 
         # Ordinary trusted selection stays DB-free. The explicit plot
         # action materialises only the requested trace against the accepted

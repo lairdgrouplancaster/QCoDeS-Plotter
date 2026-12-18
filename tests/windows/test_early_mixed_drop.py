@@ -68,7 +68,7 @@ def early_mixed_plot(request, tmp_path, monkeypatch, qapplication):
     try:
         window.close_database(status=False)
         assert window.load_file(str(path))
-        _wait_for(lambda: not window._database_load_active and window._selected_run_guid)
+        _wait_for(lambda: not window._database_load_active and window.run_selection.guid)
         if preload_trace:
             window.open_run_preview_plot(line_guid, "S11")
             _wait_for(lambda: len(window.windows) == 1 and not window.windows[0].worker.running)

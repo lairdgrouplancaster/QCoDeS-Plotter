@@ -98,6 +98,6 @@ def dataset_registry(owner: Any) -> DatasetRegistry:
     """Resolve the registry for the controller's current handle mapping."""
     registry = owner.__dict__.get("_dataset_registry")
     if registry is None or registry.handles is not owner.dataset_holder:
-        registry = DatasetRegistry(owner.dataset_holder, lambda: getattr(owner, "ds", None))
+        registry = DatasetRegistry(owner.dataset_holder, lambda: owner.run_selection.dataset)
         owner._dataset_registry = registry
     return registry

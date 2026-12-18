@@ -131,7 +131,7 @@
     "explicit-class-dispatch": 87,
     "foreign-private-access": 10,
     "manual-signal-blocking": 4,
-    "self-getattr-default": 167,
+    "self-getattr-default": 144,
     "self-hasattr": 7
   },
   "src/qplot/windows/_database_detail_state.py": {
@@ -151,7 +151,7 @@
     "foreign-private-access": 16
   },
   "src/qplot/windows/_database_refresh_ui.py": {
-    "foreign-private-access": 14
+    "foreign-private-access": 12
   },
   "src/qplot/windows/_dataset_registry.py": {
     "foreign-private-access": 1
@@ -243,7 +243,7 @@
     "explicit-class-dispatch": 22,
     "foreign-private-access": 40,
     "manual-signal-blocking": 2,
-    "self-getattr-default": 82
+    "self-getattr-default": 55
   },
   "src/qplot/windows/_plot_annotation.py": {
     "foreign-private-access": 1,
@@ -313,7 +313,7 @@
   "src/qplot/windows/_run_controls.py": {
     "explicit-class-dispatch": 16,
     "manual-signal-blocking": 1,
-    "self-getattr-default": 49,
+    "self-getattr-default": 47,
     "self-hasattr": 2
   },
   "src/qplot/windows/_run_csv_export.py": {
@@ -323,7 +323,7 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_shutdown_coordinator.py": {
-    "foreign-private-access": 20
+    "foreign-private-access": 18
   },
   "src/qplot/windows/_shutdown_resources.py": {
     "foreign-private-access": 13
@@ -352,7 +352,7 @@
     "self-getattr-default": 24
   },
   "src/qplot/windows/_trusted_derived_qt.py": {
-    "foreign-private-access": 28
+    "foreign-private-access": 18
   },
   "src/qplot/windows/_updates.py": {
     "cross-package-private-import": 4,

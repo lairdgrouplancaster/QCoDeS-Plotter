@@ -111,7 +111,7 @@ def test_cut_derivative_survives_swap_cancel_and_swap_back(tmp_path, monkeypatch
     guid = _transport_volume(path)
     before = trusted_database_artifact_state(path)
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     volume = _open(window, window.plotRunButton.click)
     _refresh(volume, lambda: volume.select_slice(1))
     assert volume.slice_frame.depth == 4
@@ -166,7 +166,7 @@ def test_mean_cut_only_navigates_and_exports_counts_for_physical_depth(tmp_path,
     guid = _transport_volume(path)
     before = trusted_database_artifact_state(path)
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     source = _open(window, window.plotRunButton.click)
     source.marquee = QtCore.QRectF(0., 0., 30., 12.)
     cut = _open(window, lambda: source.openSweep("mean"))

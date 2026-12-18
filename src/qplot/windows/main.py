@@ -46,6 +46,7 @@ from ._preferences import (
     create_preferences_action,
 )
 from ._run_controls import AUTO_PLOT_KEY, PREVIEW_SIZE_KEY, RunControlsMixin
+from ._run_selection import RunSelection
 from ._shared_refresh import iter_plot_sources
 from ._shutdown_coordinator import ShutdownCoordinator
 from ._signal_blocking import blocked_signals
@@ -182,8 +183,7 @@ class MainWindow(
         self.config = config() # Connect to config.json in :/users/<user>/.qplot/
         self._session_recent_database_paths: list[str] | None = None
         self.windows = [] # prevent auto delete of windows
-        self.ds = None
-        self._selected_dataset_key: DatasetKey | None = None
+        self.run_selection = RunSelection(self._close_dataset_if_unowned)
         self.preview_size = self._configured_preview_size()
         self.dataset_holder: dict[DatasetKey, DatasetHandle] = {}
         self.monitor = QtCore.QTimer()
@@ -236,10 +236,8 @@ class MainWindow(
         self._database_info_active = False
         self._loaded_database_identity = None
         self._loaded_database_instance = None  # type: ignore[assignment]
-        self._database_selected_run_generation = 0
         self._restoring_selected_run_publication = False
         self._selected_run_restore_pending = False
-        self._selected_run_guid = None
         self._snapshot_setpoint_summary_cache = {}
         self._trusted_read_service = None
         self._retired_trusted_read_services = set()

@@ -155,9 +155,7 @@ class ShutdownCoordinator:
         window._database_loader.invalidate(cancel=False)
         detail_controller(window).invalidate(cancel=False)
         window._database_refresher.invalidate(cancel=False)
-        window._database_selected_run_generation = (
-            getattr(window, "_database_selected_run_generation", 0) + 1
-        )
+        window.run_selection.fence.advance()
         window._restoring_selected_run_publication = False
         window._selected_run_restore_pending = False
         window._test_database_generation_active = False

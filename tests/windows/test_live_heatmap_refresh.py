@@ -53,7 +53,7 @@ def test_final_append_between_overview_and_zoom_refreshes_bounds_and_samples(tmp
             window.config.config["user_preference"].update(confirm_close=False, confirm_close_all=False)
             window.config.config["runtime_settings"].update(max_full_heatmap_points=36, max_heatmap_grid_cells=36)
             assert window.load_file(str(database))
-            wait_for(lambda: not window._database_load_active and window._selected_run_guid is not None)
+            wait_for(lambda: not window._database_load_active and window.run_selection.guid is not None)
             window.openPlot(guid=saver.dataset.guid, show=False)
             wait_for(lambda: len(window.windows) == 1)
             plot = window.windows[0]

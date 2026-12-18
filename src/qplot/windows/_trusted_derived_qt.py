@@ -175,6 +175,9 @@ class TrustedDerivedQtBridge(QtCore.QObject):
     def accepting_publications(self) -> bool:
         return self._accepting_publications
 
+    def _window_selected_guid(self) -> str | None:
+        return self._window.run_selection.guid
+
     def eventFilter(self, watched, event):  # noqa: N802 - Qt API
         if event.type() in _VIEWPORT_EVENTS:
             self.request_priority_update()
@@ -215,7 +218,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         else:
             preview.set_trusted_derived_runs(runs)
         set_run_metadata_loading(self._window, self._pending_metadata_guids)
-        self.select_run(getattr(self._window, "_selected_run_guid", None))
+        self.select_run(self._window_selected_guid())
         self.request_priority_update()
         self._request_wakeup()
 
@@ -254,7 +257,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             refresh(runs)
         else:
             preview.set_trusted_derived_runs(runs)
-        self.select_run(getattr(self._window, "_selected_run_guid", None))
+        self.select_run(self._window_selected_guid())
         self.request_priority_update()
         self._request_wakeup()
         return True
@@ -278,7 +281,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             raise ValueError("The bridge service is bound to another database.")
         derived_runs, run_ids, run_guids = self._normalise_runs(database, runs, service)
         index_by_guid = {guid: index for index, guid in enumerate(run_guids)}
-        selected_guid = str(getattr(self._window, "_selected_run_guid", "") or "")
+        selected_guid = str(self._window_selected_guid() or "")
         priority = (
             index_by_guid.get(selected_guid),
             self._visible_stable_indices(index_by_guid),
@@ -339,7 +342,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         # so drain once after rearming to avoid stranding the sole active slot.
         coordinator.poll()
         self._apply_priority()
-        self.select_run(getattr(self._window, "_selected_run_guid", None))
+        self.select_run(self._window_selected_guid())
         coordinator.start()
 
     def reconcile_runs(
@@ -375,7 +378,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             )
         ]
         index_by_guid = {guid: index for index, guid in enumerate(run_guids)}
-        selected_guid = str(getattr(self._window, "_selected_run_guid", "") or "")
+        selected_guid = str(self._window_selected_guid() or "")
         visible_indices = self._visible_stable_indices(index_by_guid)
         self._set_metadata_loading(run_guids[len(self._run_guids) :])
         coordinator.reconcile_runs(
@@ -634,7 +637,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         coordinator = self._coordinator
         if coordinator is None or not self._accepting_publications:
             return
-        selected_guid = str(getattr(self._window, "_selected_run_guid", "") or "")
+        selected_guid = str(self._window_selected_guid() or "")
         coordinator.set_priority(
             self._index_by_guid.get(selected_guid),
             self._visible_stable_indices(),
@@ -749,7 +752,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             or publication.run_id != self._run_ids[publication.run_index]
             or publication.run_guid != self._selected_guid
             or publication.run_guid
-            != str(getattr(self._window, "_selected_run_guid", "") or "")
+            != str(self._window_selected_guid() or "")
             or coordinator.snapshot().selected_index != publication.run_index
         ):
             return False
@@ -952,7 +955,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         description = str(payload.get("description") or "Run metadata unavailable.")
         if status != "ok":
             self._set_metadata_loading((guid,), loading=False)
-            if guid == getattr(self._window, "_selected_run_guid", None):
+            if guid == self._window_selected_guid():
                 item = self._window.RunList._item_for_guid(guid)
                 run = dict(getattr(item, "run_metadata", {}) or {})
                 if self._detail_display_guid != guid:
@@ -1006,7 +1009,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         item = self._window.RunList._item_for_guid(guid)
         current_run = dict(getattr(item, "run_metadata", {}) or run_fields)
         self._window.infoBox.preview.add_trusted_derived_runs({run_id: current_run})
-        if guid != getattr(self._window, "_selected_run_guid", None):
+        if guid != self._window_selected_guid():
             return
         retained = self._selected_detail_publication
         if retained is not None and retained.key != publication.key:
@@ -1268,7 +1271,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             or self._run_ids[fence.run_index] != fence.run_id
             or self._run_guids[fence.run_index] != fence.run_guid
             or self._selected_guid != fence.run_guid
-            or str(getattr(self._window, "_selected_run_guid", "") or "")
+            or str(self._window_selected_guid() or "")
             != fence.run_guid
         ):
             return False

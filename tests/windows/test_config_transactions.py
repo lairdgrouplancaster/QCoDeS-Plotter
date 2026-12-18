@@ -576,14 +576,14 @@ def test_missing_recent_database_can_be_retried_when_available(typed_run_window,
         )
     assert not window._database_load_active
     assert window.fileTextbox.text() == current
-    assert window._selected_run_guid == runs[-1][1]
+    assert window.run_selection.guid == runs[-1][1]
     assert config().get(key) == history
     assert not returning.exists()
 
     _, guid, _ = build_line_database(returning, 5)
     baseline = _protected_artifacts(returning)
     retry.trigger()
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     assert window.fileTextbox.text() == str(returning)
     assert config().get(key) == [str(returning), current]
     assert _protected_artifacts(returning) == baseline

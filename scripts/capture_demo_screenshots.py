@@ -172,7 +172,7 @@ def select_run(app, main_window, guid):
     from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
     def selection_ready():
-        if main_window._selected_run_guid != guid:
+        if main_window.run_selection.guid != guid:
             return False
         if main_window._database_access_mode != TRUSTED_LIVE_MODE:
             # Snapshot fallback publishes cached basics synchronously.
@@ -182,7 +182,7 @@ def select_run(app, main_window, guid):
 
     main_window.updateSelected(guid)
     wait_for(app, selection_ready)
-    if main_window._selected_run_guid != guid or main_window.ds is not None:
+    if main_window.run_selection.guid != guid or main_window.run_selection.dataset is not None:
         raise RuntimeError(f"Could not select run with GUID {guid}")
 
 

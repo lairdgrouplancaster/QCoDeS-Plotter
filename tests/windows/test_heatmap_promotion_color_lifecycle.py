@@ -77,7 +77,7 @@ def promotion_plot(request, tmp_path, monkeypatch):
     try:
         main.close_database(status=False)
         assert main.load_file(str(path))
-        _wait_for(lambda: not main._database_load_active and main._selected_run_guid)
+        _wait_for(lambda: not main._database_load_active and main.run_selection.guid)
         main.openPlot(guid=runs["line"].guid)
         _wait_for(lambda: bool(main.windows))
         target = main.windows[-1]

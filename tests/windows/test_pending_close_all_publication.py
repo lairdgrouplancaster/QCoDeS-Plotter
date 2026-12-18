@@ -51,7 +51,7 @@ def pending_plot_window(tmp_path, monkeypatch, qapplication):
             assert window.load_file(str(database))
             wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
             service = window._trusted_read_service
-            assert window._selected_run_guid == guids[-1]
+            assert window.run_selection.guid == guids[-1]
             yield window, guids, writer, experiment, database
         finally:
             # Capture before close_main_window deletes the underlying QObject.

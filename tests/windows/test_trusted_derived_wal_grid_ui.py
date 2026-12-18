@@ -231,7 +231,7 @@ def test_real_wal_partial_two_dependent_grid_populates_detail_before_images(
             window.RunList.clearSelection()
             window.RunList.setCurrentItem(item)
             item.setSelected(True)
-            _process_until(lambda: window._selected_run_guid == guid)
+            _process_until(lambda: window.run_selection.guid == guid)
             _process_until(lambda: any(name == "detail" for name, _ in events))
             _process_until(
                 lambda: item.run_metadata.get("read_setpoint_count") == partial_count,

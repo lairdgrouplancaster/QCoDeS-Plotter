@@ -62,7 +62,7 @@ def typed_run_window(tmp_path, monkeypatch, qapplication):
             window.show()
             assert window.load_file(str(database))
             wait_for(lambda: not window._database_load_active
-                     and window._selected_run_guid == runs[-1][1])
+                     and window.run_selection.guid == runs[-1][1])
             service = window._trusted_read_service
             yield window, runs
         finally:
@@ -77,8 +77,8 @@ def _type_run(window, run_id):
     window.run_idBox.selectAll()
     QtTest.QTest.keyClicks(window.run_idBox, str(run_id))
     window.measurementBox.setText("2")
-    assert window.selected_run_id == run_id
-    assert window._selected_run_guid is None
+    assert window.run_selection.run_id == run_id
+    assert window.run_selection.guid is None
     assert not window.RunList.selectedItems()
 
 

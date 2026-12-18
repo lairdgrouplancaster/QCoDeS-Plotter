@@ -1642,7 +1642,8 @@ class RunList(qtw.QTreeWidget):
         open_all.triggered.connect(lambda _: launch_current(main.open_selected_run_all))
         menu.addAction(open_all)
 
-        if main.ds is None:
+        selected_dataset = main.run_selection.dataset
+        if selected_dataset is None:
             parameter_targets = [
                 (str(name), None)
                 for name in item.run_metadata.get("measure_parameters", ())
@@ -1651,7 +1652,7 @@ class RunList(qtw.QTreeWidget):
         else:
             parameter_targets = [
                 (param.name, param)
-                for param in main.ds.get_parameters()
+                for param in selected_dataset.get_parameters()
                 if param.depends_on
             ]
 
@@ -1711,12 +1712,12 @@ class RunList(qtw.QTreeWidget):
 
         """
         window = self.window()
-        if hasattr(window, "ds") and hasattr(window, "openPlot"):
+        if hasattr(window, "run_selection") and hasattr(window, "openPlot"):
             return window
 
         parent = self.parentWidget()
         while parent is not None:
-            if hasattr(parent, "ds") and hasattr(parent, "openPlot"):
+            if hasattr(parent, "run_selection") and hasattr(parent, "openPlot"):
                 return parent
             parent = parent.parentWidget()
 

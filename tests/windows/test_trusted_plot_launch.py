@@ -43,7 +43,7 @@ def test_auto_plot_keeps_published_runs_after_status_failure(
     path = tmp_path / "new-runs.db"
     run_id, _, _ = make_run(path, dimensions=1)
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window.selected_run_id == run_id)
+    wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
     window.spinBox.setValue(0)
     window.autoPlotBox.setChecked(True)
     service = window._trusted_read_service
@@ -100,7 +100,7 @@ def test_auto_plot_real_qcodes_run_waits_for_first_results(
     writer.execute("SELECT count(*) FROM runs").fetchone()
     try:
         assert window.load_file(str(path))
-        wait_for(lambda: not window._database_load_active and window.selected_run_id == seed_id)
+        wait_for(lambda: not window._database_load_active and window.run_selection.run_id == seed_id)
         window.monitor.stop()
         window.autoPlotBox.setChecked(True)
         assert not window.windows  # The already-listed seed is complete.
@@ -166,7 +166,7 @@ def test_auto_plot_delayed_description_and_completed_batch(
     writer.execute("SELECT count(*) FROM runs").fetchone()
     try:
         assert window.load_file(str(path))
-        wait_for(lambda: not window._database_load_active and window.selected_run_id == seed_id)
+        wait_for(lambda: not window._database_load_active and window.run_selection.run_id == seed_id)
         window.monitor.stop()
         window.autoPlotBox.setChecked(True)
         late_id, late_guid, _ = make_run(path, dimensions=1)
@@ -212,7 +212,7 @@ def test_auto_plot_pending_metadata_is_cancelled_by_lifecycle(
     other_path = tmp_path / "other.db"
     make_run(other_path, dimensions=1)
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window.selected_run_id == run_id)
+    wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
     window.monitor.stop()
     service = window._trusted_read_service
     submit = service.submit_plot_dataset
@@ -277,7 +277,7 @@ def test_auto_plot_toggle_uses_newest_incomplete_run_and_manual_plot_still_works
         writer.commit()
         before = protected_state(path)
         assert window.load_file(str(path))
-        wait_for(lambda: not window._database_load_active and window.selected_run_id == new_id)
+        wait_for(lambda: not window._database_load_active and window.run_selection.run_id == new_id)
         window.monitor.stop()
         assert not window.windows
         window.autoPlotBox.setChecked(True)
@@ -334,7 +334,7 @@ def test_trusted_launch_and_refresh_never_copy_database(tmp_path, monkeypatch, a
             monkeypatch.setattr(trusted_plot, "PlotPrefix", lambda: pytest.fail("staged raw rows"))
         window.close_database(status=False)
         assert window.load_file(str(path))
-        wait_for(lambda: not window._database_load_active and window.selected_run_id == run_id)
+        wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
         window.monitor.stop()
         assert window._database_access_mode == "trusted_live"
         if action in ("all", "live", "switch", "aggregate"):

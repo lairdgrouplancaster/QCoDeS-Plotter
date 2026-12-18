@@ -19,6 +19,7 @@ from qplot.windows import main as main_window
 from qplot.windows._dataset_handle import DatasetHandle
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._widgets import treeWidgets
+from tests.support.windows.run_selection import seed_run_selection
 
 
 class _Field:
@@ -38,8 +39,11 @@ class _Field:
 class _ActionHarness(PlotActionsMixin):
     def __init__(self, database_path, dataset):
         self.fileTextbox = _Field(database_path)
-        self.ds = dataset
-        self._selected_dataset_key = self._current_dataset_key(dataset.guid)
+        seed_run_selection(
+            self,
+            dataset=dataset,
+            dataset_key=self._current_dataset_key(dataset.guid),
+        )
         self.dataset_holder = {}
         self.plot_calls = []
         self.export_calls = []
@@ -84,7 +88,7 @@ def _assert_empty_dataset_actions(database_path, dataset):
     # Selected-preview export reaches its implementation rather than treating
     # an empty dataset as no selection.
     harness.export_preview_csv("y")
-    assert harness.export_calls == [(harness._selected_dataset_key, "y")]
+    assert harness.export_calls == [(harness.run_selection.dataset_key, "y")]
 
 
 @pytest.mark.parametrize("completed", (False, True), ids=("active", "completed"))
@@ -146,8 +150,11 @@ def test_empty_qcodes_dataset_opens_the_waiting_plot_state(tmp_path, monkeypatch
         window.config.config["user_preference"]["confirm_close"] = False
         window.config.config["user_preference"]["confirm_close_all"] = False
         window.fileTextbox.setText(str(database_path))
-        window.ds = dataset
-        window._selected_dataset_key = window._current_dataset_key(dataset.guid)
+        seed_run_selection(
+            window,
+            dataset=dataset,
+            dataset_key=window._current_dataset_key(dataset.guid),
+        )
 
         window.open_param_by_index(0)
         assert len(window.windows) == 1
@@ -197,7 +204,7 @@ def test_dataset_presence_guards_do_not_evaluate_dataset_truthiness(tmp_path):
 
     assert len(harness.plot_calls) == 3
     assert harness.load_calls == []
-    assert harness.export_calls == [(harness._selected_dataset_key, "y")]
+    assert harness.export_calls == [(harness.run_selection.dataset_key, "y")]
 
 
 def test_measurement_field_and_shortcut_follow_declared_output_order(tmp_path):
@@ -230,8 +237,7 @@ def test_measurement_field_and_shortcut_follow_declared_output_order(tmp_path):
 def test_selected_action_guards_keep_none_behavior(tmp_path):
     harness = _ActionHarness.__new__(_ActionHarness)
     harness.fileTextbox = _Field(tmp_path / "none.db")
-    harness.ds = None
-    harness._selected_dataset_key = None
+    seed_run_selection(harness, dataset=None, dataset_key=None)
     harness.dataset_holder = {}
     harness.plot_calls = []
     harness.export_calls = []
@@ -287,7 +293,7 @@ def test_non_single_selection_releases_an_action_owned_dataset_once(tmp_path):
 
     dataset = Dataset()
     harness = _ActionHarness(tmp_path / "action-owned.db", dataset)
-    harness.selected_run_id = 7
+    seed_run_selection(harness, run_id=7)
     harness.run_idBox = _Field("7")
     harness.RunList = RunList()
     harness.infoBox = InfoBox()
@@ -297,9 +303,9 @@ def test_non_single_selection_releases_an_action_owned_dataset_once(tmp_path):
     harness.clear_non_single_run_selection()
 
     assert dataset.conn.close_calls == 1
-    assert harness.ds is None
-    assert harness._selected_dataset_key is None
-    assert harness.selected_run_id is None
+    assert harness.run_selection.dataset is None
+    assert harness.run_selection.dataset_key is None
+    assert harness.run_selection.run_id is None
     assert harness.run_idBox.text() == ""
     assert not harness.RunList.selection_cleared
     assert harness.RunList.current_item is current_item
@@ -336,8 +342,8 @@ def test_non_single_selection_does_not_close_a_plot_held_dataset(tmp_path):
 
     dataset = Dataset()
     harness = _ActionHarness(tmp_path / "plot-held.db", dataset)
-    dataset_key = harness._selected_dataset_key
-    harness.selected_run_id = 8
+    dataset_key = harness.run_selection.dataset_key
+    seed_run_selection(harness, run_id=8)
     harness.run_idBox = _Field("8")
     harness.RunList = RunList()
     harness.infoBox = InfoBox()
@@ -346,8 +352,8 @@ def test_non_single_selection_does_not_close_a_plot_held_dataset(tmp_path):
     harness.clear_non_single_run_selection()
 
     assert dataset.conn.close_calls == 0
-    assert harness.ds is None
-    assert harness._selected_dataset_key is None
+    assert harness.run_selection.dataset is None
+    assert harness.run_selection.dataset_key is None
 
 
 def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_path):
@@ -382,7 +388,7 @@ def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_pa
         harness.run_idBox = _Field("1")
         harness.measurementBox = _Field("*")
         harness.infoBox = InfoBox()
-        harness.selected_run_id = 1
+        seed_run_selection(harness, run_id=1)
         harness._dataset_for_plot_target = lambda: first_dataset
         exported = []
         exported_batches = []
@@ -408,7 +414,7 @@ def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_pa
                 dataset,
                 harness._current_dataset_key(guid),
                 )
-            harness.selected_run_id = dataset.run_id
+            seed_run_selection(harness, run_id=dataset.run_id)
             harness.run_idBox.setText(str(dataset.run_id))
             harness._dataset_for_plot_target = lambda: dataset
 
@@ -430,9 +436,9 @@ def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_pa
 
         # Empty selection drops the state, so neither action can use row 1.
         run_list.clearSelection()
-        assert harness.ds is None
-        assert harness.selected_run_id is None
-        assert harness._selected_dataset_key is None
+        assert harness.run_selection.dataset is None
+        assert harness.run_selection.run_id is None
+        assert harness.run_selection.dataset_key is None
         assert harness.run_idBox.text() == ""
         harness.open_selected_run_all()
         harness.exportRunCsv()
@@ -445,8 +451,8 @@ def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_pa
         harness.open_selected_run_all()
         run_list.setSelectionMode(qtw.QAbstractItemView.SelectionMode.ExtendedSelection)
         second.setSelected(True)
-        assert harness.ds is None
-        assert harness.selected_run_id is None
+        assert harness.run_selection.dataset is None
+        assert harness.run_selection.run_id is None
         harness.open_selected_run_all()
         harness.exportRunCsv()
         assert len(harness.plot_calls) == 2
@@ -475,8 +481,7 @@ def test_run_preview_loads_its_requested_dataset_without_a_selection(tmp_path):
     dataset = Dataset()
     harness = _ActionHarness.__new__(_ActionHarness)
     harness.fileTextbox = _Field(tmp_path / "run-preview.db")
-    harness.ds = None
-    harness._selected_dataset_key = None
+    seed_run_selection(harness, dataset=None, dataset_key=None)
     harness.dataset_holder = {}
     harness.plot_calls = []
     harness.export_calls = []
@@ -489,7 +494,7 @@ def test_run_preview_loads_its_requested_dataset_without_a_selection(tmp_path):
     harness.open_run_preview_plot(dataset.guid, "y")
 
     assert len(harness.load_calls) == 1
-    assert harness.ds is None
-    assert harness._selected_dataset_key is None
+    assert harness.run_selection.dataset is None
+    assert harness.run_selection.dataset_key is None
     assert harness.plot_calls[0][1]["guid"] == dataset.guid
     assert harness.plot_calls[0][1]["params"] == [dataset.parameter]

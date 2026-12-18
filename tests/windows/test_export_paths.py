@@ -39,6 +39,7 @@ from tests.support.windows.export_paths import (
 from tests.support.windows.export_paths import (
     windows_stat_timestamps as windows_stat_timestamps,
 )
+from tests.support.windows.run_selection import seed_run_selection
 
 
 @pytest.mark.parametrize("expensive", [False, True])
@@ -1140,7 +1141,7 @@ def test_destination_newly_protected_after_approval_is_rejected_before_staging(
 
     # Acquiring this otherwise unchanged file as an input database after the
     # dialog must revoke the earlier replacement approval.
-    owner._selected_dataset_key = DatasetKey(str(target), "newly-loaded-guid")
+    seed_run_selection(owner, dataset_key=DatasetKey(str(target), "newly-loaded-guid"))
     assert destination.target_signature == approved_signature
     assert _path_artifact_state(target)["lstat_identity"] == (
         approved_signature[0],
@@ -1183,10 +1184,10 @@ def test_destination_newly_protected_during_writer_aborts_publication(tmp_path):
         staging_path = Path(staging_filename)
         staged_paths.append(staging_path)
         staging_path.write_bytes(b"staged export")
-        owner._selected_dataset_key = DatasetKey(
+        seed_run_selection(owner, dataset_key=DatasetKey(
             str(target),
             "newly-loaded-during-writer-guid",
-        )
+        ))
         assert destination.target_signature == approved_signature
         return True
 
