@@ -406,6 +406,12 @@ asserting machine-dependent elapsed-time or memory thresholds.
 deferred completion and quiet cleanup without Qt. Controller tests continue to
 check each controller's own policy.
 
+`test_run_selection.py` checks each operation of the main window's selected run
+and the invariants it keeps, without Qt. Window tests seed a selection with
+`seed_run_selection` from `tests/support/windows/run_selection.py`, which
+restores the named fields without closing a dataset or moving the fence, and
+read it back through `window.run_selection`.
+
 Database-loading lifecycle tests have two boundaries:
 
 * `test_database_load_controller.py` supplies a small host with no widgets or
