@@ -216,7 +216,7 @@ def test_normal_multidimensional_heatmap_keeps_full_resolution_operations(tmp_pa
 
         # A small display limit must be applied only after the operation.
         worker = make_worker(dataset, operations=[OperationCall("Add one", add_one)],
-                             max_heatmap_grid_cells=4, max_heatmap_grid_side=2)
+                             max_heatmap_grid_cells=4)
         run_worker(worker)
         expected = np.array([[0, 1, np.nan], [10, 11, np.nan], [20, 21, 22], [30, 31, 32]])
         np.testing.assert_array_equal(seen[0], expected)
@@ -739,14 +739,15 @@ def test_bounded_heatmap_spatial_means_and_visible_range(tmp_path, monkeypatch, 
         ranges = {"x": (1, 4), "y": (-0.1, 1.1)} if visible else None
         worker = make_worker(
             dataset, max_full_heatmap_points=4,
-            max_heatmap_grid_cells=4, max_heatmap_grid_side=2,
+            max_heatmap_grid_cells=4,
             heatmap_axis_ranges=ranges,
         )
         run_worker(worker)
-        assert worker.dataGrid.shape == (2, 2)
+        # The cell budget keeps the aspect ratio, so both rows share each bin.
+        assert worker.dataGrid.shape == ((1, 2) if visible else (1, 3))
         np.testing.assert_allclose(worker.dataGrid,
-                                   [[1.5, 3.5], [11.5, 13.5]] if visible
-                                   else [[1, 4], [11, 14]])
+                                   [[6.5, 8.5]] if visible
+                                   else [[5.5, 7.5, 9.5]])
         assert worker.heatmap_downsample_info["source_aggregated"]
         assert worker.heatmap_downsample_info["aggregated_source_row_count"] == (8 if visible else 12)
         if arrays:
@@ -984,12 +985,12 @@ def test_large_array_blob_reads_are_bounded_and_physically_read_only(tmp_path, m
         monkeypatch.setattr(worker_module, "load_param_data_from_db",
                             lambda *args, **kwargs: pytest.fail("Unbounded cache read"))
         worker = make_worker(dataset, max_full_heatmap_points=4,
-                             max_heatmap_grid_cells=4, max_heatmap_grid_side=2)
+                             max_heatmap_grid_cells=4)
         run_worker(worker)
         assert read_sizes
         assert worker.loaded_point_count == 4
         assert worker.total_point_count_estimate == 24_006
-        np.testing.assert_array_equal(worker.dataGrid, [[3000, 9001.5], [3010, 9011.5]])
+        np.testing.assert_array_equal(worker.dataGrid, [[1505, 4505.5, 7506, 10507]])
 
 
 def test_array_signal_broadcasts_both_scalar_setpoints(tmp_path, monkeypatch):

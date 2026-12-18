@@ -8,6 +8,6 @@ __all__ = [
 
 
 def plan(**overrides):
-    values = dict(x='y', y='x', z='z', full_limit=4, max_cells=4, max_side=2,
+    values = dict(x='y', y='x', z='z', full_limit=4, max_cells=4,
                   ranges=(None, None), operations=False)
     return NumericHeatmapPlan(**(values | overrides))

@@ -19,6 +19,7 @@ from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
 from qplot.tools.volume_cuts import extract_cut
 from qplot.tools.worker import loader
 
+from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_host import PlotHost
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
@@ -565,7 +566,7 @@ def _append_annotation(window, text):
     label = window.__dict__.get("source_annotation")
     if label is not None:
         window._set_plot_annotation_visible(True)
-        show_source = window.config.get("user_preference.show_source_annotation")
+        show_source = window.config.get(SHOW_SOURCE_ANNOTATION_KEY)
         prefix = label.text + "\n" if show_source else ""
         rich_prefix = (label.rich_text or "") + "<br>" if show_source else ""
         label.set_source_text(prefix + text, label.item.font(), label.item.defaultTextColor(),

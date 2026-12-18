@@ -13,6 +13,8 @@ from PyQt6 import (
 from qplot import config
 from qplot._metadata import version_info
 from qplot._process_shutdown import persist_shutdown_diagnostics
+from qplot.configuration.config import THEME_KEY
+from qplot.datahandling.complex_data import COMPLEX_1D_KEY, COMPLEX_ND_KEY
 from qplot.datahandling.database import (
     DatabaseDetailWorker,
     DatabaseExpensiveDetailWorker,
@@ -39,10 +41,11 @@ from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._plot_actions import PlotActionsMixin
 from ._preferences import (
+    MAX_THREADS_KEY,
     PreferencesDialog,
     create_preferences_action,
 )
-from ._run_controls import AUTO_PLOT_KEY, RunControlsMixin
+from ._run_controls import AUTO_PLOT_KEY, PREVIEW_SIZE_KEY, RunControlsMixin
 from ._shared_refresh import iter_plot_sources
 from ._shutdown_coordinator import ShutdownCoordinator
 from ._signal_blocking import blocked_signals
@@ -199,7 +202,7 @@ class MainWindow(
         resources = self._shutdown.resources
         self.threadPool = resources.create_pool(
             "threadPool",
-            max_threads=self.config.get("runtime_settings.max_threads"),
+            max_threads=self.config.get(MAX_THREADS_KEY),
         )
         self._plot_workers: set[object] = set()
         self.threadPool._qplot_workers = self._plot_workers  # type: ignore[attr-defined]
@@ -276,8 +279,8 @@ class MainWindow(
         self.recentDatabaseNotice = RecentDatabaseNotice(self)
         self.l.addWidget(self.recentDatabaseNotice)
         self.infoBox.preview.set_complex_preferences((
-            self.config.get("user_preference.complex_1d"),
-            self.config.get("user_preference.complex_nd"),
+            self.config.get(COMPLEX_1D_KEY),
+            self.config.get(COMPLEX_ND_KEY),
         ))
         self._trusted_derived_bridge = TrustedDerivedQtBridge(self)
         self.initShortcuts()
@@ -722,13 +725,13 @@ class MainWindow(
             Button which sent the signal for the action.
 
         """
-        if self.config.get("user_preference.theme") == theme: #already selected
+        if self.config.get(THEME_KEY) == theme: #already selected
             set_widget_value_without_signals(action, action.setChecked, True)
             self.show_status(f"{theme.title()} theme already selected.", 3000)
             return True
 
         def sync_theme_actions():
-            current_theme = self.config.get("user_preference.theme")
+            current_theme = self.config.get(THEME_KEY)
             actions = list(getattr(self, "themes", []))
             if action not in actions:
                 actions.append(action)
@@ -740,7 +743,7 @@ class MainWindow(
         if not persist_config_value(
                 self,
                 self.config,
-                "user_preference.theme",
+                THEME_KEY,
                 theme,
                 "the theme preference",
                 sync_theme_actions,
@@ -857,8 +860,8 @@ class MainWindow(
             if callable(apply_colorbar_width):
                 apply_colorbar_width()
         complex_changed = self.infoBox.preview.set_complex_preferences((
-            self.config.get("user_preference.complex_1d"),
-            self.config.get("user_preference.complex_nd"),
+            self.config.get(COMPLEX_1D_KEY),
+            self.config.get(COMPLEX_ND_KEY),
         ))
         bridge = self.__dict__.get("_trusted_derived_bridge")
         if bridge is not None:
@@ -871,7 +874,7 @@ class MainWindow(
 
 
     def _sync_theme_actions(self):
-        current_theme = self.config.get("user_preference.theme")
+        current_theme = self.config.get(THEME_KEY)
         for action in getattr(self, "themes", []):
             action.blockSignals(True)
             action.setChecked(action.text().replace("&", "").lower() == current_theme)
@@ -914,7 +917,7 @@ class MainWindow(
     def _sync_thread_pool_settings(self):
         if hasattr(self, "threadPool"):
             self.threadPool.setMaxThreadCount(
-                self.config.get("runtime_settings.max_threads")
+                self.config.get(MAX_THREADS_KEY)
                 )
 
 
@@ -930,7 +933,7 @@ class MainWindow(
         return persist_config_value(
             self,
             self.config,
-            "GUI.preview_size",
+            PREVIEW_SIZE_KEY,
             int(preview_size),
             "the preview size",
             rollback,

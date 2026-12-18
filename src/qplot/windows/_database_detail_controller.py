@@ -15,6 +15,7 @@ from ._database_detail_state import (
     DetailLoadChannel,
     DetailWorker,
 )
+from ._fenced_work import cancel_quietly, quietly, run_startup
 
 RunMetadata = dict[int, dict[str, Any]]
 
@@ -54,11 +55,7 @@ class DatabaseDetailController:
 
     @staticmethod
     def _cancel(worker: DetailWorker | None) -> None:
-        if worker is not None:
-            try:
-                worker.cancel()
-            except Exception as error:
-                log_exception("Database detail cancellation failed", error, __name__)
+        cancel_quietly(worker, "Database detail cancellation failed", __name__)
 
     def invalidate(self, *, cancel: bool = True, clear_loading: bool = False) -> None:
         retired = []
@@ -76,14 +73,21 @@ class DatabaseDetailController:
                 self._clear_loading(expensive, generation)
 
     def _clear_loading(self, expensive: bool, generation: int) -> None:
-        if self.channel(expensive).generation == generation:
-            try:
-                self.host.set_loading(self.columns(expensive), loading=False)
-            except Exception as error:
-                log_exception("Database detail loading indicator recovery failed", error, __name__)
+        if self.channel(expensive).fence.current(generation):
+            quietly(
+                lambda: self.host.set_loading(self.columns(expensive), loading=False),
+                "Database detail loading indicator recovery failed", __name__,
+            )
 
     def cancel(self) -> None:
         self.invalidate(clear_loading=True)
+
+    def _both_current(self, tokens: list[int]) -> bool:
+        """Whether no nested event has advanced either channel beyond ``tokens``."""
+        return all(
+            self.channel(expensive).fence.current(token)
+            for expensive, token in zip((False, True), tokens, strict=True)
+        )
 
     def _failed(self, expensive: bool, error: object) -> None:
         diagnostic = "Expensive database detail load failed" if expensive else "Database detail load failed"
@@ -100,7 +104,7 @@ class DatabaseDetailController:
             self.start(
                 path, run_ids, instance, {"expected_database_instance": instance}, expensive=expensive,
             )
-            if expected != [self.channel(stage).generation for stage in (False, True)]:
+            if not self._both_current(expected):
                 # A nested selection/cancellation owns both stages from here.
                 return False
         return True
@@ -117,44 +121,52 @@ class DatabaseDetailController:
         channel.instance = instance
         channel.path = path
         self._cancel(previous)
-        worker = None
+        worker: DetailWorker | None = None
+        priority: list[Any] = []
 
         def current() -> bool:
             return channel.accepts(generation)
 
-        try:
-            if not current():
-                return False
+        if not current():
+            return False
+
+        def create() -> None:
+            nonlocal worker
             worker = self.host.create_worker(expensive, generation, path, run_ids, worker_kwargs)
-            if not current():
-                self._cancel(worker)
-                return False
-            channel.worker = worker
+
+        def created() -> DetailWorker:
+            assert worker is not None  # create() always returns a worker.
+            return worker
+
+        def install() -> None:
+            nonlocal priority
+            channel.worker = created()
             priority = self.host.priority_run_ids()
-            if current():
-                worker.prioritize_run_ids(priority)
-            if current():
-                self.host.connect_worker(worker, expensive)
-            if current():
-                self.host.set_loading(self.columns(expensive), loading=False)
-            if current():
-                self.host.set_loading(self.columns(expensive), run_ids=run_ids, loading=True)
-            if not current():
-                self._cancel(worker)
-                return False
-            self.host.submit_worker(worker, expensive)
-        except Exception as error:
+
+        def abandon() -> None:
             if current():
                 channel.clear()
                 channel.failed = True
-                self._cancel(worker)
-                self._clear_loading(expensive, generation)
-                if channel.generation == generation:
-                    self._failed(expensive, error)
-            else:
-                self._cancel(worker)
-            return False
-        return True
+            self._cancel(worker)
+
+        def failed(error: Exception) -> None:
+            self._clear_loading(expensive, generation)
+            if channel.fence.current(generation):
+                self._failed(expensive, error)
+
+        columns = self.columns(expensive)
+        return run_startup(
+            (
+                create,
+                install,
+                lambda: created().prioritize_run_ids(priority),
+                lambda: self.host.connect_worker(created(), expensive),
+                lambda: self.host.set_loading(columns, loading=False),
+                lambda: self.host.set_loading(columns, run_ids=run_ids, loading=True),
+                lambda: self.host.submit_worker(created(), expensive),
+            ),
+            current=current, abandon=abandon, failed=failed,
+        )
 
     def prioritize(self, run_ids: Any = None) -> None:
         if not any(self.channel(expensive).active for expensive in (False, True)):
@@ -249,18 +261,18 @@ class DatabaseDetailController:
         channel.failed = error is not None
         # Retire a finished job even if its view has gone away; do not touch the
         # newly selected view's indicators or report errors against that view.
-        if not self.host.can_publish(path) or channel.generation != generation:
+        if not self.host.can_publish(path) or not channel.fence.current(generation):
             return
         if isinstance(error, DatabaseInstanceChangedError):
             expected = [self.channel(stage).generation + 1 for stage in (False, True)]
             self.cancel()
-            if expected == [self.channel(stage).generation for stage in (False, True)]:
+            if self._both_current(expected):
                 self.host.reload(path)
             return
-        if not self.host.source_current(path, instance) or channel.generation != generation:
+        if not self.host.source_current(path, instance) or not channel.fence.current(generation):
             return
         self.host.set_loading(self.columns(expensive), loading=False)
-        if channel.generation != generation:
+        if not channel.fence.current(generation):
             return
         if error is not None:
             self._failed(expensive, error)

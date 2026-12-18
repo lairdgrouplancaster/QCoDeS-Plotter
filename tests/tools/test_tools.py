@@ -374,21 +374,17 @@ class ToolFunctionTestCase(unittest.TestCase):
             old_database_path = worker_module.cache_database_path
             old_source_rows = worker_module.MAX_SQL_HEATMAP_SOURCE_ROWS
             old_grid_cells = worker_module.MAX_SQL_HEATMAP_GRID_CELLS
-            old_grid_side = worker_module.MAX_SQL_HEATMAP_GRID_SIDE
             try:
                 worker_module.cache_database_path = lambda _cache: database_path
                 worker_module.MAX_SQL_HEATMAP_SOURCE_ROWS = 60
                 worker_module.MAX_SQL_HEATMAP_GRID_CELLS = 16
-                worker_module.MAX_SQL_HEATMAP_GRID_SIDE = 4
                 worker.max_heatmap_grid_cells = 16
-                worker.max_heatmap_grid_side = 4
 
                 worker_module.loader._load_large_heatmap_from_sql(worker)
             finally:
                 worker_module.cache_database_path = old_database_path
                 worker_module.MAX_SQL_HEATMAP_SOURCE_ROWS = old_source_rows
                 worker_module.MAX_SQL_HEATMAP_GRID_CELLS = old_grid_cells
-                worker_module.MAX_SQL_HEATMAP_GRID_SIDE = old_grid_side
 
             self.assertTrue(worker.loaded_from_sql_heatmap)
             self.assertFalse(worker.read_data)
@@ -456,17 +452,18 @@ class ToolFunctionTestCase(unittest.TestCase):
         self.assertFalse(worker.heatmap_downsample_info["grid_binned"])
 
     def test_large_heatmap_sql_aggregation_can_mix_exact_and_binned_axes(self):
+        # A cell budget shrinks both axes together, so only a single-valued
+        # axis stays exact while the other is binned.
         rows = [
-            (x, float(y), x + y)
+            (100.0, float(y), 100.0 + y)
             for _repeat in range(2)
             for y in range(4)
-            for x in (0.0, 100.0)
             ]
 
         with tempfile.TemporaryDirectory() as tmpdir:
             database_path = f"{tmpdir}/mixed-axes.db"
             self._create_heatmap_table_from_rows(database_path, rows)
-            worker = self._sql_heatmap_worker(database_path, max_heatmap_grid_cells=4, max_heatmap_grid_side=2)
+            worker = self._sql_heatmap_worker(database_path, max_heatmap_grid_cells=2)
             worker.cache.rundescriber.shapes = None
 
             old_database_path = worker_module.cache_database_path
@@ -481,12 +478,9 @@ class ToolFunctionTestCase(unittest.TestCase):
                 worker_module.cache_database_path = old_database_path
                 worker_module.MAX_SQL_HEATMAP_SOURCE_ROWS = old_source_rows
 
-        np.testing.assert_array_equal(worker.axis_data["x"], [0.0, 100.0])
+        np.testing.assert_array_equal(worker.axis_data["x"], [100.0])
         np.testing.assert_array_equal(worker.axis_data["y"], [0.5, 2.5])
-        np.testing.assert_array_equal(
-            worker.dataGrid,
-            [[0.5, 100.5], [2.5, 102.5]],
-            )
+        np.testing.assert_array_equal(worker.dataGrid, [[100.5], [102.5]])
         self.assertTrue(worker.heatmap_downsample_info["grid_binned"])
 
     def test_large_heatmap_sql_output_is_independent_of_insertion_order(self):
@@ -512,7 +506,7 @@ class ToolFunctionTestCase(unittest.TestCase):
                         database_path,
                         insertion_order,
                     )
-                    worker = self._sql_heatmap_worker(database_path, max_heatmap_grid_cells=16, max_heatmap_grid_side=4)
+                    worker = self._sql_heatmap_worker(database_path, max_heatmap_grid_cells=16)
                     worker.cache.rundescriber.shapes = None
                     worker_module.cache_database_path = (
                         lambda _cache, path=database_path: path
@@ -551,10 +545,9 @@ class ToolFunctionTestCase(unittest.TestCase):
         self.assertEqual(forward_info["source_grid_rows"], 30)
         np.testing.assert_array_equal(
             forward_grid,
-            [[304.5, 314.5, 324.5, 334.5],
-             [1054.5, 1064.5, 1074.5, 1084.5],
-             [1804.5, 1814.5, 1824.5, 1834.5],
-             [2554.5, 2564.5, 2574.5, 2584.5]],
+            [[454.5, 464.5, 474.5, 484.5],
+             [1454.5, 1464.5, 1474.5, 1484.5],
+             [2454.5, 2464.5, 2474.5, 2484.5]],
             )
 
         geometry = HeatmapGeometry.from_centres(forward_x, forward_y)
@@ -671,11 +664,9 @@ class ToolFunctionTestCase(unittest.TestCase):
         z = np.arange(100, dtype=float)
 
         old_grid_cells = worker_module.MAX_SQL_HEATMAP_GRID_CELLS
-        old_grid_side = worker_module.MAX_SQL_HEATMAP_GRID_SIDE
         old_samples_per_cell = processing_module.SQL_HEATMAP_SAMPLES_PER_CELL
         try:
             worker_module.MAX_SQL_HEATMAP_GRID_CELLS = 100
-            worker_module.MAX_SQL_HEATMAP_GRID_SIDE = 20
             processing_module.SQL_HEATMAP_SAMPLES_PER_CELL = 1
 
             _axis_x, _axis_y, data_grid = worker.processing._heatmap_grid_from_arrays(
@@ -685,7 +676,6 @@ class ToolFunctionTestCase(unittest.TestCase):
                 )
         finally:
             worker_module.MAX_SQL_HEATMAP_GRID_CELLS = old_grid_cells
-            worker_module.MAX_SQL_HEATMAP_GRID_SIDE = old_grid_side
             processing_module.SQL_HEATMAP_SAMPLES_PER_CELL = old_samples_per_cell
 
         self.assertEqual(data_grid.shape, (10, 10))

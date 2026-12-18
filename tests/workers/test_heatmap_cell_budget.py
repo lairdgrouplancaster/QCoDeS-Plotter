@@ -23,7 +23,7 @@ def test_cell_budget_preserves_shape_and_uses_singleton_budget(shape, expected):
     assert bounded_grid_shape(*shape, max_cells=250000) == expected
     assert bounded_grid_shape(*shape[::-1], max_cells=250000) == expected[::-1]
     # The application's derived axis bound must not alter the allocation.
-    assert bounded_grid_shape(*shape, max_cells=250000, max_side=250000) == expected
+    assert bounded_grid_shape(*shape, max_cells=250000) == expected
 
 
 @pytest.mark.parametrize("budget", [1, 2, 3, 10, 250000])

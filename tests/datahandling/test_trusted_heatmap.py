@@ -59,7 +59,7 @@ def test_adaptive_summary_matches_small_batches_and_bounds_dense_replies(tmp_pat
         try:
             dataset = service.submit_plot_dataset(guid).wait()
             result = service.submit_plot_prefix(
-                dataset, heatmap_plan=plan(x='x', y='y', max_cells=64, max_side=8),
+                dataset, heatmap_plan=plan(x='x', y='y', max_cells=64),
             ).wait()
             captures.append(result)
             assert result.row_count == result.selected_count == result.matching_count == length
@@ -101,7 +101,7 @@ def test_narrow_numeric_grid_retains_more_than_800_coordinates(tmp_path, width, 
     try:
         dataset = service.submit_plot_dataset(guid).wait()
         result = service.submit_plot_prefix(
-            dataset, heatmap_plan=plan(x='x', y='y', max_cells=250000, max_side=250000),
+            dataset, heatmap_plan=plan(x='x', y='y', max_cells=250000),
         ).wait()
         assert result.grid.shape == (height, width)
         assert result.cardinality_exact == (True, True)
@@ -146,7 +146,7 @@ def test_larger_aggregate_batches_preserve_weighted_means_and_reply_limits(tmp_p
         try:
             dataset = service.submit_plot_dataset(guid).wait()
             result = service.submit_plot_prefix(
-                dataset, heatmap_plan=plan(x='x', y='y', max_cells=128, max_side=16),
+                dataset, heatmap_plan=plan(x='x', y='y', max_cells=128),
             ).wait()
             grids.append(result.grid.copy())
             assert result.row_count == result.matching_count == length
@@ -186,7 +186,7 @@ def test_paged_means_match_existing_spatial_renderer(tmp_path, monkeypatch, rang
         def render():
             worker = worker_module.loader(dataset.cache, dataset.paramspecs['z'], dataset.paramspecs,
                             {'x': 'y', 'y': 'x'}, max_full_heatmap_points=4,
-                            max_heatmap_grid_cells=4, max_heatmap_grid_side=2,
+                            max_heatmap_grid_cells=4,
                             heatmap_axis_ranges=axis_ranges)
             errors, finished = [], []
             worker.emitter.errorOccurred.connect(errors.append)
@@ -265,7 +265,7 @@ def test_large_summary_yield_allows_writer_checkpoint_append_and_cancel(tmp_path
     service = TrustedLiveReadService(path)
     try:
         dataset = service.submit_plot_dataset(guid).wait()
-        settings = plan(x='x', y='y', max_cells=8, max_side=8)
+        settings = plan(x='x', y='y', max_cells=8)
         request = service.submit_plot_prefix(dataset, heatmap_plan=settings)
         assert reached.wait(10)
         assert request.progress.phase == "Scanning coordinates"
@@ -325,7 +325,7 @@ def test_aggregate_capture_releases_source_and_fixes_append_watermark(tmp_path, 
     service = TrustedLiveReadService(path)
     try:
         dataset = service.submit_plot_dataset(guid).wait()
-        settings = plan(max_cells=100, max_side=100)
+        settings = plan(max_cells=100)
         request = service.submit_plot_prefix(dataset, heatmap_plan=settings)
         assert reached.wait(10)
         assert writer.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0] == 0
@@ -396,7 +396,7 @@ def test_large_numeric_plot_never_stages_raw_rows_and_refuses_full_resolution_op
         assert result.cardinality_exact == (False, False)
         plot_worker = worker_module.loader(
             dataset.cache, dataset.paramspecs['z'], dataset.paramspecs, {'x': 'y', 'y': 'x'},
-            max_full_heatmap_points=4, max_heatmap_grid_cells=4, max_heatmap_grid_side=2,
+            max_full_heatmap_points=4, max_heatmap_grid_cells=4,
         )
         plot_worker.run()
         assert not plot_worker.heatmap_full_resolution
@@ -405,7 +405,7 @@ def test_large_numeric_plot_never_stages_raw_rows_and_refuses_full_resolution_op
             service.submit_plot_prefix(dataset, heatmap_plan=plan(operations=True)).wait()
         monkeypatch.setattr(trusted_heatmap, 'MAX_NUMERIC_HEATMAP_CELLS', 3)
         with pytest.raises(TrustedLiveResultLimitError, match='memory budget'):
-            service.submit_plot_prefix(dataset, heatmap_plan=plan(max_cells=9, max_side=3)).wait()
+            service.submit_plot_prefix(dataset, heatmap_plan=plan(max_cells=9)).wait()
         assert service.submit_plot_dataset(guid).wait().guid == guid
     finally:
         service.close()

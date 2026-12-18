@@ -154,6 +154,24 @@ replaced. These comparisons use `DatabaseInstance` throughout.
 activity for the basic and expensive snapshot-detail channels. Their callbacks
 share lifecycle operations while retaining source checks around publication.
 
+`_fenced_work.py` holds the mechanism shared by the controllers that own
+background work: database load, refresh and detail, plot refresh and preview.
+`WorkFence` is a forward-only generation and the single currency check:
+starting or invalidating work advances it, and `current(token)` rejects every
+earlier token. `run_startup` runs a controller's startup steps in order,
+checking currency between steps; it abandons superseded or failed work once and
+reports a failure only if the work was still current when the step raised.
+Work superseded during its last step, normally submission, belongs to its pool.
+`DeferredCompletion` holds the first completion that arrives during startup or
+publication and delivers it exactly once. Detail channels keep their own
+deferred completion, because a later completion or publication failure replaces
+an earlier one. `quietly` and `cancel_quietly` log
+cleanup and feedback failures instead of raising them. The module has no Qt
+dependency. Each controller keeps its own policy: what happens to superseded
+work, how failures are reported, retries and coalescing, and source and path
+checks. Preview startup remains explicit, because a failed preview start is
+always logged and releases its slot only after failure feedback.
+
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
 
@@ -1369,6 +1387,20 @@ QSS blocks.
 
 The user-facing key reference and contributor checklist for config changes live
 in `docs/configuration.md`.
+
+## Architecture Ratchet
+
+`scripts/check_architecture_ratchet.py` keeps package boundaries and known
+complexity patterns from growing. `qplot.datahandling`, `qplot.tools` and
+`qplot.configuration` must not import `qplot.windows`, even lazily. Per-module
+counts of patterns such as `self.__dict__.get`, private access to other
+objects, explicit mixin dispatch, manual signal blocking and hand-built SQLite
+URIs are frozen in `scripts/architecture_baseline.json`, so they can only fall.
+When a fix seems to need another counted pattern, move the invariant into the
+object that owns it: `blocked_signals` in `windows/_signal_blocking.py` for
+signal suppression, and `sqlite_read_only_uri` in `datahandling/readonly.py` for
+read-only URIs. The [testing guide](testing.md#architecture-ratchet) lists the
+commands.
 
 ## Tests
 

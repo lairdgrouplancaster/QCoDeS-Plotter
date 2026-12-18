@@ -63,7 +63,6 @@ def dialog_plot(tmp_path, monkeypatch, request, qapplication):
         if mode == "downsample":
             window.config.config["runtime_settings"]["max_full_heatmap_points"] = 1
             window.config.config["runtime_settings"]["max_heatmap_grid_cells"] = 4
-            window.config.config["runtime_settings"]["max_heatmap_grid_side"] = 2
         window.close_database(status=False)
         assert window.load_file(str(database))
         wait_for(lambda: not window._database_load_active and not detail_channel(window).active)

@@ -19,6 +19,11 @@ __all__ = [
 
 @contextmanager
 def finite_surface(tmp_path, values, arrays):
+    """Record values above a row of tiny values, repeating each row to make the source square.
+
+    A cell budget of four then halves both axes, so each bin averages half of a
+    row's samples, and the tiny row stays in its own bins.
+    """
     path = tmp_path / "finite-means.db"
     initialise_or_create_database_at(str(path), journal_mode="DELETE")
     experiment = load_or_create_experiment("finite spatial means", "test")
@@ -29,7 +34,9 @@ def finite_surface(tmp_path, values, arrays):
                                           setpoints=("slow", "fast"))
     try:
         with measurement.run(write_in_background=False) as saver:
-            for slow, row in ((0, values), (1, np.full(len(values), 1e-308))):
+            copies = len(values) // 2
+            rows = [values] * copies + [np.full(len(values), 1e-308)] * copies
+            for slow, row in enumerate(rows):
                 if arrays:
                     saver.add_result(("slow", slow), ("fast", np.arange(len(row))), ("signal", row))
                 else:

@@ -11,6 +11,14 @@ from qplot.datahandling.file_identity import DatabaseInstance, logical_database_
 from qplot.datahandling.readonly import DatabaseInstanceChangedError
 from qplot.diagnostics import log_exception
 
+from ._fenced_work import (
+    DeferredCompletion,
+    WorkFence,
+    cancel_quietly,
+    quietly,
+    run_startup,
+)
+
 if TYPE_CHECKING:
     from qplot.datahandling.database import DatabaseRefreshWorker
 
@@ -30,7 +38,9 @@ class RefreshSession:
     worker: DatabaseRefreshWorker | None = None
     pending: bool = False
     staged_runs: RunMetadata = field(default_factory=dict)
-    deferred_completion: Callable[[], None] | None = None
+    deferred_completion: DeferredCompletion[Callable[[], None]] = field(
+        default_factory=DeferredCompletion,
+    )
     publication_error: Exception | None = None
 
 
@@ -60,14 +70,14 @@ class DatabaseRefreshController:
     ) -> None:
         self.host = host
         self.schedule = schedule
-        self._generation = 0
+        self._fence = WorkFence()
         self._session: RefreshSession | None = None
         self._publication_active = False
         self._finishing_session: RefreshSession | None = None
 
     @property
     def generation(self) -> int:
-        return self._generation
+        return self._fence.generation
 
     @property
     def session(self) -> RefreshSession | None:
@@ -98,13 +108,13 @@ class DatabaseRefreshController:
         return self._publication_active
 
     def _current(self, session: RefreshSession) -> bool:
-        return self.session is session and self.generation == session.generation
+        return self.session is session and self._fence.current(session.generation)
 
     def _callback_session(
         self, generation: int, path: str, worker: DatabaseRefreshWorker | None,
     ) -> RefreshSession | None:
         session = self.session
-        if session is None or generation != self.generation:
+        if session is None or not self._fence.current(generation):
             return None
         if worker is not None and worker is not session.worker:
             return None
@@ -114,11 +124,7 @@ class DatabaseRefreshController:
 
     @staticmethod
     def _cancel(worker: DatabaseRefreshWorker | None) -> None:
-        if worker is not None:
-            try:
-                worker.cancel()
-            except Exception as error:
-                log_exception("Database refresh cancellation failed", error, __name__)
+        cancel_quietly(worker, "Database refresh cancellation failed", __name__)
 
     def cancel_worker(self) -> None:
         if self.worker is not None:
@@ -126,7 +132,7 @@ class DatabaseRefreshController:
 
     def invalidate(self, *, cancel: bool = True) -> None:
         worker = self.worker
-        self._generation += 1
+        self._fence.advance()
         self._session = None
         if cancel:
             self._cancel(worker)
@@ -138,37 +144,47 @@ class DatabaseRefreshController:
             return False
         if self.publication_active:
             return False
-        self._generation += 1
-        session = RefreshSession(self.generation, path, instance)
+        session = RefreshSession(self._fence.advance(), path, instance)
         self._session = session
-        try:
-            self.host.show_status("Checking for new runs...", 0)
-            if not self._current(session):
-                return False
-            worker = self.host.create_worker(session)
-            session.worker = worker
-            if not self._current(session):
-                self._cancel(worker)
-                return False
-            if worker is None:
+        missing_worker = False
+
+        def current() -> bool:
+            # A host that declines to create a worker stops startup explicitly.
+            return not missing_worker and self._current(session)
+
+        def create() -> None:
+            nonlocal missing_worker
+            session.worker = self.host.create_worker(session)
+            missing_worker = session.worker is None
+            if missing_worker and self._current(session):
                 self.invalidate()
-                return False
-            self.host.connect_worker(worker)
-            if not self._current(session):
-                self._cancel(worker)
-                return False
-            self.host.submit_worker(worker)
-        except Exception as error:
-            current = self._current(session)
-            if current:
+
+        def worker() -> DatabaseRefreshWorker:
+            if session.worker is None:
+                raise TypeError("Refresh startup continued without a worker.")
+            return session.worker
+
+        def abandon() -> None:
+            if self._current(session):
                 self.invalidate()
             else:
                 self._cancel(session.worker)
-            if current:
-                log_exception("Database refresh startup failed", error, __name__)
-                self.host.failed(error)
-            return False
-        return True
+
+        def failed(error: Exception) -> None:
+            log_exception("Database refresh startup failed", error, __name__)
+            self.host.failed(error)
+
+        return run_startup(
+            (
+                lambda: self.host.show_status("Checking for new runs...", 0),
+                create,
+                lambda: self.host.connect_worker(worker()),
+                lambda: self.host.submit_worker(worker()),
+            ),
+            current=current,
+            abandon=abandon,
+            failed=failed,
+        )
 
     def publish_page(
         self, generation: int, path: str, runs: RunMetadata | None,
@@ -201,18 +217,17 @@ class DatabaseRefreshController:
         finally:
             self._publication_active = False
             try:
-                self.host.end_publication(selected_guid)
-            except Exception as repair_error:
-                log_exception("Refresh selection reconciliation failed", repair_error, __name__)
+                quietly(
+                    lambda: self.host.end_publication(selected_guid),
+                    "Refresh selection reconciliation failed", __name__,
+                )
             finally:
                 if worker is not None:
                     if error is None:
                         worker.acknowledge_new_runs_published()
                     else:
                         worker.reject_new_runs_publication(error)
-            if session.deferred_completion is not None:
-                self.schedule(session.deferred_completion)
-                session.deferred_completion = None
+            session.deferred_completion.release(self.schedule)
         if isinstance(error, DatabaseInstanceChangedError) and self._current(session):
             self.invalidate()
             self.host.reload(path)
@@ -227,10 +242,9 @@ class DatabaseRefreshController:
             return
         if self.publication_active:
             # A nested Qt event must not finalise a partially published page.
-            if session.deferred_completion is None:
-                session.deferred_completion = lambda: self.finish(
-                    generation, path, runs, statuses, error, worker,
-                )
+            session.deferred_completion.hold(lambda: self.finish(
+                generation, path, runs, statuses, error, worker,
+            ))
             return
         previous_finishing = self._finishing_session
         self._finishing_session = session
@@ -252,6 +266,6 @@ class DatabaseRefreshController:
                     self.schedule(lambda: self._retry_if_current(session))
 
     def _retry_if_current(self, session: RefreshSession) -> None:
-        if (self.generation == session.generation and not self.active
+        if (self._fence.current(session.generation) and not self.active
                 and not self.publication_active and self.host.can_refresh(session.path)):
             self.host.refresh()

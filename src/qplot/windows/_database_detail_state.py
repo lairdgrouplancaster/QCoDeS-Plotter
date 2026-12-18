@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from qplot.datahandling.file_identity import DatabaseInstance
 
+from ._fenced_work import WorkFence
+
 if TYPE_CHECKING:
     from ._database_detail_controller import DatabaseDetailController
 
@@ -29,7 +31,8 @@ class DetailWorker(Protocol):
 
 @dataclass
 class DetailLoadChannel:
-    generation: int = 0
+    # Private and set once, so the channel's generation can only move forward.
+    _fence: WorkFence = field(default_factory=WorkFence, init=False, repr=False)
     active: bool = False
     worker: DetailWorker | None = None
     instance: DatabaseInstance | None = None
@@ -37,10 +40,19 @@ class DetailLoadChannel:
     failed: bool = False
     publishing: bool = False
     pending_batches: deque[dict[int, dict[str, Any]]] = field(default_factory=deque)
+    # A later completion or publication failure replaces an earlier one.
     deferred_completion: tuple[object] | None = None
 
+    @property
+    def fence(self) -> WorkFence:
+        return self._fence
+
+    @property
+    def generation(self) -> int:
+        return self._fence.generation
+
     def invalidate(self) -> None:
-        self.generation += 1
+        self._fence.advance()
         self.clear()
 
     def clear(self) -> None:
@@ -54,7 +66,7 @@ class DetailLoadChannel:
         self.deferred_completion = None
 
     def accepts(self, generation: int) -> bool:
-        return self.active and self.generation == generation
+        return self.active and self._fence.current(generation)
 
 
 @dataclass

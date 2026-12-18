@@ -31,7 +31,7 @@ def test_spatial_means_preserve_cells_across_coordinate_scales(
                for index, coordinate in enumerate(slow)]
     with heatmap_dataset(tmp_path, arrays=False, shaped=False, records=records) as dataset:
         if route == "trusted_sql":
-            plan = NumericHeatmapPlan("fast", "slow", "signal", 1, 4, 2,
+            plan = NumericHeatmapPlan("fast", "slow", "signal", 1, 4,
                                       (None, None), False)
             work = numeric_heatmap(_SqlExecutor(dataset.conn), dataset, plan, 9, True)
             heatmap = finish_steps(work)
@@ -41,7 +41,7 @@ def test_spatial_means_preserve_cells_across_coordinate_scales(
             monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 1)
             worker = make_worker(dataset, force_sql_heatmap=True,
                                  max_full_heatmap_points=1,
-                                 max_heatmap_grid_cells=4, max_heatmap_grid_side=2)
+                                 max_heatmap_grid_cells=4)
             run_worker(worker)
             grid, axes = worker.dataGrid, (worker.axis_data["x"], worker.axis_data["y"])
         np.testing.assert_array_equal(grid, [[1., 4.], [151., 154.]])

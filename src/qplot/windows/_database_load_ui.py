@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from qplot.datahandling.cloud_files import CLOUD_SYNC_TIMEOUT_KEY
 from qplot.datahandling.database import DatabaseLoadWorker
 
 from ._database_load_controller import AcceptedDatabaseLoad
@@ -26,7 +27,7 @@ class DatabaseLoadUi:
         # Bootstrap needs an isolated pending reader, never the committed one.
         return DatabaseLoadWorker(
             generation, session.abspath,
-            self.window.config.get("runtime_settings.cloud_sync_timeout"),
+            self.window.config.get(CLOUD_SYNC_TIMEOUT_KEY),
             expected_database_instance=session.load_instance,
         )
 

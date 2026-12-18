@@ -304,16 +304,8 @@
                 "max_heatmap_grid_cells": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 2000000000,
+                    "maximum": 2000000,
                     "default": 250000
-                },
-                "max_heatmap_grid_side": {
-                    "deprecated": true,
-                    "description": "Legacy setting retained for compatibility; the application now derives axis limits from max_heatmap_grid_cells.",
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 2000000000,
-                    "default": 800
                 },
                 "del_grace_period": {
                     "type": "number",
@@ -328,7 +320,7 @@
                     "default": 120
                 }
              },
-             "required": ["max_threads", "max_full_heatmap_points", "max_heatmap_grid_cells", "max_heatmap_grid_side", "del_grace_period", "cloud_sync_timeout"],
+             "required": ["max_threads", "max_full_heatmap_points", "max_heatmap_grid_cells", "del_grace_period", "cloud_sync_timeout"],
              "additionalProperties": false 
         }
     },

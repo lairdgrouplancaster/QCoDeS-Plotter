@@ -25,7 +25,7 @@ def worker():
         axes={"x": "x", "y": "y"},
         param=SimpleNamespace(name="signal", depends_on_=("y", "x")),
         param_dict={name: SimpleNamespace(name=name) for name in ("x", "y")},
-        max_heatmap_grid_cells=16, max_heatmap_grid_side=3,
+        max_heatmap_grid_cells=9,
     )
 
 
@@ -139,14 +139,10 @@ def test_cached_rectilinear_shape_is_bounded_before_dense_copy(worker, operation
         dense_copy.assert_not_called()
 
 
-@pytest.mark.parametrize("max_cells,max_side,requested_cells", [
-    (6, 800, None), (100, 2, None), (6, 800, 100), (100, 2, 100),
-])
-def test_bounded_gridding_obeys_configured_cells_and_sides(
-    worker, max_cells, max_side, requested_cells,
-):
+@pytest.mark.parametrize("requested_cells", [None, 100])
+def test_bounded_gridding_obeys_configured_cells(worker, requested_cells):
+    max_cells = 6
     worker.max_heatmap_grid_cells = max_cells
-    worker.max_heatmap_grid_side = max_side
     x, y = np.meshgrid(np.arange(4, dtype=float), np.arange(3, dtype=float))
     with patch.object(worker.processing, "_unique_heatmap_grid") as exact_grid:
         _x_axis, _y_axis, grid = worker.processing._heatmap_grid_from_arrays(
@@ -154,7 +150,6 @@ def test_bounded_gridding_obeys_configured_cells_and_sides(
         )
         exact_grid.assert_not_called()
     assert grid.size <= max_cells
-    assert max(grid.shape) <= max_side
 
 
 def test_cancellation_during_cardinality_check_prevents_gridding(worker):
@@ -201,7 +196,7 @@ def test_diagonal_qcodes_heatmap_is_bounded_on_initial_and_cached_load(tmp_path)
             worker = worker_module.loader(
                 dataset.cache, params["signal"], params, {"x": "x", "y": "y"},
                 read_data=read_data, operations=operations,
-                max_heatmap_grid_cells=16, max_heatmap_grid_side=3,
+                max_heatmap_grid_cells=9,
             )
             finished, errors = [], []
             worker.emitter.finished.connect(finished.append)

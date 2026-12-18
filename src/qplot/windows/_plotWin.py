@@ -60,6 +60,7 @@ from ._preferences import (
     create_preferences_action,
 )
 from ._refresh_interval import (
+    DEFAULT_REFRESH_RATE_KEY,
     RefreshIntervalSpinBox,
     connect_refresh_interval_edits,
     refresh_interval_value,
@@ -868,7 +869,7 @@ class plotWidget(
             set_refresh_interval(self.spinBox, refrate)
         else:
             set_refresh_interval(
-                self.spinBox, self.config.get("user_preference.default_refresh_rate"),
+                self.spinBox, self.config.get(DEFAULT_REFRESH_RATE_KEY),
             )
             
         connect_refresh_interval_edits(self.spinBox, self.monitorIntervalChanged)

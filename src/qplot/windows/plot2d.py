@@ -16,6 +16,7 @@ from qplot.tools.heatmap_geometry import (
     canonicalize_heatmap_data,
 )
 from qplot.tools.heatmap_resolution import (
+    FULL_HEATMAP_POINTS_KEY,
     GridSize,
     HeatmapResolutionReport,
     resolution_report,
@@ -720,7 +721,7 @@ class plot2d(
         config = self.__dict__.get("config")
         limit = getattr(result, "max_full_heatmap_points", None)
         if limit is None and config is not None:
-            limit = config.get("runtime_settings.max_full_heatmap_points")
+            limit = config.get(FULL_HEATMAP_POINTS_KEY)
         report = resolution_report(
             result, source=source,
             displayed=GridSize.from_shape(getattr(self.__dict__.get("dataGrid"), "shape", None)),

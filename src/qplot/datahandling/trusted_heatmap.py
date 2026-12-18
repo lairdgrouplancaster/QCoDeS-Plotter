@@ -61,7 +61,6 @@ class NumericHeatmapPlan:
     z: str
     full_limit: int
     max_cells: int
-    max_side: int
     ranges: tuple
     operations: bool
 
@@ -157,11 +156,11 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                               np.empty((0, 0)), counts, exact, tuple(zip(lower, upper, strict=True)))
 
     # Use the same geometry as the existing SQL heatmap renderer.
-    bins = bounded_grid_shape(*counts, max_cells=plan.max_cells, max_side=plan.max_side, exact=exact)
+    bins = bounded_grid_shape(*counts, max_cells=plan.max_cells, exact=exact)
     if bins[0] * bins[1] > MAX_NUMERIC_HEATMAP_CELLS:
         raise TrustedLiveResultLimitError(
             "The numeric heatmap exceeds its bounded aggregation memory budget. "
-            "Reduce max_heatmap_grid_cells to at most 2,000,000.")
+            f"Reduce max_heatmap_grid_cells to at most {MAX_NUMERIC_HEATMAP_CELLS:,}.")
     axes, groups = [], []
     group_bindings: list[int | float] = []
     for axis, (name, size) in enumerate(zip((x, y), bins, strict=True)):

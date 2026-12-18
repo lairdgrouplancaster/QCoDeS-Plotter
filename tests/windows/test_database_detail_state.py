@@ -3,10 +3,12 @@ from types import SimpleNamespace
 import pytest
 
 from qplot.windows._database_actions import DatabaseActionsMixin
-from qplot.windows._database_detail_state import detail_channel
+from qplot.windows._database_detail_state import DetailLoadChannel, detail_channel
+from qplot.windows._fenced_work import WorkFence
 from qplot.windows._shutdown_coordinator import ShutdownCoordinator
 from qplot.windows._widgets.treeWidgets import RunList
 from tests._database_load_fakes import seed_load
+from tests.support.fences import advance_to
 
 
 def test_shutdown_invalidates_both_channels_before_late_callbacks():
@@ -17,7 +19,8 @@ def test_shutdown_invalidates_both_channels_before_late_callbacks():
     seed_load(window, generation=1)
     basic = detail_channel(window)
     expensive = detail_channel(window, True)
-    basic.generation, expensive.generation = 3, 7
+    advance_to(basic.fence, 3)
+    advance_to(expensive.fence, 7)
     basic.active = expensive.active = True
     basic.worker = expensive.worker = object()
 
@@ -28,6 +31,17 @@ def test_shutdown_invalidates_both_channels_before_late_callbacks():
     assert basic.worker is None and expensive.worker is None
     DatabaseActionsMixin.database_detail_status(window, 3, "late basic")
     DatabaseActionsMixin.database_expensive_detail_status(window, 7, "late expensive")
+
+
+def test_detail_channel_fence_cannot_be_replaced():
+    channel = DetailLoadChannel()
+    channel.invalidate()
+
+    with pytest.raises(AttributeError):
+        channel.fence = WorkFence()  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        DetailLoadChannel(_fence=WorkFence())  # type: ignore[call-arg]
+    assert channel.generation == 1
 
 
 @pytest.mark.parametrize("error", [None, RuntimeError("Metadata unavailable")])

@@ -27,8 +27,7 @@ def test_spatial_cancellation_and_unrelated_tiny_bins(tmp_path, monkeypatch, rou
     values = np.array([1e16, 1., -1e16, -1e16, 1., 1e16])
     with finite_surface(tmp_path, values, arrays=route != 'scalar') as dataset:
         worker = make_worker(dataset, force_sql_heatmap=route != 'memory',
-                             max_full_heatmap_points=4, max_heatmap_grid_cells=4,
-                             max_heatmap_grid_side=2)
+                             max_full_heatmap_points=4, max_heatmap_grid_cells=4)
         run_worker(worker)
         np.testing.assert_allclose(worker.dataGrid, [[1/3, 1/3], [1e-308, 1e-308]],
                                    rtol=2e-15, atol=0)
@@ -40,8 +39,7 @@ def test_mixed_sign_replay_cancels_before_publication(tmp_path, monkeypatch):
     values = np.array([1e16, 1., -1e16, -1e16, 1., 1e16])
     with finite_surface(tmp_path, values, arrays=True) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=True,
-                             max_full_heatmap_points=4, max_heatmap_grid_cells=4,
-                             max_heatmap_grid_side=2)
+                             max_full_heatmap_points=4, max_heatmap_grid_cells=4)
         original = FiniteBinMeans.replay
         calls = []
 

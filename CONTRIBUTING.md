@@ -163,7 +163,14 @@ Run the lightweight static check before committing:
 
 ```console
 python -m ruff check .
+python scripts/check_architecture_ratchet.py
 ```
+
+The architecture ratchet fails if a known complexity pattern grows in any
+`src/qplot` module. If counts fell, run it with `--update` and commit the
+lowered `scripts/architecture_baseline.json`. Never raise a baseline count to
+make a change pass; see
+[Testing qPlot](docs/testing.md#architecture-ratchet).
 
 Run the typing inventory and scoped type check in the separate analysis
 environment described in [Testing qPlot](docs/testing.md#static-analysis):
@@ -381,17 +388,18 @@ the configuration reference in the same change.
 Before committing:
 
 1. Run `python -m ruff check .`.
-2. Run `python -m mypy`.
-3. Run the relevant automated tests; use the full suite when the change's scope
+2. Run `python scripts/check_architecture_ratchet.py`.
+3. Run `python -m mypy`.
+4. Run the relevant automated tests; use the full suite when the change's scope
    warrants it. The commands in Checks above use the project environment.
-4. Run `python -m qplot` for application or GUI changes, using the platform
+5. Run `python -m qplot` for application or GUI changes, using the platform
    environment settings in Manual GUI Check above.
-5. Run `python -m build native --outdir dist`, `python -m build`, `python scripts/validate_distribution.py dist`, and
+6. Run `python -m build native --outdir dist`, `python -m build`, `python scripts/validate_distribution.py dist`, and
    `python -m twine check dist/*` for packaging or release changes.
-6. Update `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, or
+7. Update `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, or
    `docs/configuration.md` when the setup, workflow, module boundaries, or
    config surface change.
-7. Keep unrelated refactors out of feature or bug-fix commits.
+8. Keep unrelated refactors out of feature or bug-fix commits.
 
 ## Project Map
 

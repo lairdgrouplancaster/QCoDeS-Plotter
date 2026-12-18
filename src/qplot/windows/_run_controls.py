@@ -23,6 +23,7 @@ from ._config_persistence import (
 )
 from ._help import show_quick_start
 from ._refresh_interval import (
+    DEFAULT_REFRESH_RATE_KEY,
     RefreshIntervalSpinBox,
     connect_refresh_interval_edits,
     refresh_interval_value,
@@ -37,6 +38,7 @@ from ._widgets import (
 from ._widgets._run_formatting import run_is_complete
 
 AUTO_PLOT_KEY = "user_preference.auto_plot"
+PREVIEW_SIZE_KEY = "GUI.preview_size"
 
 
 def _run_timestamp_sort_key(metadata):
@@ -72,7 +74,7 @@ class RunControlsMixin:
             "QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 18px; }"
         )
         set_refresh_interval(
-            self.spinBox, self.config.get("user_preference.default_refresh_rate"),
+            self.spinBox, self.config.get(DEFAULT_REFRESH_RATE_KEY),
         )
 
         self._automatic_refresh_epoch = 0
@@ -754,7 +756,7 @@ class RunControlsMixin:
         """
         interval = float(interval)
         current_interval = float(
-            self.config.get("user_preference.default_refresh_rate")
+            self.config.get(DEFAULT_REFRESH_RATE_KEY)
             )
 
         if current_interval == interval:
@@ -768,7 +770,7 @@ class RunControlsMixin:
         return persist_config_value(
             self,
             self.config,
-            "user_preference.default_refresh_rate",
+            DEFAULT_REFRESH_RATE_KEY,
             interval,
             "the refresh interval",
             rollback,
@@ -922,7 +924,7 @@ class RunControlsMixin:
         return selected_run_ids, visible_run_ids
 
     def _sync_refresh_interval(self):
-        interval = self.config.get("user_preference.default_refresh_rate")
+        interval = self.config.get(DEFAULT_REFRESH_RATE_KEY)
         if not hasattr(self, "spinBox"):
             return
 
@@ -930,7 +932,7 @@ class RunControlsMixin:
         self._apply_refresh_interval(interval)
 
     def _configured_preview_size(self):
-        return int(self.config.get("GUI.preview_size"))
+        return int(self.config.get(PREVIEW_SIZE_KEY))
 
     def _details_pane_height(self):
         return max(260, int(self.preview_size) + 84)

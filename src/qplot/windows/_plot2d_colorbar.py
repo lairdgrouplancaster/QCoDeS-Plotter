@@ -21,6 +21,7 @@ _DEFAULT_HIDDEN_COLORBAR_SUFFIXES = ("_r",)
 _DEFAULT_HIDDEN_COLORBAR_NAMES = ("gray", "grey", "Grays")
 
 
+BAR_COLOUR_KEY = "user_preference.bar_colour"
 COLORBAR_WIDTH_KEY = "user_preference.colorbar_width"
 DEFAULT_COLORBAR_WIDTH = 15
 
@@ -1110,7 +1111,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         name = _config_value(
             self.__dict__.get("config"),
-            "user_preference.bar_colour",
+            BAR_COLOUR_KEY,
             "viridis",
         )
 

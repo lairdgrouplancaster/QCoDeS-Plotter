@@ -26,6 +26,7 @@ from qplot.diagnostics import log_exception
 
 from ._database_load_state import DatabaseLoadSession
 from ._database_observation import database_instances_or_sidecars_differ
+from ._fenced_work import WorkFence, cancel_quietly, run_startup
 
 if TYPE_CHECKING:
     from qplot.datahandling.database import DatabaseLoadWorker
@@ -62,10 +63,6 @@ class DatabaseLoadHost(Protocol):
     def reload(self, session: DatabaseLoadSession) -> bool: ...
 
 
-class _SupersededLoad(Exception):
-    """A host callback cancelled or replaced a load during startup."""
-
-
 class DatabaseLoadController:
     def __init__(
         self,
@@ -77,7 +74,7 @@ class DatabaseLoadController:
         self.host = host
         self.observe_instance = observe_instance
         self.schedule = schedule
-        self._generation = 0
+        self._fence = WorkFence()
         self._retry_generation: int | None = None
         self._session: DatabaseLoadSession | None = None
         self._publication_active = False
@@ -85,7 +82,7 @@ class DatabaseLoadController:
 
     @property
     def generation(self) -> int:
-        return self._generation
+        return self._fence.generation
 
     @property
     def session(self) -> DatabaseLoadSession | None:
@@ -121,13 +118,14 @@ class DatabaseLoadController:
     def start(self, session: DatabaseLoadSession, message: str) -> bool:
         if self.active or self.publication_active:
             return False
-        self._generation += 1
+        generation = self._fence.advance()
         self._retry_generation = None
-        generation = self.generation
         self._session = session
-        try:
-            self.host.show_loading(message)
-            self._require_current(generation, session)
+
+        def current() -> bool:
+            return self._fence.current(generation) and session is self.session
+
+        def create() -> None:
             worker = self.host.create_worker(generation, session)
             session.worker = worker
             service = getattr(worker, "trusted_service", None)
@@ -137,41 +135,42 @@ class DatabaseLoadController:
             )
             if service is not None and session.owns_trusted_service:
                 self._pending_services[generation] = service
-            self._require_current(generation, session)
-            self.host.connect_worker(worker)
-            self._require_current(generation, session)
-            self.host.submit_worker(worker)
-        except Exception as error:
+
+        def worker() -> DatabaseLoadWorker:
+            if session.worker is None:
+                raise TypeError("The load host did not create a worker.")
+            return session.worker
+
+        def abandon() -> None:
             # Fence even a callback queued before connect/start raised. Retain
             # the service through retirement if cancellation itself fails.
-            current = generation == self.generation and session is self.session
-            if current:
+            if current():
                 self.invalidate()
             elif (session.trusted_service is None
                   or not self.host.is_committed_service(session.trusted_service)):
                 self._cancel_worker(session.worker)
             self._retire_pending(generation, force=True)
-            if not current or isinstance(error, _SupersededLoad):
-                return False
+
+        def failed(error: Exception) -> None:
             self.host.hide_loading()
             log_exception("Database load startup failed", error, __name__)
             self.host.load_failed(
                 "Database Load Failed", f"Could not load database {session.abspath}.", str(error),
             )
-            return False
-        return True
 
-    def _require_current(self, generation: int, session: DatabaseLoadSession) -> None:
-        if generation != self.generation or session is not self.session:
-            raise _SupersededLoad
+        return run_startup(
+            (
+                lambda: self.host.show_loading(message),
+                create,
+                lambda: self.host.connect_worker(worker()),
+                lambda: self.host.submit_worker(worker()),
+            ),
+            current=current, abandon=abandon, failed=failed,
+        )
 
     @staticmethod
     def _cancel_worker(worker: DatabaseLoadWorker | None) -> None:
-        if worker is not None:
-            try:
-                worker.cancel()
-            except Exception as error:
-                log_exception("Database load cancellation failed", error, __name__)
+        cancel_quietly(worker, "Database load cancellation failed", __name__)
 
     def cancel_worker(self) -> None:
         worker = self.worker
@@ -181,7 +180,7 @@ class DatabaseLoadController:
     def invalidate(self, *, cancel: bool = True) -> None:
         """Fence callbacks/retries, leaving pending readers reachable for teardown."""
         worker = self.worker
-        self._generation += 1
+        self._fence.advance()
         self._retry_generation = None
         self._session = None
         if cancel:
@@ -201,7 +200,7 @@ class DatabaseLoadController:
             self.host.load_cancelled()
 
     def progress(self, generation: int, message: str) -> None:
-        if generation == self.generation and self.active:
+        if self._fence.current(generation) and self.active:
             self.host.show_progress(message)
 
     def finish(
@@ -213,7 +212,7 @@ class DatabaseLoadController:
         worker: DatabaseLoadWorker | None = None,
     ) -> None:
         session = self.session
-        if generation != self.generation:
+        if not self._fence.current(generation):
             self._retire_pending(generation)
             return
         if session is None:
@@ -232,11 +231,11 @@ class DatabaseLoadController:
         self._session = None
         try:
             self.host.hide_loading()
-            if generation != self.generation:
+            if not self._fence.current(generation):
                 self._retire_pending(generation)
                 return
             instance = self.observe_instance(abspath)
-            if generation != self.generation:
+            if not self._fence.current(generation):
                 self._retire_pending(generation)
                 return
             if not self._accept(generation, session, instance, service, access_mode, error):
@@ -306,8 +305,7 @@ class DatabaseLoadController:
         self, session: DatabaseLoadSession, *,
         message: str = "Database changed while loading; retrying...",
     ) -> None:
-        self._generation += 1
-        generation = self.generation
+        generation = self._fence.advance()
         self._retry_generation = generation
         self.host.show_status(message, 0)
         self.schedule(lambda: self.retry_if_current(generation, session))
@@ -315,7 +313,7 @@ class DatabaseLoadController:
     def retry_if_current(self, generation: int, session: DatabaseLoadSession) -> None:
         if generation == self._retry_generation:
             self._retry_generation = None
-        if generation == self.generation and self.host.can_retry():
+        if self._fence.current(generation) and self.host.can_retry():
             self.host.reload(session)
 
     @contextmanager
@@ -323,7 +321,7 @@ class DatabaseLoadController:
         self, result: AcceptedDatabaseLoad, *, committed: Callable[[], bool],
     ) -> Iterator[bool]:
         """Keep the pending reader visible to shutdown until publication unwinds."""
-        if result.generation != self.generation:
+        if not self._fence.current(result.generation):
             self._retire_pending(result.generation, force=True)
             yield False
             return

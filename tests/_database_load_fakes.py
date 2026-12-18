@@ -31,6 +31,7 @@ def seed_load(owner, **values):
     from qplot.windows._database_actions import DatabaseActionsMixin
     from qplot.windows._database_load_state import DatabaseLoadSession
     from tests._database_refresh_fakes import seed_refresh
+    from tests.support.fences import advance_to
 
     # Load harnesses also exercise close/replacement, which invalidates refresh.
     seed_refresh(owner)
@@ -39,7 +40,7 @@ def seed_load(owner, **values):
     loader = owner._database_loader
     for name, value in values.items():
         if name == "generation":
-            loader._generation = value
+            advance_to(loader._fence, value)
         elif name == "active":
             if value and loader.session is None:
                 loader._session = DatabaseLoadSession("", database_instance(""))
