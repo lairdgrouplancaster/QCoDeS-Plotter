@@ -108,13 +108,13 @@ class DatabaseRefreshController:
         return self._publication_active
 
     def _current(self, session: RefreshSession) -> bool:
-        return self.session is session and self.generation == session.generation
+        return self.session is session and self._fence.current(session.generation)
 
     def _callback_session(
         self, generation: int, path: str, worker: DatabaseRefreshWorker | None,
     ) -> RefreshSession | None:
         session = self.session
-        if session is None or generation != self.generation:
+        if session is None or not self._fence.current(generation):
             return None
         if worker is not None and worker is not session.worker:
             return None
@@ -146,14 +146,22 @@ class DatabaseRefreshController:
             return False
         session = RefreshSession(self._fence.advance(), path, instance)
         self._session = session
+        missing_worker = False
+
+        def current() -> bool:
+            # A host that declines to create a worker stops startup explicitly.
+            return not missing_worker and self._current(session)
 
         def create() -> None:
+            nonlocal missing_worker
             session.worker = self.host.create_worker(session)
-            if session.worker is None and self._current(session):
+            missing_worker = session.worker is None
+            if missing_worker and self._current(session):
                 self.invalidate()
 
         def worker() -> DatabaseRefreshWorker:
-            assert session.worker is not None  # create() fences a missing worker.
+            if session.worker is None:
+                raise TypeError("Refresh startup continued without a worker.")
             return session.worker
 
         def abandon() -> None:
@@ -173,7 +181,7 @@ class DatabaseRefreshController:
                 lambda: self.host.connect_worker(worker()),
                 lambda: self.host.submit_worker(worker()),
             ),
-            current=lambda: self._current(session),
+            current=current,
             abandon=abandon,
             failed=failed,
         )
@@ -258,6 +266,6 @@ class DatabaseRefreshController:
                     self.schedule(lambda: self._retry_if_current(session))
 
     def _retry_if_current(self, session: RefreshSession) -> None:
-        if (self.generation == session.generation and not self.active
+        if (self._fence.current(session.generation) and not self.active
                 and not self.publication_active and self.host.can_refresh(session.path)):
             self.host.refresh()

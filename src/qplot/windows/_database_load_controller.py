@@ -137,7 +137,8 @@ class DatabaseLoadController:
                 self._pending_services[generation] = service
 
         def worker() -> DatabaseLoadWorker:
-            assert session.worker is not None  # create() always installs a worker.
+            if session.worker is None:
+                raise TypeError("The load host did not create a worker.")
             return session.worker
 
         def abandon() -> None:
@@ -199,7 +200,7 @@ class DatabaseLoadController:
             self.host.load_cancelled()
 
     def progress(self, generation: int, message: str) -> None:
-        if generation == self.generation and self.active:
+        if self._fence.current(generation) and self.active:
             self.host.show_progress(message)
 
     def finish(
@@ -211,7 +212,7 @@ class DatabaseLoadController:
         worker: DatabaseLoadWorker | None = None,
     ) -> None:
         session = self.session
-        if generation != self.generation:
+        if not self._fence.current(generation):
             self._retire_pending(generation)
             return
         if session is None:
@@ -230,11 +231,11 @@ class DatabaseLoadController:
         self._session = None
         try:
             self.host.hide_loading()
-            if generation != self.generation:
+            if not self._fence.current(generation):
                 self._retire_pending(generation)
                 return
             instance = self.observe_instance(abspath)
-            if generation != self.generation:
+            if not self._fence.current(generation):
                 self._retire_pending(generation)
                 return
             if not self._accept(generation, session, instance, service, access_mode, error):
@@ -312,7 +313,7 @@ class DatabaseLoadController:
     def retry_if_current(self, generation: int, session: DatabaseLoadSession) -> None:
         if generation == self._retry_generation:
             self._retry_generation = None
-        if generation == self.generation and self.host.can_retry():
+        if self._fence.current(generation) and self.host.can_retry():
             self.host.reload(session)
 
     @contextmanager
@@ -320,7 +321,7 @@ class DatabaseLoadController:
         self, result: AcceptedDatabaseLoad, *, committed: Callable[[], bool],
     ) -> Iterator[bool]:
         """Keep the pending reader visible to shutdown until publication unwinds."""
-        if result.generation != self.generation:
+        if not self._fence.current(result.generation):
             self._retire_pending(result.generation, force=True)
             yield False
             return

@@ -56,6 +56,7 @@ from qplot.windows.plot3d import plot3d
 from tests._database_load_fakes import LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, seed_refresh
 from tests._shutdown_harness import attach_shutdown
+from tests.support.fences import advance_to
 from tests.support.windows.plot_integration import wait_for
 
 
@@ -2943,10 +2944,10 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             seed_load(self, active=False)
             seed_load(self, state=None)
             seed_load(self, worker=None)
-            detail_channel(self).generation = 4
+            advance_to(detail_channel(self).fence, 4)
             detail_channel(self).active = False
             detail_channel(self).worker = None
-            detail_channel(self, True).generation = 6
+            advance_to(detail_channel(self, True).fence, 6)
             detail_channel(self, True).active = False
             detail_channel(self, True).worker = None
             self.fileTextbox = DatabaseLoadUiTestCase.Field()
@@ -3620,7 +3621,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             )
 
             def __init__(self):
-                detail_channel(self).generation = 4
+                advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
                 self.RunList = RunList()
@@ -3654,7 +3655,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             )
 
             def __init__(self):
-                detail_channel(self).generation = 4
+                advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self._loaded_database_instance = DatabaseInstance(
                     "loaded.db", "loaded.db", (1, 1),
@@ -3694,7 +3695,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             )
 
             def __init__(self, view_path):
-                detail_channel(self).generation = 4
+                advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self._loaded_database_instance = database_actions.database_instance(
                     view_path

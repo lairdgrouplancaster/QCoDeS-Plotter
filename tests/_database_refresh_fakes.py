@@ -16,13 +16,14 @@ class RefreshObservations:
 def seed_refresh(owner, **values):
     from qplot.windows._database_actions import DatabaseActionsMixin
     from qplot.windows._database_refresh_controller import RefreshSession
+    from tests.support.fences import advance_to
 
     if "_database_refresher" not in owner.__dict__:
         DatabaseActionsMixin._init_database_refresher(owner)
     controller = owner._database_refresher
     for name, value in values.items():
         if name == "generation":
-            controller._fence.generation = value
+            advance_to(controller._fence, value)
             if controller.session:
                 controller.session.generation = value
         elif name == "active":

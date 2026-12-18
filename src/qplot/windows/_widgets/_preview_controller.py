@@ -76,7 +76,7 @@ class PreviewController:
 
     @property
     def active(self) -> frozenset[PreviewKey]:
-        return frozenset(key for key in self._jobs if key[0] == self.generation)
+        return frozenset(key for key in self._jobs if self._fence.current(key[0]))
 
     @property
     def workers(self) -> Mapping[PreviewKey, Any]:
@@ -87,7 +87,7 @@ class PreviewController:
     @property
     def priorities(self) -> Mapping[PreviewKey, int]:
         return MappingProxyType({key: job.priority for key, job in self._jobs.items()
-                                 if key[0] == self.generation})
+                                 if self._fence.current(key[0])})
 
     @property
     def scheduled(self) -> bool:

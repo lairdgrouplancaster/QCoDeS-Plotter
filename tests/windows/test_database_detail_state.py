@@ -7,6 +7,7 @@ from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._shutdown_coordinator import ShutdownCoordinator
 from qplot.windows._widgets.treeWidgets import RunList
 from tests._database_load_fakes import seed_load
+from tests.support.fences import advance_to
 
 
 def test_shutdown_invalidates_both_channels_before_late_callbacks():
@@ -17,7 +18,8 @@ def test_shutdown_invalidates_both_channels_before_late_callbacks():
     seed_load(window, generation=1)
     basic = detail_channel(window)
     expensive = detail_channel(window, True)
-    basic.generation, expensive.generation = 3, 7
+    advance_to(basic.fence, 3)
+    advance_to(expensive.fence, 7)
     basic.active = expensive.active = True
     basic.worker = expensive.worker = object()
 

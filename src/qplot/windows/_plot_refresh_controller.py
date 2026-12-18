@@ -65,10 +65,6 @@ class PlotRefreshController:
     def generation(self) -> int:
         return self._fence.generation
 
-    @generation.setter
-    def generation(self, value: int) -> None:
-        self._fence.generation = value
-
     @property
     def worker(self) -> Any:
         return self.session.worker if self.session is not None else None

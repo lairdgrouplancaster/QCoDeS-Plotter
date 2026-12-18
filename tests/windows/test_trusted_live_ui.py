@@ -40,6 +40,7 @@ from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
+from tests.support.fences import advance_to
 from tests.support.windows.trusted_live_ui import (
     _Button as _Button,
 )
@@ -850,11 +851,11 @@ class _TrustedPreviewBoundaryHarness(
             lambda _value: self._run_table_view_changed()
         )
         self.databaseDetailThreadPool = _ThreadPool()
-        detail_channel(self).generation = 0
+        advance_to(detail_channel(self).fence, 0)
         detail_channel(self).active = False
         detail_channel(self).worker = None
         detail_channel(self).instance = None
-        detail_channel(self, True).generation = 0
+        advance_to(detail_channel(self, True).fence, 0)
         detail_channel(self, True).active = False
         detail_channel(self, True).worker = None
         detail_channel(self, True).instance = None
@@ -1379,7 +1380,7 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
             self.applied = []
             self.reloads = []
             channel = detail_channel(self, expensive)
-            channel.generation = 19
+            advance_to(channel.fence, 19)
             channel.active = True
             channel.instance = accepted if worker_instance_bound else None
 
@@ -1486,11 +1487,11 @@ def test_lost_trusted_service_cannot_start_snapshot_detail_workers(unusable_stat
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
             self._loaded_database_instance = instance
             self._trusted_read_service = service
-            detail_channel(self).generation = 4
+            advance_to(detail_channel(self).fence, 4)
             detail_channel(self).active = False
             detail_channel(self).worker = None
             detail_channel(self).instance = None
-            detail_channel(self, True).generation = 5
+            advance_to(detail_channel(self, True).fence, 5)
             detail_channel(self, True).active = False
             detail_channel(self, True).worker = None
             detail_channel(self, True).instance = None

@@ -73,7 +73,7 @@ class DatabaseDetailController:
                 self._clear_loading(expensive, generation)
 
     def _clear_loading(self, expensive: bool, generation: int) -> None:
-        if self.channel(expensive).generation == generation:
+        if self.channel(expensive).fence.current(generation):
             quietly(
                 lambda: self.host.set_loading(self.columns(expensive), loading=False),
                 "Database detail loading indicator recovery failed", __name__,
@@ -81,6 +81,13 @@ class DatabaseDetailController:
 
     def cancel(self) -> None:
         self.invalidate(clear_loading=True)
+
+    def _both_current(self, tokens: list[int]) -> bool:
+        """Whether no nested event has advanced either channel beyond ``tokens``."""
+        return all(
+            self.channel(expensive).fence.current(token)
+            for expensive, token in zip((False, True), tokens, strict=True)
+        )
 
     def _failed(self, expensive: bool, error: object) -> None:
         diagnostic = "Expensive database detail load failed" if expensive else "Database detail load failed"
@@ -97,7 +104,7 @@ class DatabaseDetailController:
             self.start(
                 path, run_ids, instance, {"expected_database_instance": instance}, expensive=expensive,
             )
-            if expected != [self.channel(stage).generation for stage in (False, True)]:
+            if not self._both_current(expected):
                 # A nested selection/cancellation owns both stages from here.
                 return False
         return True
@@ -144,7 +151,7 @@ class DatabaseDetailController:
 
         def failed(error: Exception) -> None:
             self._clear_loading(expensive, generation)
-            if channel.generation == generation:
+            if channel.fence.current(generation):
                 self._failed(expensive, error)
 
         columns = self.columns(expensive)
@@ -204,15 +211,14 @@ class DatabaseDetailController:
             if channel.accepts(generation):
                 self._cancel(channel.worker)
                 if channel.accepts(generation):
-                    # A publication failure replaces any completion held so far.
-                    channel.deferred_completion.clear()
-                    channel.deferred_completion.hold(error)
+                    channel.deferred_completion = (error,)
         finally:
             if channel.accepts(generation):
                 channel.publishing = False
-                channel.deferred_completion.release(
-                    lambda held: self.finish(generation, path, held, expensive=expensive),
-                )
+                deferred = channel.deferred_completion
+                channel.deferred_completion = None
+                if deferred is not None:
+                    self.finish(generation, path, deferred[0], expensive=expensive)
 
     def _publish_batch(self, generation: int, path: str, runs: RunMetadata, *, expensive: bool) -> None:
         channel = self.channel(expensive)
@@ -248,27 +254,25 @@ class DatabaseDetailController:
         if not self._matches(channel, generation, path):
             return
         if channel.publishing:
-            # The latest completion during publication wins.
-            channel.deferred_completion.clear()
-            channel.deferred_completion.hold(error)
+            channel.deferred_completion = (error,)
             return
         instance = channel.instance
         channel.clear()
         channel.failed = error is not None
         # Retire a finished job even if its view has gone away; do not touch the
         # newly selected view's indicators or report errors against that view.
-        if not self.host.can_publish(path) or channel.generation != generation:
+        if not self.host.can_publish(path) or not channel.fence.current(generation):
             return
         if isinstance(error, DatabaseInstanceChangedError):
             expected = [self.channel(stage).generation + 1 for stage in (False, True)]
             self.cancel()
-            if expected == [self.channel(stage).generation for stage in (False, True)]:
+            if self._both_current(expected):
                 self.host.reload(path)
             return
-        if not self.host.source_current(path, instance) or channel.generation != generation:
+        if not self.host.source_current(path, instance) or not channel.fence.current(generation):
             return
         self.host.set_loading(self.columns(expensive), loading=False)
-        if channel.generation != generation:
+        if not channel.fence.current(generation):
             return
         if error is not None:
             self._failed(expensive, error)

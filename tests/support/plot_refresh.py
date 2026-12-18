@@ -7,7 +7,7 @@ from qplot.windows._plot_refresh_controller import PlotRefreshSession
 def set_plot_worker(window, worker):
     if isinstance(window, PlotRefreshMixin):
         controller = window._refresh_controller()
-        controller.generation += 1
+        controller._fence.advance()
         controller._scheduled = None
         controller.session = PlotRefreshSession(
             controller.generation, worker, starting=False,

@@ -10,7 +10,6 @@ coalesces or checks sources, remains that controller's policy.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from typing import Generic, Protocol, TypeVar
 
 from qplot.diagnostics import log_exception
@@ -22,18 +21,24 @@ class Cancellable(Protocol):
     def cancel(self) -> None: ...
 
 
-@dataclass
 class WorkFence:
-    """Advancing the generation fences every token issued before it."""
+    """A forward-only generation: advancing it fences every earlier token."""
 
-    generation: int = 0
+    __slots__ = ("_generation",)
+
+    def __init__(self) -> None:
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        return self._generation
 
     def advance(self) -> int:
-        self.generation += 1
-        return self.generation
+        self._generation += 1
+        return self._generation
 
     def current(self, token: int) -> bool:
-        return token == self.generation
+        return token == self._generation
 
 
 def run_startup(
@@ -45,9 +50,12 @@ def run_startup(
 ) -> bool:
     """Run startup steps in order while the work remains current.
 
-    Work superseded between two steps is abandoned once. A step that raises
-    abandons the work once and reports ``failed`` only if the work was still
-    current when the step raised. Return whether every step ran.
+    Currency is checked only between steps: the owner has just installed the
+    work before the first step, and after the last step (normally submission)
+    the work belongs to its pool. Work superseded between two steps is
+    abandoned once. A step that raises abandons the work once and reports
+    ``failed`` only if the work was still current when the step raised. An
+    exception from ``abandon`` propagates. Return whether every step ran.
     """
     try:
         for index, step in enumerate(steps):

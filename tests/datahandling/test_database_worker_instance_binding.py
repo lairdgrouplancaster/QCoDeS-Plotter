@@ -34,6 +34,7 @@ from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from tests._database_load_fakes import LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, seed_refresh
+from tests.support.fences import advance_to
 
 _SQLITE_ARTIFACT_SUFFIXES = ("", "-wal", "-shm", "-journal")
 
@@ -1008,9 +1009,9 @@ def test_stale_detail_callbacks_cannot_publish_partial_batches():
         )
 
         def __init__(self):
-            detail_channel(self).generation = 5
+            advance_to(detail_channel(self).fence, 5)
             detail_channel(self).active = True
-            detail_channel(self, True).generation = 7
+            advance_to(detail_channel(self, True).fence, 7)
             detail_channel(self, True).active = True
             self.fileTextbox = Field()
             self.RunList = RunList()
@@ -1185,11 +1186,11 @@ def test_detail_instance_error_invalidates_both_workers_and_reloads(
 
         def __init__(self):
             self.fileTextbox = Field()
-            detail_channel(self).generation = 110
+            advance_to(detail_channel(self).fence, 110)
             detail_channel(self).active = True
             detail_channel(self).worker = Worker()
             detail_channel(self).instance = None
-            detail_channel(self, True).generation = 120
+            advance_to(detail_channel(self, True).fence, 120)
             detail_channel(self, True).active = True
             detail_channel(self, True).worker = Worker()
             detail_channel(self, True).instance = None
