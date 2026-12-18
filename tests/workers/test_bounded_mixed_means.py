@@ -131,7 +131,7 @@ def test_sql_mixed_fractional_mean_is_independent_of_pages(
         # QCoDeS's declared-type decimal text conversion.
         with closing(sqlite_read_only_connection(tmp_path / "array_heatmap.db")) as connection:
             plan = trusted_heatmap.NumericHeatmapPlan(
-                "fast", "slow", "signal", 1, 4, 2, (None, None), False,
+                "fast", "slow", "signal", 1, 4, (None, None), False,
             )
             work = trusted_heatmap.numeric_heatmap(_SqlExecutor(connection), dataset, plan, 3, True)
             heatmap = finish_steps(work)
@@ -158,7 +158,7 @@ def test_native_trusted_reader_preserves_mixed_page_mean(tmp_path, monkeypatch, 
     service = TrustedLiveReadService(path)
     try:
         dataset = service.submit_plot_dataset(guid).wait()
-        plan = trusted_heatmap.NumericHeatmapPlan("x", "y", "z", 1, 4, 2, (None, None), False)
+        plan = trusted_heatmap.NumericHeatmapPlan("x", "y", "z", 1, 4, (None, None), False)
         result = service.submit_plot_prefix(dataset, heatmap_plan=plan).wait()
         assert result.grid[0, 0] == float(sum(map(Fraction, values), Fraction()) / 3)
     finally:

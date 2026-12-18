@@ -735,9 +735,7 @@ proportionally. If one dimension reaches one bin, the other can use the
 remaining budget. For example, 2,000 by 100 fits unchanged, while 1,000 by
 1,000 becomes 500 by 500. Window resizing does not change this budget.
 
-There is no separate per-axis preference. The legacy
-`runtime_settings.max_heatmap_grid_side` entry remains readable in existing
-settings files but is no longer used by the application. `Full-resolution
+There is no separate per-axis preference. `Full-resolution
 heatmap limit` remains a separate control for full-resolution loading and
 operations. Streaming coordinate discovery has its own bounded memory: after
 262,144 distinct values on an axis it uses spatial bins and a lower-bound
@@ -745,9 +743,7 @@ coordinate count. If only one axis exceeds this limit, qPlot keeps each
 setting on the other axis separate when the square of its size fits in the
 cell budget. With 16 gate settings and 250,000 cells, for example, qPlot
 keeps all 16 gates and uses up to 15,625 frequency bins per gate.
-Aggregated grids have an internal limit of two million cells; Preferences
-allows budgets up to that limit. Older settings requesting larger grids remain
-readable, but a plot that would exceed this allocation limit reports an error.
+The cell budget is limited to two million cells.
 
 Heatmaps support multiple compatible maps in one window. When a snapshot
 fallback session supplies a heatmap preview thumbnail, drag it from the run

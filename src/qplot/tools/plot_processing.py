@@ -43,7 +43,6 @@ from qplot.tools.operation_registry import (
 )
 
 MAX_FULL_HEATMAP_POINTS = 2_000_000
-MAX_SQL_HEATMAP_GRID_SIDE = None
 MAX_SQL_HEATMAP_GRID_CELLS = 250_000
 SQL_HEATMAP_SAMPLES_PER_CELL = 4
 CANCELLATION_CHUNK_SIZE = 65_536
@@ -101,7 +100,6 @@ class PlotProcessingSpec:
     complex_mode: str = "magnitude"
     max_full_heatmap_points: int = MAX_FULL_HEATMAP_POINTS
     max_heatmap_grid_cells: int = MAX_SQL_HEATMAP_GRID_CELLS
-    max_heatmap_grid_side: int | None = MAX_SQL_HEATMAP_GRID_SIDE
     heatmap_axis_ranges: dict | None = None
     heatmap_full_axis_ranges: dict | None = None
     chunk_size: int = CANCELLATION_CHUNK_SIZE
@@ -157,11 +155,6 @@ class PlotProcessor:
         self.display_param = copy(spec.param)
         self.max_full_heatmap_points = max(1, int(spec.max_full_heatmap_points))
         self.max_heatmap_grid_cells = max(1, int(spec.max_heatmap_grid_cells))
-        self.max_heatmap_grid_side = (
-            self.max_heatmap_grid_cells
-            if spec.max_heatmap_grid_side is None
-            else max(1, int(spec.max_heatmap_grid_side))
-        )
         self.heatmap_axis_ranges = spec.heatmap_axis_ranges
         self.heatmap_full_axis_ranges = spec.heatmap_full_axis_ranges
         self.chunk_size = spec.chunk_size
@@ -1148,18 +1141,11 @@ class PlotProcessor:
             if max_cells is None
             else int(max_cells)
         )
-        max_side = getattr(
-            self,
-            "max_heatmap_grid_side",
-            MAX_SQL_HEATMAP_GRID_SIDE,
-        )
-        shape = bounded_grid_shape(
-            x_count, y_count, max_cells=max_cells, max_side=max_side, exact=exact
-        )
+        shape = bounded_grid_shape(x_count, y_count, max_cells=max_cells, exact=exact)
         if shape[0] * shape[1] > MAX_AGGREGATED_HEATMAP_CELLS:
             raise OperationExecutionError(
                 "The heatmap exceeds its bounded aggregation memory budget. "
-                "Reduce Maximum heatmap grid cells to at most 2,000,000."
+                f"Reduce Maximum heatmap grid cells to at most {MAX_AGGREGATED_HEATMAP_CELLS:,}."
             )
         return shape
 

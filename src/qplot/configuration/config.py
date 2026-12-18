@@ -17,6 +17,7 @@ from qplot.diagnostics import log_exception
 
 from .themes import dark, light, pyqt
 
+THEME_KEY = "user_preference.theme"
 THEME_CLASSES = {
     "light": light,
     "dark": dark,
@@ -671,5 +672,5 @@ class config:
             set config value
 
         """
-        config_theme = self.get("user_preference.theme")
+        config_theme = self.get(THEME_KEY)
         return THEME_CLASSES[config_theme]

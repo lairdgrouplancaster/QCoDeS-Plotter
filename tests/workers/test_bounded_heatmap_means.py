@@ -31,8 +31,7 @@ def test_finite_bounded_means_match_rational_oracle(tmp_path, monkeypatch, route
     monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", 2)
     with finite_surface(tmp_path, values, arrays=route != "scalar") as dataset:
         worker = make_worker(dataset, force_sql_heatmap=route != "memory",
-                             max_full_heatmap_points=4, max_heatmap_grid_cells=4,
-                             max_heatmap_grid_side=2)
+                             max_full_heatmap_points=4, max_heatmap_grid_cells=4)
         run_worker(worker)
         assert worker.dataGrid.size > 0
         expected = []
@@ -40,7 +39,8 @@ def test_finite_bounded_means_match_rational_oracle(tmp_path, monkeypatch, route
             finite = pair[np.isfinite(pair)]
             expected.append(float(sum(Fraction(float(value)) for value in finite) / len(finite))
                             if len(finite) else np.nan)
-        np.testing.assert_array_equal(worker.axis_data["y"], [0., 1.])
+        # Rows 0-1 hold the values and rows 2-3 the tiny row.
+        np.testing.assert_array_equal(worker.axis_data["y"], [0.5, 2.5])
         np.testing.assert_allclose(worker.dataGrid, [expected, [1e-308, 1e-308]],
                                    rtol=2e-15, atol=0, equal_nan=True)
 
@@ -54,8 +54,7 @@ def test_finite_mean_at_rounded_sum_boundary(tmp_path, monkeypatch, route, sign)
     with heatmap_dataset(tmp_path, arrays=route != "scalar", shaped=False,
                          records=[(0, [0, 1, 2], np.full(3, value))]) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=route != "memory",
-                             max_full_heatmap_points=1, max_heatmap_grid_cells=1,
-                             max_heatmap_grid_side=1)
+                             max_full_heatmap_points=1, max_heatmap_grid_cells=1)
         run_worker(worker)
         np.testing.assert_array_equal(worker.dataGrid, [[value]])
 
@@ -82,8 +81,7 @@ def test_overflow_recovery_retains_earlier_chunk_residual(tmp_path, monkeypatch,
     with heatmap_dataset(tmp_path, arrays=route != "scalar", shaped=False,
                          records=records) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=route != "memory",
-                             max_full_heatmap_points=1, max_heatmap_grid_cells=1,
-                             max_heatmap_grid_side=1)
+                             max_full_heatmap_points=1, max_heatmap_grid_cells=1)
         run_worker(worker)
         np.testing.assert_array_equal(worker.dataGrid, [[0.2]])
 
@@ -95,8 +93,7 @@ def test_original_sample_replay_is_cancellable(tmp_path, monkeypatch, route):
     monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", 2)
     with finite_surface(tmp_path, np.full(4, 1e308), arrays=True) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=route != "memory",
-                             max_full_heatmap_points=4, max_heatmap_grid_cells=4,
-                             max_heatmap_grid_side=2)
+                             max_full_heatmap_points=4, max_heatmap_grid_cells=4)
         replay_calls = []
         original_replay = FiniteBinMeans.replay
 
@@ -120,8 +117,7 @@ def test_ordinary_streaming_means_do_not_replay(tmp_path, monkeypatch):
     monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 2)
     with finite_surface(tmp_path, np.array([2., 4., 6., 8.]), arrays=True) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=True,
-                             max_full_heatmap_points=4, max_heatmap_grid_cells=4,
-                             max_heatmap_grid_side=2)
+                             max_full_heatmap_points=4, max_heatmap_grid_cells=4)
         scans = []
         original_chunks = worker._array_heatmap_chunks
 
@@ -158,8 +154,7 @@ def test_streamed_replay_uses_visible_samples_and_one_snapshot(tmp_path, monkeyp
                (0, [3, 4, 5, 6], [1e308, -1e308, -1e307, 1e308])]
     with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=True,
-                             max_full_heatmap_points=1, max_heatmap_grid_cells=1,
-                             max_heatmap_grid_side=1, heatmap_axis_ranges={"x": (1., 5.)})
+                             max_full_heatmap_points=1, max_heatmap_grid_cells=1, heatmap_axis_ranges={"x": (1., 5.)})
         scans = []
         original_chunks = worker._array_heatmap_chunks
 
@@ -202,8 +197,7 @@ def test_sql_failed_mean_repair_is_cancellable(tmp_path, monkeypatch):
     monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 3)
     with finite_surface(tmp_path, np.full(4, 1e308), arrays=False) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=True,
-                             max_full_heatmap_points=4, max_heatmap_grid_cells=4,
-                             max_heatmap_grid_side=2)
+                             max_full_heatmap_points=4, max_heatmap_grid_cells=4)
 
         def cancel_during_repair(*args):
             if args:

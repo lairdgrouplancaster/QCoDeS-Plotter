@@ -11,6 +11,10 @@ from PyQt6 import QtCore
 
 from qplot.diagnostics import log_exception
 from qplot.tools import loader
+from qplot.tools.heatmap_resolution import (
+    FULL_HEATMAP_POINTS_KEY,
+    HEATMAP_GRID_CELLS_KEY,
+)
 
 from ._complex_plots import configured_complex_mode
 from ._plot_refresh_controller import PlotRefreshRequest, PlotRefreshSession
@@ -69,10 +73,8 @@ class PlotRefreshUi:
             "read_data": True,
             "operations": request.operations,
             "force_sql_heatmap": request.force_sql_heatmap,
-            "max_full_heatmap_points": window.config.get("runtime_settings.max_full_heatmap_points"),
-            "max_heatmap_grid_cells": window.config.get("runtime_settings.max_heatmap_grid_cells"),
-            # Custom factories still receive the established cell-budget keyword.
-            "max_heatmap_grid_side": window.config.get("runtime_settings.max_heatmap_grid_cells"),
+            "max_full_heatmap_points": window.config.get(FULL_HEATMAP_POINTS_KEY),
+            "max_heatmap_grid_cells": window.config.get(HEATMAP_GRID_CELLS_KEY),
             "heatmap_axis_ranges": request.heatmap_axis_ranges,
             "heatmap_full_axis_ranges": request.heatmap_full_axis_ranges,
             "complex_mode": configured_complex_mode(window),

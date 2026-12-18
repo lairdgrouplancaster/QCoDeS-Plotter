@@ -81,7 +81,6 @@ class PreferencesDialogTestCase(unittest.TestCase):
             "runtime_settings.max_threads": 8,
             "runtime_settings.max_full_heatmap_points": 3_000_000,
             "runtime_settings.max_heatmap_grid_cells": 500_000,
-            "runtime_settings.max_heatmap_grid_side": 1_200,
             "runtime_settings.del_grace_period": 15.5,
             "runtime_settings.cloud_sync_timeout": 240.0,
             })

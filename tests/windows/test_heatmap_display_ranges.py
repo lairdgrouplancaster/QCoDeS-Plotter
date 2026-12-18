@@ -38,8 +38,7 @@ def test_heatmap_display_range_rejection_retains_samples_and_recovers(
         original_loader = refresh_module.loader
 
         def bounded_loader(*args, **kwargs):
-            kwargs.update(max_full_heatmap_points=1, max_heatmap_grid_cells=4,
-                          max_heatmap_grid_side=2)
+            kwargs.update(max_full_heatmap_points=1, max_heatmap_grid_cells=4)
             return original_loader(*args, **kwargs)
 
         monkeypatch.setattr(refresh_module, "loader", bounded_loader)
@@ -95,8 +94,7 @@ def test_heatmap_display_range_rejection_retains_samples_and_recovers(
                 original_loader = refresh_module.loader
 
                 def recovery_loader(*args, **kwargs):
-                    kwargs.update(max_full_heatmap_points=1, max_heatmap_grid_cells=4,
-                                  max_heatmap_grid_side=2)
+                    kwargs.update(max_full_heatmap_points=1, max_heatmap_grid_cells=4)
                     return original_loader(*args, **kwargs)
 
                 monkeypatch.setattr(refresh_module, "loader", recovery_loader)

@@ -7,6 +7,7 @@ import pyqtgraph as pg
 from PyQt6 import QtGui
 from PyQt6 import QtWidgets as qtw
 
+from ..axes import AXIS_TICK_WIDTH_KEY
 from ..fonts import FONT_SIZE_KEY
 
 
@@ -641,7 +642,7 @@ class PlotTheme:
         plot_item = plot_win.plot
         plot_win.widget.setBackground(cls.plot_background)
 
-        width = plot_win.config.get("user_preference.axis_tick_width")
+        width = plot_win.config.get(AXIS_TICK_WIDTH_KEY)
         pen = pg.mkPen(cls.plot_foreground, width=width)
         font = QtGui.QFont(qtw.QApplication.font())
         font.setPointSize(plot_win.config.get(FONT_SIZE_KEY))

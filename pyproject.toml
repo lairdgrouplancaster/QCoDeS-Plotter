@@ -142,6 +142,7 @@ files = [
     "src/qplot/_repair.py",
     "src/qplot/_version.py",
     "src/qplot/configuration/__init__.py",
+    "src/qplot/configuration/axes.py",
     "src/qplot/configuration/config.py",
     "src/qplot/configuration/scripts.py",
     "src/qplot/configuration/themes/__init__.py",

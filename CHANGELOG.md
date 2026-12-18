@@ -2,6 +2,23 @@
 
 All notable user-facing changes are recorded here.
 
+## Unreleased
+
+**Your settings will be reset to defaults once** when you first start this
+version, and qPlot shows a warning when this happens. Your previous settings
+file is kept as `config.invalid.json` in the `.qplot` folder in your home
+directory (or `config.invalid.1.json` and so on, if an earlier backup is
+already there). Re-enter any preferences you had changed, using the backup as
+a reference.
+
+### Changed
+
+- Remove the unused `runtime_settings.max_heatmap_grid_side` setting. It
+  already had no effect: the total cell budget, **Maximum heatmap grid
+  cells**, alone sets the size of an aggregated heatmap grid.
+- Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
+  file, matching the limit already enforced by Preferences and when plotting.
+
 ## 1.7.0
 
 You can now explore a 3D measurement one slice at a time, compare a frozen

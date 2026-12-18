@@ -13,6 +13,7 @@ from qplot.datahandling.file_identity import database_instance
 from qplot.windows._database_actions import DatabaseActionsMixin
 from qplot.windows._preferences import PreferencesDialog
 from qplot.windows._run_controls import RunControlsMixin
+from tests.support.windows.preferences import schema_nodes_with_defaults
 
 
 class _Config:
@@ -45,23 +46,18 @@ class _Config:
             "runtime_settings.max_threads": 2,
             "runtime_settings.max_full_heatmap_points": 1000,
             "runtime_settings.max_heatmap_grid_cells": 250000,
-            "runtime_settings.max_heatmap_grid_side": 800,
             "runtime_settings.del_grace_period": 1.0,
             "runtime_settings.cloud_sync_timeout": 1.0,
             "updates.check_on_launch": False,
             "updates.include_prereleases": False,
         }
-        self.schema = {"properties": {}}
-        for key, value in self.values.items():
-            section, name = key.split(".")
-            section_schema = self.schema["properties"].setdefault(
-                section,
-                {"properties": {}},
-            )
-            section_schema["properties"][name] = {"default": value}
+        self._schema_nodes = schema_nodes_with_defaults(self.values)
 
     def get(self, key):
         return self.values[key]
+
+    def schema_for(self, key):
+        return self._schema_nodes[key]
 
     def update(self, key, value):
         self.values[key] = value

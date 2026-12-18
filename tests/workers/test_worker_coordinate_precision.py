@@ -96,7 +96,7 @@ def test_streaming_precision_guard_after_unique_set_saturates(tmp_path, monkeypa
     monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", 1)
     monkeypatch.setattr(worker_module, "MAX_ARRAY_HEATMAP_AXIS_VALUES", 1)
     with coordinate_dataset(tmp_path, coordinates=coordinates) as dataset:
-        worker = coordinate_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_side=1)
+        worker = coordinate_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_cells=1)
         finished, errors = run_coordinate_worker(worker)
         assert finished == [False]
         assert len(errors) == 1 and "coordinate precision" in str(errors[0])
@@ -124,13 +124,14 @@ def test_numpy_object_scalar_comparison_cannot_hide_coordinate_collision(tmp_pat
 
 
 @pytest.mark.parametrize("route", ["buffered", "grouped", "trusted"])
-@pytest.mark.parametrize("offsets,side,swapped", [
-    ([0, 1, 2048], 4, False),
-    ([0, 1023, 2048], 4, True),
-    ([0, 1023, 2048], 2, False),
+# Two slow rows: each cell budget leaves 4, 3 and 2 bins on the fast axis.
+@pytest.mark.parametrize("offsets,cells,swapped", [
+    ([0, 1, 2048], 8, False),
+    ([0, 1023, 2048], 8, True),
+    ([0, 1023, 2048], 4, False),
 ], ids=["collision", "rounded-centre", "crosses-bin-edge"])
 def test_scalar_heatmaps_check_coordinates_before_sql_reduction(
-    tmp_path, monkeypatch, route, offsets, side, swapped,
+    tmp_path, monkeypatch, route, offsets, cells, swapped,
 ):
     # A reading just below the midpoint rounds onto the right bin's edge.
     # The extra fractional row also forces mixed SQLite storage types.
@@ -160,7 +161,7 @@ def test_scalar_heatmaps_check_coordinates_before_sql_reduction(
         dataset = (service.submit_plot_dataset(guid).wait() if service
                    else load_by_id_read_only(run_id, str(path)))
         axis = "y" if swapped else "x"
-        limits = {"max_full_heatmap_points": 1, "max_heatmap_grid_side": side}
+        limits = {"max_full_heatmap_points": 1, "max_heatmap_grid_cells": cells}
         # Include the fractional row for the collision case only. Otherwise
         # use exactly three coordinates so the bin boundary is base + 1024.
         ranges = None if offsets[1] == 1 else {axis: (base, base + 2048)}

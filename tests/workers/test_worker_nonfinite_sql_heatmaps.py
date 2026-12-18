@@ -104,7 +104,6 @@ def test_default_bounded_load_with_final_infinite_coordinate(tmp_path, monkeypat
             assert info["unique_x_count"] == 1001
             assert info["unique_y_count"] == 2000
             assert worker.dataGrid.size <= worker.max_heatmap_grid_cells
-            assert max(worker.dataGrid.shape) <= worker.max_heatmap_grid_side
             assert worker.loaded_point_count == worker.dataGrid.size > 0
             np.testing.assert_array_equal(worker.dataGrid, np.ones(worker.dataGrid.shape))
         for axis in ("x", "y"):

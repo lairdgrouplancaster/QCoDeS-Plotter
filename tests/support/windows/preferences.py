@@ -1,5 +1,9 @@
 """Shared fixtures and assertions for preferences."""
 
+import json
+from copy import deepcopy
+from importlib.resources import files
+
 from qplot.windows._preferences import (
     AXIS_MAJOR_TICK_COUNT_KEY,
     AXIS_TICK_WIDTH_KEY,
@@ -15,7 +19,21 @@ from qplot.windows._window_controls import (
 
 __all__ = [
     'FakeConfig',
+    'schema_nodes_with_defaults',
 ]
+
+_SCHEMA = json.loads(files("qplot.configuration").joinpath("config_schema.json").read_text(encoding="utf-8"))
+
+
+def schema_nodes_with_defaults(defaults):
+    """Return the real schema nodes for the given keys, with test defaults."""
+    nodes = {}
+    for key, value in defaults.items():
+        section, name = key.split(".")
+        node = deepcopy(_SCHEMA["properties"][section]["properties"][name])
+        node["default"] = value
+        nodes[key] = node
+    return nodes
 
 
 class FakeConfig:
@@ -47,7 +65,6 @@ class FakeConfig:
             "runtime_settings.max_threads": 4,
             "runtime_settings.max_full_heatmap_points": 2_000_000,
             "runtime_settings.max_heatmap_grid_cells": 250_000,
-            "runtime_settings.max_heatmap_grid_side": 800,
             "runtime_settings.del_grace_period": 10.0,
             "runtime_settings.cloud_sync_timeout": 120.0,
             "updates.check_on_launch": False,
@@ -55,7 +72,7 @@ class FakeConfig:
             }
         self.values = dict(self.defaults)
         self.updates = []
-        self.schema = self._schema_for_defaults()
+        self._schema_nodes = schema_nodes_with_defaults(self.defaults)
 
     def get(self, key):
         return self.values[key]
@@ -68,13 +85,5 @@ class FakeConfig:
         self.updates.extend(values.items())
         self.values.update(values)
 
-    def _schema_for_defaults(self):
-        schema = {"properties": {}}
-        for key, value in self.defaults.items():
-            section, name = key.split(".")
-            section_schema = schema["properties"].setdefault(
-                section,
-                {"properties": {}},
-                )
-            section_schema["properties"][name] = {"default": value}
-        return schema
+    def schema_for(self, key):
+        return self._schema_nodes[key]

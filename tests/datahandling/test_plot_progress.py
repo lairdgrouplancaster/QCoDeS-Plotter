@@ -43,7 +43,7 @@ def test_capture_reports_bounded_completed_work_and_protects_source(tmp_path, mo
     service = TrustedLiveReadService(path)
     try:
         dataset = service.submit_plot_dataset(guid).wait()
-        settings = plan(max_cells=1, max_side=1) if kind == 'precision' else plan()
+        settings = plan(max_cells=1) if kind == 'precision' else plan()
         result = service.submit_plot_prefix(
             dataset, heatmap_plan=settings if kind in ('heatmap', 'precision') else None,
         ).wait()

@@ -19,6 +19,7 @@ from PyQt6 import QtWidgets as qtw
 from PyQt6.QtGui import QDesktopServices
 
 from qplot.datahandling.cloud_files import (
+    CLOUD_SYNC_TIMEOUT_KEY,
     DATABASE_CLOUD_SYNC_TIMEOUT_SECONDS,
     database_is_likely_cloud_placeholder,
     prefetch_database_file_with_timeout,
@@ -51,6 +52,7 @@ from ._file_manager import reveal_file_in_file_manager
 from ._generation_dialog import GenerationProgress, GenerationReview
 
 _TEST_DATABASE_READER_RELEASE_TIMEOUT_SECONDS = 10.0
+LAST_TESTDATA_CSV_DIRECTORY_KEY = "file.last_testdata_csv_directory"
 
 
 def _database_publication_is_guarded(database_path):
@@ -230,7 +232,7 @@ class SyntheticDatabaseActionsMixin:
         """Use the last CSV folder, falling back when it is no longer available."""
         config = getattr(self, "config", None)
         if config is not None:
-            directory = config.get("file.last_testdata_csv_directory")
+            directory = config.get(LAST_TESTDATA_CSV_DIRECTORY_KEY)
             if directory and os.path.isdir(directory):
                 return directory
         return self.database_open_directory()
@@ -240,11 +242,11 @@ class SyntheticDatabaseActionsMixin:
         if config is None:
             return
         directory = os.path.abspath(directory)
-        if config.get("file.last_testdata_csv_directory") != directory:
+        if config.get(LAST_TESTDATA_CSV_DIRECTORY_KEY) != directory:
             persist_config_value(
                 self,
                 config,
-                "file.last_testdata_csv_directory",
+                LAST_TESTDATA_CSV_DIRECTORY_KEY,
                 directory,
                 "the last test-data CSV folder",
             )
@@ -457,7 +459,7 @@ class SyntheticDatabaseActionsMixin:
             confirmed_destination=confirmed_destination,
             read_services=read_services,
             cloud_sync_timeout=(
-                self.config.get("runtime_settings.cloud_sync_timeout")
+                self.config.get(CLOUD_SYNC_TIMEOUT_KEY)
                 if getattr(self, "config", None) is not None
                 else DATABASE_CLOUD_SYNC_TIMEOUT_SECONDS
             ),

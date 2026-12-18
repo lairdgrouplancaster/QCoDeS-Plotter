@@ -58,9 +58,6 @@ from qplot.tools.plot_processing import (
     MAX_SQL_HEATMAP_GRID_CELLS as MAX_SQL_HEATMAP_GRID_CELLS,
 )
 from qplot.tools.plot_processing import (
-    MAX_SQL_HEATMAP_GRID_SIDE as MAX_SQL_HEATMAP_GRID_SIDE,
-)
-from qplot.tools.plot_processing import (
     MAX_TRUSTED_FULL_PLOT_DECODE_BYTES as MAX_TRUSTED_FULL_PLOT_DECODE_BYTES,
 )
 from qplot.tools.plot_processing import (
@@ -112,7 +109,6 @@ class loader(QtCore.QRunnable):
                  force_sql_heatmap: bool = False,
                  max_full_heatmap_points: int = MAX_FULL_HEATMAP_POINTS,
                  max_heatmap_grid_cells: int = MAX_SQL_HEATMAP_GRID_CELLS,
-                 max_heatmap_grid_side: int | None = MAX_SQL_HEATMAP_GRID_SIDE,
                  heatmap_axis_ranges: dict | None = None,
                  heatmap_full_axis_ranges: dict | None = None,
                  database_identity=None,
@@ -156,7 +152,7 @@ class loader(QtCore.QRunnable):
             PlotProcessingSpec(
                 param, param_dict, axes, [] if operations is None else operations,
                 complex_mode=complex_mode, max_full_heatmap_points=max_full_heatmap_points,
-                max_heatmap_grid_cells=max_heatmap_grid_cells, max_heatmap_grid_side=max_heatmap_grid_side,
+                max_heatmap_grid_cells=max_heatmap_grid_cells,
                 heatmap_axis_ranges=heatmap_axis_ranges, heatmap_full_axis_ranges=heatmap_full_axis_ranges,
                 chunk_size=CANCELLATION_CHUNK_SIZE, max_decode_bytes=MAX_TRUSTED_FULL_PLOT_DECODE_BYTES,
             ),
@@ -247,14 +243,6 @@ class loader(QtCore.QRunnable):
     @max_heatmap_grid_cells.setter
     def max_heatmap_grid_cells(self, value: int) -> None:
         self.processing.max_heatmap_grid_cells = value
-
-    @property
-    def max_heatmap_grid_side(self) -> int:
-        return self.processing.max_heatmap_grid_side
-
-    @max_heatmap_grid_side.setter
-    def max_heatmap_grid_side(self, value: int) -> None:
-        self.processing.max_heatmap_grid_side = value
 
     @property
     def heatmap_axis_ranges(self) -> dict | None:
@@ -655,7 +643,6 @@ class loader(QtCore.QRunnable):
         ranges = self.processing.selected_heatmap_ranges() or {}
         return NumericHeatmapPlan(
             *names, self.max_full_heatmap_points, self.max_heatmap_grid_cells,
-            self.max_heatmap_grid_side,
             (ranges.get('x'), ranges.get('y')),
             bool(self.operations),
         )

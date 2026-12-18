@@ -11,15 +11,17 @@ from PyQt6 import (
     QtWidgets as qtw,
 )
 
+from qplot.configuration.axes import AXIS_TICK_WIDTH_KEY
+from qplot.configuration.config import THEME_KEY
 from qplot.configuration.fonts import FONT_SIZE_KEY
 from qplot.configuration.trace import TRACE_COLOUR_KEY, TRACE_STYLE_KEY, TRACE_WIDTH_KEY
+from qplot.datahandling.cloud_files import CLOUD_SYNC_TIMEOUT_KEY
 from qplot.datahandling.complex_data import (
     COMPLEX_1D_KEY,
     COMPLEX_1D_OPTIONS,
     COMPLEX_COMPONENT_OPTIONS,
     COMPLEX_ND_KEY,
 )
-from qplot.tools.heatmap_geometry import MAX_AGGREGATED_HEATMAP_CELLS
 from qplot.tools.heatmap_resolution import (
     FULL_HEATMAP_POINTS_KEY,
     HEATMAP_GRID_CELLS_KEY,
@@ -31,6 +33,8 @@ from ._colour_map_picker import ColourMapButton, ColourMapChooser
 from ._commands import create_action
 from ._config_persistence import persist_config_values
 from ._csv_filenames import CSV_FILENAME_FORMAT_KEY, CSV_FILENAME_FORMAT_OPTIONS
+from ._database_actions import DEFAULT_LOAD_PATH_KEY
+from ._dataset_registry import DEL_GRACE_PERIOD_KEY
 from ._drawing_controls import (
     TRACE_COLOR_PALETTE,
     ColourSwatchCombo,
@@ -39,8 +43,11 @@ from ._drawing_controls import (
     LineStyleCombo,
     colour_swatch_icon,
 )
+from ._plot2d_colorbar import BAR_COLOUR_KEY, COLORBAR_WIDTH_KEY
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_tiling import PLOT_TILE_COLUMNS_KEY, PLOT_TILE_ROWS_KEY
+from ._refresh_interval import DEFAULT_REFRESH_RATE_KEY
+from ._run_controls import PREVIEW_SIZE_KEY
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import DialogTabs, confirm_action
 from ._window_controls import (
@@ -68,39 +75,38 @@ COPY_PLOT_IMAGE_RESOLUTION_OPTIONS = (
 
 CURSOR_SIGNIFICANT_FIGURES_KEY = "user_preference.cursor_significant_figures"
 
-COLORBAR_WIDTH_KEY = "user_preference.colorbar_width"
-AXIS_TICK_WIDTH_KEY = "user_preference.axis_tick_width"
 AXIS_MAJOR_TICK_COUNT_KEY = "user_preference.axis_major_tick_count"
+MAX_THREADS_KEY = "runtime_settings.max_threads"
 
 _PREFERENCE_CONTROLS = (
-    ("user_preference.theme", "themeCombo"),
+    (THEME_KEY, "themeCombo"),
     (FONT_SIZE_KEY, "fontSizeSpin"),
     (SHOW_SOURCE_ANNOTATION_KEY, "showSourceAnnotationCheck"),
     (CURSOR_SIGNIFICANT_FIGURES_KEY, "cursorSignificantFiguresSpin"),
     (COMPLEX_1D_KEY, "complex1dCombo"),
     (COMPLEX_ND_KEY, "complexNdCombo"),
     (COLORBAR_WIDTH_KEY, "colorbarWidthSpin"),
-    ("user_preference.bar_colour", "defaultColourMapButton"),
+    (BAR_COLOUR_KEY, "defaultColourMapButton"),
     (TRACE_COLOUR_KEY, "defaultTraceColourCombo"),
     (TRACE_WIDTH_KEY, "defaultTraceWidthSpin"),
     (TRACE_STYLE_KEY, "defaultTraceStyleCombo"),
     (AXIS_TICK_WIDTH_KEY, "axisTickWidthSpin"),
     (AXIS_MAJOR_TICK_COUNT_KEY, "axisMajorTickCountSpin"),
-    ("GUI.preview_size", "previewSizeSpin"),
+    (PREVIEW_SIZE_KEY, "previewSizeSpin"),
     (PLOT_TILE_ROWS_KEY, "plotTileRowsSpin"),
     (PLOT_TILE_COLUMNS_KEY, "plotTileColumnsSpin"),
     (COPY_PLOT_IMAGE_RESOLUTION_KEY, "copyPlotImageResolutionCombo"),
     (CSV_FILENAME_FORMAT_KEY, "csvFilenameFormatCombo"),
-    ("file.default_load_path", "defaultLoadPathEdit"),
-    ("user_preference.default_refresh_rate", "refreshRateSpin"),
+    (DEFAULT_LOAD_PATH_KEY, "defaultLoadPathEdit"),
+    (DEFAULT_REFRESH_RATE_KEY, "refreshRateSpin"),
     (CONFIRM_CLOSE_ALL_KEY, "confirmCloseAllCheck"),
     (CONFIRM_INCOMPATIBLE_AXES_KEY, "confirmIncompatibleAxesCheck"),
     (CONFIRM_QUIT_KEY, "confirmQuitCheck"),
-    ("runtime_settings.max_threads", "maxThreadsSpin"),
+    (MAX_THREADS_KEY, "maxThreadsSpin"),
     (FULL_HEATMAP_POINTS_KEY, "maxFullHeatmapPointsSpin"),
     (HEATMAP_GRID_CELLS_KEY, "maxHeatmapGridCellsSpin"),
-    ("runtime_settings.del_grace_period", "delGracePeriodSpin"),
-    ("runtime_settings.cloud_sync_timeout", "cloudSyncTimeoutSpin"),
+    (DEL_GRACE_PERIOD_KEY, "delGracePeriodSpin"),
+    (CLOUD_SYNC_TIMEOUT_KEY, "cloudSyncTimeoutSpin"),
     (CHECK_ON_LAUNCH_KEY, "checkUpdatesOnLaunchCheck"),
     (INCLUDE_PRERELEASES_KEY, "includePrereleasesCheck"),
 )
@@ -211,6 +217,26 @@ class _PreferenceBinding:
             control.setValue(value)
         else:
             control.setValue(float(value))
+
+    def apply_schema_bounds(self, schema: dict[str, Any]) -> None:
+        """Limit a numeric control to the values its setting's schema accepts."""
+        control = self.control
+        if not isinstance(control, (qtw.QSpinBox, qtw.QDoubleSpinBox)):
+            return
+        # The smallest change the control can make excludes an exclusive bound.
+        resolution = 1 if isinstance(control, qtw.QSpinBox) else 10 ** -control.decimals()
+        minimum = schema.get("minimum")
+        if "exclusiveMinimum" in schema:
+            minimum = schema["exclusiveMinimum"] + resolution
+        maximum = schema.get("maximum")
+        if "exclusiveMaximum" in schema:
+            maximum = schema["exclusiveMaximum"] - resolution
+        if minimum is None or maximum is None:
+            raise ValueError(f"The settings schema must bound {self.key}.")
+        if isinstance(control, qtw.QSpinBox):
+            control.setRange(int(minimum), int(maximum))
+        else:
+            control.setRange(float(minimum), float(maximum))
 
     def track_edits(self, on_edit) -> None:
         def mark_edited(_value):
@@ -410,6 +436,7 @@ class PreferencesDialog(qtw.QDialog):
         )
         self._edited_preference_keys: set[str] = set()
         for binding in self._bindings:
+            binding.apply_schema_bounds(self.config.schema_for(binding.key))
             binding.track_edits(self._preference_edited)
         self.load_from_config()
 
@@ -570,7 +597,6 @@ class PreferencesDialog(qtw.QDialog):
             "Run-list thumbnails have a separate fixed size."
         )
         self.previewSizeSpin.setAccessibleName("Preview image size")
-        self.previewSizeSpin.setRange(50, 1000)
         self.previewSizeSpin.setSingleStep(50)
         self.previewSizeSpin.setSuffix(" px")
         self._add_row(form, "&Preview image size:", self.previewSizeSpin)
@@ -589,7 +615,6 @@ class PreferencesDialog(qtw.QDialog):
         self.plotTileRowsSpin = qtw.QSpinBox(tab)
         self.plotTileRowsSpin.setObjectName("plotTileRowsPreferenceSpin")
         self.plotTileRowsSpin.setAccessibleName("Window grid rows")
-        self.plotTileRowsSpin.setRange(1, 10)
         self.plotTileRowsSpin.setToolTip(
             "Rows in the screen grid used to size and place newly opened plots"
             )
@@ -597,7 +622,6 @@ class PreferencesDialog(qtw.QDialog):
         self.plotTileColumnsSpin = qtw.QSpinBox(tab)
         self.plotTileColumnsSpin.setObjectName("plotTileColumnsPreferenceSpin")
         self.plotTileColumnsSpin.setAccessibleName("Window grid columns")
-        self.plotTileColumnsSpin.setRange(1, 10)
         self.plotTileColumnsSpin.setToolTip(
             "Columns in the screen grid; plots fill left to right, then top "
             "to bottom, wrapping after the last cell. Existing plots stay in place."
@@ -624,7 +648,6 @@ class PreferencesDialog(qtw.QDialog):
         self.refreshRateSpin.setObjectName("refreshRatePreferenceSpin")
         self.refreshRateSpin.setToolTip("Default interval between automatic refreshes, in seconds. Zero disables automatic refresh.")
         self.refreshRateSpin.setAccessibleName("Default refresh interval")
-        self.refreshRateSpin.setRange(0.0, 10_000.0)
         self.refreshRateSpin.setSingleStep(0.1)
         self.refreshRateSpin.setDecimals(1)
         self.refreshRateSpin.setSuffix(" s")
@@ -661,7 +684,6 @@ class PreferencesDialog(qtw.QDialog):
         self.fontSizeSpin = qtw.QSpinBox(tab)
         self.fontSizeSpin.setObjectName("fontSizePreferenceSpin")
         self.fontSizeSpin.setAccessibleName("Plot font size")
-        self.fontSizeSpin.setRange(6, 36)
         self.fontSizeSpin.setSuffix(" pt")
         self.fontSizeSpin.setToolTip(
             "Font size for graph axis labels, tick numbers, and colour scales"
@@ -678,7 +700,6 @@ class PreferencesDialog(qtw.QDialog):
         self.axisTickWidthSpin = qtw.QDoubleSpinBox(tab)
         self.axisTickWidthSpin.setObjectName("axisTickWidthPreferenceSpin")
         self.axisTickWidthSpin.setAccessibleName("Axis and tick width")
-        self.axisTickWidthSpin.setRange(0.5, 10.0)
         self.axisTickWidthSpin.setSingleStep(0.5)
         self.axisTickWidthSpin.setDecimals(1)
         self.axisTickWidthSpin.setSuffix(" px")
@@ -691,7 +712,6 @@ class PreferencesDialog(qtw.QDialog):
         self.axisMajorTickCountSpin = qtw.QSpinBox(tab)
         self.axisMajorTickCountSpin.setObjectName("axisMajorTickCountPreferenceSpin")
         self.axisMajorTickCountSpin.setAccessibleName("Target labels per axis")
-        self.axisMajorTickCountSpin.setRange(2, 10)
         self.axisMajorTickCountSpin.setToolTip(
             "Target number of labelled major ticks on each axis, including "
             "the heatmap colour scale"
@@ -701,7 +721,6 @@ class PreferencesDialog(qtw.QDialog):
         self.colorbarWidthSpin = qtw.QSpinBox(tab)
         self.colorbarWidthSpin.setObjectName("colorbarWidthPreferenceSpin")
         self.colorbarWidthSpin.setAccessibleName("Colour scale width")
-        self.colorbarWidthSpin.setRange(1, 500)
         self.colorbarWidthSpin.setSuffix(" px")
         self.colorbarWidthSpin.setToolTip(
             "Width of heatmap colour scale bars"
@@ -719,7 +738,6 @@ class PreferencesDialog(qtw.QDialog):
         self.defaultTraceWidthSpin = DrawingSizeSpinBox()
         self.defaultTraceWidthSpin.setObjectName("defaultTraceWidthPreferenceSpin")
         self.defaultTraceWidthSpin.setAccessibleName("Default trace line width")
-        self.defaultTraceWidthSpin.setRange(0.5, 15)
         self.defaultTraceWidthSpin.setDecimals(1)
         self.defaultTraceWidthSpin.setSingleStep(0.5)
         self.defaultTraceWidthSpin.setSuffix(" px")
@@ -750,7 +768,6 @@ class PreferencesDialog(qtw.QDialog):
         self.cursorSignificantFiguresSpin = qtw.QSpinBox(tab)
         self.cursorSignificantFiguresSpin.setObjectName("cursorSignificantFiguresPreferenceSpin")
         self.cursorSignificantFiguresSpin.setAccessibleName("Cursor precision (significant figures)")
-        self.cursorSignificantFiguresSpin.setRange(1, 17)
         self.cursorSignificantFiguresSpin.setToolTip(
             "Significant figures for the x, y, and z cursor coordinates, including snapped values"
             )
@@ -829,7 +846,6 @@ class PreferencesDialog(qtw.QDialog):
         self.cloudSyncTimeoutSpin.setObjectName("cloudSyncPreferenceSpin")
         self.cloudSyncTimeoutSpin.setToolTip("Maximum time to wait for a cloud-stored file to become available locally.")
         self.cloudSyncTimeoutSpin.setAccessibleName("Cloud file wait timeout")
-        self.cloudSyncTimeoutSpin.setRange(1.0, 3600.0)
         self.cloudSyncTimeoutSpin.setSingleStep(10.0)
         self.cloudSyncTimeoutSpin.setDecimals(1)
         self.cloudSyncTimeoutSpin.setSuffix(" s")
@@ -880,7 +896,6 @@ class PreferencesDialog(qtw.QDialog):
         self.maxFullHeatmapPointsSpin.setAccessibleName(
             "Maximum full-resolution heatmap points"
             )
-        self.maxFullHeatmapPointsSpin.setRange(1, 2_000_000_000)
         self.maxFullHeatmapPointsSpin.setSingleStep(100_000)
         self.maxFullHeatmapPointsSpin.setSuffix(" points")
         if hasattr(self.maxFullHeatmapPointsSpin, "setGroupSeparatorShown"):
@@ -902,7 +917,6 @@ class PreferencesDialog(qtw.QDialog):
         self.maxHeatmapGridCellsSpin.setAccessibleName(
             "Maximum heatmap display grid cells"
             )
-        self.maxHeatmapGridCellsSpin.setRange(1, MAX_AGGREGATED_HEATMAP_CELLS)
         self.maxHeatmapGridCellsSpin.setSingleStep(10_000)
         self.maxHeatmapGridCellsSpin.setSuffix(" cells")
         if hasattr(self.maxHeatmapGridCellsSpin, "setGroupSeparatorShown"):
@@ -925,14 +939,12 @@ class PreferencesDialog(qtw.QDialog):
         self.maxThreadsSpin.setObjectName("maxThreadsPreferenceSpin")
         self.maxThreadsSpin.setToolTip("Maximum number of background worker threads used to load and process data.")
         self.maxThreadsSpin.setAccessibleName("Maximum worker threads")
-        self.maxThreadsSpin.setRange(1, 999)
         self._add_row(form, "&Maximum worker threads:", self.maxThreadsSpin)
 
         self.delGracePeriodSpin = qtw.QDoubleSpinBox(tab)
         self.delGracePeriodSpin.setObjectName("deleteGracePreferenceSpin")
         self.delGracePeriodSpin.setToolTip("Time to retain unused datasets in memory before releasing them. Reopening them during this period can be quicker.")
         self.delGracePeriodSpin.setAccessibleName("Unused dataset retention time")
-        self.delGracePeriodSpin.setRange(0.0, 300.0)
         self.delGracePeriodSpin.setSingleStep(1.0)
         self.delGracePeriodSpin.setDecimals(1)
         self.delGracePeriodSpin.setSuffix(" s")
@@ -1025,9 +1037,7 @@ class PreferencesDialog(qtw.QDialog):
             }
 
     def _schema_default(self, key):
-        section, name = key.split(".")
-        schema = self.config.schema["properties"][section]["properties"][name]
-        return deepcopy(schema["default"])
+        return deepcopy(self.config.schema_for(key)["default"])
 
     def _changed_values(self):
         # Display precision and text normalization may differ from valid saved

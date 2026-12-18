@@ -21,18 +21,11 @@ _DEFAULT_UNIFORM_REL_TOL = 1e-9
 MAX_AGGREGATED_HEATMAP_CELLS = 2_000_000
 
 
-def bounded_grid_shape(x_count, y_count, *, max_cells, max_side=None, exact=(True, True)):
-    """Fit the source shape to a cell budget without clipping its aspect ratio.
-
-    A smaller explicit ``max_side`` remains supported for legacy API callers.
-    A side limit at or above the cell budget adds no constraint.
-    """
+def bounded_grid_shape(x_count, y_count, *, max_cells, exact=(True, True)):
+    """Fit the source shape to a cell budget without clipping its aspect ratio."""
     max_cells = max(1, int(max_cells))
     x_bins = max(1, int(x_count))
     y_bins = max(1, int(y_count))
-    if max_side is not None and max_side < max_cells:
-        x_bins = min(x_bins, max(1, int(max_side)))
-        y_bins = min(y_bins, max(1, int(max_side)))
     if x_bins * y_bins <= max_cells:
         return x_bins, y_bins
     # A saturated axis has only a lower bound, so its apparent aspect

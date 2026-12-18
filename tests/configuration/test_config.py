@@ -303,10 +303,7 @@ class TemporaryConfigTestCase(unittest.TestCase):
     def test_current_heatmap_limits_preserve_existing_values(self):
         cfg = config()
         stored_config = deepcopy(cfg.config)
-        stored_config["runtime_settings"].update({
-            "max_heatmap_grid_cells": 1234,
-            "max_heatmap_grid_side": 56,
-            })
+        stored_config["runtime_settings"]["max_heatmap_grid_cells"] = 1234
         Path(config.default_file).write_text(
             json.dumps(stored_config),
             encoding="utf-8",
@@ -317,7 +314,6 @@ class TemporaryConfigTestCase(unittest.TestCase):
         save_config.assert_not_called()
 
         self.assertEqual(reloaded.get("runtime_settings.max_heatmap_grid_cells"), 1234)
-        self.assertEqual(reloaded.get("runtime_settings.max_heatmap_grid_side"), 56)
         self.assertFalse(hasattr(reloaded, "invalid_config_backup_file"))
 
     def test_invalid_config_backup_failure_uses_validated_defaults_in_memory(self):
@@ -1245,23 +1241,17 @@ class TemporaryConfigTestCase(unittest.TestCase):
             3_000_000,
             )
 
-    def test_heatmap_display_grid_limits_are_persistent(self):
+    def test_heatmap_display_grid_cells_are_persistent(self):
         cfg = config()
 
         self.assertEqual(cfg.get("runtime_settings.max_heatmap_grid_cells"), 250_000)
-        self.assertEqual(cfg.get("runtime_settings.max_heatmap_grid_side"), 800)
 
         cfg.update("runtime_settings.max_heatmap_grid_cells", 500_000)
-        cfg.update("runtime_settings.max_heatmap_grid_side", 1_200)
 
         reloaded = config()
         self.assertEqual(
             reloaded.get("runtime_settings.max_heatmap_grid_cells"),
             500_000,
-            )
-        self.assertEqual(
-            reloaded.get("runtime_settings.max_heatmap_grid_side"),
-            1_200,
             )
 
     def test_default_refresh_rate_allows_zero_to_disable_auto_refresh(self):

@@ -69,6 +69,9 @@ if TYPE_CHECKING:
     from qplot.datahandling.database import DatabaseLoadWorker
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 
+DEFAULT_LOAD_PATH_KEY = "file.default_load_path"
+RECENT_FILE_PATHS_KEY = "file.recent_file_paths"
+
 
 @dataclass(frozen=True)
 class _SelectedRunState:
@@ -637,7 +640,7 @@ class DatabaseActionsMixin:
         if startup_database_path:
             return self.load_database_path(startup_database_path)
 
-        recent_files = self.config.get("file.recent_file_paths")
+        recent_files = self.config.get(RECENT_FILE_PATHS_KEY)
         if recent_files:
             recent_file = os.path.abspath(recent_files[0])
             if os.path.isfile(recent_file):
@@ -1540,7 +1543,7 @@ class DatabaseActionsMixin:
             if os.path.isdir(current_directory):
                 return current_directory
 
-        default_load_path = self.config.get("file.default_load_path")
+        default_load_path = self.config.get(DEFAULT_LOAD_PATH_KEY)
 
         if os.path.isdir(default_load_path):
             return default_load_path
@@ -1554,8 +1557,8 @@ class DatabaseActionsMixin:
         Chooses the default database-open location.
 
         """
-        if os.path.isdir(self.config.get("file.default_load_path")):
-            openDir = self.config.get("file.default_load_path")
+        if os.path.isdir(self.config.get(DEFAULT_LOAD_PATH_KEY)):
+            openDir = self.config.get(DEFAULT_LOAD_PATH_KEY)
         else:
             openDir = os.getcwd()
 
@@ -1569,7 +1572,7 @@ class DatabaseActionsMixin:
             if persist_config_value(
                     self,
                     self.config,
-                    "file.default_load_path",
+                    DEFAULT_LOAD_PATH_KEY,
                     foldername,
                     "the default database folder",
                     ):
@@ -1624,7 +1627,7 @@ class DatabaseActionsMixin:
         """
         paths = self._session_recent_database_paths
         if paths is None:
-            paths = self.config.get("file.recent_file_paths")
+            paths = self.config.get(RECENT_FILE_PATHS_KEY)
 
         deduped = []
         seen = set()
@@ -1645,7 +1648,7 @@ class DatabaseActionsMixin:
 
         """
         abspath = os.path.abspath(filename)
-        current_paths = list(self.config.get("file.recent_file_paths"))
+        current_paths = list(self.config.get(RECENT_FILE_PATHS_KEY))
 
         paths = [path for path in self.recent_database_paths() if not _database_paths_equal(path, abspath)]
         paths.insert(0, abspath)
@@ -1656,7 +1659,7 @@ class DatabaseActionsMixin:
 
         try:
             if current_paths != paths:
-                self.config.update("file.recent_file_paths", paths)
+                self.config.update(RECENT_FILE_PATHS_KEY, paths)
         except Exception as error:
             if self._session_recent_database_paths is None:
                 log_exception("Saving recent databases failed", error, __name__)

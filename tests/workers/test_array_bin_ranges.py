@@ -34,7 +34,7 @@ def test_array_bin_means_and_centres_preserve_coordinate_scale(
             )
         worker = make_worker(dataset, read_data=route != "memory", force_sql_heatmap=route != "memory",
                              max_full_heatmap_points=4 if route == "memory" else 1,
-                             max_heatmap_grid_cells=4, max_heatmap_grid_side=2)
+                             max_heatmap_grid_cells=4)
         run_worker(worker)
         assert worker.loaded_from_sql_heatmap == (route != "memory")
         assert worker.aggregated_heatmap_source == (route in ("streamed", "grouped"))

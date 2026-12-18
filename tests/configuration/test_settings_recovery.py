@@ -97,7 +97,7 @@ assert "Could not read configuration" in recovered.startup_warning
 
 @pytest.fixture(params=[
     "missing-section", "missing-plot-settings", "missing-heatmap-limits",
-    "missing-preview-size", "missing-csv-format", "unknown-setting",
+    "missing-preview-size", "missing-csv-format", "unknown-setting", "retired-heatmap-side",
 ])
 def incompatible_settings(tmp_path, monkeypatch, request):
     """Exercise current-schema rejection without maintaining old settings schemas."""
@@ -119,13 +119,15 @@ def incompatible_settings(tmp_path, monkeypatch, request):
             stored["user_preference"]["axis_tick_density"] = 0.1
         case "missing-heatmap-limits":
             del stored["runtime_settings"]["max_heatmap_grid_cells"]
-            del stored["runtime_settings"]["max_heatmap_grid_side"]
         case "missing-preview-size":
             del stored["GUI"]["preview_size"]
         case "missing-csv-format":
             del stored["user_preference"]["csv_filename_format"]
         case "unknown-setting":
             stored["file"]["last_file_path"] = "/old/database.db"
+        case "retired-heatmap-side":
+            # Settings saved before the per-axis limit was removed are reset once.
+            stored["runtime_settings"]["max_heatmap_grid_side"] = 800
         case _:
             raise AssertionError(request.param)
     path = Path(cfg.default_file)
@@ -141,6 +143,10 @@ def test_incompatible_settings_are_backed_up_and_reset_to_current_defaults(incom
 
     assert recovered.config == defaults
     recovered.validate(recovered.config)
+    assert recovered.startup_warning == (
+        "Invalid configuration was reset to defaults; the original settings were backed up."
+    )
+    assert Path(recovered.invalid_config_backup_file) == path.with_name("config.invalid.json")
     assert Path(recovered.invalid_config_backup_file).read_bytes() == original
     assert json.loads(path.read_text(encoding="utf-8")) == defaults
     assert config().config == defaults

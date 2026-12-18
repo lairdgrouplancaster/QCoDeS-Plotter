@@ -188,7 +188,7 @@ def test_bin_edges_follow_observed_setpoints(tmp_path, monkeypatch, route, encod
                         len(points) if route == "buffered" else 1)
     with _reader(path, run_id, guid, route, monkeypatch) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=True, heatmap_axis_ranges=ranges,
-                             max_heatmap_grid_side=len(centres), max_full_heatmap_points=1)
+                             max_heatmap_grid_cells=len(centres), max_full_heatmap_points=1)
         run_worker(worker)
         result = worker.result
         assert result.loaded_from_sql_heatmap
@@ -220,7 +220,7 @@ def test_translating_narrow_scan_preserves_bin_membership(
         if encoding == "scalar":
             rows = dataset.conn.execute(f'SELECT +fast FROM "{dataset.table_name}" ORDER BY id')
             assert [row[0] for row in rows] == positions
-        worker = make_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_side=2)
+        worker = make_worker(dataset, force_sql_heatmap=True, max_heatmap_grid_cells=2)
         run_worker(worker)
         assert worker.result.loaded_from_sql_heatmap
         assert worker.result.aggregated_heatmap_source == (route != "buffered")
@@ -249,7 +249,7 @@ def test_neighbouring_counter_at_bin_edge(tmp_path, monkeypatch, encoding, bound
                 f'SELECT CAST(fast AS INTEGER) FROM "{dataset.table_name}" WHERE id=2'
             ).fetchone()
             assert recorded == (base + middle,)
-        worker = make_worker(dataset, force_sql_heatmap=bounded, max_heatmap_grid_side=2)
+        worker = make_worker(dataset, force_sql_heatmap=bounded, max_heatmap_grid_cells=2)
         finished, errors = run_coordinate_worker(worker)
         if middle == 1023:
             assert finished == [False]

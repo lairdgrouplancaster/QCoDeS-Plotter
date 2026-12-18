@@ -18,6 +18,7 @@ from qplot.datahandling._cloud_prefetch import (
     DATABASE_PREFETCH_STATUS_PREFIX,
 )
 
+CLOUD_SYNC_TIMEOUT_KEY = "runtime_settings.cloud_sync_timeout"
 DATABASE_CLOUD_SYNC_TIMEOUT_SECONDS = 120
 CLOUD_PLACEHOLDER_XATTR_MARKERS = (
     "com.apple.fileprovider",

@@ -9,6 +9,8 @@ from qplot.diagnostics import log_exception
 
 from ._dataset_handle import DatasetHandle, DatasetKey, close_dataset_connection
 
+DEL_GRACE_PERIOD_KEY = "runtime_settings.del_grace_period"
+
 
 class DatasetRegistry:
     """Keep retained handles and the current selection from closing each other.

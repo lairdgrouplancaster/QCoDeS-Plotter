@@ -40,7 +40,7 @@ from ._dataset_handle import (
     close_dataset_connection,
     dataset_key_matches_current_source,
 )
-from ._dataset_registry import dataset_registry
+from ._dataset_registry import DEL_GRACE_PERIOD_KEY, dataset_registry
 from ._export_names import suggested_export_filename
 from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
@@ -2389,7 +2389,7 @@ class PlotActionsMixin:
 
         """
         if not dataset_registry(self).release(
-            dataset_key, lambda: self.config.get("runtime_settings.del_grace_period"),
+            dataset_key, lambda: self.config.get(DEL_GRACE_PERIOD_KEY),
         ):
             self.show_status("Trying to remove dataset that does not exist.", 5000)
 

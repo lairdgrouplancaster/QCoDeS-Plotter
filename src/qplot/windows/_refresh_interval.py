@@ -9,6 +9,8 @@ from PyQt6 import QtWidgets as qtw
 
 from ._config_persistence import set_widget_value_without_signals
 
+DEFAULT_REFRESH_RATE_KEY = "user_preference.default_refresh_rate"
+
 
 class RefreshIntervalSpinBox(qtw.QDoubleSpinBox):
     """Fit the longest interval without the native spin box's surplus width."""
