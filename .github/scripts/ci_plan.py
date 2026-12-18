@@ -47,7 +47,8 @@ INTERMEDIATE_MODULES = frozenset(f"src/qplot/{name}.py" for name in (
     "windows/_database_load_controller", "windows/_database_load_publication",
     "windows/_database_load_state", "windows/_database_load_ui",
     "windows/_database_observation", "windows/_database_refresh_controller",
-    "windows/_database_refresh_ui", "windows/_snapshot_session", "windows/_trusted_derived_qt",
+    "windows/_database_refresh_ui", "windows/_fenced_work", "windows/_snapshot_session",
+    "windows/_trusted_derived_qt",
 ))
 # Development files whose whole effect is exercised by intermediate CI, which
 # keeps every packaging and installation check, or that no CI tier runs. The CI
@@ -90,6 +91,8 @@ def routine_path(path: str) -> bool:
         "src/qplot/windows/_database", "src/qplot/windows/_trusted",
         "src/qplot/windows/_snapshot", "src/qplot/windows/_shutdown",
         "src/qplot/windows/_test_database", "src/qplot/windows/_export_paths",
+        # Fencing shared by the database load, refresh and detail controllers.
+        "src/qplot/windows/_fenced_work",
     )):
         return False
     return path.startswith((

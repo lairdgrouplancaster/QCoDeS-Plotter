@@ -402,6 +402,10 @@ asserting machine-dependent elapsed-time or memory thresholds.
 
 ## Simplifying coverage
 
+`test_fenced_work.py` checks the shared generation fence, guarded startup,
+deferred completion and quiet cleanup without Qt. Controller tests continue to
+check each controller's own policy.
+
 Database-loading lifecycle tests have two boundaries:
 
 * `test_database_load_controller.py` supplies a small host with no widgets or

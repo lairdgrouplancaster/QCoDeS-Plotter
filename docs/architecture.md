@@ -154,6 +154,20 @@ replaced. These comparisons use `DatabaseInstance` throughout.
 activity for the basic and expensive snapshot-detail channels. Their callbacks
 share lifecycle operations while retaining source checks around publication.
 
+`_fenced_work.py` holds the mechanism shared by the controllers that own
+background work: database load, refresh and detail, plot refresh and preview.
+`WorkFence` advances a generation whenever work starts or is invalidated, so
+earlier tokens stop being current. `run_startup` runs a controller's startup
+steps in order; it abandons superseded or failed work once and reports a
+failure only if the work was still current when the step raised.
+`DeferredCompletion` holds a completion that arrives during startup or
+publication and delivers it exactly once. `quietly` and `cancel_quietly` log
+cleanup and feedback failures instead of raising them. The module has no Qt
+dependency. Each controller keeps its own policy: what happens to superseded
+work, how failures are reported, retries and coalescing, and source and path
+checks. Preview startup remains explicit, because a failed preview start is
+always logged and releases its slot only after failure feedback.
+
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
 

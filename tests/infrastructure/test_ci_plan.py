@@ -267,6 +267,7 @@ INTERMEDIATE_PATHS = (
     "src/qplot/datahandling/volume.py", "src/qplot/datahandling/csv_export.py",
     "src/qplot/tools/worker.py", "src/qplot/tools/volume_worker.py", "src/qplot/_metadata.py",
     "src/qplot/windows/_database_actions.py", "src/qplot/windows/_database_load_controller.py",
+    "src/qplot/windows/_fenced_work.py",
     "src/qplot/windows/_trusted_derived_qt.py", "src/qplot/desktop.py",
     "tests/datahandling/test_readonly.py", "tests/lifecycle/test_shutdown_supervisor.py",
     "tests/conftest.py", "tests/_ci_scheduling.py", "tests/ci_timings.json",
