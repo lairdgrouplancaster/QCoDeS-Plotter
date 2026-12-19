@@ -380,8 +380,11 @@ class PlotActionsMixin:
 
 
     def _discard_dataset_handle(self, dataset_key, handle):
-        """Remove and close one handle that cannot represent its key safely."""
-        self.run_selection.forget_discarded_dataset(handle.dataset)
+        """Remove and close one handle that cannot represent its key safely.
+
+        A selected dataset is detached first; the run stays selected.
+        """
+        self.run_selection.detach_dataset(handle.dataset)
         dataset_registry(self).discard(dataset_key, handle)
 
 

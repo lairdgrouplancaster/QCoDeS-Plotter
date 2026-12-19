@@ -61,7 +61,7 @@ def stale_handle_window(tmp_path, main, monkeypatch):
     force_snapshot_fallback(monkeypatch)
     path = tmp_path / "selection.db"
     first, second = _build(path)
-    window.config.config["runtime_settings"]["del_grace_period"] = 600
+    window.config.config["runtime_settings"]["del_grace_period"] = 300
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
     window.monitor.stop()

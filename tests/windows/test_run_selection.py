@@ -179,26 +179,14 @@ def test_a_replaced_dataset_is_released_with_the_run_id_but_keeps_the_guid():
     assert closer.calls[-1] == (dataset, SELECTED_DATASET_CLEANUP, None, None)
 
 
-def test_a_discarded_selected_dataset_is_dropped_unclosed_and_keeps_the_guid():
+def test_detaching_without_a_selected_dataset_keeps_a_typed_run_id():
     selection, closer = _selection()
-    dataset, key = object(), _key("guid-a")
-    selection.select_run(1, "guid-a")
-    selection.attach_dataset(dataset, key)
+    selection.enter_run_id(2)
     calls = len(closer.calls)
 
-    assert not selection.forget_discarded_dataset(object())
-    assert _state(selection) == (1, "guid-a", dataset, key)
-    assert selection.forget_discarded_dataset(dataset)
-    assert _state(selection) == (None, "guid-a", None, None)
+    assert selection.detach_dataset(None)
+    assert _state(selection) == (2, None, None, None)
     assert len(closer.calls) == calls
-
-
-def test_a_discarded_handle_without_a_dataset_matches_an_empty_selection():
-    selection, _closer = _selection()
-    selection.enter_run_id(2)
-
-    assert selection.forget_discarded_dataset(None)
-    assert _state(selection) == (None, None, None, None)
 
 
 def test_a_snapshot_restores_verbatim_without_closing_or_moving_the_fence():
