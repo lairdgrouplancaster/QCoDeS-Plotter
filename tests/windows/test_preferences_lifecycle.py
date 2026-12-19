@@ -89,6 +89,8 @@ def test_adjust_heatmap_limits_focuses_the_displayed_reports_setting(
     assert observed == [("Performance", True, 0, False)]
 
 
+# The error-dialog cases answer and destroy real dialogs.
+@pytest.mark.modal_dialogs
 @pytest.mark.parametrize("factory", [
     "main_preferences", "plot_preferences", "main_error", "plot_error",
     "plot_size", "heatmap_downsample",
