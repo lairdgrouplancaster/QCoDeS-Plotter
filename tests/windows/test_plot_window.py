@@ -44,6 +44,7 @@ from qplot.windows.plot1d import plot1d
 from tests._plot_results import capture_fake_plot_result
 from tests.support.plot_refresh import set_plot_worker
 from tests.support.windows.axis_limit_precision import AxisLimitWindow
+from tests.support.windows.run_selection import seed_run_selection
 
 _PRINT_DATABASE_ARTIFACT_SUFFIXES = ("", *SQLITE_SIDECAR_SUFFIXES)
 
@@ -1262,7 +1263,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
 
         try:
             main = qtw.QMainWindow()
-            main.ds = object()
+            seed_run_selection(main, dataset=object())
             main.openPlot = lambda *args, **kwargs: None
 
             frame = qtw.QFrame()
@@ -1302,7 +1303,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
 
         try:
             main = qtw.QMainWindow()
-            main.ds = Dataset()
+            seed_run_selection(main, dataset=Dataset())
             main.windows = []
             main.openPlot = lambda *args, **kwargs: None
             main.open_selected_run_all = lambda: None

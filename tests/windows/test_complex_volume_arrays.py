@@ -88,7 +88,7 @@ def test_projection_change_updates_live_cut_but_preserves_frozen_snapshot(main, 
     window, errors = main
     window.config.update(COMPLEX_ND_KEY, "real")
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
     wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
     volume = window.windows[0]
@@ -211,7 +211,7 @@ def test_complex_volume_projection_cursor_and_export(main, tmp_path, monkeypatch
     window.config.update(COMPLEX_ND_KEY, mode)
     window.show()
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
     wait_for(lambda: len(window.windows) == 1)
     plot = window.windows[0]
@@ -255,7 +255,7 @@ def test_frozen_complex_cut_cursor_identifies_only_acquired_cells(main, tmp_path
     window, errors = main
     window.config.update(COMPLEX_ND_KEY, "imag")
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
     wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
     live = window.windows[0]
@@ -302,7 +302,7 @@ def test_duplicate_complex_cursor_and_region_mean(main, tmp_path):
     window, errors = main
     window.config.update(COMPLEX_ND_KEY, "imag")
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+    wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
     wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
     live = window.windows[0]

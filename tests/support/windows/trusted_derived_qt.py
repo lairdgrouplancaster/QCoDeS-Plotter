@@ -23,6 +23,7 @@ from qplot.datahandling.trusted_work_scheduler import (
     WorkPublication,
 )
 from qplot.windows._trusted_derived_qt import TrustedDerivedQtBridge
+from tests.support.windows.run_selection import seed_run_selection
 
 __all__ = [
     '_FakeCoordinator',
@@ -501,7 +502,7 @@ class _Window(QtWidgets.QWidget):
         self.RunList = _RunList(self)
         self.RunList.set_runs(runs)
         self.infoBox = _InfoBox()
-        self._selected_run_guid: str | None = None
+        seed_run_selection(self, guid=None)
         self._trusted_read_service = service
         self._loaded_database_instance = instance
         self._shutdown_started = False

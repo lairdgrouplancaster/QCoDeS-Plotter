@@ -65,7 +65,7 @@ def close_main_window(window, timeout_ms=12_000):
         if app is not None:
             app.processEvents()
         time.sleep(0.01)
-    assert window.ds is None
+    assert window.run_selection.dataset is None
     assert window.dataset_holder == {}
     for plot in plots:
         if not sip.isdeleted(plot):

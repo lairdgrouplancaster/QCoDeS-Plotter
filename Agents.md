@@ -98,11 +98,14 @@ On macOS/Linux, prefer:
 ## Architecture ratchet
 
 `scripts/check_architecture_ratchet.py` freezes per-module counts of known
-complexity patterns in `scripts/architecture_baseline.json`. It also forbids any
-import of `qplot.windows` from `qplot.datahandling`, `qplot.tools` or
+complexity patterns in `src/qplot`, and per-file counts of patterns that let
+tests bypass production owners in `tests/`, in
+`scripts/architecture_baseline.json`. It also forbids any import of
+`qplot.windows` from `qplot.datahandling`, `qplot.tools` or
 `qplot.configuration`.
 
-- Run `python scripts/check_architecture_ratchet.py` after changing `src/qplot`.
+- Run `python scripts/check_architecture_ratchet.py` after changing `src/qplot`
+  or `tests/`.
 - Never raise a baseline count to make a change pass. If a fix appears to need
   a new instance of a counted pattern, find the owner of the invariant and fix
   it there. If that is not feasible, stop and explain to the user instead.
@@ -110,6 +113,26 @@ import of `qplot.windows` from `qplot.datahandling`, `qplot.tools` or
   access to another object's private members, explicit `Class.method(self)`
   dispatch, manual `blockSignals(True)` (use `blocked_signals`) or hand-built
   SQLite URIs (use `sqlite_read_only_uri`).
+- In tests, do not write private attributes of other objects or anything
+  reached through them (including `setattr`, `__dict__`/`vars()` items and
+  private `SimpleNamespace` keywords), monkeypatch or `mock.patch` private
+  names or targets reached through another object's private attribute, or use
+  defaulted lookups of private names (`getattr(obj, "_x", default)`,
+  `hasattr(obj, "_x")`, `"_x" in vars(obj)`). Patching a public name where a
+  private qplot module looks it up is allowed. To replace a module-level name
+  in a test, use monkeypatch; a direct assignment is counted because it is
+  never undone.
+  A test double's own class may use its own `self._x` fields; this does not
+  extend to private state inherited from a production class.
+- Observe behaviour through public reads of the owner, and arrange state with
+  `tests/support` seeding helpers that use the owners' public operations.
+  Instead of monkeypatching a private name, patch the public name where the
+  code under test looks it up, or pass the collaborator through a public
+  constructor or factory parameter. If none of these is feasible, stop and
+  explain to the user instead of raising the baseline. Container mutators
+  (`append`, `update`, `clear` and similar) on another object's private
+  attribute count as private writes. Other private reads of other objects in
+  tests are reported on every run but not frozen; prefer public reads.
 - When the same fix would apply at more than one site, consolidate it in one
   owner.
 - When a change lowers counts, run the check with `--update` and commit the

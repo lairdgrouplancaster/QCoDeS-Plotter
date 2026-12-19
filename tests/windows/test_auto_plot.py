@@ -12,6 +12,7 @@ from qplot.windows._auto_plot import (
     update_auto_plot,
 )
 from qplot.windows._plot_actions import PlotActionsMixin
+from tests.support.windows.run_selection import seed_run_selection
 
 
 class Request:
@@ -96,7 +97,7 @@ def test_batch_exceeds_manual_request_cap_and_survives_refresh_selection(window)
     for index, _guid in enumerate(guids):
         queue.poll()
         assert len(window._trusted_read_service.requests) == index + 1
-        window.selected_run_id = index  # Unrelated selection and refresh epochs.
+        seed_run_selection(window, run_id=index)  # Unrelated selection and refresh epochs.
         window._database_refresh_generation = index
         enqueue_auto_plot(window, guids)
         queue.active[1].done = True

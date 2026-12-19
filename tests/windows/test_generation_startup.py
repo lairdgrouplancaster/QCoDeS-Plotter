@@ -50,7 +50,7 @@ def test_generation_start_failure_restores_loaded_view(tmp_path, monkeypatch, fa
         window.measurementBox.setText("signal")
         accepted_instance = database_instance(database_path)
         before = trusted_database_artifact_state(database_path)
-        assert window._selected_run_guid == guid
+        assert window.run_selection.guid == guid
 
         def fail(*_args, **_kwargs):
             raise RuntimeError(f"injected {failure_stage} failure")
@@ -79,8 +79,8 @@ def test_generation_start_failure_restores_loaded_view(tmp_path, monkeypatch, fa
             "Test Database Generation Failed", "Could not generate the test database.",
             f"injected {failure_stage} failure",
         )]
-        assert window._selected_run_guid == guid
-        assert window.selected_run_id == run_id
+        assert window.run_selection.guid == guid
+        assert window.run_selection.run_id == run_id
         assert window.measurementBox.text() == "signal"
         assert window._loaded_database_instance == accepted_instance
         assert not replacement_wal_is_quarantined(database_path)

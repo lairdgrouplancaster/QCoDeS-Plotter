@@ -191,7 +191,7 @@ def test_load_startup_failure_preserves_view_and_allows_retry(
     previous_before = _artifacts(previous)
     accepted_instance = window._loaded_database_instance
     accepted_runs = window.RunList.all_run_metadata()
-    accepted_selection = window._selected_run_guid
+    accepted_selection = window.run_selection.guid
     accepted_preview = window.infoBox.preview.database_path
     created_workers = []
     create_worker = window._database_loader.host.create_worker
@@ -216,7 +216,7 @@ def test_load_startup_failure_preserves_view_and_allows_retry(
     )]
     assert window._loaded_database_instance == accepted_instance
     assert window.RunList.all_run_metadata() == accepted_runs
-    assert window._selected_run_guid == accepted_selection
+    assert window.run_selection.guid == accepted_selection
     assert window.infoBox.preview.database_path == accepted_preview
     assert window.loadDatabaseButton.isEnabled()
     assert not window.databaseLoadFrame.isVisible()
@@ -247,7 +247,7 @@ def test_failed_publication_keeps_plots_only_if_rollback_succeeds(
     protected = {path: _artifacts(path) for path in (previous, target)}
     assert window.load_file(str(previous))
     _wait_published_metadata(window)
-    window.openPlot(window._selected_run_guid)
+    window.openPlot(window.run_selection.guid)
     _process_until(lambda: window.windows and hasattr(window.windows[0], "axis_data")
                    and not window.windows[0].worker.running)
     plot, = window.windows
@@ -394,7 +394,7 @@ def test_public_load_exclusive_lock_reports_error_and_allows_retry(
             item = window.RunList._item_for_guid(guid)
             window.RunList.setCurrentItem(item)
             item.setSelected(True)
-            _process_until(lambda: window._selected_run_guid == guid)
+            _process_until(lambda: window.run_selection.guid == guid)
             assert window.run_idBox.text() == str(window.RunList.run_id_for_guid(guid))
             assert len(errors) == 1
         assert _artifacts(target) == before
@@ -677,7 +677,7 @@ def test_refresh_startup_failure_preserves_reader_and_allows_retry(
     _wait_published_metadata(window)
     runs = window.RunList.all_run_metadata()
     service = window._trusted_read_service
-    selection = window._selected_run_guid
+    selection = window.run_selection.guid
     before = _artifacts(path)
     host = window._database_refresher.host
 
@@ -692,7 +692,7 @@ def test_refresh_startup_failure_preserves_reader_and_allows_retry(
     assert window._trusted_read_service is service
     assert service.accepted
     assert window.RunList.all_run_metadata() == runs
-    assert window._selected_run_guid == selection
+    assert window.run_selection.guid == selection
     assert _artifacts(path) == before
     assert len(errors) == 1
     assert errors[0][0] == "Refresh Failed"

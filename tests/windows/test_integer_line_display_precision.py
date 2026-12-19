@@ -45,7 +45,7 @@ def test_numeric_integer_readings_trigger_display_guard_and_export_exactly(tmp_p
         before = trusted_database_artifact_state(source)
         try:
             assert window.load_file(str(source))
-            wait_for(lambda: not window._database_load_active and window._selected_run_guid == guid)
+            wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
             window.openPlot(guid=guid, show=True)
             wait_for(lambda: len(window.windows) == 1)
             plot = window.windows[0]

@@ -50,6 +50,7 @@ from qplot.windows._widgets.details_tables import (
 )
 from qplot.windows._widgets.preview import PreviewTab
 from qplot.windows._widgets.treeWidgets import moreInfo
+from tests.support.windows.run_selection import seed_run_selection
 from tests.support.windows.trusted_derived_qt import (
     _FakeCoordinator as _FakeCoordinator,
 )
@@ -538,7 +539,7 @@ def _bind_real_detail_bridge(
         coordinator_factory,
     )
     window = _Window(instance, service, runs)
-    window._selected_run_guid = selected_guid
+    seed_run_selection(window, guid=selected_guid)
     bridge = TrustedDerivedQtBridge(window)
     bridge.bind_database(instance, runs, service)
     coordinator = bridge.coordinator
@@ -559,7 +560,7 @@ def _install_snapshot_session(
     coordinator: _FakeCoordinator,
     source: _BlockingSnapshotSource,
 ) -> tuple[TrustedSelectedRunDetail, TrustedSelectedDetailPublication]:
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     detail = _with_snapshot_source(_rich_selected_detail(1, "guid-1"), source)
     publication = _selected_detail_publication(bridge, coordinator, detail)
@@ -701,7 +702,7 @@ def test_many_snapshot_sessions_retain_only_current_source_and_replace_tree(
     session_count = 24
 
     try:
-        window._selected_run_guid = "guid-1"
+        seed_run_selection(window, guid="guid-1")
         bridge.select_run("guid-1")
         for session_index in range(session_count):
             prefix = f"session_{session_index:02d}_field_"
@@ -781,7 +782,7 @@ def test_many_snapshot_sessions_retain_only_current_source_and_replace_tree(
 
 def test_snapshot_diagnostic_without_source_is_still_accepted(bound_bridge) -> None:
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     detail = replace(
         _rich_selected_detail(1, "guid-1"),
@@ -995,7 +996,7 @@ def test_snapshot_batch_rechecks_selection_after_each_widget_publication(
 
     def accept_then_change_selection(page):
         accepted = accept(page)
-        window._selected_run_guid = "guid-2"
+        seed_run_selection(window, guid="guid-2")
         bridge.select_run("guid-2")
         return accepted
 
@@ -1172,7 +1173,7 @@ def test_reselection_rejects_stale_selected_detail_and_preserves_newer_tabs(
             lambda: any(run_id == 1 for run_id, _ in service.selected_submissions)
         )
 
-        window._selected_run_guid = "guid-2"
+        seed_run_selection(window, guid="guid-2")
         bridge.select_run("guid-2")
         bridge._apply_priority()
         first_release.set()
@@ -1223,7 +1224,7 @@ def test_selected_metadata_clears_count_in_overview_and_preview(bound_bridge):
     window.infoBox = info_box
     window.layout().addWidget(info_box)
     info_box.preview.set_trusted_derived_runs(window.RunList.all_run_metadata())
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     base = _publication(bridge, coordinator, "guid-1", TrustedWorkKind.METADATA)
 
@@ -1262,7 +1263,7 @@ def test_metadata_revision_change_invalidates_viewer_until_current_detail_arrive
     info_box = _TrackingSnapshotInfoBox(window)
     window.infoBox = info_box
     window.layout().addWidget(info_box)
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
 
     def selected_detail(text):
@@ -1331,7 +1332,7 @@ def test_selection_source_helper_database_and_shutdown_boundaries_invalidate_vie
     window, bridge, _coordinator, _runs = bound_bridge
     baseline = window.infoBox.full_value_invalidations
 
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     assert window.infoBox.full_value_invalidations == baseline + 1
 
@@ -1341,7 +1342,7 @@ def test_selection_source_helper_database_and_shutdown_boundaries_invalidate_vie
     bridge.helper_restarted()
     assert window.infoBox.full_value_invalidations == baseline + 3
 
-    window._selected_run_guid = "guid-2"
+    seed_run_selection(window, guid="guid-2")
     bridge.select_run("guid-2")
     assert window.infoBox.full_value_invalidations == baseline + 4
 
@@ -1428,7 +1429,7 @@ def test_worker_wakeups_are_coalesced_and_all_ui_mutation_is_on_gui_thread(
 ) -> None:
     window, bridge, coordinator, _runs = bound_bridge
     owner = threading.get_ident()
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     polls_before = coordinator.poll_count
     coordinator.pending.extend(
@@ -1499,7 +1500,7 @@ def test_selection_sort_scroll_and_resize_feed_stable_priority_without_rebuild(
 ) -> None:
     window, bridge, coordinator, _runs = bound_bridge
     original = coordinator
-    window._selected_run_guid = "guid-7"
+    seed_run_selection(window, guid="guid-7")
     window.RunList.sortItems(0, QtCore.Qt.SortOrder.DescendingOrder)
     window.RunList.scrollToTop()
     for _ in range(20):
@@ -1519,7 +1520,7 @@ def test_selection_sort_scroll_and_resize_feed_stable_priority_without_rebuild(
     assert bridge.coordinator is original
 
     prior_updates = len(coordinator.visible_updates)
-    window._selected_run_guid = "guid-3"
+    seed_run_selection(window, guid="guid-3")
     window.RunList.scrollToBottom()
     window.RunList.resize(520, 260)
     for _ in range(50):
@@ -1542,7 +1543,7 @@ def test_idle_append_adopts_current_sorted_view_before_first_new_claim(
     assert not coordinator.active
     assert coordinator.snapshot().pending_count == 0
 
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     window.RunList.sortItems(1, QtCore.Qt.SortOrder.AscendingOrder)
     window.RunList.scrollToTop()
     bridge._apply_priority()
@@ -1563,7 +1564,7 @@ def test_idle_append_adopts_current_sorted_view_before_first_new_claim(
     window.RunList.sortItems(1, QtCore.Qt.SortOrder.AscendingOrder)
     selected_item = window.RunList._item_for_guid("guid-32")
     assert selected_item is not None
-    window._selected_run_guid = "guid-32"
+    seed_run_selection(window, guid="guid-32")
     window.RunList.setCurrentItem(selected_item)
     window.RunList.scrollToItem(
         selected_item,
@@ -1620,7 +1621,7 @@ def test_reused_idle_coordinator_installs_new_database_priority_before_claim(
     selected_guid = "replacement-guid-121"
     selected_item = window.RunList._item_for_guid(selected_guid)
     assert selected_item is not None
-    window._selected_run_guid = selected_guid
+    seed_run_selection(window, guid=selected_guid)
     window.RunList.setCurrentItem(selected_item)
     window.RunList.scrollToBottom()
     _process_until(lambda: not bridge._priority_timer.isActive())
@@ -1679,7 +1680,7 @@ def test_old_database_and_unselected_publications_cannot_replace_selected_tabs(
     window.RunList.set_runs(second_runs)
     window._loaded_database_instance = second
     window._trusted_read_service = second_service
-    window._selected_run_guid = "guid-b"
+    seed_run_selection(window, guid="guid-b")
     bridge.bind_database(second, second_runs, second_service)
     bridge.select_run("guid-b")
     bridge._publish(old)
@@ -1841,7 +1842,7 @@ def test_live_facts_reconciliation_and_format_invalidation_are_narrow(
 
 def test_complex_preference_change_rejects_old_image_publications(bound_bridge, monkeypatch):
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     stale = [_publication(bridge, coordinator, "guid-1", kind)
              for kind in (TrustedWorkKind.THUMBNAIL, TrustedWorkKind.PREVIEW)]
@@ -1870,7 +1871,7 @@ def test_unsupported_and_malformed_images_are_bounded_and_nonfatal(
     bound_bridge,
 ) -> None:
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     bridge._publish(
         _publication(bridge, coordinator, "guid-1", TrustedWorkKind.METADATA)
@@ -2075,7 +2076,7 @@ def test_selecting_evicted_preview_requests_one_preview_only_replay(
     guid = "guid-1"
     for kind in TrustedWorkKind:
         coordinator.completed.add((0, kind))
-    window._selected_run_guid = guid
+    seed_run_selection(window, guid=guid)
     bridge._publish(_publication(bridge, coordinator, guid, TrustedWorkKind.METADATA))
     bridge._publish(
         _image_publication(bridge, coordinator, guid, TrustedWorkKind.THUMBNAIL)
@@ -2104,7 +2105,7 @@ def test_selecting_evicted_preview_requests_one_preview_only_replay(
 @pytest.mark.parametrize("boundary", ["rows", "details"])
 def test_selected_detail_publication_restores_reentrant_selection(bound_bridge, monkeypatch, boundary):
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     publication = _selected_detail_publication(
         bridge, coordinator, _rich_selected_detail(1, "guid-1"),
@@ -2118,14 +2119,14 @@ def test_selected_detail_publication_restores_reentrant_selection(bound_bridge, 
         nonlocal nested
         if not nested:
             nested = True
-            window._selected_run_guid = "guid-2"
+            seed_run_selection(window, guid="guid-2")
             bridge.select_run("guid-2")
         return original(value)
 
     monkeypatch.setattr(target, method, publish_then_reselect)
     bridge._publish_selected_detail(publication)
 
-    assert window._selected_run_guid == "guid-2"
+    assert window.run_selection.guid == "guid-2"
     assert window.infoBox.preview.current_guid == "guid-2"
     assert window.infoBox.active_detail is None
     assert bridge._selected_detail_publication is None
@@ -2134,7 +2135,7 @@ def test_selected_detail_publication_restores_reentrant_selection(bound_bridge, 
 @pytest.mark.parametrize("boundary", ["rows", "details"])
 def test_selected_detail_publication_rechecks_source_after_widgets(bound_bridge, monkeypatch, tmp_path, boundary):
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     publication = _selected_detail_publication(
         bridge, coordinator, _rich_selected_detail(1, "guid-1"),
@@ -2162,7 +2163,7 @@ def test_selected_detail_publication_rechecks_source_after_widgets(bound_bridge,
 @pytest.mark.parametrize("boundary", ["rows", "details"])
 def test_nested_newer_detail_for_same_guid_keeps_new_snapshot_session(bound_bridge, monkeypatch, boundary):
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     first_source = _BlockingSnapshotSource("first-session")
     second_source = _BlockingSnapshotSource("second-session")
@@ -2205,7 +2206,7 @@ def test_nested_newer_detail_for_same_guid_keeps_new_snapshot_session(bound_brid
 
 def test_detail_restoration_rechecks_source_and_preserves_newer_live_facts(bound_bridge, monkeypatch, tmp_path):
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     first = _selected_detail_publication(bridge, coordinator, _rich_selected_detail(1, "guid-1"))
     second = replace(first, selection_generation=8)
@@ -2244,7 +2245,7 @@ def test_detail_restoration_rechecks_source_and_preserves_newer_live_facts(bound
 
 def test_repeated_detail_reentry_is_bounded_and_clears_stale_display(bound_bridge, monkeypatch):
     window, bridge, coordinator, _runs = bound_bridge
-    window._selected_run_guid = "guid-1"
+    seed_run_selection(window, guid="guid-1")
     bridge.select_run("guid-1")
     publication = _selected_detail_publication(bridge, coordinator, _rich_selected_detail(1, "guid-1"))
     original = window.infoBox.set_snapshot_run_detail

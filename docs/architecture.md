@@ -172,6 +172,20 @@ work, how failures are reported, retries and coalescing, and source and path
 checks. Preview startup remains explicit, because a failed preview start is
 always logged and releases its slot only after failure feedback.
 
+`_run_selection.py` owns the main window's selected run: its run ID, GUID,
+opened dataset and dataset key, and the `WorkFence` that invalidates
+selected-run publication. Only `RunSelection` assigns these fields; the window
+and its collaborators read them through `window.run_selection`. Its operations
+are named for what callers mean: selecting a run row, entering a run ID,
+clearing, attaching or rebinding a dataset, releasing it, and capturing and
+restoring a snapshot for database-view rollback. The dataset and its key change
+together, attaching a dataset adopts its key's GUID, and a released dataset is
+detached before the window's closing policy, supplied once at construction,
+decides whether to close it. Three operations deliberately clear only part of
+the selection, preserving existing behaviour: a staged database publication
+keeps the dataset until it commits or rolls back, and replaced or discarded
+datasets clear the run ID but keep the GUID. The module has no Qt dependency.
+
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
 
@@ -1399,8 +1413,11 @@ URIs are frozen in `scripts/architecture_baseline.json`, so they can only fall.
 When a fix seems to need another counted pattern, move the invariant into the
 object that owns it: `blocked_signals` in `windows/_signal_blocking.py` for
 signal suppression, and `sqlite_read_only_uri` in `datahandling/readonly.py` for
-read-only URIs. The [testing guide](testing.md#architecture-ratchet) lists the
-commands.
+read-only URIs. Per-file counts of tests that write other objects' private
+attributes, monkeypatch private names or use defaulted lookups of private names
+are frozen in the same baseline, so tests reach owners through their public
+operations. The [testing guide](testing.md#architecture-ratchet) lists the
+rules and commands.
 
 ## Tests
 

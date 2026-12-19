@@ -58,6 +58,7 @@ from tests._database_refresh_fakes import RefreshObservations, seed_refresh
 from tests._shutdown_harness import attach_shutdown
 from tests.support.fences import advance_to
 from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.run_selection import run_selection, seed_run_selection
 
 
 class _FailedTrustedRequest:
@@ -281,14 +282,15 @@ class PreviewExportLifecycleTestCase(unittest.TestCase):
     class Harness(_CsvTaskHarness):
         def __init__(self, database_path):
             super().__init__(database_path)
-            self.ds = PreviewExportLifecycleTestCase.HeldDataset()
-            self._selected_dataset_key = DatasetKey(
-                self.fileTextbox.text(),
-                self.ds.guid,
+            dataset = PreviewExportLifecycleTestCase.HeldDataset()
+            seed_run_selection(
+                self,
+                dataset=dataset,
+                dataset_key=DatasetKey(self.fileTextbox.text(), dataset.guid),
             )
-            self.held_handle = DatasetHandle(self.ds)
+            self.held_handle = DatasetHandle(dataset)
             self.dataset_holder = {
-                self._selected_dataset_key: self.held_handle,
+                self.run_selection.dataset_key: self.held_handle,
             }
     def test_selected_preview_cancel_does_not_acquire_a_fresh_dataset(self):
         harness = self.Harness("preview.db")
@@ -304,9 +306,9 @@ class PreviewExportLifecycleTestCase(unittest.TestCase):
 
         self.assertFalse(hasattr(harness, "_export_task_manager"))
         self.assertFalse(harness.held_handle.closed)
-        self.assertFalse(harness.ds.conn.closed)
+        self.assertFalse(harness.run_selection.dataset.conn.closed)
         self.assertIs(
-            harness.dataset_holder[harness._selected_dataset_key],
+            harness.dataset_holder[harness.run_selection.dataset_key],
             harness.held_handle,
         )
         self.assertEqual(harness.error_messages, [])
@@ -335,9 +337,9 @@ class PreviewExportLifecycleTestCase(unittest.TestCase):
             self.assertFalse(list(Path(temp_dir).glob(".preview.csv.*")))
 
         self.assertFalse(harness.held_handle.closed)
-        self.assertFalse(harness.ds.conn.closed)
+        self.assertFalse(harness.run_selection.dataset.conn.closed)
         self.assertIs(
-            harness.dataset_holder[harness._selected_dataset_key],
+            harness.dataset_holder[harness.run_selection.dataset_key],
             harness.held_handle,
         )
         task = harness._export_task_manager.history[0]
@@ -441,6 +443,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             Path(f"{database_path}-wal").write_bytes(b"later wal")
 
             harness = type("Harness", (PlotActionsMixin,), {})()
+            run_selection(harness)
             harness.fileTextbox = type(
                 "Field",
                 (),
@@ -463,14 +466,14 @@ class DatasetHandleTestCase(unittest.TestCase):
         class Harness(PlotActionsMixin):
             def __init__(self, database_path, accepted):
                 self.fileTextbox = SimpleNamespace(text=lambda: str(database_path))
-                self.selected_run_id = 7
+                seed_run_selection(self, run_id=7)
                 self.RunList = SimpleNamespace(
                     all_run_metadata=lambda: {7: {"guid": "selected-guid"}}
                 )
                 self._loaded_database_instance = accepted
                 self._loaded_database_identity = accepted.identity
                 self.dataset_holder = {}
-                self.ds = None
+                seed_run_selection(self, dataset=None)
                 self.reload_checks = []
                 self.status_messages = []
                 self.error_messages = []
@@ -587,7 +590,7 @@ class DatasetHandleTestCase(unittest.TestCase):
     def test_open_preview_plot_keeps_the_guarded_plot_target_key(self):
         class Harness(PlotActionsMixin):
             def __init__(self, dataset, dataset_key, wal_path, replacement_wal):
-                self.ds = None
+                seed_run_selection(self, dataset=None)
                 self.dataset = dataset
                 self._plot_target_dataset_key = dataset_key
                 self.wal_path = wal_path
@@ -676,6 +679,7 @@ class DatasetHandleTestCase(unittest.TestCase):
 
         class Harness(PlotActionsMixin):
             def __init__(self):
+                run_selection(self)
                 self.dataset_holder = {}
                 self.config = Config()
                 self.status_messages = []
@@ -714,9 +718,10 @@ class DatasetHandleTestCase(unittest.TestCase):
 
         dataset = type("Dataset", (), {"guid": "guid", "conn": Connection()})()
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness.config = Config()
         harness.dataset_holder = {}
-        harness.ds = None
+        seed_run_selection(harness, dataset=None)
         harness.show_status = lambda *args: None
         key = DatasetKey("database.db", "guid")
         harness.dataset_holder[key] = DatasetHandle(dataset)
@@ -746,8 +751,9 @@ class DatasetHandleTestCase(unittest.TestCase):
                 database_identity=old_key.database_identity,
             )
             harness = type("Harness", (PlotActionsMixin,), {})()
+            run_selection(harness)
             harness.dataset_holder = {old_key: old_handle}
-            harness.ds = None
+            seed_run_selection(harness, dataset=None)
 
             os.replace(replacement_path, database_path)
             new_key = DatasetKey(database_path, "shared-guid")
@@ -781,9 +787,8 @@ class DatasetHandleTestCase(unittest.TestCase):
         window_a = Window(key_a)
         window_b = Window(key_b)
         harness = type("Harness", (PlotActionsMixin,), {})()
-        harness.ds = dataset_a
-        harness._selected_dataset_key = key_a
-        harness.selected_run_id = 1
+        run_selection(harness)
+        seed_run_selection(harness, run_id=1, dataset=dataset_a, dataset_key=key_a)
         harness.dataset_holder = {
             key_a: DatasetHandle(dataset_a),
             key_b: DatasetHandle(dataset_b),
@@ -792,9 +797,9 @@ class DatasetHandleTestCase(unittest.TestCase):
 
         harness._invalidate_database_runtime_state("database-a.db")
 
-        self.assertIsNone(harness.ds)
-        self.assertIsNone(harness._selected_dataset_key)
-        self.assertIsNone(harness.selected_run_id)
+        self.assertIsNone(harness.run_selection.dataset)
+        self.assertIsNone(harness.run_selection.dataset_key)
+        self.assertIsNone(harness.run_selection.run_id)
         self.assertTrue(window_a.closed)
         self.assertFalse(window_b.closed)
         self.assertTrue(dataset_a.conn.closed)
@@ -811,7 +816,8 @@ class DatasetHandleTestCase(unittest.TestCase):
         old_dataset = type("Dataset", (), {"conn": Connection()})()
         new_dataset = type("Dataset", (), {"conn": Connection()})()
         harness = type("Harness", (PlotActionsMixin,), {})()
-        harness.ds = old_dataset
+        run_selection(harness)
+        seed_run_selection(harness, dataset=old_dataset)
         harness.dataset_holder = {}
 
         harness._replace_selected_dataset(
@@ -911,9 +917,12 @@ class OpenPlotDatasetOwnershipTestCase(unittest.TestCase):
             self.spinBox = OpenPlotDatasetOwnershipTestCase.SpinBox()
             self.dataset_holder = {}
             self.windows = []
-            self.ds = dataset if selected else None
-            self._selected_dataset_key = (
-                self._current_dataset_key(dataset.guid) if selected else None
+            seed_run_selection(
+                self,
+                dataset=dataset if selected else None,
+                dataset_key=(
+                    self._current_dataset_key(dataset.guid) if selected else None
+                ),
             )
             self.loaded_dataset = dataset
             self.load_count = 0
@@ -1196,6 +1205,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
 
     def test_same_guid_in_two_databases_creates_distinct_cache_entries(self):
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness.dataset_holder = {}
         harness.config = self.Config()
         key_a = DatasetKey("database-a.db", "shared-guid")
@@ -1212,6 +1222,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
 
     def test_snapshot_selection_dispatches_plain_controller_path(self):
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness._database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
         harness.dispatched = []
         harness._update_snapshot_selected_run = harness.dispatched.append
@@ -1228,6 +1239,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         for access_mode in (None, "unknown-reader-mode"):
             with self.subTest(access_mode=access_mode):
                 harness = type("Harness", (PlotActionsMixin,), {})()
+                run_selection(harness)
                 harness._database_access_mode = access_mode
                 errors = []
                 harness.show_error = lambda *args, errors=errors: errors.append(args)
@@ -1270,21 +1282,20 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
                 self.cleared = True
 
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         old_dataset = self.Dataset("database.db", run_id=7)
         old_key = DatasetKey("database.db", old_dataset.guid)
         harness.fileTextbox = self.Field("database.db")
         harness.run_idBox = self.Field("7")
         harness.RunList = RunList()
         harness.infoBox = InfoBox()
-        harness.ds = old_dataset
-        harness._selected_dataset_key = old_key
-        harness.selected_run_id = 7
+        seed_run_selection(harness, run_id=7, dataset=old_dataset, dataset_key=old_key)
         harness.dataset_holder = {old_key: DatasetHandle(old_dataset)}
         harness._clear_selected_run_state()
 
-        self.assertIsNone(harness.ds)
-        self.assertIsNone(harness._selected_dataset_key)
-        self.assertIsNone(harness.selected_run_id)
+        self.assertIsNone(harness.run_selection.dataset)
+        self.assertIsNone(harness.run_selection.dataset_key)
+        self.assertIsNone(harness.run_selection.run_id)
         self.assertEqual(harness.run_idBox.text(), "")
         self.assertTrue(harness.RunList.selection_cleared)
         self.assertIsNone(harness.RunList.current_item)
@@ -1310,10 +1321,10 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         window_a.param = param
 
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness.fileTextbox = self.Field("database-b.db")
         harness.dataset_holder = {key_b: DatasetHandle(dataset_b)}
-        harness.ds = None
-        harness._selected_dataset_key = None
+        seed_run_selection(harness, dataset=None, dataset_key=None)
         harness.windows = [window_a]
         harness.spinBox = SpinBox()
         harness.status_messages = []
@@ -1370,14 +1381,14 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         param.depends_on_ = ("x",)
 
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness.fileTextbox = self.Field(key_b.database_path)
         harness.spinBox = SpinBox()
         harness.config = object()
         harness.threadPool = object()
         harness.dataset_holder = {key_b: DatasetHandle(dataset_b)}
         harness.windows = []
-        harness.ds = None
-        harness._selected_dataset_key = None
+        seed_run_selection(harness, dataset=None, dataset_key=None)
         harness._load_dataset = lambda key: (
             dataset_a if key == key_a else self.fail(f"unexpected dataset load: {key}")
         )
@@ -1426,6 +1437,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         source.axis_dropdown = {"x": Combo("x"), "y": Combo("signal")}
 
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness.windows = [target, source]
 
         harness.get_1d_wins(target)
@@ -1481,6 +1493,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         target.update_line_picker = lambda wins: candidates.extend(wins)
 
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness.windows = [target, first_cut, second_cut]
 
         harness.get_1d_wins(target)
@@ -1490,6 +1503,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
 
     def test_closing_one_database_plot_keeps_other_database_handle(self):
         harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
         harness.config = self.Config()
         harness.status_messages = []
         harness.show_status = lambda message, timeout=5000: (
@@ -2135,6 +2149,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             closeEvent = main_window.MainWindow.closeEvent
 
             def __init__(self):
+                run_selection(self)
                 self.config = FakeConfig()
                 self.startupDatabaseTimer = Timer()
                 seed_load(self, worker=Worker())
@@ -2675,8 +2690,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
                 self.fileTextbox = Field("test.db")
                 self.run_idBox = Field("7")
                 self.measurementBox = Field("x")
-                self.selected_run_id = 7
-                self.ds = object()
+                seed_run_selection(self, run_id=7, dataset=object())
                 self.localLastFile = "test.db"
                 self.dataset_handle = DatasetHandle(object(), delete_timer=Timer())
                 self.dataset_holder = {"guid": self.dataset_handle}
@@ -2697,8 +2711,8 @@ class CloseAllPlotsTestCase(unittest.TestCase):
         self.assertEqual(harness.fileTextbox.text(), "")
         self.assertEqual(harness.run_idBox.text(), "")
         self.assertEqual(harness.measurementBox.text(), "*")
-        self.assertIsNone(harness.selected_run_id)
-        self.assertIsNone(harness.ds)
+        self.assertIsNone(harness.run_selection.run_id)
+        self.assertIsNone(harness.run_selection.dataset)
         self.assertIsNone(harness.localLastFile)
         self.assertTrue(del_timer.stopped)
         self.assertEqual(harness.dataset_holder, {})
@@ -2953,8 +2967,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             self.fileTextbox = DatabaseLoadUiTestCase.Field()
             self.run_idBox = DatabaseLoadUiTestCase.Field()
             self.measurementBox = DatabaseLoadUiTestCase.Field()
-            self.selected_run_id = 3
-            self.ds = object()
+            seed_run_selection(self, run_id=3, dataset=object())
             self.RunList = DatabaseLoadUiTestCase.RunList()
             self.infoBox = DatabaseLoadUiTestCase.InfoBox()
             self.monitor = DatabaseLoadUiTestCase.Timer()
@@ -3001,8 +3014,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             "path": harness.fileTextbox.text(),
             "run_id": harness.run_idBox.text(),
             "measurement": harness.measurementBox.text(),
-            "selected_run_id": harness.selected_run_id,
-            "dataset": harness.ds,
+            "selected_run_id": harness.run_selection.run_id,
+            "dataset": harness.run_selection.dataset,
             "runs": harness.RunList.runs,
             "selected_ids": harness.RunList.selected_ids,
             "selection_cleared": harness.RunList.selection_cleared,
@@ -3025,8 +3038,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         harness.fileTextbox.setText("database-a.db")
         harness.run_idBox.setText("5")
         harness.measurementBox.setText("signal")
-        harness.selected_run_id = 5
-        harness.ds = object()
+        seed_run_selection(harness, run_id=5, dataset=object())
         harness.RunList.runs = old_runs
         harness.RunList.selected_ids = [5]
         harness.infoBox.preview.set_database_runs("database-a.db", old_runs)
@@ -3856,6 +3868,7 @@ class RefreshMainEmptyDatabaseTestCase(unittest.TestCase):
 
         def __init__(self):
             super().__init__()
+            run_selection(self)
             seed_refresh(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("empty.db")
             self.RunList = RefreshMainEmptyDatabaseTestCase.RunList()
@@ -4037,6 +4050,7 @@ class RefreshMainPreviewUpdateTestCase(unittest.TestCase):
 
         def __init__(self, updated_runs):
             super().__init__()
+            run_selection(self)
             seed_refresh(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
             self.RunList = RefreshMainPreviewUpdateTestCase.RunList(updated_runs)
@@ -4152,15 +4166,17 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
             self.RunList = RefreshMainLiveDetailsTestCase.RunList()
             self.infoBox = RefreshMainLiveDetailsTestCase.InfoBox()
-            self.ds = RefreshMainLiveDetailsTestCase.StaleDataset()
-            self._selected_dataset_key = SimpleNamespace(guid=self.ds.guid)
+            dataset = RefreshMainLiveDetailsTestCase.StaleDataset()
+            seed_run_selection(
+                self, dataset=dataset, dataset_key=SimpleNamespace(guid=dataset.guid),
+            )
             self.status_messages = []
             self.sync_count = 0
             seed_refresh(self, generation=4)
             seed_refresh(self, active=True)
 
             initial_metadata = {
-                "guid": self.ds.guid,
+                "guid": self.run_selection.dataset.guid,
                 "is_completed": False,
                 "result_count": 1,
                 "run_timestamp": 100.0,
@@ -4174,10 +4190,10 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
                         "Data points": 1,
                         "signal": {"label": "Signal", "unit": "V"},
                     },
-                    "MetaData": self.ds.metadata,
-                    "Snapshot": self.ds.snapshot,
+                    "MetaData": self.run_selection.dataset.metadata,
+                    "Snapshot": self.run_selection.dataset.snapshot,
                 },
-                self.ds,
+                self.run_selection.dataset,
                 run_metadata=initial_metadata,
             )
 
@@ -4207,7 +4223,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
         static_parameter_item = details.parameters.item(1, 0)
         static_metadata_item = details.metadata.topLevelItem(0)
         static_raw_item = details.raw.topLevelItem(0)
-        initial_parameter_reads = harness.ds.parameter_reads
+        initial_parameter_reads = harness.run_selection.dataset.parameter_reads
 
         running_metadata = {
             "guid": "selected-guid",
@@ -4222,8 +4238,8 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
         running_overview = harness.overview_values(details)
         self.assertEqual(running_overview["Status"], "Running (unknown)")
         self.assertEqual(running_overview["Data points"], "1")
-        self.assertEqual(harness.ds.number_of_results, 1)
-        self.assertTrue(harness.ds.running)
+        self.assertEqual(harness.run_selection.dataset.number_of_results, 1)
+        self.assertTrue(harness.run_selection.dataset.running)
 
         completed_metadata = {
             "guid": "selected-guid",
@@ -4245,10 +4261,10 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             completed_overview["Completed"],
             details._run_timestamp(None, completed_metadata, "completed_timestamp"),
         )
-        self.assertTrue(harness.ds.running)
-        self.assertFalse(harness.ds.completed)
-        self.assertEqual(harness.ds.number_of_results, 1)
-        self.assertEqual(harness.ds.parameter_reads, initial_parameter_reads)
+        self.assertTrue(harness.run_selection.dataset.running)
+        self.assertFalse(harness.run_selection.dataset.completed)
+        self.assertEqual(harness.run_selection.dataset.number_of_results, 1)
+        self.assertEqual(harness.run_selection.dataset.parameter_reads, initial_parameter_reads)
         self.assertEqual(details.currentWidget(), details.metadata)
         self.assertTrue(details.parameters.item(1, 0).isSelected())
         self.assertIs(details.parameters.item(1, 0), static_parameter_item)
@@ -4281,8 +4297,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
         harness._apply_database_refresh_result({}, {})
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
 
-        harness._selected_dataset_key = None
-        harness.ds = None
+        seed_run_selection(harness, dataset=None, dataset_key=None)
         harness.RunList.updated_runs = {
             7: {
                 "guid": "selected-guid",
@@ -4364,6 +4379,7 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
 
         def __init__(self, auto_plot_checked):
             super().__init__()
+            run_selection(self)
             seed_refresh(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
             self.RunList = RefreshMainAutoPlotTestCase.RunList()

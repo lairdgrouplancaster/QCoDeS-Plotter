@@ -122,10 +122,10 @@ def test_thumbnail_completion_preserves_latest_selection(preview_window, selecti
     window, guids = preview_window
     _launch_then_select(window, guids, selection)
     expected = None if selection == "cleared" else guids[selection == "second"]
-    assert window._selected_run_guid == expected
+    assert window.run_selection.guid == expected
     assert window.infoBox.preview.current_guid == expected
-    assert window.selected_run_id == (None if expected is None else 1 + (selection == "second"))
-    assert window.ds is None
+    assert window.run_selection.run_id == (None if expected is None else 1 + (selection == "second"))
+    assert window.run_selection.dataset is None
 
 
 @pytest.mark.parametrize("action", ["preview_csv", "selected_all"])

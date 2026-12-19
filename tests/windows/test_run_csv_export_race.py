@@ -30,6 +30,7 @@ from tests.support.windows.plot_integration import configure_temp_qplot, wait_fo
 from tests.support.windows.run_csv_export_race import (
     _create_run as _create_run,
 )
+from tests.support.windows.run_selection import seed_run_selection
 
 
 class _RunCsvWindow(MainWindow):
@@ -58,7 +59,7 @@ class _RunCsvWindow(MainWindow):
             and not detail_channel(self, True).active
         ))
         self.monitor.stop()
-        assert self.selected_run_id == run_id
+        assert self.run_selection.run_id == run_id
         assert self.RunList.run_id_for_guid(guid) == run_id
         assert self._database_access_mode == TRUSTED_LIVE_MODE
         self.measurementBox.setText("*")
@@ -166,8 +167,11 @@ def test_run_csv_exports_real_measurements_consistently(
             selected = harness._load_run_csv_dataset(
                 harness._current_dataset_key(guid)
             )
-            harness.ds = selected
-            harness._selected_dataset_key = harness._current_dataset_key(guid)
+            seed_run_selection(
+                harness,
+                dataset=selected,
+                dataset_key=harness._current_dataset_key(guid),
+            )
 
         request = harness._run_csv_export_request()
         expected_names = names if selection == "*" else [names[int(selection) - 1]]
@@ -381,7 +385,7 @@ def test_array_csv_exports_every_sample(tmp_path, export_path, mixed, kind):
 
     destination = tmp_path / "export.csv"
     harness = _RunCsvWindow(source, destination, run_id, guid)
-    harness._selected_run_guid = guid
+    seed_run_selection(harness, guid=guid)
     if mixed:
         harness.RunList._item_for_guid(guid).run_metadata["measure_parameters"].append("temperature")
     source_before = _artifact_state(source)

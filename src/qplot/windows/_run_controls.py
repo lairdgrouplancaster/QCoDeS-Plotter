@@ -133,8 +133,6 @@ class RunControlsMixin:
         self.runIdLabel = qtw.QLabel("Run:")
         sublayout.addWidget(self.runIdLabel)
 
-        self.selected_run_id = None
-
         self.run_idBox = qtw.QLineEdit()
         self.run_idBox.setMaximumWidth(58)
         self.run_idBox.setFixedWidth(58)
@@ -782,32 +780,19 @@ class RunControlsMixin:
         Updates the run ID target entered into the run text box.
 
         """
-        cancel_selected_detail = getattr(
-            self,
-            "_cancel_selected_run_detail",
-            None,
-        )
-        if callable(cancel_selected_detail):
-            cancel_selected_detail()
-        self._selected_run_guid = None
+        self.run_selection.fence.advance()
         self.RunList.blockSignals(True)
         self.RunList.clearSelection()
         self.RunList.blockSignals(False)
-        release_selected = getattr(self, "_release_selected_dataset", None)
-        if callable(release_selected):
-            release_selected()
-        else:
-            self.ds = None
-            self._selected_dataset_key = None
+        try:
+            run_id = int(text)
+        except ValueError:
+            run_id = None
+        self.run_selection.enter_run_id(run_id)
         self.infoBox.clear()
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.request_priority_update()
-
-        try:
-            self.selected_run_id = int(text)
-        except ValueError:
-            self.selected_run_id = None
 
     @QtCore.pyqtSlot()
     def _open_entered_run(self):
@@ -824,11 +809,12 @@ class RunControlsMixin:
         Selects the typed run ID in the table if it is currently visible.
 
         """
-        if self.selected_run_id is None:
+        run_id = self.run_selection.run_id
+        if run_id is None:
             return
 
         matches = self.RunList.findItems(
-            str(self.selected_run_id),
+            str(run_id),
             QtCore.Qt.MatchFlag.MatchExactly,
             0,
             )

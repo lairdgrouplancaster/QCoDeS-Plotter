@@ -91,7 +91,7 @@ def test_automatic_replacement_closes_native_menu_levels(color_cut, tmp_path, ta
         replacement.rename(source)
         protected[source] = replacement_state
         main.spinBox.setValue(.1)
-        wait_for(lambda: not main._database_load_active and main._selected_run_guid == guid)
+        wait_for(lambda: not main._database_load_active and main.run_selection.guid == guid)
         assert target._closed and target not in main.windows
         assert sip.isdeleted(target) or not target.isVisible()
         assert all(sip.isdeleted(popup) or not popup.isVisible() for popup in menus)

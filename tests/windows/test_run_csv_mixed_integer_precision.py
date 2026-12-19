@@ -91,7 +91,7 @@ def test_actual_run_csv_preserves_mixed_integers(tmp_path, monkeypatch, layout, 
         assert window.load_file(str(path))
         wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
         window.monitor.stop()
-        assert window.selected_run_id == run_id
+        assert window.run_selection.run_id == run_id
 
         for selection in ("1", "*"):
             target = tmp_path / f"mixed-{selection.replace('*', 'all')}.csv"

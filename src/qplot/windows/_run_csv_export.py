@@ -27,7 +27,7 @@ def run_export_request(window):
     if not database_path:
         window.show_status("Load a database before exporting.", 5000)
         return None
-    run_id = window.selected_run_id
+    run_id = window.run_selection.run_id
     if run_id is None:
         window.show_status("Select or enter a Run ID before exporting.", 5000)
         return None
@@ -37,7 +37,7 @@ def run_export_request(window):
         return None
     metadata = window._run_metadata_for_id(run_id)
     guid = metadata.get("guid")
-    dataset = getattr(window, "ds", None)
+    dataset = window.run_selection.dataset
     if not guid and dataset is not None and getattr(dataset, "run_id", None) == run_id:
         guid = dataset.guid
     if not guid:

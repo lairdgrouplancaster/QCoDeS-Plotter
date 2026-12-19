@@ -452,12 +452,6 @@ class DatabaseActionsMixin:
         return True
 
 
-    def _cancel_selected_run_detail(self):
-        """Invalidate synchronous selection publication; the bridge owns work."""
-        self._database_selected_run_generation = (
-            getattr(self, "_database_selected_run_generation", 0) + 1
-        )
-
     def _database_generation_transaction_blocks_path(self, database_path=None):
         """Return whether a publication transaction blocks database actions.
 
@@ -726,7 +720,7 @@ class DatabaseActionsMixin:
         if callable(cancel_detail_load):
             cancel_detail_load()
         DatabaseActionsMixin._cancel_database_refresh(self)
-        DatabaseActionsMixin._cancel_selected_run_detail(self)
+        self.run_selection.fence.advance()
         DatabaseActionsMixin._cancel_database_info(self)
         DatabaseActionsMixin._retire_all_trusted_read_services(self)
 
@@ -747,14 +741,7 @@ class DatabaseActionsMixin:
         self.fileTextbox.setText("")
         self.run_idBox.setText("")
         self.measurementBox.setText("*")
-        self.selected_run_id = None
-        self._selected_run_guid = None
-        release_selected = getattr(self, "_release_selected_dataset", None)
-        if callable(release_selected):
-            release_selected()
-        else:
-            self.ds = None
-            self._selected_dataset_key = None
+        self.run_selection.clear()
         self.localLastFile = None
 
         close_handles = getattr(self, "_close_all_dataset_handles", None)
@@ -1173,7 +1160,7 @@ class DatabaseActionsMixin:
                 # after the header was read. Only the extra completed selection
                 # can receive cheap field enrichment without a source change.
                 if (unchanged_bootstrap_source and metadata.get("is_completed")
-                        and guid == getattr(self, "_selected_run_guid", None)):
+                        and guid == self.run_selection.guid):
                     unchanged_completed_run = run_id
             updated_runs.update(update_runs(remaining_statuses))
         if updated_runs:
@@ -1449,14 +1436,7 @@ class DatabaseActionsMixin:
             if callable(set_measurement):
                 set_measurement("*")
 
-            self.selected_run_id = None
-            self._selected_run_guid = None
-            release_selected = getattr(self, "_release_selected_dataset", None)
-            if callable(release_selected):
-                release_selected()
-            else:
-                self.ds = None
-                self._selected_dataset_key = None
+            self.run_selection.clear()
 
             if run_list is not None:
                 clear_selection = getattr(run_list, "clearSelection", None)
@@ -1891,8 +1871,8 @@ class DatabaseActionsMixin:
                 round(self._main_refresh_interval() * 1000),
             )
 
-        selected_dataset = getattr(self, "ds", None)
-        selected_guid = getattr(self, "_selected_run_guid", None)
+        selected_dataset = self.run_selection.dataset
+        selected_guid = self.run_selection.guid
         if selected_guid is None:
             selected_guid = getattr(selected_dataset, "guid", None)
         if selected_guid is None:
@@ -1917,7 +1897,7 @@ class DatabaseActionsMixin:
             database_path=str(abspath),
             original_instance=loaded_instance,
             selected_guid=selected_guid,
-            selected_run_id=getattr(self, "selected_run_id", None),
+            selected_run_id=self.run_selection.run_id,
             run_id_text=run_id_box.text() if run_id_box is not None else "",
             measurement_text=(
                 measurement_box.text() if measurement_box is not None else "*"
@@ -1959,7 +1939,7 @@ class DatabaseActionsMixin:
         self._loaded_database_instance = None
         DatabaseActionsMixin._cancel_database_refresh(self)
         self._cancel_database_detail_load()
-        DatabaseActionsMixin._cancel_selected_run_detail(self)
+        self.run_selection.fence.advance()
         DatabaseActionsMixin._cancel_database_info(self)
         active_service = getattr(self, "_trusted_read_service", None)
         self._trusted_read_service = None
@@ -2008,19 +1988,10 @@ class DatabaseActionsMixin:
         """
         self.run_idBox.setText("")
         self.measurementBox.setText("*")
-        self.selected_run_id = None
-        self._selected_run_guid = None
         if release_selected:
-            release_selected_dataset = getattr(
-                self,
-                "_release_selected_dataset",
-                None,
-            )
-            if callable(release_selected_dataset):
-                release_selected_dataset()
-            else:
-                self.ds = None
-                self._selected_dataset_key = None
+            self.run_selection.clear()
+        else:
+            self.run_selection.forget_run_identity()
 
         self.RunList.clearSelection()
         self.RunList.clear()
@@ -2056,10 +2027,7 @@ class DatabaseActionsMixin:
             runs=dict(self.RunList.all_run_metadata()),
             run_id_text=self.run_idBox.text(),
             measurement_text=self.measurementBox.text(),
-            selected_run_id=getattr(self, "selected_run_id", None),
-            selected_run_guid=getattr(self, "_selected_run_guid", None),
-            selected_dataset=getattr(self, "ds", None),
-            selected_dataset_key=getattr(self, "_selected_dataset_key", None),
+            selection=self.run_selection.snapshot(),
             local_last_file=getattr(self, "localLastFile", ""),
             preview_path=self.infoBox.preview.database_path,
             trusted_service=getattr(self, "_trusted_read_service", None),
@@ -2116,16 +2084,7 @@ class DatabaseActionsMixin:
         if callable(clear_database_cache):
             clear_database_cache()
         self.infoBox.scrollToTop()
-        release_selected = getattr(
-            self,
-            "_release_selected_dataset",
-            None,
-        )
-        if callable(release_selected):
-            release_selected()
-        else:
-            self.ds = None
-            self._selected_dataset_key = None
+        self.run_selection.release_dataset()
 
 
     def _restore_database_load_publication(
@@ -2140,10 +2099,7 @@ class DatabaseActionsMixin:
         self._database_fallback_reason = snapshot.fallback_reason
         self._loaded_database_identity = snapshot.database_identity
         self._loaded_database_instance = snapshot.database_instance
-        self.selected_run_id = snapshot.selected_run_id
-        self._selected_run_guid = snapshot.selected_run_guid
-        self.ds = snapshot.selected_dataset
-        self._selected_dataset_key = snapshot.selected_dataset_key
+        self.run_selection.restore(snapshot.selection)
         self.localLastFile = snapshot.local_last_file
         self.run_idBox.setText(snapshot.run_id_text)
         self.measurementBox.setText(snapshot.measurement_text)
@@ -2269,13 +2225,13 @@ class DatabaseActionsMixin:
                 self._start_database_detail_load(rollback_path, rollback_runs)
                 if (
                         publication_snapshot.access_mode == TRUSTED_LIVE_MODE
-                        and publication_snapshot.selected_run_guid
+                        and publication_snapshot.selection.guid
                         and callable(
                             getattr(self.RunList, "_item_for_guid", None)
                         )
                         ):
                     self._update_trusted_selected_run(
-                        publication_snapshot.selected_run_guid
+                        publication_snapshot.selection.guid
                     )
 
         if publication.error is not None:
@@ -2650,12 +2606,12 @@ class DatabaseActionsMixin:
             if not live_only:
                 return
 
-        guid = getattr(self, "_selected_run_guid", None)
-        selected_key = getattr(self, "_selected_dataset_key", None)
+        selection = self.run_selection
+        guid = selection.guid
         if not guid:
-            guid = getattr(selected_key, "guid", None)
+            guid = getattr(selection.dataset_key, "guid", None)
         if not guid:
-            guid = getattr(getattr(self, "ds", None), "guid", None)
+            guid = getattr(selection.dataset, "guid", None)
         if not guid:
             return
 
@@ -2689,12 +2645,13 @@ class DatabaseActionsMixin:
         The generation/GUID/run checks therefore belong on every side of each
         publication boundary, not only at worker callback dispatch.
         """
-        if generation != getattr(self, "_database_selected_run_generation", 0):
+        selection = self.run_selection
+        if not selection.fence.current(generation):
             return None
-        if str(guid) != getattr(self, "_selected_run_guid", None):
+        if str(guid) != selection.guid:
             return None
         try:
-            selected_run_id = int(getattr(self, "selected_run_id", -1))
+            selected_run_id = int(selection.run_id)
             expected_run_id = int(run_id)
         except (TypeError, ValueError, OverflowError):
             return None
@@ -2735,13 +2692,9 @@ class DatabaseActionsMixin:
         try:
             for _attempt in range(4):
                 self._selected_run_restore_pending = False
-                generation = getattr(
-                    self,
-                    "_database_selected_run_generation",
-                    0,
-                )
-                guid = getattr(self, "_selected_run_guid", None)
-                run_id = getattr(self, "selected_run_id", None)
+                generation = self.run_selection.fence.generation
+                guid = self.run_selection.guid
+                run_id = self.run_selection.run_id
                 instance = getattr(self, "_loaded_database_instance", None)
                 if not guid or not isinstance(instance, DatabaseInstance):
                     break
@@ -2789,20 +2742,13 @@ class DatabaseActionsMixin:
         Keep the captured generation through dataset-release and widget
         callbacks. Each caller still revalidates it at its publication fences.
         """
-        DatabaseActionsMixin._cancel_selected_run_detail(self)
-        generation = self._database_selected_run_generation
+        self.run_selection.fence.advance()
+        generation = self.run_selection.fence.generation
         metadata = dict(getattr(item, "run_metadata", {}) or {})
         metadata.setdefault("run_id", run_id)
         metadata.setdefault("guid", str(guid))
 
-        self._selected_run_guid = str(guid)
-        self.selected_run_id = run_id
-        release_selected = getattr(self, "_release_selected_dataset", None)
-        if callable(release_selected):
-            release_selected()
-        else:
-            self.ds = None
-            self._selected_dataset_key = None
+        self.run_selection.select_run(run_id, guid)
         blocked = self.run_idBox.blockSignals(True)
         try:
             self.run_idBox.setText(str(run_id))

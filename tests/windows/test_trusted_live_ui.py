@@ -37,10 +37,12 @@ from qplot.windows import _plot_actions as plot_actions
 from qplot.windows import _run_controls as run_controls
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
+from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
 from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.fences import advance_to
+from tests.support.windows.run_selection import run_selection, seed_run_selection
 from tests.support.windows.trusted_live_ui import (
     _Button as _Button,
 )
@@ -114,8 +116,7 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         self._shutdown_started = False
         self._shutdown_ready = False
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-        self._selected_run_guid = "guid-1"
-        self.selected_run_id = 1
+        seed_run_selection(self, run_id=1, guid="guid-1")
         self.fileTextbox = _Field("refresh.db")
         accepted_instance = database_instance(self.fileTextbox.text())
         seed_refresh(self, instance=accepted_instance)
@@ -162,13 +163,13 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
     def updateSelected(self, guid: str) -> None:
         if not self._database_generation_read_allowed(notify=False):
             return
-        self._selected_run_guid = str(guid)
+        seed_run_selection(self, guid=str(guid))
         self.selection_updates.append(str(guid))
 
     def clear_non_single_run_selection(self) -> None:
         if not self._database_generation_read_allowed(notify=False):
             return
-        self._selected_run_guid = None
+        seed_run_selection(self, guid=None)
         self.selection_updates.append(None)
 
     def dispose(self) -> None:
@@ -229,7 +230,7 @@ def test_refresh_publication_replays_selection_changed_during_qt_yield():
                 source,
             )
 
-        assert harness._selected_run_guid == "guid-2"
+        assert harness.run_selection.guid == "guid-2"
         assert harness.selection_updates == ["guid-2"]
         assert source.acknowledgements == 1
         assert source.rejections == []
@@ -303,7 +304,7 @@ def test_refresh_publication_abort_rolls_back_partial_page_and_cursor():
         assert harness.RunList._item_for_guid("guid-252") is None
         assert harness._database_refresh_staged_new_runs == {}
         assert harness.RunList.selectedItems() == []
-        assert harness._selected_run_guid is None
+        assert harness.run_selection.guid is None
         assert harness.selection_updates == [None]
     finally:
         harness.dispose()
@@ -497,7 +498,7 @@ def test_trusted_refresh_updates_selected_completed_row_and_reloads_detail(uncha
             seed_refresh(self, publication_active=False)
             self._test_database_replacement_state = None
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-            self._selected_run_guid = "selected-guid"
+            seed_run_selection(self, guid="selected-guid")
             self.RunList = treeWidgets.RunList()
             self.RunList.addRuns(
                 {
@@ -670,12 +671,10 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
         self._loaded_database_identity = instance.identity
         self._trusted_read_service = service
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-        self._database_selected_run_generation = 8
-        self._selected_run_guid = None
+        selection = run_selection(self, close_dataset=self._count_released_dataset)
+        advance_to(selection.fence, 8)
         self._snapshot_setpoint_summary_cache = {"guid-7": object()}
-        self._selected_dataset_key = object()
-        self.selected_run_id = None
-        self.ds = object()
+        seed_run_selection(self, run_id=None, guid=None, dataset=object(), dataset_key=object())
 
         self.fileTextbox = _Field(instance.logical_path)
         self.run_idBox = _Field()
@@ -687,10 +686,10 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
         self.released_datasets = 0
         self.reloads = []
 
-    def _release_selected_dataset(self) -> None:
-        self.released_datasets += 1
-        self.ds = None
-        self._selected_dataset_key = None
+    def _count_released_dataset(self, _dataset, *, context) -> bool:
+        if context == SELECTED_DATASET_CLEANUP:
+            self.released_datasets += 1
+        return False
 
     def _prioritize_database_detail_runs(self, run_ids=None) -> None:
         if run_ids is None:
@@ -740,7 +739,7 @@ def test_trusted_selection_uses_only_current_bridge(bridge_available):
         assert harness._update_trusted_selected_run("guid-7")
     old_worker.assert_not_called()
     dataset_loader.assert_not_called()
-    assert harness.ds is None
+    assert harness.run_selection.dataset is None
     assert not harness.databaseDetailThreadPool.started
     assert bridge.selections == (["guid-7"] if bridge_available else [])
     if not bridge_available:
@@ -770,8 +769,8 @@ def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, s
     with patch.object(database_actions, "database_instance", return_value=instance):
         plot_actions.PlotActionsMixin.updateSelected(harness, "guid-7")
 
-    assert harness._selected_run_guid == "guid-8"
-    assert harness.selected_run_id == 8
+    assert harness.run_selection.guid == "guid-8"
+    assert harness.run_selection.run_id == 8
     assert harness.run_idBox.text() == "8"
     assert harness.run_idBox.signals_blocked is signals_blocked
     assert harness.infoBox.visible[1]["guid"] == "guid-8"
@@ -859,10 +858,7 @@ class _TrustedPreviewBoundaryHarness(
         detail_channel(self, True).active = False
         detail_channel(self, True).worker = None
         detail_channel(self, True).instance = None
-        self.ds = None
-        self._selected_dataset_key = None
-        self.selected_run_id = None
-        self._selected_run_guid = None
+        seed_run_selection(self, run_id=None, guid=None, dataset=None, dataset_key=None)
 
     def select_default_run(self) -> None:
         database_actions.DatabaseActionsMixin.select_default_run(self)
@@ -945,10 +941,7 @@ class _TrustedActionHarness(plot_actions.PlotActionsMixin):
         self._loaded_database_identity = instance.identity
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         self._trusted_read_service = service
-        self._selected_run_guid = guid
-        self.selected_run_id = 7
-        self.ds = None
-        self._selected_dataset_key = None
+        seed_run_selection(self, run_id=7, guid=guid, dataset=None, dataset_key=None)
         self.dataset_holder = {}
         self.RunList = _ActionRunList(7, guid)
         self.windows = []
@@ -1151,8 +1144,8 @@ def test_snapshot_selection_is_basic_only_and_starts_no_detail_snapshot(tmp_path
                 },
             )
         ]
-        assert harness.ds is None
-        assert harness._selected_dataset_key is None
+        assert harness.run_selection.dataset is None
+        assert harness.run_selection.dataset_key is None
         assert harness.prioritized == [[7]]
         selected_worker.assert_not_called()
         detail_pool_start.assert_not_called()
@@ -1238,8 +1231,8 @@ def test_snapshot_basic_only_publication_restores_reentrant_selection():
     selected_worker.assert_not_called()
     pool_start.assert_not_called()
     assert harness.infoBox.reentered
-    assert harness._selected_run_guid == "guid-8"
-    assert harness.selected_run_id == 8
+    assert harness.run_selection.guid == "guid-8"
+    assert harness.run_selection.run_id == 8
     assert harness.infoBox.visible == ("snapshot-unavailable", "guid-8")
 
 
@@ -1273,18 +1266,18 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
             plot_actions.PlotActionsMixin._defer_trusted_plot_action
         )
         open_selected_run_all = plot_actions.PlotActionsMixin.open_selected_run_all
-        _cancel_selected_run_detail = (
-            database_actions.DatabaseActionsMixin._cancel_selected_run_detail
-        )
 
         def __init__(self) -> None:
             self.RunList = RunList()
             self.infoBox = InfoBox()
-            self.ds = object()
-            self._selected_dataset_key = object()
-            self._selected_run_guid = "guid-a"
-            self.selected_run_id = 1
-            self._database_selected_run_generation = 8
+            seed_run_selection(
+                self,
+                run_id=1,
+                guid="guid-a",
+                dataset=object(),
+                dataset_key=object(),
+            )
+            advance_to(run_selection(self).fence, 8)
             self.fileTextbox = _Field("typed.db")
             self.opened = []
             self.status_messages = []
@@ -1300,11 +1293,11 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
     harness.update_run_id("2")
     harness.open_selected_run_all()
 
-    assert harness._database_selected_run_generation == 9
-    assert harness._selected_run_guid is None
-    assert harness.selected_run_id == 2
-    assert harness.ds is None
-    assert harness._selected_dataset_key is None
+    assert harness.run_selection.fence.generation == 9
+    assert harness.run_selection.guid is None
+    assert harness.run_selection.run_id == 2
+    assert harness.run_selection.dataset is None
+    assert harness.run_selection.dataset_key is None
     assert harness.RunList.selection_cleared
     assert harness.infoBox.events == ["clear"]
     assert harness.opened == []
@@ -1372,6 +1365,7 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
 
     class Harness(database_actions.DatabaseActionsMixin):
         def __init__(self):
+            run_selection(self)
             self.fileTextbox = _Field(str(database_path))
             self._loaded_database_instance = accepted
             self._loaded_database_identity = accepted.identity
@@ -1412,6 +1406,7 @@ def test_trusted_refresh_callback_rechecks_after_final_view_publication(tmp_path
 
     class Harness(database_actions.DatabaseActionsMixin):
         def __init__(self):
+            run_selection(self)
             self.fileTextbox = _Field(str(database_path))
             self._loaded_database_instance = accepted
             self._loaded_database_identity = accepted.identity
@@ -1471,7 +1466,7 @@ def test_trusted_selection_never_falls_through_for_missing_or_malformed_rows():
         plot_actions.PlotActionsMixin.updateSelected(harness, "guid-7")
 
     load_dataset.assert_not_called()
-    assert harness.ds is not None
+    assert harness.run_selection.dataset is not None
     assert harness.status_messages == []
 
 
@@ -2227,8 +2222,8 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
     worker_b = _FakeLoadWorker(service_b)
     harness = _LifecycleHarness(instance_a, service_a)
     old_runs = harness.RunList.all_run_metadata()
-    old_dataset = harness.ds
-    old_dataset_key = harness._selected_dataset_key
+    old_dataset = harness.run_selection.dataset
+    old_dataset_key = harness.run_selection.dataset_key
     configured_path = [instance_a.logical_path]
     original_add_runs = harness.RunList.addRuns
     failed_once = False
@@ -2294,8 +2289,8 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
     assert [watcher.run_id for watcher in harness.RunList.watching] == [1]
     assert all(watcher.valid for watcher in harness.RunList.watching)
     assert harness.infoBox.preview.database_runs == (instance_a.logical_path, old_runs)
-    assert harness.ds is old_dataset
-    assert harness._selected_dataset_key is old_dataset_key
+    assert harness.run_selection.dataset is old_dataset
+    assert harness.run_selection.dataset_key is old_dataset_key
     assert service_a.close_async_calls == 0
     assert service_b.close_async_calls == 1
     assert service_b in harness._retired_trusted_read_services
@@ -2754,7 +2749,7 @@ def test_close_database_asynchronously_retires_active_and_pending_services():
     assert service_b.close_async_calls == 1
     assert service_c.close_async_calls == 1
     assert harness.fileTextbox.text() == ""
-    assert harness.selected_run_id is None
+    assert harness.run_selection.run_id is None
     assert harness.monitor.stopped
 
 
@@ -3020,7 +3015,7 @@ def test_explicit_plot_and_export_bind_guid_to_exact_instance(
     assert writer.keywords["measurement_index"] is None
     expected_service = service if access_mode == database_actions.TRUSTED_LIVE_MODE else None
     assert writer.keywords["service"] is expected_service
-    assert harness.ds is None
+    assert harness.run_selection.dataset is None
     assert harness.error_messages == []
 
 
@@ -3059,7 +3054,7 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
             self.infoBox = _RecordingInfoBox()
             self.run_idBox = _Field("7")
             self.databaseDetailThreadPool = _ThreadPool()
-            self._database_selected_run_generation = 0
+            advance_to(run_selection(self).fence, 0)
             self._trusted_derived_bridge = _SelectionBridge()
 
     class NoPlottableDataset(_ActionDataset):
@@ -3124,8 +3119,8 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
             assert harness.status_messages[-1] == ("No plottable parameters found for this run.", 5000)
 
         assert harness.error_messages == []
-        assert harness.ds is None
-        assert harness._selected_dataset_key is None
+        assert harness.run_selection.dataset is None
+        assert harness.run_selection.dataset_key is None
         assert closed_datasets == [dataset]
         assert not hasattr(dataset, "conn")
 
@@ -3137,7 +3132,7 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
     close_dataset.assert_called_once_with(dataset)
     assert closed_datasets == [dataset]
     assert not hasattr(dataset, "conn")
-    assert harness.ds is None
+    assert harness.run_selection.dataset is None
     assert not harness.databaseDetailThreadPool.started
     assert harness._trusted_derived_bridge.selections == [guid]
 

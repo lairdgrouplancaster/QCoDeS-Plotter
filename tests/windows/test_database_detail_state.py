@@ -9,6 +9,7 @@ from qplot.windows._shutdown_coordinator import ShutdownCoordinator
 from qplot.windows._widgets.treeWidgets import RunList
 from tests._database_load_fakes import seed_load
 from tests.support.fences import advance_to
+from tests.support.windows.run_selection import run_selection
 
 
 def test_shutdown_invalidates_both_channels_before_late_callbacks():
@@ -17,6 +18,7 @@ def test_shutdown_invalidates_both_channels_before_late_callbacks():
         show_status=lambda *_args: (_ for _ in ()).throw(AssertionError("late status")),
     )
     seed_load(window, generation=1)
+    run_selection(window)
     basic = detail_channel(window)
     expensive = detail_channel(window, True)
     advance_to(basic.fence, 3)

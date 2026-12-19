@@ -58,7 +58,7 @@ def test_pending_thumbnail_drop_loads_unopened_line_source(tmp_path, monkeypatch
     try:
         window.close_database(status=False)
         assert window.load_file(str(path))
-        _wait_for(lambda: not window._database_load_active and window._selected_run_guid)
+        _wait_for(lambda: not window._database_load_active and window.run_selection.guid)
         window.open_run_preview_plot(guid, "a")
         _wait_for(lambda: bool(window.windows))
         target = window.windows[-1]
@@ -115,7 +115,7 @@ def test_selected_thumbnail_group_adds_every_unopened_run_to_one_plot(tmp_path, 
         window.close_database(status=False)
         window.autoPlotBox.setChecked(False)
         assert window.load_file(str(path))
-        _wait_for(lambda: not window._database_load_active and window._selected_run_guid)
+        _wait_for(lambda: not window._database_load_active and window.run_selection.guid)
         window.show()
         window.open_run_preview_plot(guids[0], "a")
         _wait_for(lambda: len(window.windows) == 1)

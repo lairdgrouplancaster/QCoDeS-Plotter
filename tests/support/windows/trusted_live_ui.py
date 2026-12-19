@@ -13,6 +13,8 @@ from qplot.datahandling.file_identity import (
 from qplot.windows import _database_actions as database_actions
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
+from tests.support.fences import advance_to
+from tests.support.windows.run_selection import run_selection, seed_run_selection
 
 __all__ = [
     '_FakeLoadWorker',
@@ -223,7 +225,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         seed_refresh(self, active=False)
         seed_refresh(self, pending=False)
         seed_refresh(self, worker=None)
-        self._database_selected_run_generation = 2
+        advance_to(run_selection(self).fence, 2)
         self._trusted_read_service = service
         seed_load(self, pending_services={})
         self._retired_trusted_read_services = set()
@@ -251,10 +253,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self.databaseLoadThreadPool = _ThreadPool()
         self.config = _Config()
 
-        self.selected_run_id = 1
-        self._selected_run_guid = "guid-a"
-        self.ds = object()
-        self._selected_dataset_key = object()
+        seed_run_selection(self, run_id=1, guid="guid-a", dataset=object(), dataset_key=object())
         self.dataset_holder = {}
         self.localLastFile = instance.logical_path
         self.status_messages = []

@@ -1,12 +1,13 @@
 """Known complexity patterns in src/qplot may fall but never grow."""
 
 import json
+import re
 import textwrap
 from pathlib import Path
 
 import pytest
 
-from scripts.check_architecture_ratchet import analyse_source, main
+from scripts.check_architecture_ratchet import analyse_source, analyse_test_source, main
 
 pytestmark = pytest.mark.pure
 
@@ -341,3 +342,561 @@ def test_unparsable_source_and_missing_tree_fail(tmp_path, capsys):
     write_baseline(root, {})
     assert run(root) == 1
     assert f"Cannot parse {WINDOW}" in capsys.readouterr().err
+
+
+# Test-suite metrics.
+
+TEST_FILE = "tests/windows/test_window.py"
+
+
+# The qplot modules and packages the pure test-suite cases resolve against.
+MODULES = frozenset({
+    "qplot",
+    "qplot._icons",
+    "qplot._metadata",
+    "qplot._registry",
+    "qplot.datahandling",
+    "qplot.datahandling._database_probe",
+    "qplot.windows",
+    "qplot.windows._details",
+    "qplot.windows._plot3d",
+    "qplot.windows._plot_actions",
+    "qplot.windows._plot_state",
+    "qplot.windows.main",
+})
+
+
+def suite_counts(source, path=TEST_FILE):
+    return dict(analyse_test_source(textwrap.dedent(source), path, MODULES).counts)
+
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "window._state = 1",
+        "window._count += 1",
+        "window._state: int = 1",
+        "del window._state",
+        "window.owner._state = 1",
+        "type(window)._state = 1",
+        "Window._state = 1",
+        "first._a, second.b = 1, 2",
+        "for window._index in range(2): pass",
+        "with context() as window._resource: pass",
+        "self.window._state = 1",
+        "setattr(window, '_state', 1)",
+        "delattr(window, '_state')",
+        "builtins.setattr(window, '_state', 1)",
+        "object.__setattr__(window, '_state', 1)",
+        "type.__delattr__(Window, '_state')",
+        "window.__setattr__('_state', 1)",
+        "vars(window)['_state'] = 1",
+        "window.__dict__['_state'] = 1",
+        "del window.__dict__['_state']",
+        "from types import SimpleNamespace\nSimpleNamespace(_state=1)",
+        "from types import SimpleNamespace as Namespace\nNamespace(_state=1)",
+        "import types\ntypes.SimpleNamespace(_state=1)",
+        "import types as t\nt.SimpleNamespace(_state=1)",
+        "from types import SimpleNamespace\nSimpleNamespace(**{'_state': 1})",
+        # Stores and deletes through another object's private member.
+        "window._loader.start = fake",
+        "window._cache['key'] = 1",
+        "del window._cache['key']",
+        "window._holder.count += 1",
+        "window._items[0].value = 1",
+        "window._loader().host = 1",
+        # Stores into a private qplot module, or a member of one.
+        "import qplot.datahandling._database_probe as probe\nprobe.monotonic = fake",
+        "from qplot.datahandling import _database_probe\n_database_probe.LIMIT = 1",
+        "from qplot.windows._plot3d import DropAxisPlan\nDropAxisPlan.approve = fake",
+        "from qplot.windows import _registry as registry\nregistry.ITEMS['k'] = 1",
+        # Key writes through the instance dictionary.
+        "window.__dict__.update(_state=1)",
+        "vars(window).update({'_state': 1})",
+        "window.__dict__.setdefault('_state', 1)",
+        "window.__dict__.pop('_state', None)",
+        # Mutator calls on another object's private container.
+        "window._cache.update(key=1)",
+        "window._cache.setdefault('key', 1)",
+        "window._cache.pop('key')",
+        "window._items.append(1)",
+        "window._items.extend([1])",
+        "window._items.insert(0, 1)",
+        "window._items.remove(1)",
+        "window._cache.clear()",
+        "window._seen.add(1)",
+        "window._seen.discard(1)",
+        "self._fake._items.append(1)",
+        "window._loader().items.clear()",
+        "from tests.support.windows.axis_scaling import dialog_plot\n"
+        "dialog_plot._items.append(1)",
+    ],
+)
+def test_private_writes_are_counted(source):
+    assert suite_counts(source).get("test-private-write") == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "self._state = 1",
+        "cls._state = 1",
+        "del self._state",
+        "self._count += 1",
+        "setattr(self, '_state', 1)",
+        "object.__setattr__(self, '_state', 1)",
+        "super().__setattr__('_state', 1)",
+        "vars(self)['_state'] = 1",
+        "self.__dict__['_state'] = 1",
+        "window.__dict__ = {}",
+        "window.__slots__ = ()",
+        "window.state = 1",
+        "setattr(window, 'state', 1)",
+        "setattr(window, name, 1)",
+        "window.__dict__['state'] = 1",
+        "window.__dict__[name] = 1",
+        "from types import SimpleNamespace\nSimpleNamespace(state=1, __file__='x')",
+        "from types import SimpleNamespace\nSimpleNamespace(**fields)",
+        "SimpleNamespace(_state=1)",  # Not imported from types.
+        "_state = 1",
+        "class Double:\n    _state = 1\n    def reset(self):\n        self._state = 0",
+        "window._replace(x=1)",
+        "window._x: int",  # An annotation without a value writes nothing.
+        # Other method calls on a private member are reported as reads only.
+        "window._cache.get('key')",
+        "window._items.copy()",
+        "window._loader.start()",
+        # Mutators on own state, public containers or private modules.
+        "self._items.append(1)",
+        "cls._cache.clear()",
+        "window.items.append(1)",
+        "from qplot import _registry\n_registry.ITEMS.append(1)",
+        "import qplot._registry as registry\nregistry.ITEMS.update(key=1)",
+        "self._fake.value = 1",
+        "self._fake['key'] = 1",
+        "window.public.value = 1",
+        "window.items['key'] = 1",
+        "from qplot.windows._details import detail_channel\n"
+        "detail_channel(window).active = False",
+        "from qplot.windows.main import MainWindow\nMainWindow.refresh = fake",
+        "from tests.support import _helpers\n_helpers.LIMIT = 1",
+        "_Double.refresh = fake",
+        "self.__dict__.update(_state=1)",
+        "window.__dict__.update(state=1)",
+        "window.__dict__.update(other)",
+        "registry.__dict__.update(vars(winreg))",
+        "window.__dict__.pop(name, None)",
+    ],
+)
+def test_private_write_exclusions(source):
+    assert "test-private-write" not in suite_counts(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "monkeypatch.setattr(window, '_refresh', fake)",
+        "monkeypatch.setattr(window, name='_refresh', value=fake)",
+        "monkeypatch.delattr(window, '_refresh')",
+        "monkeypatch.setattr('qplot.windows._plot_actions._helper', fake)",
+        "monkeypatch.setattr('qplot.windows.main.Window._refresh', fake)",
+        "monkeypatch.setattr('qplot.datahandling._database_probe._clock.now', f)",
+        "monkeypatch.setattr('qplot.windows._unknown.helper', fake)",  # No module.
+        "monkeypatch.setattr('os._exit', fake)",
+        "monkeypatch.delattr('qplot.windows._plot_actions._helper')",
+        "monkeypatch.setattr(window._loader, 'start', fake)",
+        "monkeypatch.setattr(window._loader().host, 'start', fake)",
+        "scoped.setattr(self, '_refresh', fake)",
+        "self.monkeypatch.setattr(window, '_refresh', fake)",
+        "monkeypatch.setitem(window.__dict__, '_refresh', fake)",
+        "monkeypatch.setitem(vars(window), '_refresh', fake)",
+        "monkeypatch.delitem(window.__dict__, '_refresh')",
+        "monkeypatch.setitem(window._cache, 'key', 1)",
+        "from unittest.mock import patch\npatch('qplot.windows._plot_actions._helper')",
+        "from unittest.mock import patch\npatch(target='qplot._icons._load')",
+        "from unittest.mock import patch as p\np('qplot._icons._load')",
+        "from unittest import mock\nmock.patch('qplot._icons._load')",
+        "import unittest.mock\nunittest.mock.patch('qplot._icons._load')",
+        "import unittest.mock as um\num.patch('qplot._icons._load')",
+        "from unittest.mock import patch\npatch.object(window, '_refresh')",
+        "from unittest.mock import patch\npatch.object(window, attribute='_refresh')",
+        "from unittest.mock import patch\npatch.object(window._loader, 'start')",
+        "from unittest import mock\nmock.patch.object(Window, '_refresh')",
+        "from unittest.mock import patch\npatch.dict('qplot._registry._ITEMS', {})",
+        "from unittest.mock import patch\npatch.dict(window._cache, {'key': 1})",
+        "from unittest.mock import patch\n@patch.object(Window, '_refresh')\n"
+        "def test_x(refresh): pass",
+        # A private name or object attribute behind a private module.
+        "from qplot.datahandling import _database_probe as probe\n"
+        "monkeypatch.setattr(probe, '_LIMIT', 1)",
+        "from qplot.datahandling import _database_probe as probe\n"
+        "monkeypatch.setattr(probe._clock, 'now', fake)",
+        "import qplot.datahandling._database_probe\n"
+        "monkeypatch.setattr(qplot.datahandling._database_probe._clock, 'now', f)",
+        "from qplot.windows._plot3d import DropAxisPlan\n"
+        "monkeypatch.setattr(DropAxisPlan._plan, 'approve', fake)",
+        "from qplot import _registry\nmonkeypatch.setitem(_registry._ITEMS, 'k', 1)",
+        # Private keys patched into an instance dictionary.
+        "from unittest.mock import patch\npatch.dict(window.__dict__, {'_refresh': f})",
+        "from unittest.mock import patch\npatch.dict(vars(window), {'_refresh': f})",
+        "from unittest.mock import patch\npatch.dict(window.__dict__, _refresh=f)",
+        # A fixture imported by name is an object, not a module.
+        "from tests.support.windows.axis_scaling import dialog_plot\n"
+        "monkeypatch.setattr(dialog_plot._loader, 'start', fake)",
+        "from unittest.mock import patch\n"
+        "from tests.support.windows.axis_scaling import dialog_plot\n"
+        "patch.object(dialog_plot._loader, 'start')",
+        "from tests.support.windows.axis_scaling import dialog_plot\n"
+        "monkeypatch.setitem(dialog_plot._cache, 'key', 1)",
+        "from qplot.windows._plot3d import DropAxisPlan as Plan\n"
+        "monkeypatch.setattr(Plan._plan, 'approve', fake)",
+    ],
+)
+def test_private_monkeypatching_is_counted(source):
+    assert suite_counts(source).get("test-private-monkeypatch") == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "monkeypatch.setattr(window, 'refresh', fake)",
+        "monkeypatch.setattr(window, '__call__', fake)",
+        "monkeypatch.setattr('qplot.windows.main.refresh', fake)",
+        # A public name where a private module looks it up is the normal seam.
+        "monkeypatch.setattr('qplot.windows._plot_actions.plot1d', fake)",
+        "monkeypatch.delattr('qplot.windows._plot_actions.plot1d')",
+        "monkeypatch.setattr('qplot.windows._plot3d.DropAxisPlan.approve', f)",
+        "monkeypatch.setattr('pkg._vendor.helper', fake)",
+        "from qplot.datahandling import _database_probe\n"
+        "monkeypatch.setattr(_database_probe, 'monotonic', fake)",
+        "from qplot.datahandling import _database_probe as probe\n"
+        "monkeypatch.setattr(probe, 'monotonic', fake)",
+        "import qplot.datahandling._database_probe as probe\n"
+        "monkeypatch.setattr(probe.time, 'monotonic', fake)",
+        "import qplot.windows._plot_state\n"
+        "monkeypatch.setattr(qplot.windows._plot_state, 'perf_counter', fake)",
+        "from qplot import _metadata\nmonkeypatch.setattr(_metadata, 'VERSION', '1')",
+        "from qplot.windows._plot3d import DropAxisPlan\n"
+        "monkeypatch.setattr(DropAxisPlan, 'approve', fake)",
+        "from unittest.mock import patch\n"
+        "from qplot.datahandling import _database_probe as probe\n"
+        "patch.object(probe, 'monotonic')",
+        "from unittest.mock import patch\npatch('qplot.windows._plot_actions.plot1d')",
+        "from unittest.mock import patch\npatch.dict('qplot._registry.ITEMS', {})",
+        "from qplot import _registry\nmonkeypatch.setitem(_registry.ITEMS, 'k', 1)",
+        "from unittest.mock import patch\nfrom qplot import _registry\n"
+        "patch.dict(_registry.ITEMS, {'k': 1})",
+        "from . import _helpers\nmonkeypatch.setattr(_helpers.clock, 'now', fake)",
+        "import os\nmonkeypatch.setattr(os._private, 'helper', fake)",
+        "import pkg.sub as sub\nmonkeypatch.setattr(sub._vendor, 'helper', fake)",
+        "from qplot import windows\nmonkeypatch.setattr(windows._plot_state, 'x', f)",
+        "monkeypatch.setattr(self._window, 'refresh', fake)",
+        "monkeypatch.setattr(window, name, fake)",
+        "monkeypatch.setattr(_Double, 'refresh', fake)",
+        "monkeypatch.setitem(sys.modules, 'winreg', registry)",
+        "monkeypatch.setitem(window.__dict__, 'refresh', fake)",
+        "monkeypatch.setitem(self.__dict__, '_refresh', fake)",
+        "monkeypatch.setenv('_PRIVATE', '1')",
+        "operator.setitem(window._cache, 'key', 1)",
+        "from unittest.mock import patch\npatch('qplot.windows.main.refresh')",
+        "from unittest.mock import patch\npatch.object(window, 'refresh')",
+        "from unittest.mock import patch\npatch.dict(os.environ, {'_X': '1'})",
+        "patch('qplot._icons.load')",  # Not unittest.mock.patch.
+        "helper.patch('qplot._icons.load')",
+        "from qplot.windows.main import MainWindow\n"
+        "monkeypatch.setattr(MainWindow, 'refresh', fake)",
+        "from tests.support import _helpers\nmonkeypatch.setattr(_helpers, 'x', 1)",
+        "from qplot.windows._details import detail_channel\n"
+        "monkeypatch.setattr(detail_channel(window), 'active', False)",
+        "from unittest.mock import patch\npatch.dict(window.__dict__, {'refresh': f})",
+        "from unittest.mock import patch\npatch.dict(self.__dict__, {'_refresh': f})",
+    ],
+)
+def test_private_monkeypatching_exclusions(source):
+    assert "test-private-monkeypatch" not in suite_counts(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "getattr(window, '_state', None)",
+        "getattr(self, '_state', None)",
+        "getattr(cls, '_state', None)",
+        "hasattr(window, '_state')",
+        "hasattr(self, '_state')",
+        "getattr(window.owner, '_state', ())",
+        "'_state' in vars(window)",
+        "'_state' not in window.__dict__",
+        "'_state' in self.__dict__",
+        "window.__dict__.get('_state')",
+        "vars(window).get('_state', None)",
+    ],
+)
+def test_defaulted_private_lookups_are_counted(source):
+    found = suite_counts(source)
+    assert found.get("test-private-default-lookup") == 1
+    assert "test-private-read" not in found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "getattr(window, 'state', None)",
+        "hasattr(window, 'state')",
+        "getattr(window, '__wrapped__', None)",
+        "hasattr(window, '__call__')",
+        "getattr(window, '_asdict', None)",
+        "hasattr(window, '_fields')",
+        "getattr(window, name, None)",
+        "getattr(window, '_state')",  # A read, reported only.
+        "getattr(sys, '_MEIPASS', None)",
+        "hasattr(sys, '_getframe')",
+        "'_state' in vars(sys)",
+        "'state' in vars(window)",
+        "'_state' in window.mapping",
+        "window.__dict__.get('state')",
+        "window.__dict__.get(name)",
+    ],
+)
+def test_defaulted_private_lookup_exclusions(source):
+    assert "test-private-default-lookup" not in suite_counts(source)
+
+
+def test_private_reads_are_reported_separately():
+    source = """
+        import os
+        window._state
+        window._refresh()
+        getattr(window, '_state')
+        window.__dict__['_state']
+        os._exit
+        window._cache.get('key')
+        self._own
+        cls._own
+        super()._own
+        getattr(self, '_own')
+        window.__dict__
+        window._replace(x=1)
+        window.public
+    """
+    found = suite_counts(source)
+    assert found == {"test-private-read": 6}
+
+
+def test_test_and_source_files_use_separate_metrics():
+    source = (
+        "getattr(self, '_a', None)\nself.__dict__.get('a')\n"
+        "box.blockSignals(True)\nwindow._b = 1"
+    )
+    assert suite_counts(source) == {
+        "test-private-default-lookup": 1,
+        "test-private-write": 1,
+    }
+    assert {name: count for name, count in counts(source).items() if count} == {
+        "self-getattr-default": 1,
+        "self-dict-get": 1,
+        "manual-signal-blocking": 1,
+        "foreign-private-access": 1,
+    }
+
+
+def suite_project(tmp_path, source="window._state = 1\ngetattr(window, '_x', None)\n"):
+    root = project(tmp_path)
+    write_module(root, TEST_FILE, source)
+    return root
+
+
+SOURCE_BASELINE = {WINDOW: {"self-getattr-default": 2}}
+TEST_BASELINE = {
+    TEST_FILE: {"test-private-default-lookup": 1, "test-private-write": 1}
+}
+
+
+def test_test_counts_match_baseline_and_print_totals(tmp_path, capsys):
+    root = suite_project(tmp_path)
+    write_baseline(root, SOURCE_BASELINE | TEST_BASELINE)
+    assert run(root) == 0
+    out = capsys.readouterr().out
+    assert "test-private-write: 1" in out
+    assert "test-private-default-lookup: 1" in out
+
+
+def test_private_reads_are_reported_but_never_fail(tmp_path, capsys):
+    root = suite_project(tmp_path, "window._a\nwindow._b\nother._c\n")
+    write_module(root, "tests/test_clean.py", "x = 1\n")
+    write_baseline(root, SOURCE_BASELINE)
+    assert run(root) == 0
+    out = capsys.readouterr().out
+    assert "Private reads of other objects in tests (reported only): 3" in out
+    assert f"{TEST_FILE}: 3" in out
+    assert read_baseline(root) == SOURCE_BASELINE
+    assert run(root, "--update") == 0
+    assert read_baseline(root) == SOURCE_BASELINE
+
+
+def test_reads_are_reported_when_the_check_fails(tmp_path, capsys):
+    root = suite_project(tmp_path, "window._a\nwindow._b = 1\n")
+    write_baseline(root, SOURCE_BASELINE)
+    assert run(root) == 1
+    captured = capsys.readouterr()
+    assert "(reported only): 1" in captured.out
+    assert f"{TEST_FILE}: test-private-write: baseline 0, current 1" in captured.err
+
+
+@pytest.mark.parametrize(
+    "addition,located",
+    [
+        ("window._extra = 1\n", ["1: test-private-write _state", "3: test-private-write _extra"]),
+        (
+            "monkeypatch.setattr(window, '_extra', 1)\n",
+            ["3: test-private-monkeypatch _extra"],
+        ),
+        (
+            "hasattr(window, '_extra')\n",
+            ["2: test-private-default-lookup _x", "3: test-private-default-lookup _extra"],
+        ),
+    ],
+)
+def test_test_count_increase_fails_and_locates_findings(
+    tmp_path, capsys, addition, located
+):
+    root = suite_project(
+        tmp_path, "window._state = 1\ngetattr(window, '_x', None)\n" + addition
+    )
+    write_baseline(root, SOURCE_BASELINE | TEST_BASELINE)
+    assert run(root) == 1
+    error = capsys.readouterr().err
+    assert f"{TEST_FILE}: test-private-" in error
+    assert "Agents.md" in error and "public operations" in error
+    shown = [
+        line.strip()
+        for line in error.splitlines()
+        if re.match(rf"\s*{re.escape(TEST_FILE)}:\d+: ", line)
+    ]
+    assert shown == [f"{TEST_FILE}:{line}" for line in located]
+    assert run(root, "--update") == 1
+    assert f"{TEST_FILE}:{located[-1]}" in capsys.readouterr().err
+
+
+def test_only_rising_files_and_metrics_are_located(tmp_path, capsys):
+    root = suite_project(tmp_path)
+    write_module(root, "tests/test_other.py", "other._a = 1\nhasattr(other, '_b')\n")
+    write_baseline(
+        root,
+        SOURCE_BASELINE
+        | TEST_BASELINE
+        | {"tests/test_other.py": {"test-private-default-lookup": 1}},
+    )
+    assert run(root) == 1
+    error = capsys.readouterr().err
+    assert "tests/test_other.py:1: test-private-write _a" in error
+    assert "tests/test_other.py:2:" not in error
+    assert f"{TEST_FILE}:1:" not in error
+
+
+def test_read_report_lists_only_the_five_busiest_files(tmp_path, capsys):
+    root = suite_project(tmp_path, "x = 1\n")
+    for index in range(1, 7):
+        write_module(root, f"tests/test_reads_{index}.py", "window._a\n" * index)
+    write_baseline(root, SOURCE_BASELINE)
+    assert run(root) == 0
+    out = capsys.readouterr().out
+    assert "(reported only): 21" in out
+    listed = [line.strip() for line in out.splitlines() if "test_reads_" in line]
+    assert listed == [f"tests/test_reads_{index}.py: {index}" for index in range(6, 1, -1)]
+
+
+def test_update_lowers_test_counts(tmp_path, capsys):
+    root = suite_project(tmp_path)
+    write_baseline(
+        root,
+        SOURCE_BASELINE
+        | {
+            TEST_FILE: {
+                "test-private-write": 3,
+                "test-private-default-lookup": 1,
+                "test-private-monkeypatch": 2,
+            }
+        },
+    )
+    assert run(root) == 1
+    assert "--update" in capsys.readouterr().err
+    assert run(root, "--update") == 0
+    assert read_baseline(root) == SOURCE_BASELINE | TEST_BASELINE
+    assert run(root) == 0
+
+
+def test_new_test_file_with_frozen_patterns_fails(tmp_path, capsys):
+    root = suite_project(tmp_path)
+    write_module(root, "tests/support/seeding.py", "owner._state = 1\n")
+    write_baseline(root, SOURCE_BASELINE | TEST_BASELINE)
+    assert run(root) == 1
+    assert (
+        "tests/support/seeding.py: test-private-write: baseline 0, current 1"
+        in capsys.readouterr().err
+    )
+    assert run(root, "--update") == 1
+
+
+def test_removed_test_file_is_cleared_by_update(tmp_path, capsys):
+    root = suite_project(tmp_path)
+    removed = "tests/windows/test_removed.py"
+    write_baseline(
+        root,
+        SOURCE_BASELINE | TEST_BASELINE | {removed: {"test-private-monkeypatch": 4}},
+    )
+    assert run(root) == 1
+    assert (
+        f"{removed}: test-private-monkeypatch: baseline 4, current 0"
+        in capsys.readouterr().err
+    )
+    assert run(root, "--update") == 0
+    assert read_baseline(root) == SOURCE_BASELINE | TEST_BASELINE
+
+
+def test_init_includes_test_counts(tmp_path):
+    root = suite_project(tmp_path)
+    assert run(root, "--init") == 0
+    assert read_baseline(root) == SOURCE_BASELINE | TEST_BASELINE
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {WINDOW: {"test-private-write": 1}},
+        {TEST_FILE: {"self-hasattr": 1}},
+        {TEST_FILE: {"test-private-read": 1}},
+    ],
+)
+def test_baseline_metrics_must_match_the_tree(tmp_path, capsys, data):
+    root = suite_project(tmp_path)
+    write_baseline(root, data)
+    assert run(root) == 1
+    assert "unknown metric" in capsys.readouterr().err
+
+
+def test_unparsable_test_file_fails(tmp_path, capsys):
+    root = suite_project(tmp_path, "def broken(:\n")
+    write_baseline(root, SOURCE_BASELINE)
+    assert run(root) == 1
+    assert f"Cannot parse {TEST_FILE}" in capsys.readouterr().err
+
+
+def test_patch_targets_resolve_modules_from_the_source_tree(tmp_path, capsys):
+    root = project(tmp_path)  # qplot.windows is a namespace package here.
+    write_module(root, "src/qplot/windows/_private.py", "helper = 1\n")
+    write_module(
+        root,
+        TEST_FILE,
+        "monkeypatch.setattr('qplot.windows._private.helper', fake)\n"
+        "monkeypatch.setattr('qplot.windows._missing.helper', fake)\n",
+    )
+    write_baseline(root, SOURCE_BASELINE)
+    assert run(root) == 1
+    error = capsys.readouterr().err
+    assert (
+        f"{TEST_FILE}:2: test-private-monkeypatch qplot.windows._missing.helper"
+        in error
+    )
+    assert f"{TEST_FILE}:1:" not in error

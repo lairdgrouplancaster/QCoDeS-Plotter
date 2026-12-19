@@ -22,6 +22,7 @@ from tests.support.windows.export_paths import (
 )
 from tests.support.windows.plot_integration import configure_temp_qplot, wait_for
 from tests.support.windows.run_csv_export_race import _create_run
+from tests.support.windows.run_selection import seed_run_selection
 from tests.support.windows.svg_export_integration import select_exporter
 
 
@@ -97,7 +98,7 @@ def export_action(source_plot, route, target, monkeypatch):
         monkeypatch.setattr(QtPrintSupport.QPrintDialog, "exec", accept_pdf)
         plot.printPlotAction.trigger()
     elif route == "run_csv":
-        main.selected_run_id = run_id
+        seed_run_selection(main, run_id=run_id)
         main.measurementBox.setText("*")
         assert main.exportCsvButton.isEnabled()
         main.exportCsvButton.click()

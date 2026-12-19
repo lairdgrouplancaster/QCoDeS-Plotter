@@ -68,7 +68,7 @@ def test_measurement_and_plot_exports(tmp_path, main, monkeypatch, encoding, liv
     wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
     window.monitor.stop()
     assert not errors
-    assert window.selected_run_id == run_id
+    assert window.run_selection.run_id == run_id
     window.measurementBox.setText("1")
     window.plotRunButton.click()
     wait_for(lambda: errors or len(window.windows) == 1)

@@ -55,7 +55,7 @@ class DatabaseRefreshUi:
             scheduled_run_ids.add(run_id)
             watched_runs.append((run_id, str(guid), category))
 
-        selected_guid = getattr(window, "_selected_run_guid", None)
+        selected_guid = window.run_selection.guid
         if selected_guid:
             run_id_for_guid = getattr(window.RunList, "run_id_for_guid", None)
             selected_run_id = (
@@ -160,7 +160,7 @@ class DatabaseRefreshUi:
     def begin_publication(self) -> str:
         from ._database_actions import DatabaseActionsMixin
 
-        selected = str(getattr(self.window, "_selected_run_guid", "") or "")
+        selected = str(self.window.run_selection.guid or "")
         DatabaseActionsMixin._sync_database_generation_controls(self.window)
         return selected
 

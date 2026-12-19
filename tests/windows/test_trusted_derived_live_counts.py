@@ -176,7 +176,7 @@ def test_background_metadata_clears_unselected_real_qcodes_run(
                     assert item.text(column) == "Unknown"
                     assert (item not in window.RunList.watching) == completed
                     assert window.RunList.selectedItems() == []
-                    assert window._selected_run_guid is None
+                    assert window.run_selection.guid is None
                 if completed:
                     timestamp = item.run_metadata["completed_timestamp"]
                     publish(

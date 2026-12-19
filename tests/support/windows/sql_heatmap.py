@@ -37,8 +37,8 @@ def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False, shaped=Fa
     try:
         loaded = window.load_file(str(path))
         assert loaded
-        wait_for(lambda: not window._database_load_active and window._selected_run_guid is not None)
-        window.openPlot(guid=window._selected_run_guid, show=show)
+        wait_for(lambda: not window._database_load_active and window.run_selection.guid is not None)
+        window.openPlot(guid=window.run_selection.guid, show=show)
         wait_for(lambda: len(window.windows) == 1)
         plot = window.windows[0]
         plot.monitor.stop()
