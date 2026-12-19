@@ -1,4 +1,93 @@
 {
+ "complex_repeated/binned/imag": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 18 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "77d3277dd227fe3f",
+    "shape": [
+     1,
+     1
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:18",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:18",
+     "exact_cell_count": "int:9",
+     "full_resolution_point_limit": "int:8",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:1",
+     "grid_cell_limit": "int:2",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:1",
+     "grid_rows": "int:1",
+     "loaded_point_count": "int:18",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:3"
+    }
+   },
+   "loaded_point_count": "int:18",
+   "singleton_spans": {
+    "tuple": [
+     "float:0000000000000840",
+     "float:0000000000000840"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:3",
+     "int:3"
+    ]
+   },
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "x": {
+    "array": "<f8",
+    "bytes": "000000000000f03f",
+    "shape": [
+     1
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "000000000000f03f",
+    "shape": [
+     1
+    ]
+   }
+  }
+ },
  "complex_repeated/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
@@ -177,6 +266,135 @@
    }
   }
  },
+ "complex_repeated/binned/real": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 18 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "3a8ee3388ee3a8bf",
+    "shape": [
+     1,
+     1
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:18",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:18",
+     "exact_cell_count": "int:9",
+     "full_resolution_point_limit": "int:8",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:1",
+     "grid_cell_limit": "int:2",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:1",
+     "grid_rows": "int:1",
+     "loaded_point_count": "int:18",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:3"
+    }
+   },
+   "loaded_point_count": "int:18",
+   "singleton_spans": {
+    "tuple": [
+     "float:0000000000000840",
+     "float:0000000000000840"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:3",
+     "int:3"
+    ]
+   },
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "x": {
+    "array": "<f8",
+    "bytes": "000000000000f03f",
+    "shape": [
+     1
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "000000000000f03f",
+    "shape": [
+     1
+    ]
+   }
+  }
+ },
+ "complex_repeated/exact/imag": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": null,
+   "full_resolution": "bool:True",
+   "grid": {
+    "array": "<f8",
+    "bytes": "6666666666a6ec3f0000000000e0fa3f6666666666b60340ccccccccccfc094011ea2d819997613dcdccccccccacf63fcccccccccc9c01403433333333e307400000000000900040",
+    "shape": [
+     3,
+     3
+    ]
+   },
+   "info": null,
+   "loaded_point_count": "int:18",
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": null,
+   "x": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f0000000000000040",
+    "shape": [
+     3
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f0000000000000040",
+    "shape": [
+     3
+    ]
+   }
+  }
+ },
  "complex_repeated/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
@@ -253,6 +471,150 @@
     "bytes": "0000000000000000000000000000f03f0000000000000040",
     "shape": [
      3
+    ]
+   }
+  }
+ },
+ "complex_repeated/exact/real": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": null,
+   "full_resolution": "bool:True",
+   "grid": {
+    "array": "<f8",
+    "bytes": "70dbb66ddbb6bbbfb76ddbb66d9be13f806ddbb66ddb76bf6edbb66ddbf6e1bf0000000000000000dbb66ddbb62de83f244992244992c93f9324499224c9d6bfdcb66ddbb62dedbf",
+    "shape": [
+     3,
+     3
+    ]
+   },
+   "info": null,
+   "loaded_point_count": "int:18",
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": null,
+   "x": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f0000000000000040",
+    "shape": [
+     3
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f0000000000000040",
+    "shape": [
+     3
+    ]
+   }
+  }
+ },
+ "complex_repeated/viewport/imag": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nSource rows were aggregated before plotting.\nEstimated rows in the visible range: 12.\n\nDisplay grid:\nLoaded values were displayed on an exact 3 x 2 grid.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "6666666666a6ec3f0000000000e0fa3f6666666666b60340ccccccccccfc094011ea2d819997613dcdccccccccacf63f",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:12",
+     "axis_ranges": {
+      "dict": {
+       "x": {
+        "tuple": [
+         "float:0000000000000000",
+         "float:0000000000000040"
+        ]
+       },
+       "y": {
+        "tuple": [
+         "float:0000000000000000",
+         "float:000000000000f03f"
+        ]
+       }
+      }
+     },
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:12",
+     "exact_cell_count": "int:6",
+     "full_resolution_point_limit": "int:8",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:6",
+     "grid_cell_limit": "int:8",
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:2",
+     "loaded_point_count": "int:12",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:2"
+    }
+   },
+   "loaded_point_count": "int:12",
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:3",
+     "int:3"
+    ]
+   },
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 8 points was exceeded.\n\nSource rows were aggregated before plotting.",
+   "x": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f0000000000000040",
+    "shape": [
+     3
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f",
+    "shape": [
+     2
     ]
    }
   }
@@ -369,6 +731,110 @@
    "grid": {
     "array": "<f8",
     "bytes": "7335a8f240395840e5e0bc5f33f751402b1e05f24d885640a704592582f3584000000000008056408b0a52b0bdf74e40",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:12",
+     "axis_ranges": {
+      "dict": {
+       "x": {
+        "tuple": [
+         "float:0000000000000000",
+         "float:0000000000000040"
+        ]
+       },
+       "y": {
+        "tuple": [
+         "float:0000000000000000",
+         "float:000000000000f03f"
+        ]
+       }
+      }
+     },
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:12",
+     "exact_cell_count": "int:6",
+     "full_resolution_point_limit": "int:8",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:6",
+     "grid_cell_limit": "int:8",
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:2",
+     "loaded_point_count": "int:12",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:2"
+    }
+   },
+   "loaded_point_count": "int:12",
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000000040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:3",
+     "int:3"
+    ]
+   },
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 8 points was exceeded.\n\nSource rows were aggregated before plotting.",
+   "x": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f0000000000000040",
+    "shape": [
+     3
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f",
+    "shape": [
+     2
+    ]
+   }
+  }
+ },
+ "complex_repeated/viewport/real": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nSource rows were aggregated before plotting.\nEstimated rows in the visible range: 12.\n\nDisplay grid:\nLoaded values were displayed on an exact 3 x 2 grid.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "70dbb66ddbb6bbbfb76ddbb66d9be13f806ddbb66ddb76bf6edbb66ddbf6e1bf0000000000000000dbb66ddbb62de83f",
     "shape": [
      2,
      3

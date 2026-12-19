@@ -20,7 +20,7 @@ import numpy as np
 GOLDEN_DIRECTORY = Path(__file__).with_name("golden")
 
 # np.interp may be compiled with fused multiply-add on other architectures.
-# The goldens were recorded on x86-64, where every comparison is bit-exact.
+# The goldens were recorded on x86-64, where interpolated cells are bit-exact.
 EXACT_INTERPOLATION = platform.machine().lower() in {"amd64", "x86_64", "x64", "i386", "i686"}
 
 
@@ -88,36 +88,46 @@ def write_golden(name: str, records: dict[str, Any]) -> Path:
     return path
 
 
-def assert_golden(actual: Any, expected: Any, *, interpolated: bool = False, where: str = "") -> None:
-    """Require an exact match; interpolated float cells may differ by a few ULP off x86-64."""
+def assert_golden(
+    actual: Any,
+    expected: Any,
+    *,
+    approximate: frozenset[str] | set[str] = frozenset(),
+    maxulp: int = 4,
+    where: str = "",
+) -> None:
+    """Require an exact match, except for the named fields of a recorded dictionary.
+
+    Fields in ``approximate`` must still match in dtype, shape and NaN
+    positions; their finite values may differ by at most ``maxulp`` units in
+    the last place. Use this only for outputs of platform libm functions.
+    """
     if actual == expected:
         return
-    if interpolated and not EXACT_INTERPOLATION:
-        _assert_close_structure(actual, expected, where)
+    if approximate and isinstance(actual, dict) and isinstance(expected, dict) \
+            and "dict" in actual and "dict" in expected:
+        fields, golden = actual["dict"], expected["dict"]
+        assert fields.keys() == golden.keys(), f"{where}: {sorted(fields)} != {sorted(golden)}"
+        for key, value in golden.items():
+            if key in approximate:
+                _assert_within_ulp(fields[key], value, maxulp, f"{where}/{key}")
+            elif fields[key] != value:
+                raise AssertionError(
+                    f"Golden mismatch at {where}/{key}:\n actual={fields[key]!r}\n expected={value!r}"
+                )
         return
     raise AssertionError(f"Golden mismatch at {where or '<root>'}:\n actual={actual!r}\n expected={expected!r}")
 
 
-def _assert_close_structure(actual: Any, expected: Any, where: str) -> None:
-    if isinstance(expected, dict) and "bytes" in expected and isinstance(actual, dict):
-        assert actual.get("array") == expected["array"], where
-        assert actual.get("shape") == expected["shape"], where
-        left, right = _decode_numeric(actual), _decode_numeric(expected)
-        if left.dtype.kind in "fc":
-            np.testing.assert_array_equal(np.isnan(left), np.isnan(right), err_msg=where)
-            finite = ~np.isnan(right)
-            np.testing.assert_array_max_ulp(left[finite], right[finite], maxulp=4)
-        else:
-            np.testing.assert_array_equal(left, right, err_msg=where)
+def _assert_within_ulp(actual: Any, expected: Any, maxulp: int, where: str) -> None:
+    if actual == expected:
         return
-    if isinstance(expected, dict) and isinstance(actual, dict):
-        assert actual.keys() == expected.keys(), where
-        for key in expected:
-            _assert_close_structure(actual[key], expected[key], f"{where}/{key}")
-        return
-    if isinstance(expected, list) and isinstance(actual, list):
-        assert len(actual) == len(expected), where
-        for index, (left, right) in enumerate(zip(actual, expected, strict=True)):
-            _assert_close_structure(left, right, f"{where}[{index}]")
-        return
-    assert actual == expected, f"{where}: {actual!r} != {expected!r}"
+    assert isinstance(expected, dict) and "bytes" in expected, f"{where}: not a numeric array"
+    assert isinstance(actual, dict), f"{where}: {actual!r}"
+    assert actual.get("array") == expected["array"], where
+    assert actual.get("shape") == expected["shape"], where
+    left, right = _decode_numeric(actual), _decode_numeric(expected)
+    assert left.dtype.kind in "fc", f"{where}: only floating values may be approximate"
+    np.testing.assert_array_equal(np.isnan(left), np.isnan(right), err_msg=where)
+    finite = ~np.isnan(right)
+    np.testing.assert_array_max_ulp(left[finite], right[finite], maxulp=maxulp)

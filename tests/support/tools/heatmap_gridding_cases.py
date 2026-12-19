@@ -2,7 +2,10 @@
 
 The inputs avoid random generators and transcendental functions: every value
 is produced by exactly rounded IEEE arithmetic, so the same arrays result on
-every platform and NumPy version.
+every platform and NumPy version. Outputs are another matter: magnitude and
+phase projections of complex means use the platform's hypot and arctan2, so
+the golden tests compare those projections within a few ULP and pin the
+exact real and imaginary means separately.
 """
 
 from __future__ import annotations

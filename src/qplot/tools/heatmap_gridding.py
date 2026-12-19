@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -112,6 +113,21 @@ def axis_cell_indices(
     )
 
 
+class BinMeans(Protocol):
+    """Bounded per-cell accumulators with an optional exact second pass."""
+
+    @property
+    def counts(self) -> np.ndarray: ...
+
+    def add(self, indices: Any, values: Any) -> None: ...
+
+    def begin_exact_replay(self) -> bool: ...
+
+    def replay(self, indices: Any, values: Any) -> None: ...
+
+    def means(self) -> np.ndarray: ...
+
+
 class _ComplexBinMeans:
     """Reduce paired finite samples coherently before applying the display mode."""
 
@@ -154,7 +170,7 @@ def bin_means(
     *,
     check_cancelled: CancellationCheck = _not_cancelled,
     complex_mode: str = "magnitude",
-) -> FiniteBinMeans | _ComplexBinMeans:
+) -> BinMeans:
     """Return bounded per-cell accumulators for samples of ``dtype``.
 
     Complex samples are averaged as pairs and projected with ``complex_mode``
@@ -174,7 +190,10 @@ def _reduce_means(shape, indices, values, *, check_cancelled, chunk_size, comple
         stop = start + step
         means.add(tuple(index[start:stop] for index in indices), values[start:stop])
 
-    if means.begin_exact_replay():
+    # Without chunking, every risky bin is identified before the first
+    # addition, so there is no earlier rounded history to replay. A chunked
+    # caller always gets the replay pass, which is also a cancellation point.
+    if chunk_size is not None and means.begin_exact_replay():
         for start in range(0, values.size, step):
             check_cancelled()
             stop = start + step
@@ -197,16 +216,20 @@ def mean_grid(
 ) -> np.ndarray:
     """Average the values assigned to each ``(row, column)`` cell; empty cells are NaN.
 
-    ``chunk_size`` bounds the work between cancellation checks; ``None``
-    reduces in one chunk. Cells whose rounded sum could be inexact are
-    recomputed from the original samples, so integer and object values keep
-    their exact means.
+    ``chunk_size`` bounds the work between cancellation checks. Cells whose
+    rounded sum could be inexact are summed exactly; when chunked, they are
+    recomputed from the original samples in a second pass. ``None`` reduces
+    in one pass, which needs no replay. Integer and object values keep their
+    exact means either way.
 
     ``occupied_only`` allocates accumulators only for visited cells and places
     singly visited cells directly. It suits sparse real-valued grids that are
-    reduced in one chunk; it returns a float grid.
+    reduced in one chunk; it returns a float grid, so it rejects complex and
+    object values rather than casting them.
     """
     values = np.asarray(values)
+    if occupied_only and values.dtype.kind in "cO":
+        raise TypeError(f"An occupied-only mean grid needs real numeric values, not {values.dtype}.")
     options = {"check_cancelled": check_cancelled, "chunk_size": chunk_size, "complex_mode": complex_mode}
     if not occupied_only:
         return _reduce_means(shape, (rows, columns), values, **options)

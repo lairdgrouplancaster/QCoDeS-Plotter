@@ -20,6 +20,7 @@ import pytest
 
 from qplot.windows._widgets import preview
 from tests.support.tools.golden_grids import (
+    EXACT_INTERPOLATION,
     assert_golden,
     encode,
     load_golden,
@@ -108,9 +109,11 @@ def test_golden_covers_every_route(golden):
 @pytest.mark.parametrize(("case_name", "route"), ROUTES, ids=[_key(*route) for route in ROUTES])
 def test_preview_grid_matches_golden(golden, case_name, route):
     key = _key(case_name, route)
+    # Gap filling uses np.interp; see EXACT_INTERPOLATION.
+    interpolated = route in INTERPOLATED_ROUTES and not EXACT_INTERPOLATION
     assert_golden(
         preview_record(case_name, route), golden[key],
-        interpolated=route in INTERPOLATED_ROUTES, where=key,
+        approximate={"grid"} if interpolated else frozenset(), where=key,
     )
 
 

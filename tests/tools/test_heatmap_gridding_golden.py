@@ -38,13 +38,18 @@ from tests.support.tools.heatmap_gridding_cases import COMPLEX_CASES, REAL_CASES
 pytestmark = pytest.mark.pure
 
 GOLDEN_FILE = "plot_heatmap_grids.json"
+COMPLEX_MODES = ("magnitude", "phase", "real", "imag")
 OPERATED = ("regular", "gaps", "nonuniform", "integer_counters", "repeated")
 ROUTES = [
     *((case, route, "magnitude") for case in REAL_CASES for route in ("exact", "binned", "viewport")),
     *((case, "operated", "magnitude") for case in OPERATED),
     *((case, route, mode) for case in COMPLEX_CASES
-      for route in ("exact", "binned", "viewport") for mode in ("magnitude", "phase")),
+      for route in ("exact", "binned", "viewport") for mode in COMPLEX_MODES),
 ]
+# Exact pair means are pinned bit-for-bit through the real and imaginary
+# projections. Magnitude and phase use libm hypot/arctan2, which may differ in
+# the last bits between platforms, so only their grids are compared in ULP.
+LIBM_PROJECTIONS = {"magnitude", "phase"}
 
 
 def _key(case, route, mode):
@@ -143,8 +148,25 @@ def test_golden_covers_every_route(golden):
 @pytest.mark.parametrize(("case_name", "route", "mode"), ROUTES, ids=[_key(*route) for route in ROUTES])
 def test_plot_grid_matches_golden(golden, case_name, route, mode):
     key = _key(case_name, route, mode)
-    assert_golden(plot_record(case_name, route, mode), golden[key], where=key)
+    libm = case_name in COMPLEX_CASES and mode in LIBM_PROJECTIONS
+    assert_golden(
+        plot_record(case_name, route, mode), golden[key],
+        approximate={"grid"} if libm else frozenset(), where=key,
+    )
+
+
+def _add_missing_routes():
+    """Record only routes absent from the golden file, leaving recorded ones untouched."""
+    records = load_golden(GOLDEN_FILE)
+    for route in ROUTES:
+        records.setdefault(_key(*route), plot_record(*route))
+    return write_golden(GOLDEN_FILE, records)
 
 
 if __name__ == "__main__":
-    print(write_golden(GOLDEN_FILE, {_key(*route): plot_record(*route) for route in ROUTES}))
+    import sys
+
+    if "--add-missing" in sys.argv:
+        print(_add_missing_routes())
+    else:
+        print(write_golden(GOLDEN_FILE, {_key(*route): plot_record(*route) for route in ROUTES}))
