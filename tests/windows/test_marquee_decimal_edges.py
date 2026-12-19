@@ -17,6 +17,7 @@ def _refresh(plot):
     wait_for(lambda: len(updated) and not plot.worker.running and not plot._refresh_pending)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("heatmap", [False, True], ids=["line", "heatmap"])
 def test_decimal_edges_keep_outliers_out_of_selection(tmp_path, monkeypatch, qapplication, heatmap):
     # The ten centres from -0.9 to 0 lie between -0.95 and 0.05. Storing

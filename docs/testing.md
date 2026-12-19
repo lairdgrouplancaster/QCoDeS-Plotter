@@ -71,6 +71,29 @@ profile estimates costs; it is not a performance requirement. Update paths in
 moving or renaming selected tests. Do not remove compatibility checks merely to
 make a reorganisation pass.
 
+The `-n 2` command above, plain `python -m pytest` and CI all run every test,
+including those marked `timing`. On a machine with many cores, a faster local
+run uses two passes: the unmarked tests in parallel, then the `timing` tests
+serially (about 3–4 minutes).
+
+```console
+python -m pytest -n auto -m "not timing"
+python -m pytest -m timing
+```
+
+Run both passes; together they run every collected test exactly once. Do not
+run the `timing` tests with `-n auto`: with one worker per logical core, their
+wall-clock bounds measure machine load rather than qPlot.
+
+Mark a test `timing` when its result depends on wall-clock time under load. This
+applies when it asserts an upper bound on measured elapsed time, runs a real
+process or reader against a short deadline, or has timed out under parallel load
+and passed serially. A bounded wait that only guards against a hang does not
+need the marker until it fails under load. Keep the test's thresholds and
+timeouts unchanged; the marker changes only where the fast recipe runs it. The
+`timing` marker is unrelated to the timing profile in `tests/ci_timings.json`
+and to the `scripts/extended_checks.py timing` suite.
+
 Coverage is opt-in:
 
 ```console

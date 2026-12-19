@@ -84,6 +84,7 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
     "pure: audited unit tests that need neither Qt initialization nor database fixtures",
+    "timing: pass or fail depends on wall-clock time under load; run serially in the fast recipe (docs/testing.md)",
 ]
 
 [tool.coverage.run]

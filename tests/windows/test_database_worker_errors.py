@@ -324,6 +324,7 @@ def test_failed_publication_keeps_plots_only_if_rollback_succeeds(
         assert _artifacts(path) == before
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("prior_loaded", [False, True], ids=["initial", "switch"])
 def test_public_load_exclusive_lock_reports_error_and_allows_retry(
     tmp_path, error_window, prior_loaded,

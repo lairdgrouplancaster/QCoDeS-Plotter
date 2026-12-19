@@ -189,6 +189,7 @@ def test_launch_gui_publishes_retained_exact_supervisor_diagnostics(
     assert "exact retained launcher diagnostic" in capsys.readouterr().err
 
 
+@pytest.mark.timing
 def test_diagnostic_publication_has_a_strict_blocking_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -278,6 +279,7 @@ def test_return_objects_mode_is_intentionally_in_process_and_caller_owned(
     assert direct_calls == [(True, "caller-owned.db")]
 
 
+@pytest.mark.timing
 @pytest.mark.skipif(os.name == "nt", reason="POSIX foreign-reaper regression")
 def test_public_run_survives_a_deterministic_foreign_waitpid_reaper(
     tmp_path: Path,
@@ -620,6 +622,7 @@ def test_public_launcher_cleans_tree_when_api_caller_disappears(
                 _force_cleanup_pid(pid)
 
 
+@pytest.mark.timing
 @pytest.mark.skipif(os.name == "nt", reason="POSIX foreign waitpid regression")
 def test_public_pre_ready_foreign_reaper_never_signals_stale_pid(
     tmp_path: Path,
@@ -906,6 +909,7 @@ def test_public_run_setup_failure_returns_normally_before_popen(
     )
 
 
+@pytest.mark.timing
 def test_public_run_forced_reader_shutdown_preserves_acquisition_caller(
     tmp_path: Path,
 ) -> None:

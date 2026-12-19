@@ -32,6 +32,7 @@ from tests.support.windows.plot_integration import (
 )
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("journal_mode", ["DELETE", "WAL"])
 @pytest.mark.parametrize("column", ["signal", "fast"])
 @pytest.mark.parametrize("complex_update", [False, True], ids=["float", "complex"])

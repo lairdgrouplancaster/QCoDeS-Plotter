@@ -470,6 +470,7 @@ def _assert_external_termination(completed, completed_at, launcher_pid, hard_dea
     return terminated_at
 
 
+@pytest.mark.timing
 def test_real_qthreadpool_stall_forces_os_process_exit_after_diagnostics(
     tmp_path: Path,
 ) -> None:
@@ -524,6 +525,7 @@ def test_real_qthreadpool_stall_forces_os_process_exit_after_diagnostics(
     assert "closed=False" in persisted
 
 
+@pytest.mark.timing
 def test_real_qthreadpool_completion_disarms_after_graceful_destruction(
     tmp_path: Path,
 ) -> None:
@@ -561,6 +563,7 @@ def test_real_qthreadpool_completion_disarms_after_graceful_destruction(
     assert "Bounded Application Shutdown" not in log_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("observation_delay", [0.0, 0.35])
 def test_blocked_diagnostic_io_cannot_delay_external_launcher_kill(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observation_delay: float,
@@ -605,6 +608,7 @@ def test_blocked_diagnostic_io_cannot_delay_external_launcher_kill(
     assert "CHILD_EXITING_WITHOUT_LAUNCHER" not in completed.stdout
 
 
+@pytest.mark.timing
 def test_external_termination_record_follows_unterminated_child_stdout() -> None:
     script = textwrap.dedent(
         """

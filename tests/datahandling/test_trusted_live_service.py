@@ -842,6 +842,7 @@ def test_service_exposes_no_callbacks_or_callback_thread(
     )
 
 
+@pytest.mark.timing
 def test_active_cancel_is_prompt_and_runs_on_distinct_control_thread(
     service_factory: Callable[..., _ServiceHarness],
 ) -> None:
@@ -903,6 +904,7 @@ def test_expired_queued_request_releases_capacity_without_later_work(
     assert len(harness.factory_calls) == 1
 
 
+@pytest.mark.timing
 def test_initial_supervisor_startup_is_bounded_by_request_deadline(
     service_factory: Callable[..., _ServiceHarness],
 ) -> None:
@@ -939,6 +941,7 @@ def test_initial_supervisor_startup_is_bounded_by_request_deadline(
     assert harness.supervisor.labels_submitted() == []
 
 
+@pytest.mark.timing
 def test_cancel_is_prompt_during_deadline_bounded_supervisor_startup(
     service_factory: Callable[..., _ServiceHarness],
 ) -> None:
@@ -1214,6 +1217,7 @@ def test_stale_cancel_exception_after_dispatcher_close_is_benign(
     assert liveness.outstanding_requests == 0
 
 
+@pytest.mark.timing
 def test_async_close_reports_full_liveness_until_shutdown_finishes(
     service_factory: Callable[..., _ServiceHarness],
 ) -> None:

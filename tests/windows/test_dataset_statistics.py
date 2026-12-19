@@ -478,6 +478,7 @@ def test_statistics_cancel_during_calculation_retires_publication(typed_run_wind
     assert not any(d.isVisible() for d in window.findChildren(qtw.QTableWidget, "statisticsTable"))
 
 
+@pytest.mark.timing
 def test_large_record_keeps_gui_responsive_through_whole_measurement_statistics(tmp_path, monkeypatch):
     from tests.support.windows.numeric_sample_preservation import array_plot
     from tests.support.windows.plot_integration import wait_for

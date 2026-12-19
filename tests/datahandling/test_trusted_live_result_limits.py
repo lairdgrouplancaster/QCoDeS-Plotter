@@ -126,6 +126,7 @@ def _one_blob_result_wire_bytes(blob_bytes: int, column: str = "payload") -> int
     )
 
 
+@pytest.mark.timing
 def test_sqlite_scalar_limit_rejects_before_materialisation_and_restores(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -511,6 +512,7 @@ def test_result_limit_cannot_mask_cleanup_identity_failure(
         assert wal_writer.request("checkpoint", mode="TRUNCATE") == (0, 0, 0)
 
 
+@pytest.mark.timing
 def test_more_than_maximum_rows_is_rejected_while_iterating(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -527,6 +529,7 @@ def test_more_than_maximum_rows_is_rejected_while_iterating(
         _assert_reader_reusable_and_checkpointable(reader, wal_writer)
 
 
+@pytest.mark.timing
 def test_exact_row_and_aggregate_cell_boundaries_succeed(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -553,6 +556,7 @@ def test_exact_row_and_aggregate_cell_boundaries_succeed(
     assert not supervisor.helper_alive
 
 
+@pytest.mark.timing
 def test_aggregate_cells_are_shared_across_query_batch(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -569,6 +573,7 @@ def test_aggregate_cells_are_shared_across_query_batch(
         _assert_reader_reusable_and_checkpointable(reader, wal_writer)
 
 
+@pytest.mark.timing
 def test_aggregate_wire_budget_rejects_across_live_rows(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -585,6 +590,7 @@ def test_aggregate_wire_budget_rejects_across_live_rows(
         _assert_reader_reusable_and_checkpointable(reader, wal_writer)
 
 
+@pytest.mark.timing
 def test_aggregate_wire_budget_is_shared_across_query_batch(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -765,6 +771,7 @@ def test_statement_limit_uncertainty_retires_helper_incarnation(
     _assert_helper_stopped(supervisor, replacement_pid)
 
 
+@pytest.mark.timing
 def test_helper_reuses_clean_incarnation_after_live_result_limit(
     wal_writer: _ApswWalWriter,
 ) -> None:

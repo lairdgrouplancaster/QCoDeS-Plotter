@@ -475,6 +475,7 @@ def test_real_qcodes_observed_grid_infers_and_renders_missing_cell_without_write
     _assert_protected_artifacts_unchanged(before, after)
 
 
+@pytest.mark.timing
 def test_live_derived_previews_publish_committed_prefixes_without_source_writes(
     stage5b_wal_writer: _QcodesWalWriter,
     tmp_path: Path,
