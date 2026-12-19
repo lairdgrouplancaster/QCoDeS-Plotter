@@ -405,5 +405,560 @@
   "src/qplot/windows/plot3d.py": {
     "foreign-private-access": 8,
     "self-dict-get": 12
+  },
+  "tests/_database_load_fakes.py": {
+    "test-private-default-lookup": 1,
+    "test-private-write": 6
+  },
+  "tests/_database_refresh_fakes.py": {
+    "test-private-default-lookup": 1,
+    "test-private-write": 3
+  },
+  "tests/_plot_worker.py": {
+    "test-private-write": 1
+  },
+  "tests/_shutdown_harness.py": {
+    "test-private-default-lookup": 3,
+    "test-private-write": 2
+  },
+  "tests/_window_lifecycle.py": {
+    "test-private-default-lookup": 1,
+    "test-private-write": 1
+  },
+  "tests/configuration/test_config.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/conftest.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/datahandling/_wal_lineage_scenarios.py": {
+    "test-private-write": 4
+  },
+  "tests/datahandling/test_banded_scans.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/datahandling/test_csv_export.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/datahandling/test_database_export.py": {
+    "test-private-monkeypatch": 4
+  },
+  "tests/datahandling/test_database_worker_instance_binding.py": {
+    "test-private-monkeypatch": 2,
+    "test-private-write": 1
+  },
+  "tests/datahandling/test_export_reader_audit.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/datahandling/test_failed_status_refresh.py": {
+    "test-private-write": 1
+  },
+  "tests/datahandling/test_high_dimensional_setpoints.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/datahandling/test_live_run_discovery.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/datahandling/test_multidimensional_measurements.py": {
+    "test-private-monkeypatch": 4,
+    "test-private-write": 1
+  },
+  "tests/datahandling/test_qcodes_cache.py": {
+    "test-private-write": 12
+  },
+  "tests/datahandling/test_qcodes_measurement_layouts.py": {
+    "test-private-write": 1
+  },
+  "tests/datahandling/test_read_sql.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/datahandling/test_read_sql_database_identity.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/datahandling/test_readonly.py": {
+    "test-private-monkeypatch": 24
+  },
+  "tests/datahandling/test_supervisor_poll_ownership.py": {
+    "test-private-monkeypatch": 4,
+    "test-private-write": 6
+  },
+  "tests/datahandling/test_trusted_derived_cache.py": {
+    "test-private-monkeypatch": 11
+  },
+  "tests/datahandling/test_trusted_derived_queries.py": {
+    "test-private-write": 15
+  },
+  "tests/datahandling/test_trusted_heatmap.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/datahandling/test_trusted_live.py": {
+    "test-private-monkeypatch": 8,
+    "test-private-write": 5
+  },
+  "tests/datahandling/test_trusted_live_partial_frames.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/datahandling/test_trusted_live_queries.py": {
+    "test-private-monkeypatch": 6,
+    "test-private-write": 8
+  },
+  "tests/datahandling/test_trusted_live_result_limits.py": {
+    "test-private-monkeypatch": 6
+  },
+  "tests/datahandling/test_trusted_live_service.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 2,
+    "test-private-write": 1
+  },
+  "tests/datahandling/test_trusted_live_supervisor.py": {
+    "test-private-monkeypatch": 4,
+    "test-private-write": 3
+  },
+  "tests/datahandling/test_trusted_read_scope.py": {
+    "test-private-monkeypatch": 4
+  },
+  "tests/datahandling/test_trusted_shm_error_guidance.py": {
+    "test-private-write": 1
+  },
+  "tests/datahandling/test_trusted_work_coordinator.py": {
+    "test-private-default-lookup": 2,
+    "test-private-monkeypatch": 11,
+    "test-private-write": 30
+  },
+  "tests/desktop/test_desktop.py": {
+    "test-private-monkeypatch": 7
+  },
+  "tests/desktop/test_desktop_sidecars.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/desktop/test_macos_identity.py": {
+    "test-private-monkeypatch": 11,
+    "test-private-write": 1
+  },
+  "tests/desktop/test_macos_window.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/generation/test_database_generation.py": {
+    "test-private-monkeypatch": 12
+  },
+  "tests/generation/test_generation_destination_access.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/infrastructure/test_time_stress_database_safety.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/lifecycle/test_process_shutdown.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/lifecycle/test_shutdown_cancellation.py": {
+    "test-private-monkeypatch": 12,
+    "test-private-write": 1
+  },
+  "tests/lifecycle/test_shutdown_public_api.py": {
+    "test-private-monkeypatch": 13
+  },
+  "tests/lifecycle/test_shutdown_supervisor.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/support/datahandling/trusted_plot.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/support/heatmap_viewport.py": {
+    "test-private-default-lookup": 2,
+    "test-private-write": 3
+  },
+  "tests/support/plot_refresh.py": {
+    "test-private-write": 1
+  },
+  "tests/support/widgets/preview_jobs.py": {
+    "test-private-write": 1
+  },
+  "tests/support/windows/color_scale_locale.py": {
+    "test-private-write": 2
+  },
+  "tests/support/windows/plot_integration.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/support/windows/plot_overlay_integration.py": {
+    "test-private-default-lookup": 2
+  },
+  "tests/support/windows/refresh_interval_precision.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/support/windows/run_selection.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/support/windows/typed_run_keyboard_launch.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/tools/test_plot_result.py": {
+    "test-private-write": 4
+  },
+  "tests/tools/test_tools.py": {
+    "test-private-write": 13
+  },
+  "tests/widgets/test_operations.py": {
+    "test-private-write": 1
+  },
+  "tests/widgets/test_plot_preview_reuse.py": {
+    "test-private-write": 7
+  },
+  "tests/widgets/test_preview_database_instance.py": {
+    "test-private-monkeypatch": 6,
+    "test-private-write": 1
+  },
+  "tests/widgets/test_preview_dragdrop.py": {
+    "test-private-write": 7
+  },
+  "tests/widgets/test_preview_startup.py": {
+    "test-private-write": 2
+  },
+  "tests/widgets/test_run_details.py": {
+    "test-private-monkeypatch": 1,
+    "test-private-write": 40
+  },
+  "tests/widgets/test_run_list.py": {
+    "test-private-write": 64
+  },
+  "tests/windows/test_appearance_bulk_properties.py": {
+    "test-private-write": 1
+  },
+  "tests/windows/test_appearance_selection.py": {
+    "test-private-write": 1
+  },
+  "tests/windows/test_appearance_session.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_appearance_swap_cuts.py": {
+    "test-private-default-lookup": 2
+  },
+  "tests/windows/test_application_teardown.py": {
+    "test-private-monkeypatch": 2,
+    "test-private-write": 2
+  },
+  "tests/windows/test_auto_plot.py": {
+    "test-private-write": 7
+  },
+  "tests/windows/test_axis_limit_overflow.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/windows/test_bounded_shutdown.py": {
+    "test-private-write": 8
+  },
+  "tests/windows/test_color_scale_refresh.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_complex_line_data.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_complex_volume_arrays.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_config_transactions.py": {
+    "test-private-write": 6
+  },
+  "tests/windows/test_csv_filenames.py": {
+    "test-private-write": 3
+  },
+  "tests/windows/test_cursor_precision_preference.py": {
+    "test-private-write": 6
+  },
+  "tests/windows/test_cut_color_lifecycle.py": {
+    "test-private-monkeypatch": 4
+  },
+  "tests/windows/test_cut_source_promotion.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_database_copy_ui.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 1,
+    "test-private-write": 1
+  },
+  "tests/windows/test_database_detail_state.py": {
+    "test-private-monkeypatch": 1,
+    "test-private-write": 4
+  },
+  "tests/windows/test_database_information.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/windows/test_database_worker_errors.py": {
+    "test-private-monkeypatch": 3,
+    "test-private-write": 1
+  },
+  "tests/windows/test_deferred_drop_ownership.py": {
+    "test-private-default-lookup": 4
+  },
+  "tests/windows/test_desktop_prompt.py": {
+    "test-private-monkeypatch": 5
+  },
+  "tests/windows/test_export_paths.py": {
+    "test-private-monkeypatch": 1,
+    "test-private-write": 3
+  },
+  "tests/windows/test_export_staging.py": {
+    "test-private-write": 1
+  },
+  "tests/windows/test_filtered_axis_autoscale.py": {
+    "test-private-write": 5
+  },
+  "tests/windows/test_generation_startup.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_heatmap_appearance.py": {
+    "test-private-write": 1
+  },
+  "tests/windows/test_heatmap_csv_precision.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_heatmap_resolution_integration.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 4
+  },
+  "tests/windows/test_heatmap_viewport.py": {
+    "test-private-write": 2
+  },
+  "tests/windows/test_heatmap_viewport_integration.py": {
+    "test-private-monkeypatch": 5
+  },
+  "tests/windows/test_hover_axis_hit_testing.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/windows/test_hover_axis_warnings.py": {
+    "test-private-write": 2
+  },
+  "tests/windows/test_integer_line_display_precision.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_live_heatmap_refresh.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_main_window.py": {
+    "test-private-default-lookup": 3,
+    "test-private-monkeypatch": 2,
+    "test-private-write": 22
+  },
+  "tests/windows/test_marquee_menu_lifecycle.py": {
+    "test-private-default-lookup": 3
+  },
+  "tests/windows/test_mixed_complex_heatmap.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_mixed_plot_drops.py": {
+    "test-private-default-lookup": 3,
+    "test-private-monkeypatch": 2,
+    "test-private-write": 5
+  },
+  "tests/windows/test_narrow_float_clipping.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_native_fft_rebase_precision.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/windows/test_navigation_gestures.py": {
+    "test-private-monkeypatch": 1,
+    "test-private-write": 7
+  },
+  "tests/windows/test_paused_plot_manual_refresh.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_pending_close_all_publication.py": {
+    "test-private-default-lookup": 3,
+    "test-private-monkeypatch": 1,
+    "test-private-write": 1
+  },
+  "tests/windows/test_planned_integer_array_extent.py": {
+    "test-private-default-lookup": 2,
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_plot1d.py": {
+    "test-private-monkeypatch": 2,
+    "test-private-write": 52
+  },
+  "tests/windows/test_plot2d.py": {
+    "test-private-write": 66
+  },
+  "tests/windows/test_plot2d_layers.py": {
+    "test-private-write": 6
+  },
+  "tests/windows/test_plot3d.py": {
+    "test-private-monkeypatch": 2,
+    "test-private-write": 6
+  },
+  "tests/windows/test_plot_actions.py": {
+    "test-private-write": 8
+  },
+  "tests/windows/test_plot_appearance_layout.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/windows/test_plot_csv_modes.py": {
+    "test-private-write": 1
+  },
+  "tests/windows/test_plot_csv_selection.py": {
+    "test-private-default-lookup": 3
+  },
+  "tests/windows/test_plot_hover_exports.py": {
+    "test-private-write": 2
+  },
+  "tests/windows/test_plot_integration.py": {
+    "test-private-default-lookup": 36,
+    "test-private-monkeypatch": 5,
+    "test-private-write": 5
+  },
+  "tests/windows/test_plot_lifetime.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_plot_overlay_integration.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_plot_progress_ui.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/windows/test_plot_publication.py": {
+    "test-private-write": 13
+  },
+  "tests/windows/test_plot_publication_integration.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/windows/test_plot_refresh_startup.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/windows/test_plot_sidecar_binding.py": {
+    "test-private-monkeypatch": 6,
+    "test-private-write": 47
+  },
+  "tests/windows/test_plot_title.py": {
+    "test-private-write": 4
+  },
+  "tests/windows/test_plot_window.py": {
+    "test-private-write": 76
+  },
+  "tests/windows/test_preferences.py": {
+    "test-private-write": 4
+  },
+  "tests/windows/test_preferences_layout.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/windows/test_preview_drop_axes.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_refresh_lifecycle.py": {
+    "test-private-write": 12
+  },
+  "tests/windows/test_run_csv_batch.py": {
+    "test-private-default-lookup": 2,
+    "test-private-monkeypatch": 2
+  },
+  "tests/windows/test_run_csv_export_race.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 3,
+    "test-private-write": 3
+  },
+  "tests/windows/test_run_menu_source_lifecycle.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_run_preview_selection_race.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_segment_snapping.py": {
+    "test-private-monkeypatch": 1,
+    "test-private-write": 1
+  },
+  "tests/windows/test_shared_refresh.py": {
+    "test-private-write": 3
+  },
+  "tests/windows/test_shutdown_coordinator.py": {
+    "test-private-write": 11
+  },
+  "tests/windows/test_small_dialog_consistency.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_snap_choice_promotion.py": {
+    "test-private-default-lookup": 2
+  },
+  "tests/windows/test_source_promotion_refresh_interval.py": {
+    "test-private-default-lookup": 1
+  },
+  "tests/windows/test_testdata_gui.py": {
+    "test-private-monkeypatch": 2,
+    "test-private-write": 19
+  },
+  "tests/windows/test_thumbnail_csv_export.py": {
+    "test-private-default-lookup": 2,
+    "test-private-monkeypatch": 2,
+    "test-private-write": 1
+  },
+  "tests/windows/test_trusted_derived_live_counts.py": {
+    "test-private-write": 1
+  },
+  "tests/windows/test_trusted_derived_qt.py": {
+    "test-private-default-lookup": 3,
+    "test-private-monkeypatch": 1,
+    "test-private-write": 18
+  },
+  "tests/windows/test_trusted_derived_wal_tiers_ui.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_trusted_live_ui.py": {
+    "test-private-default-lookup": 2,
+    "test-private-monkeypatch": 14,
+    "test-private-write": 29
+  },
+  "tests/windows/test_trusted_plot_launch.py": {
+    "test-private-default-lookup": 2,
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_unloaded_database_export.py": {
+    "test-private-default-lookup": 4
+  },
+  "tests/windows/test_update_checks.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 1,
+    "test-private-write": 2
+  },
+  "tests/windows/test_variable_array_records.py": {
+    "test-private-default-lookup": 1,
+    "test-private-monkeypatch": 1
+  },
+  "tests/windows/test_volume_publication.py": {
+    "test-private-monkeypatch": 3
+  },
+  "tests/workers/test_array_expansion_budget.py": {
+    "test-private-monkeypatch": 5
+  },
+  "tests/workers/test_bounded_heatmap_means.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/workers/test_heatmap_cell_budget.py": {
+    "test-private-monkeypatch": 2
+  },
+  "tests/workers/test_inferred_array_missing_cells.py": {
+    "test-private-monkeypatch": 5
+  },
+  "tests/workers/test_integer_mean_cancellation.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/workers/test_object_scan_cancellation.py": {
+    "test-private-write": 1
+  },
+  "tests/workers/test_safety_cancellation.py": {
+    "test-private-monkeypatch": 1,
+    "test-private-write": 3
+  },
+  "tests/workers/test_worker_array_heatmaps.py": {
+    "test-private-monkeypatch": 6
+  },
+  "tests/workers/test_worker_complex_heatmaps.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/workers/test_worker_coordinate_precision.py": {
+    "test-private-monkeypatch": 1
+  },
+  "tests/workers/test_worker_heatmap_limits.py": {
+    "test-private-monkeypatch": 5
+  },
+  "tests/workers/test_worker_shaped_coordinate_validity.py": {
+    "test-private-monkeypatch": 1
   }
 }

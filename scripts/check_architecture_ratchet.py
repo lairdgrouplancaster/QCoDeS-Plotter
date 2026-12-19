@@ -1,10 +1,14 @@
-"""Stop known complexity patterns in src/qplot from growing.
+"""Stop known complexity patterns in src/qplot and tests from growing.
 
-Each source file's pattern counts are compared with a committed baseline. A
-count above its baseline fails, as does a count below it, so that improvements
-are recorded with ``--update``. ``--update`` only lowers counts or removes
-entries; raising one needs a deliberate, reviewed edit of the baseline file.
-Packages other than qplot.windows must never import qplot.windows.
+Each source and test file's pattern counts are compared with a committed
+baseline. A count above its baseline fails, as does a count below it, so that
+improvements are recorded with ``--update``. ``--update`` only lowers counts or
+removes entries; raising one needs a deliberate, reviewed edit of the baseline
+file. Packages other than qplot.windows must never import qplot.windows.
+
+In tests, writes to other objects' private attributes, monkeypatching of
+private names and defaulted lookups of private names are frozen. Private reads
+of other objects are only reported.
 """
 
 import argparse
@@ -16,13 +20,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SOURCE_ROOT = "src/qplot"
+TEST_ROOT = "tests"
 DEFAULT_BASELINE = "scripts/architecture_baseline.json"
 GUIDANCE = (
     "See the 'Architecture ratchet' section of Agents.md: fix the pattern at the "
-    "owner of the invariant instead of raising the baseline."
+    "owner of the invariant instead of raising the baseline. In tests, observe "
+    "behaviour through owners' public operations."
 )
 
-METRICS = (
+SOURCE_METRICS = (
     "self-dict-get",
     "self-getattr-default",
     "self-hasattr",
@@ -32,6 +38,14 @@ METRICS = (
     "raw-sqlite-uri",
     "cross-package-private-import",
 )
+TEST_METRICS = (
+    "test-private-write",
+    "test-private-monkeypatch",
+    "test-private-default-lookup",
+)
+METRICS = SOURCE_METRICS + TEST_METRICS
+# Reported on every run, never frozen.
+TEST_PRIVATE_READ = "test-private-read"
 PACKAGES = frozenset({"windows", "datahandling", "tools", "configuration"})
 GUI_INDEPENDENT_PACKAGES = frozenset({"datahandling", "tools", "configuration"})
 NAMEDTUPLE_API = frozenset(
@@ -43,10 +57,20 @@ SQLITE_URI_HELPER = ("src/qplot/datahandling/readonly.py", "sqlite_read_only_uri
 SQLITE_MODES = ("mode=ro", "mode=rw")
 
 
+@dataclass(frozen=True)
+class Finding:
+    """One counted or reported occurrence in a test file."""
+
+    kind: str
+    line: int
+    name: str
+
+
 @dataclass
 class FileReport:
     counts: Counter = field(default_factory=Counter)
     layering: list[str] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
 
 
 def _is_private(name: str) -> bool:
@@ -306,26 +330,521 @@ def _count_import(target, node, source_package, report, relative_path) -> None:
         report.counts["cross-package-private-import"] += 1
 
 
-def collect(root: Path) -> tuple[dict[str, dict[str, int]], list[str]]:
-    """Return nonzero counts per file and every layering violation."""
-    counts: dict[str, dict[str, int]] = {}
-    layering: list[str] = []
-    paths = sorted((root / SOURCE_ROOT).rglob("*.py"))
-    if not paths:
+# Test metrics. A test, or a double's own class, may use its own private state
+# through ``self``/``cls``; other objects are reached through public operations.
+PRIVATE_WRITE, PRIVATE_MONKEYPATCH, PRIVATE_DEFAULT_LOOKUP = TEST_METRICS
+UNBOUND_ATTRIBUTE_OWNERS = ("object", "type")
+DUNDER_ATTRIBUTE_SETTERS = frozenset({"__setattr__", "__delattr__"})
+MONKEYPATCH_ATTRIBUTE_METHODS = frozenset({"setattr", "delattr"})
+MONKEYPATCH_ITEM_METHODS = frozenset({"setitem", "delitem"})
+# Methods of ``obj.__dict__`` or ``vars(obj)`` that set or remove keys.
+DICT_WRITERS = frozenset({"update", "setdefault", "pop"})
+# Container methods that mutate their receiver.
+MUTATORS = frozenset({
+    "append", "extend", "insert", "remove", "pop", "clear",
+    "update", "setdefault", "add", "discard",
+})
+# Interpreter-provided private names that tests may probe defensively.
+LOOKUP_EXEMPT_RECEIVERS = ("sys",)
+
+
+@dataclass
+class SuiteBindings:
+    """What one test file's imports and annotations bind."""
+
+    patch: set[str] = field(default_factory=set)
+    mock_modules: set[str] = field(default_factory=set)
+    namespace: set[str] = field(default_factory=set)
+    types_modules: set[str] = field(default_factory=set)
+    # Names bound to a private qplot module, or to a member of one.
+    private_names: set[str] = field(default_factory=set)
+    # The dotted path each imported name is bound to.
+    imported: dict[str, str] = field(default_factory=dict)
+    # Names bound by ``import x`` or ``import x.y as z``, which are modules.
+    module_imports: set[str] = field(default_factory=set)
+    # Every qplot module and package, as dotted names.
+    modules: frozenset[str] = frozenset()
+    # Targets of annotations without a value, which write nothing.
+    annotation_only: set[int] = field(default_factory=set)
+
+
+def _is_private_qplot_path(path: str) -> bool:
+    parts = path.split(".")
+    return parts[0] == "qplot" and any(map(_is_private, parts[1:]))
+
+
+def _bind_import(node: ast.Import, bindings: SuiteBindings) -> None:
+    for alias in node.names:
+        root = alias.name.split(".")[0]
+        bindings.imported[alias.asname or root] = (
+            alias.name if alias.asname else root
+        )
+        bindings.module_imports.add(alias.asname or root)
+        if alias.name in ("mock", "unittest.mock") and alias.asname:
+            bindings.mock_modules.add(alias.asname)
+        elif alias.name == "mock":
+            bindings.mock_modules.add("mock")
+        elif alias.name == "types":
+            bindings.types_modules.add(alias.asname or "types")
+        elif alias.asname and _is_private_qplot_path(alias.name):
+            bindings.private_names.add(alias.asname)
+
+
+def _bind_import_from(node: ast.ImportFrom, bindings: SuiteBindings) -> None:
+    module = node.module or ""
+    for alias in node.names:
+        bound = alias.asname or alias.name
+        if alias.name == "*":
+            continue
+        bindings.imported[bound] = "." * node.level + f"{module}.{alias.name}"
+        if node.level:
+            continue
+        if module in ("mock", "unittest.mock") and alias.name == "patch":
+            bindings.patch.add(bound)
+        elif module == "unittest" and alias.name == "mock":
+            bindings.mock_modules.add(bound)
+        elif module == "types" and alias.name == "SimpleNamespace":
+            bindings.namespace.add(bound)
+        elif _is_private_qplot_path(f"{module}.{alias.name}"):
+            bindings.private_names.add(bound)
+
+
+def _test_bindings(tree: ast.AST, modules: frozenset[str]) -> SuiteBindings:
+    bindings = SuiteBindings(modules=modules)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            _bind_import(node, bindings)
+        elif isinstance(node, ast.ImportFrom):
+            _bind_import_from(node, bindings)
+        elif isinstance(node, ast.AnnAssign) and node.value is None:
+            bindings.annotation_only.add(id(node.target))
+    return bindings
+
+
+def _is_private_member(name: str | None) -> bool:
+    return name is not None and _is_private(name) and name not in NAMEDTUPLE_API
+
+
+def _is_own(node: ast.AST) -> bool:
+    return _is_name(node, "self", "cls") or _is_super_call(node)
+
+
+def _constant_string(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _argument(call: ast.Call, index: int, keyword: str) -> ast.AST | None:
+    if len(call.args) > index:
+        return call.args[index]
+    for candidate in call.keywords:
+        if candidate.arg == keyword:
+            return candidate.value
+    return None
+
+
+def _has_private_segment(node: ast.AST | None, bindings: SuiteBindings) -> bool:
+    """Whether an expression reaches through another object's private member.
+
+    A name imported from a private qplot module, or bound to one, is such a
+    segment unless it is only called: the result of ``helper(window)`` is a new
+    receiver. A test's own private helpers are never such a segment.
+    """
+    called = False
+    while isinstance(node, ast.Attribute | ast.Subscript | ast.Call):
+        if isinstance(node, ast.Attribute):
+            if _is_private_member(node.attr) and not _is_own(node.value):
+                return True
+            node = node.value
+        elif isinstance(node, ast.Subscript):
+            node = node.value
+        else:
+            called, node = True, node.func
+    return (
+        not called and isinstance(node, ast.Name) and node.id in bindings.private_names
+    )
+
+
+def _qplot_module_length(parts: list[str], modules: frozenset[str]) -> int:
+    """Count the leading segments of a qplot path that name modules."""
+    length = 0
+    while length < len(parts) and ".".join(parts[: length + 1]) in modules:
+        length += 1
+    return length
+
+
+def _is_private_target(text: str | None, modules: frozenset[str]) -> bool:
+    """Whether a dotted patch target names a private member of an object.
+
+    Module segments do not count, so patching a public name where a private
+    module looks it up is free. A non-qplot path is taken to be modules up to
+    its final name.
+    """
+    if text is None:
+        return False
+    parts = text.split(".")
+    if parts[0] == "qplot":
+        start = _qplot_module_length(parts, modules)
+    else:
+        start = len(parts) - 1
+    return any(map(_is_private_member, parts[start:]))
+
+
+def _reaches_private_attribute(node: ast.AST | None, bindings: SuiteBindings) -> bool:
+    """Whether a patch receiver passes through a private attribute of an object.
+
+    Unlike ``_has_private_segment``, module segments do not count, whether
+    written out or bound by an import: ``probe.time`` reaches a private
+    module's public import, not another object's private state.
+    """
+    beyond_call: list[ast.Attribute] = []
+    direct: list[ast.Attribute] = []
+    while isinstance(node, ast.Attribute | ast.Subscript | ast.Call):
+        if isinstance(node, ast.Attribute):
+            direct.append(node)
+            node = node.value
+        else:
+            beyond_call.extend(direct)
+            direct = []
+            node = node.value if isinstance(node, ast.Subscript) else node.func
+    direct.reverse()
+    path = bindings.imported.get(node.id) if isinstance(node, ast.Name) else None
+    if path is not None:
+        root = path.split(".")
+        if root[0] == "qplot":
+            names = [*root, *(item.attr for item in direct)]
+            skipped = _qplot_module_length(names, bindings.modules) - len(root)
+        elif node.id in bindings.module_imports:
+            skipped = len(direct)
+        else:
+            # ``from x import name`` binds an object, such as a fixture.
+            skipped = 0
+        direct = direct[max(skipped, 0) :]
+    return any(
+        _is_private_member(item.attr) and not _is_own(item.value)
+        for item in (*beyond_call, *direct)
+    )
+
+
+def _dict_owner(node: ast.AST | None) -> ast.AST | None:
+    """Return ``obj`` for ``obj.__dict__`` or ``vars(obj)``."""
+    if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and _is_name(node.func, "vars")
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        return node.args[0]
+    return None
+
+
+def _private_keys(mapping: ast.AST | None, keywords=()) -> list[str]:
+    """Private string keys of a dict literal and of keyword arguments."""
+    keys = []
+    if isinstance(mapping, ast.Dict):
+        keys = [_constant_string(key) for key in mapping.keys]
+    keys.extend(keyword.arg for keyword in keywords)
+    return [key for key in keys if _is_private_member(key)]
+
+
+def _label(name: str | None, node: ast.AST | None) -> str:
+    if name:
+        return name
+    return ast.unparse(node) if node is not None else ""
+
+
+def _builtin_name(func: ast.AST) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute) and _is_name(func.value, "builtins"):
+        return func.attr
+    return None
+
+
+def _is_patch(node: ast.AST, bindings: SuiteBindings) -> bool:
+    """Match ``unittest.mock.patch`` as imported by the test file."""
+    parts = _dotted_name(node)
+    if not parts:
+        return False
+    if len(parts) == 1:
+        return parts[0] in bindings.patch
+    return parts[-1] == "patch" and (
+        parts[:-1] == ["unittest", "mock"]
+        or (len(parts) == 2 and parts[0] in bindings.mock_modules)
+    )
+
+
+def _is_namespace(node: ast.AST, bindings: SuiteBindings) -> bool:
+    parts = _dotted_name(node)
+    if not parts:
+        return False
+    if len(parts) == 1:
+        return parts[0] in bindings.namespace
+    return parts == ["types", "SimpleNamespace"] or (
+        len(parts) == 2
+        and parts[0] in bindings.types_modules
+        and parts[1] == "SimpleNamespace"
+    )
+
+
+def _attribute_builtin_findings(builtin: str, call: ast.Call):
+    if not call.args or isinstance(call.args[0], ast.Starred):
+        return
+    receiver = call.args[0]
+    name = _string_argument(call, 1)
+    if not _is_private_member(name):
+        return
+    if builtin == "hasattr" or (builtin == "getattr" and len(call.args) > 2):
+        if not _is_name(receiver, *LOOKUP_EXEMPT_RECEIVERS):
+            yield PRIVATE_DEFAULT_LOOKUP, name
+    elif _is_own(receiver):
+        return
+    elif builtin == "getattr":
+        yield TEST_PRIVATE_READ, name
+    else:
+        yield PRIVATE_WRITE, name
+
+
+def _namespace_findings(call: ast.Call):
+    for keyword in call.keywords:
+        if keyword.arg is None:
+            yield from ((PRIVATE_WRITE, key) for key in _private_keys(keyword.value))
+        elif _is_private_member(keyword.arg):
+            yield PRIVATE_WRITE, keyword.arg
+
+
+def _dunder_setter_findings(call: ast.Call):
+    func = call.func
+    if _is_name(func.value, *UNBOUND_ATTRIBUTE_OWNERS):
+        receiver = call.args[0] if call.args else None
+        name = _string_argument(call, 1)
+    else:
+        receiver, name = func.value, _string_argument(call, 0)
+    if receiver is not None and _is_private_member(name) and not _is_own(receiver):
+        yield PRIVATE_WRITE, name
+
+
+def _dict_method_findings(call: ast.Call, owner: ast.AST):
+    """Count ``obj.__dict__``/``vars(obj)`` key writes and defaulted lookups."""
+    method = call.func.attr
+    if method == "get":
+        key = _string_argument(call, 0)
+        if _is_private_member(key) and not _is_name(owner, *LOOKUP_EXEMPT_RECEIVERS):
+            yield PRIVATE_DEFAULT_LOOKUP, key
+    elif method in DICT_WRITERS and not _is_own(owner):
+        if method == "update":
+            keys = _private_keys(call.args[0] if call.args else None, call.keywords)
+        else:
+            key = _string_argument(call, 0)
+            keys = [key] if _is_private_member(key) else []
+        yield from ((PRIVATE_WRITE, key) for key in keys)
+
+
+def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings):
+    """Count ``patch``, ``patch.object`` and ``patch.dict`` with private targets."""
+    if helper == "object":
+        target = _argument(call, 0, "target")
+        name = _constant_string(_argument(call, 1, "attribute"))
+        if _is_private_member(name) or _reaches_private_attribute(target, bindings):
+            yield PRIVATE_MONKEYPATCH, _label(name, target)
+        return
+    target = _argument(call, 0, "in_dict" if helper == "dict" else "target")
+    text = _constant_string(target)
+    if text is not None:
+        if _is_private_target(text, bindings.modules):
+            yield PRIVATE_MONKEYPATCH, text
+    elif helper == "dict":
+        owner = _dict_owner(target)
+        if owner is not None and not _is_own(owner):
+            values = _argument(call, 1, "values")
+            for key in _private_keys(values, call.keywords):
+                yield PRIVATE_MONKEYPATCH, key
+        elif _reaches_private_attribute(target, bindings):
+            yield PRIVATE_MONKEYPATCH, _label(None, target)
+
+
+def _monkeypatch_findings(call: ast.Call, bindings: SuiteBindings):
+    """Count ``monkeypatch.setattr``/``delattr``/``setitem``/``delitem``."""
+    method = call.func.attr
+    target = _argument(call, 0, "target")
+    if method in MONKEYPATCH_ATTRIBUTE_METHODS:
+        text = _constant_string(target)
+        if text is not None:
+            if _is_private_target(text, bindings.modules):
+                yield PRIVATE_MONKEYPATCH, text
+            return
+        name = _constant_string(_argument(call, 1, "name"))
+        if _is_private_member(name) or _reaches_private_attribute(target, bindings):
+            yield PRIVATE_MONKEYPATCH, _label(name, target)
+        return
+    mapping = _argument(call, 0, "dic")
+    key = _constant_string(_argument(call, 1, "name"))
+    owner = _dict_owner(mapping)
+    if (
+        owner is not None and _is_private_member(key) and not _is_own(owner)
+    ) or _reaches_private_attribute(mapping, bindings):
+        yield PRIVATE_MONKEYPATCH, _label(key, mapping)
+
+
+def _test_call_findings(call: ast.Call, bindings: SuiteBindings):
+    func = call.func
+    builtin = _builtin_name(func)
+    if builtin in ATTRIBUTE_BUILTINS:
+        yield from _attribute_builtin_findings(builtin, call)
+    elif _is_namespace(func, bindings):
+        yield from _namespace_findings(call)
+    elif _is_patch(func, bindings):
+        yield from _patch_findings(call, None, bindings)
+    elif not isinstance(func, ast.Attribute):
+        return
+    elif func.attr in DUNDER_ATTRIBUTE_SETTERS:
+        yield from _dunder_setter_findings(call)
+    elif func.attr in ("object", "dict") and _is_patch(func.value, bindings):
+        yield from _patch_findings(call, func.attr, bindings)
+    elif (owner := _dict_owner(func.value)) is not None:
+        yield from _dict_method_findings(call, owner)
+    elif (
+        func.attr in MONKEYPATCH_ATTRIBUTE_METHODS | MONKEYPATCH_ITEM_METHODS
+        and not _is_name(func.value, "operator")
+    ):
+        yield from _monkeypatch_findings(call, bindings)
+    elif func.attr in MUTATORS and _reaches_private_attribute(func.value, bindings):
+        # Mutating another object's private container, e.g.
+        # ``window._cache.update(key=1)``.
+        yield PRIVATE_WRITE, ast.unparse(func)
+
+
+def _membership_findings(node: ast.Compare):
+    """Count ``"_x" in vars(obj)`` and ``"_x" in obj.__dict__``."""
+    key = _constant_string(node.left)
+    if not _is_private_member(key):
+        return
+    for operator, comparator in zip(node.ops, node.comparators, strict=True):
+        owner = _dict_owner(comparator)
+        if (
+            isinstance(operator, ast.In | ast.NotIn)
+            and owner is not None
+            and not _is_name(owner, *LOOKUP_EXEMPT_RECEIVERS)
+        ):
+            yield PRIVATE_DEFAULT_LOOKUP, key
+
+
+def _is_write(node: ast.Attribute | ast.Subscript, bindings: SuiteBindings) -> bool:
+    return (
+        isinstance(node.ctx, ast.Store | ast.Del)
+        and id(node) not in bindings.annotation_only
+    )
+
+
+def _store_findings(node: ast.Attribute | ast.Subscript, bindings: SuiteBindings):
+    """Count private writes, and report private reads, of one target or load."""
+    writes = _is_write(node, bindings)
+    if isinstance(node, ast.Attribute):
+        name, private = node.attr, _is_private_member(node.attr)
+        foreign = not _is_own(node.value)
+    else:
+        owner = _dict_owner(node.value)
+        name = _constant_string(node.slice)
+        private = owner is not None and _is_private_member(name)
+        foreign = owner is not None and not _is_own(owner)
+    if private and foreign:
+        yield (PRIVATE_WRITE if writes else TEST_PRIVATE_READ), name
+    elif writes and _has_private_segment(node.value, bindings):
+        # Storing through a private member, e.g. ``window._cache["k"] = 1``.
+        yield PRIVATE_WRITE, ast.unparse(node)
+
+
+def _test_node_findings(node: ast.AST, bindings: SuiteBindings):
+    if isinstance(node, ast.Attribute | ast.Subscript):
+        yield from _store_findings(node, bindings)
+    elif isinstance(node, ast.Call):
+        yield from _test_call_findings(node, bindings)
+    elif isinstance(node, ast.Compare):
+        yield from _membership_findings(node)
+
+
+def analyse_test_source(
+    source: str, relative_path: str, modules: frozenset[str]
+) -> FileReport:
+    """Count the frozen test metrics, and private reads, in one test file.
+
+    ``modules`` lists qplot's modules and packages, to tell a private module
+    in a patch target from another object's private member.
+    """
+    tree = ast.parse(source, filename=relative_path)
+    report = FileReport()
+    bindings = _test_bindings(tree, modules)
+    for node in ast.walk(tree):
+        for kind, name in _test_node_findings(node, bindings):
+            report.counts[kind] += 1
+            report.findings.append(Finding(kind, node.lineno, name))
+    return report
+
+
+@dataclass
+class Survey:
+    """Frozen counts per file, layering violations and reported test reads."""
+
+    counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    layering: list[str] = field(default_factory=list)
+    reads: Counter = field(default_factory=Counter)
+    # Frozen findings per test file, to locate a rise.
+    findings: dict[str, list[Finding]] = field(default_factory=dict)
+
+
+def _analyse_file(path: Path, relative: str, analyse) -> FileReport:
+    try:
+        return analyse(path.read_text(encoding="utf-8"), relative)
+    except SyntaxError as error:
+        raise ValueError(f"Cannot parse {relative}: {error}") from error
+
+
+def qplot_modules(root: Path, sources: list[Path]) -> frozenset[str]:
+    """Return every qplot module and package, including namespace packages."""
+    found = set()
+    for path in sources:
+        parts = module_name(path.relative_to(root).as_posix()).split(".")
+        found.update(".".join(parts[:end]) for end in range(1, len(parts) + 1))
+    return frozenset(found)
+
+
+def collect(root: Path) -> Survey:
+    """Survey src/qplot and, when present, the tests tree."""
+    survey = Survey()
+    sources = sorted((root / SOURCE_ROOT).rglob("*.py"))
+    if not sources:
         raise ValueError(f"No application modules found in {SOURCE_ROOT}")
-    for path in paths:
-        relative = path.relative_to(root).as_posix()
-        try:
-            report = analyse_source(path.read_text(encoding="utf-8"), relative)
-        except SyntaxError as error:
-            raise ValueError(f"Cannot parse {relative}: {error}") from error
-        nonzero = {
-            metric: report.counts[metric] for metric in METRICS if report.counts[metric]
-        }
-        if nonzero:
-            counts[relative] = nonzero
-        layering.extend(report.layering)
-    return counts, layering
+    tests = sorted((root / TEST_ROOT).rglob("*.py"))
+    modules = qplot_modules(root, sources)
+
+    def analyse_test(source: str, relative: str) -> FileReport:
+        return analyse_test_source(source, relative, modules)
+
+    for paths, analyse in ((sources, analyse_source), (tests, analyse_test)):
+        for path in paths:
+            relative = path.relative_to(root).as_posix()
+            report = _analyse_file(path, relative, analyse)
+            nonzero = {
+                metric: report.counts[metric]
+                for metric in METRICS
+                if report.counts[metric]
+            }
+            if nonzero:
+                survey.counts[relative] = nonzero
+            if report.counts[TEST_PRIVATE_READ]:
+                survey.reads[relative] = report.counts[TEST_PRIVATE_READ]
+            frozen = [item for item in report.findings if item.kind in TEST_METRICS]
+            if frozen:
+                survey.findings[relative] = frozen
+            survey.layering.extend(report.layering)
+    return survey
+
+
+def _allowed_metrics(path: str) -> tuple[str, ...]:
+    return TEST_METRICS if path.startswith(f"{TEST_ROOT}/") else SOURCE_METRICS
 
 
 def load_baseline(path: Path) -> dict[str, dict[str, int]]:
@@ -336,7 +855,7 @@ def load_baseline(path: Path) -> dict[str, dict[str, int]]:
         if not isinstance(metrics, dict):
             raise ValueError(f"{source}: baseline entry must map metrics to counts")
         for metric, count in metrics.items():
-            if metric not in METRICS:
+            if metric not in _allowed_metrics(source):
                 raise ValueError(f"{source}: unknown metric {metric!r}")
             if type(count) is not int or count < 1:
                 raise ValueError(f"{source}: {metric} must be a positive integer")
@@ -368,6 +887,21 @@ def compare(baseline, current) -> tuple[list[str], list[str]]:
     return increases, stale
 
 
+def rising_findings(baseline, current, findings) -> list[str]:
+    """Locate every finding of each test file and metric above its baseline."""
+    lines = []
+    for source in sorted(findings):
+        before, after = baseline.get(source, {}), current.get(source, {})
+        for metric in TEST_METRICS:
+            if after.get(metric, 0) > before.get(metric, 0):
+                lines.extend(
+                    f"{source}:{item.line}: {metric} {item.name}"
+                    for item in findings[source]
+                    if item.kind == metric
+                )
+    return lines
+
+
 def totals(counts) -> Counter:
     total = Counter()
     for metrics in counts.values():
@@ -381,10 +915,26 @@ def _print_totals(counts) -> None:
         print(f"  {metric}: {total[metric]}")
 
 
-def _report_increases(increases) -> None:
+def _print_reads(reads: Counter, shown: int = 5) -> None:
+    """Report private reads in tests; they are never frozen or failed."""
+    print(
+        f"Private reads of other objects in tests (reported only): "
+        f"{sum(reads.values())}"
+    )
+    for path, count in sorted(reads.items(), key=lambda item: (-item[1], item[0]))[
+        :shown
+    ]:
+        print(f"  {path}: {count}")
+
+
+def _report_increases(increases, located) -> None:
     print("Architecture ratchet counts rose above the baseline:", file=sys.stderr)
     for line in increases:
         print(f"  {line}", file=sys.stderr)
+    if located:
+        print("Findings in each rising test file and metric:", file=sys.stderr)
+        for line in located:
+            print(f"  {line}", file=sys.stderr)
     print(
         "A renamed file must have its baseline entry moved by hand in the same "
         "change.",
@@ -416,10 +966,12 @@ def main(argv: list[str] | None = None) -> int:
     baseline_path = args.baseline or args.root / DEFAULT_BASELINE
 
     try:
-        current, layering = collect(args.root)
+        survey = collect(args.root)
     except (OSError, ValueError) as error:
         print(f"Architecture ratchet failed: {error}", file=sys.stderr)
         return 1
+    current, layering = survey.counts, survey.layering
+    _print_reads(survey.reads)
     if layering:
         print("Layering violations (no baseline applies):", file=sys.stderr)
         for line in layering:
@@ -446,11 +998,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Invalid architecture baseline: {error}", file=sys.stderr)
         return 1
     increases, stale = compare(baseline, current)
+    located = rising_findings(baseline, current, survey.findings)
 
     if args.update:
         if increases:
             print("Refusing to update: --update never raises a count.", file=sys.stderr)
-            _report_increases(increases)
+            _report_increases(increases, located)
             return 1
         if stale:
             write_baseline(baseline_path, current)
@@ -463,7 +1016,7 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = bool(layering)
     if increases:
-        _report_increases(increases)
+        _report_increases(increases, located)
         failed = True
     if stale:
         print(
