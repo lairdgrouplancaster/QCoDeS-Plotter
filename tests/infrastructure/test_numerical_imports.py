@@ -14,6 +14,7 @@ pytestmark = pytest.mark.pure
         "qplot.tools",
         "qplot.tools.general",
         "qplot.tools.heatmap_geometry",
+        "qplot.tools.heatmap_gridding",
         "qplot.tools.finite_means",
         "qplot.tools.native_transform_math",
         "qplot.tools.sample_statistics",

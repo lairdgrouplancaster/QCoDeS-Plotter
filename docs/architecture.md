@@ -519,10 +519,10 @@ reusable UI controls used inside plot windows.
 ## Data Loading
 
 `tools/__init__.py` exposes `data2matrix`, `unpack_param` and `loader` lazily.
-Importing numerical modules such as `heatmap_geometry`, `sample_statistics`,
-`finite_means` or `native_transform_math` must not import Qt, QCoDeS or the plot
-worker. `general.py` needs QCoDeS only for a type annotation and imports pandas
-only when constructing a dataframe. Internal worker code imports helpers from
+Importing numerical modules such as `heatmap_geometry`, `heatmap_gridding`,
+`sample_statistics`, `finite_means` or `native_transform_math` must not import
+Qt, QCoDeS or the plot worker. `general.py` needs QCoDeS only for a type
+annotation and imports pandas only when constructing a dataframe. Internal worker code imports helpers from
 their defining modules, avoiding a cycle through the package exports.
 `tests/infrastructure/test_numerical_imports.py` enforces this boundary in fresh
 processes with the application dependencies blocked.
@@ -1325,6 +1325,21 @@ pass over original samples and shares grouped means between snapshot plots
 and spatial previews. The trusted reader retains its bounded query pages.
 Relative preview colours can preserve steps in a large integer counter even
 when a physical plot must reject unrepresentable coordinates.
+
+`tools/heatmap_gridding.py` is the single in-memory owner of heatmap cell
+assignment and reduction. It gives each distinct coordinate its own cell,
+assigns samples to spatial bins, keeps an axis exact when its distinct count
+fits its bin count, and chooses a bounded bin shape with `bounded_grid_shape`.
+Its mean reduction wraps `FiniteBinMeans`: it accumulates in chunks with
+cancellation checks, replays the original samples of cells whose rounded sum
+could be inexact, and averages complex samples before projecting them. Results
+are a frozen `HeatmapGrid` of centres, values and source counts. Empty cells
+stay NaN; the module never interpolates. Plot processing adds its cell budget,
+memory guard and resolution metadata. The legacy snapshot preview uses the same
+assignment and means but keeps its own policy in `preview.py`: planned-shape
+framing, bin counts from sample density and the thumbnail's gap filling and
+downsampling. The trusted thumbnail renderer and the SQL reductions in
+`datahandling` do not use it yet.
 
 `tools/plot_result.py` defines the successful `PlotLoadResult`, its source
 identity, and optional cache update. The worker snapshots output mappings once

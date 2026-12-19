@@ -46,7 +46,7 @@ def test_diagonal_scan_never_allocates_cartesian_grid(worker, shaped, operations
 
     with (
         patch.object(processing_module, "data2matrix") as pivot,
-        patch.object(worker.processing, "_unique_heatmap_grid") as exact_grid,
+        patch.object(processing_module, "unique_coordinate_grid") as exact_grid,
         patch.object(worker.processing, "_shaped_data_grid") as shaped_grid,
     ):
         if operations:
@@ -144,7 +144,7 @@ def test_bounded_gridding_obeys_configured_cells(worker, requested_cells):
     max_cells = 6
     worker.max_heatmap_grid_cells = max_cells
     x, y = np.meshgrid(np.arange(4, dtype=float), np.arange(3, dtype=float))
-    with patch.object(worker.processing, "_unique_heatmap_grid") as exact_grid:
+    with patch.object(processing_module, "unique_coordinate_grid") as exact_grid:
         _x_axis, _y_axis, grid = worker.processing._heatmap_grid_from_arrays(
             x.ravel(), y.ravel(), (x + y).ravel(), max_cells=requested_cells,
         )
