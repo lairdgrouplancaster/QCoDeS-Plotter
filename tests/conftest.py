@@ -14,6 +14,35 @@ pytest.register_assert_rewrite("tests.support")
 
 pytest_plugins = ["tests._ci_scheduling"]
 
+_TEST_LOG_DIRECTORY = pytest.StashKey[Path]()
+
+
+def pytest_configure(config):
+    """Keep each test process's diagnostics out of the user's qPlot log.
+
+    qPlot logs to ``~/.qplot/qplot.log`` by default. Test processes sharing
+    that file would also contend for its rotation, which fails on Windows
+    while another process holds the file open.
+    """
+    import tempfile
+
+    from qplot import diagnostics
+
+    directory = Path(tempfile.mkdtemp(prefix="qplot-test-log-"))
+    config.stash[_TEST_LOG_DIRECTORY] = directory
+    diagnostics.default_log_file = lambda: directory / diagnostics.LOG_FILE_NAME
+
+
+def pytest_unconfigure(config):
+    import shutil
+
+    from qplot import diagnostics
+
+    directory = config.stash.get(_TEST_LOG_DIRECTORY, None)
+    if directory is not None:
+        diagnostics._reset_logging_for_tests()
+        shutil.rmtree(directory, ignore_errors=True)
+
 
 def pytest_sessionstart(session):
     """CI must test the exact downloaded wheels in every pytest worker."""
