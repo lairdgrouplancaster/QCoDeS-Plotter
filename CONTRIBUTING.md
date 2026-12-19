@@ -167,9 +167,17 @@ python scripts/check_architecture_ratchet.py
 ```
 
 The architecture ratchet fails if a known complexity pattern grows in any
-`src/qplot` module. If counts fell, run it with `--update` and commit the
-lowered `scripts/architecture_baseline.json`. Never raise a baseline count to
-make a change pass; see
+`src/qplot` module, or if a test file adds a private write to another object,
+monkeypatches a private name or adds a defaulted lookup of a private name; it
+then lists each finding of that file and metric. In tests, observe behaviour
+through owners' public reads and arrange state with `tests/support` seeding
+helpers that use the owners' public operations. Rather than patching a private
+name, patch the public name where it is looked up, even in a private module,
+or pass the collaborator through a public constructor or factory parameter. To
+replace a module-level name in a test, use monkeypatch; a direct assignment is
+counted because it is never undone. If counts fell, run it with `--update` and
+commit the lowered `scripts/architecture_baseline.json`. Never raise a baseline
+count to make a change pass; see
 [Testing qPlot](docs/testing.md#architecture-ratchet).
 
 Run the typing inventory and scoped type check in the separate analysis

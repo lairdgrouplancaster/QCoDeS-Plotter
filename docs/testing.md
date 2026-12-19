@@ -310,6 +310,77 @@ entry must be moved by hand. The check also rejects any import of
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
 `qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
 
+The same check counts, per file under `tests/` and in the same baseline, three
+patterns that let tests bypass production owners or pass without checking
+anything:
+
+* `test-private-write`: assigning, augmenting, annotating with a value or
+  deleting a private attribute of another object; assigning or deleting any
+  attribute or item reached through another object's private member, such as
+  `window._loader.start = fake` or `window._cache["key"] = 1`;
+  `setattr`/`delattr` or `object.__setattr__`/`__delattr__` with a private
+  name; `__dict__` or `vars()` item writes, `update`, `setdefault` and `pop`
+  with a private key; and private keyword arguments to `types.SimpleNamespace`.
+* `test-private-monkeypatch`: `monkeypatch.setattr`/`delattr`/`setitem`/
+  `delitem` and `unittest.mock.patch`, `patch.object` and `patch.dict` when
+  the patched name is private, when the target is reached through a private
+  attribute of an object (`monkeypatch.setattr(window._loader, "start", f)`),
+  or when the target is `__dict__` or `vars()` with a private key. A private
+  module on its own does not count: patching a public name where a private
+  qplot module looks it up, as in
+  `monkeypatch.setattr("qplot.windows._plot_state.perf_counter", f)` or
+  `patch.object(database_actions, "log_event")`, is the normal seam for fakes.
+  The check resolves the leading segments of a dotted qplot target against the
+  modules and packages under `src/qplot`; for other string targets every
+  segment but the last is taken to be a module. In the object form, a receiver
+  rooted at a qplot name is resolved the same way, and one rooted at a name
+  bound by `import x` or `import x.y as z` outside qplot is taken to be modules
+  throughout. A name bound by `from x import name` outside qplot is an object,
+  so `monkeypatch.setattr(dialog_plot._loader, "start", f)` counts whether or
+  not the `dialog_plot` fixture is imported from `tests/support`.
+* `test-private-default-lookup`: `getattr(obj, "_x", default)`,
+  `hasattr(obj, "_x")`, `"_x" in vars(obj)`, `"_x" in obj.__dict__` and
+  `obj.__dict__.get("_x")` on any receiver except the `sys` module. Such a
+  lookup keeps passing after the field it names is removed.
+
+A private name starts with one underscore. Dunder names and the namedtuple API
+(`_replace`, `_asdict` and similar) are excluded. For writes, a name that a
+test file imports from a private qplot module, or binds to one (for example
+`from qplot.datahandling import _database_probe as probe` or
+`from qplot.windows._plot3d import DropAxisPlan`), is itself a private segment,
+so `probe.LIMIT = 1` counts. To replace a module-level name in a test, use
+monkeypatch; a direct assignment is counted because it is never undone.
+Calling such a name returns a new receiver, so
+`detail_channel(window).active = False` is not counted; nor are private helpers
+that a test defines itself.
+
+Writes through `self`, `cls` or `super()` are not counted, so a test double
+may keep its own fields. That exemption is for a double's own state, not state
+inherited from a production class: a test subclass of a production class that
+writes `self._x` is not counted, but it bypasses the owner in the same way and
+should be avoided.
+
+Private reads of other objects, as attribute loads, two-argument `getattr` or
+`__dict__` items, are reported with their total and the five busiest files on
+every run but are neither frozen nor failed. Container mutators (`append`,
+`extend`, `insert`, `remove`, `pop`, `clear`, `update`, `setdefault`, `add`
+and `discard`) called on a receiver reached through another object's private
+attribute, such as `window._cache.update(key=1)` or
+`cut._label_updates.append(x)`, count as `test-private-write`; a private module
+or `self`/`cls` on the way does not make them count. Other method calls on a
+private member, such as `window._loader.start()`, are reported as reads only.
+When a test count rises, the check lists every finding of that file and metric
+as `path:line: metric name`.
+
+Observe behaviour through the owner's public reads. Arrange state with seeding
+helpers in `tests/support` that use the owners' public operations;
+`seed_run_selection` seeds the selected run through `RunSelection`'s public
+`snapshot` and `restore`, although its file still has one counted defaulted
+lookup. Instead of monkeypatching a private name, patch the public name where
+the code under test looks it up, or pass the collaborator through a public
+constructor or factory parameter. If none of these is feasible, stop and
+explain why instead of raising the baseline.
+
 The check uses only the standard library, so run it from the development venv.
 CI runs it in the `lint` job after Ruff:
 

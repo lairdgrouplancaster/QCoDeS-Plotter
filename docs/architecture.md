@@ -1413,8 +1413,11 @@ URIs are frozen in `scripts/architecture_baseline.json`, so they can only fall.
 When a fix seems to need another counted pattern, move the invariant into the
 object that owns it: `blocked_signals` in `windows/_signal_blocking.py` for
 signal suppression, and `sqlite_read_only_uri` in `datahandling/readonly.py` for
-read-only URIs. The [testing guide](testing.md#architecture-ratchet) lists the
-commands.
+read-only URIs. Per-file counts of tests that write other objects' private
+attributes, monkeypatch private names or use defaulted lookups of private names
+are frozen in the same baseline, so tests reach owners through their public
+operations. The [testing guide](testing.md#architecture-ratchet) lists the
+rules and commands.
 
 ## Tests
 
