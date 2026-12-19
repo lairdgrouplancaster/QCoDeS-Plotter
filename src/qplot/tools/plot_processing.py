@@ -44,7 +44,6 @@ from qplot.tools.operation_registry import (
 
 MAX_FULL_HEATMAP_POINTS = 2_000_000
 MAX_SQL_HEATMAP_GRID_CELLS = 250_000
-SQL_HEATMAP_SAMPLES_PER_CELL = 4
 CANCELLATION_CHUNK_SIZE = 65_536
 MAX_TRUSTED_FULL_PLOT_DECODE_BYTES = 1024 * 1024 * 1024
 
@@ -706,9 +705,7 @@ class PlotProcessor:
                 source_grid_columns,
             )
 
-        if not getattr(
-            self, "sampled_heatmap_source", False
-        ) and self._bounded_grid_shape(
+        if self._bounded_grid_shape(
             unique_x.size,
             unique_y.size,
             max_cells=max_cells,
@@ -741,34 +738,14 @@ class PlotProcessor:
                 self._heatmap_grid_info["occupied_cells"] = int(data_grid.size - missing)
             return x_axis, y_axis, data_grid
 
-        if getattr(self, "sampled_heatmap_source", False):
-            max_cells = min(
-                max_cells,
-                max(1, int(z_data.size) // SQL_HEATMAP_SAMPLES_PER_CELL),
-            )
-            (
-                x_axis,
-                y_axis,
-                data_grid,
-                empty_bins_filled,
-            ) = self._sampled_overview_grid(
-                x_data,
-                y_data,
-                z_data,
-                unique_x,
-                unique_y,
-                max_cells=max_cells,
-            )
-        else:
-            x_axis, y_axis, data_grid = self._binned_heatmap_grid(
-                x_data,
-                y_data,
-                z_data,
-                unique_x,
-                unique_y,
-                max_cells=max_cells,
-            )
-            empty_bins_filled = False
+        x_axis, y_axis, data_grid = self._binned_heatmap_grid(
+            x_data,
+            y_data,
+            z_data,
+            unique_x,
+            unique_y,
+            max_cells=max_cells,
+        )
         self.heatmap_singleton_spans = spatial_singleton_spans(
             (x_axis, y_axis), (unique_x.size, unique_y.size),
             ((unique_x[0], unique_x[-1]), (unique_y[0], unique_y[-1])),
@@ -785,9 +762,10 @@ class PlotProcessor:
             "grid_cell_count": int(data_grid.size),
             "grid_binned": True,
             "grid_cell_limit": int(max_cells),
-            # A smaller effective budget can come from the point cap or sample density.
+            # A smaller effective budget can come from the full-resolution point cap.
             "grid_cell_limit_reached": bool(max_cells == display_limit and exact_cells > display_limit),
-            "empty_bins_filled": empty_bins_filled,
+            # Binned means never fill empty cells.
+            "empty_bins_filled": False,
         }
         return x_axis, y_axis, data_grid
 
@@ -1034,69 +1012,6 @@ class PlotProcessor:
         # setpoints. Use the observed extent, as on streamed and SQL paths.
         bounds = float(unique_values[0]), float(unique_values[-1])
         return self._scaled_axis_indices(values, bin_count, bounds, source_count=unique_values.size)
-
-    def _sampled_overview_grid(
-        self,
-        x_data,
-        y_data,
-        z_data,
-        unique_x,
-        unique_y,
-        *,
-        max_cells,
-    ):
-        """Build a sampled overview whose display-only gaps are interpolated."""
-
-        x_axis, y_axis, data_grid = self._binned_heatmap_grid(
-            x_data,
-            y_data,
-            z_data,
-            unique_x,
-            unique_y,
-            max_cells=max_cells,
-        )
-        empty_bins_filled = bool(
-            np.any(~np.isfinite(data_grid)) and np.any(np.isfinite(data_grid))
-        )
-        if empty_bins_filled:
-            data_grid = self._fill_empty_heatmap_bins(data_grid)
-
-        return x_axis, y_axis, data_grid, empty_bins_filled
-
-    def _fill_empty_heatmap_bins(self, data_grid):
-        self._check_cancelled()
-        if data_grid.size == 0 or np.all(np.isfinite(data_grid)):
-            return data_grid
-        if not np.any(np.isfinite(data_grid)):
-            return data_grid
-
-        filled = np.array(data_grid, dtype=float, copy=True)
-        row_positions = np.arange(filled.shape[0], dtype=float)
-        column_positions = np.arange(filled.shape[1], dtype=float)
-
-        for column in range(filled.shape[1]):
-            self._check_cancelled()
-            values = filled[:, column]
-            finite = np.isfinite(values)
-            if np.any(finite) and not np.all(finite):
-                values[~finite] = np.interp(
-                    row_positions[~finite],
-                    row_positions[finite],
-                    values[finite],
-                )
-
-        for row in range(filled.shape[0]):
-            self._check_cancelled()
-            values = filled[row, :]
-            finite = np.isfinite(values)
-            if np.any(finite) and not np.all(finite):
-                values[~finite] = np.interp(
-                    column_positions[~finite],
-                    column_positions[finite],
-                    values[finite],
-                )
-
-        return filled
 
     def visible_heatmap_values(self, arrays):
         """Apply the same inclusive selection to cached samples and array chunks."""

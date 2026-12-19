@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 import numpy as np
 
-import qplot.tools.plot_processing as processing_module
 import qplot.tools.worker as worker_module
 from qplot.configuration.scripts import try_as_num
 from qplot.tools.general import data2matrix
@@ -631,56 +630,6 @@ class ToolFunctionTestCase(unittest.TestCase):
             self.assertLessEqual(worker.axis_data["x"].max(), 20.0)
             self.assertGreaterEqual(worker.axis_data["y"].min(), 5.0)
             self.assertLessEqual(worker.axis_data["y"].max(), 10.0)
-
-    def test_sampled_large_heatmap_sql_loader_bins_instead_of_sparse_exact_grid(self):
-        worker = self._sql_heatmap_worker("")
-        worker.sampled_heatmap_source = True
-        x = np.tile(np.arange(10, dtype=float), 2)
-        y = np.repeat(np.arange(2, dtype=float), 10)
-        z = np.arange(20, dtype=float)
-
-        old_grid_cells = worker_module.MAX_SQL_HEATMAP_GRID_CELLS
-        old_samples_per_cell = processing_module.SQL_HEATMAP_SAMPLES_PER_CELL
-        try:
-            worker_module.MAX_SQL_HEATMAP_GRID_CELLS = 100
-            processing_module.SQL_HEATMAP_SAMPLES_PER_CELL = 4
-
-            _axis_x, _axis_y, data_grid = worker.processing._heatmap_grid_from_arrays(
-            x,
-                y,
-                z,
-                )
-        finally:
-            worker_module.MAX_SQL_HEATMAP_GRID_CELLS = old_grid_cells
-            processing_module.SQL_HEATMAP_SAMPLES_PER_CELL = old_samples_per_cell
-
-        self.assertLessEqual(data_grid.size, 5)
-
-    def test_sampled_large_heatmap_sql_loader_fills_empty_overview_bins(self):
-        worker = self._sql_heatmap_worker("")
-        worker.sampled_heatmap_source = True
-        x = np.arange(100, dtype=float)
-        y = np.mod(np.arange(100, dtype=float) * 17, 100)
-        z = np.arange(100, dtype=float)
-
-        old_grid_cells = worker_module.MAX_SQL_HEATMAP_GRID_CELLS
-        old_samples_per_cell = processing_module.SQL_HEATMAP_SAMPLES_PER_CELL
-        try:
-            worker_module.MAX_SQL_HEATMAP_GRID_CELLS = 100
-            processing_module.SQL_HEATMAP_SAMPLES_PER_CELL = 1
-
-            _axis_x, _axis_y, data_grid = worker.processing._heatmap_grid_from_arrays(
-            x,
-                y,
-                z,
-                )
-        finally:
-            worker_module.MAX_SQL_HEATMAP_GRID_CELLS = old_grid_cells
-            processing_module.SQL_HEATMAP_SAMPLES_PER_CELL = old_samples_per_cell
-
-        self.assertEqual(data_grid.shape, (10, 10))
-        self.assertTrue(np.isfinite(data_grid).all())
-        self.assertTrue(worker._heatmap_grid_info["empty_bins_filled"])
 
     def test_spatial_aggregation_grid_preserves_unobserved_exact_cells(self):
         worker = self._sql_heatmap_worker("")

@@ -87,7 +87,7 @@
     "foreign-private-access": 3
   },
   "src/qplot/tools/plot_processing.py": {
-    "self-getattr-default": 23,
+    "self-getattr-default": 21,
     "self-hasattr": 4
   },
   "src/qplot/tools/plot_result.py": {
