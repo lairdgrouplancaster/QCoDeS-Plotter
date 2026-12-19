@@ -1499,6 +1499,7 @@ def test_main_window_close_releases_private_wal_snapshot_before_qt_cleanup(
         qcodes.config.core.db_location = original_database_path
 
 
+@pytest.mark.timing
 def test_main_window_close_completes_promptly_while_snapshot_copy_is_cancelled(
     tmp_path,
     monkeypatch,

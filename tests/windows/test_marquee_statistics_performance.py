@@ -10,6 +10,7 @@ from qplot.tools import sample_statistics
 from tests.support.windows.numeric_sample_preservation import array_plot
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("records_kind", ["integer", "mixed_binary", "mixed_signed"])
 def test_real_large_selection_menu_avoids_per_cell_fractions(
         tmp_path, monkeypatch, qapplication, records_kind):

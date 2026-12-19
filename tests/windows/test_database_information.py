@@ -170,6 +170,7 @@ class BlockingRequest:
         return True
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("action", ["close", "switch", "reload", "shutdown"])
 def test_pending_info_is_cancellable_and_stale_results_are_discarded(
     loaded_live_window, monkeypatch, tmp_path, action,

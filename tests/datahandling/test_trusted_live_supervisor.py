@@ -624,6 +624,7 @@ def test_parent_reply_timeout_cooperatively_retires_before_fresh_job(
     _assert_helper_stopped(supervisor, replacement_pid)
 
 
+@pytest.mark.timing
 def test_noncooperative_job_is_forced_down_and_next_explicit_job_is_fresh(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -1423,6 +1424,7 @@ def test_failed_startup_endpoint_close_remains_owned(
             endpoint.close()
 
 
+@pytest.mark.timing
 def test_startup_and_normal_close_are_bounded(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -1635,6 +1637,7 @@ def test_failed_process_handle_close_blocks_a_replacement_helper(
         original_close()
 
 
+@pytest.mark.timing
 def test_resource_observation_does_not_wait_for_supervisor_lock(
     tmp_path: Path,
 ) -> None:
@@ -1897,6 +1900,7 @@ def test_shutdown_reply_operation_and_status_are_strictly_validated(
     _assert_helper_stopped(supervisor, helper_pid)
 
 
+@pytest.mark.timing
 def test_noncooperative_shutdown_is_forced_and_joined_within_bounds(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -1918,6 +1922,7 @@ def test_noncooperative_shutdown_is_forced_and_joined_within_bounds(
     _assert_helper_stopped(supervisor, helper_pid)
 
 
+@pytest.mark.timing
 def test_close_reports_forced_termination_of_an_active_noncooperative_job(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -2004,6 +2009,7 @@ def test_context_manager_cleanup_does_not_mask_a_body_exception(
     assert wal_writer.request("checkpoint", mode="TRUNCATE") == (0, 0, 0)
 
 
+@pytest.mark.timing
 def test_startup_hang_is_terminated_within_the_parent_budget(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -2075,6 +2081,7 @@ def test_parent_endpoint_disappearance_interrupts_an_active_job(
     assert wal_writer.request("checkpoint", mode="TRUNCATE") == (0, 0, 0)
 
 
+@pytest.mark.timing
 def test_parent_endpoint_disappearance_watchdog_exits_noncooperative_helper(
     wal_writer: _ApswWalWriter,
 ) -> None:

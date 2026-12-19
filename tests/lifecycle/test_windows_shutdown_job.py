@@ -251,6 +251,7 @@ def test_spawn_configures_atomic_job_before_resuming_and_preserves_inputs() -> N
     ]
 
 
+@pytest.mark.timing
 def test_empty_job_close_failure_is_exact_without_extending_startup() -> None:
     adapter = _FakeAdapter()
     adapter.configure_failure = True
@@ -406,6 +407,7 @@ def test_activation_abort_retains_original_and_retry_diagnostics() -> None:
     assert ("close_handle", "job") in adapter.calls
 
 
+@pytest.mark.timing
 def test_tree_wait_timeout_never_closes_or_extends_ownership() -> None:
     adapter = _FakeAdapter()
     child = _spawn(adapter)

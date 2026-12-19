@@ -289,6 +289,7 @@ def test_refresh_reconciles_real_idle_helper_respawn_at_same_data_version(
         assert writer.request("checkpoint", mode="TRUNCATE") == (0, 0, 0)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("stage4_wal_writer", [0, 10], indirect=True)
 @pytest.mark.parametrize("description_padding", [4 * 1024, 34 * 1024], ids=["compact", "deferred"])
 def test_basic_page_stays_under_real_wire_budget_with_large_descriptions(
@@ -405,6 +406,7 @@ class _SignallingSupervisor:
             self.cancel_completed.set()
 
 
+@pytest.mark.timing
 def test_cancelling_active_reads_releases_checkpoints_within_deadline(
     stage4_wal_writer: _QcodesWalWriter,
     monkeypatch: pytest.MonkeyPatch,

@@ -24,7 +24,8 @@ from tests.support.datahandling.trusted_live_supervisor import (
     _protected_artifact_contents,
 )
 
-pytestmark = pytest.mark.timeout(120)
+# Every case asserts a wall-clock bound on a real helper process.
+pytestmark = [pytest.mark.timeout(120), pytest.mark.timing]
 
 
 @pytest.fixture

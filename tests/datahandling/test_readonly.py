@@ -984,6 +984,7 @@ def test_qcodes_read_only_connection_rejects_writes(tmp_path):
         conn.close()
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "interruption_kind",
     ["cancellation", "deadline"],
@@ -2354,6 +2355,7 @@ def test_full_opener_never_recreates_shm_during_delete_to_wal_race(
         _stop_interactive_sqlite_process(writer)
 
 
+@pytest.mark.timing
 def test_database_access_probe_cancellation_kills_and_reaps_blocked_child(
     tmp_path,
     monkeypatch,

@@ -226,6 +226,7 @@ def _provisional_runs(observations: dict[int, TrustedDerivedSourceObservation]):
     )
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("timeout", [0.0, 0.05])
 @pytest.mark.parametrize("poll_completion", [False, True])
 def test_wait_closed_bounds_worker_completion_callback(

@@ -762,6 +762,7 @@ def test_detail_worker_cancellation_closes_its_snapshot_and_stops_later_batches(
     assert _artifact_state(database_path) == before
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "worker_kind",
     ["load", "refresh", "detail", "expensive-detail"],
