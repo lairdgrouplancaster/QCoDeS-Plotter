@@ -182,6 +182,7 @@ def test_diagnostic_publication_is_memory_only_until_persisted() -> None:
     process_fail_safe.disarm()
 
 
+@pytest.mark.timing
 def test_async_diagnostic_persistence_never_blocks_its_caller() -> None:
     persistence_entered = ThreadEvent()
     release_persistence = ThreadEvent()

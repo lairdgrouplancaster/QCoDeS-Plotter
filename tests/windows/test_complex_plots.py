@@ -173,6 +173,7 @@ def test_complex_cuts_keep_original_values(complex_window, name):
         assert "i" in cut.pos_labels["y"].text()
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("run_name", ["complex_response", "complex_gate_map"])
 @pytest.mark.parametrize("surface", ["thumbnail", "preview"])
 def test_bundled_complex_preview_double_click_opens_plot(tmp_path, monkeypatch, run_name, surface):

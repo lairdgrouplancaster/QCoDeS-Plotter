@@ -3137,6 +3137,7 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
     assert harness._trusted_derived_bridge.selections == [guid]
 
 
+@pytest.mark.timing
 def test_delayed_trusted_open_query_cancel_and_close_keep_gui_responsive():
     instance = _instance("delayed-service.db", (3, 1))
     supervisor = _DelayedSupervisor(instance)

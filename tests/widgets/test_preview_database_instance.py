@@ -625,6 +625,7 @@ def test_generate_run_previews_pre_cancelled_raises_interrupted_error(monkeypatc
     assert open_calls == []
 
 
+@pytest.mark.timing
 def test_preview_cancel_interrupts_snapshot_copy_and_publishes_no_partial_preview(
     tmp_path,
     monkeypatch,

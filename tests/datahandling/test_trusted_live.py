@@ -1867,6 +1867,7 @@ def test_rollback_journal_appearing_between_operations_invalidates_reader(
         assert reopened.query("SELECT count(*) FROM runs").rows == ((0,),)
 
 
+@pytest.mark.timing
 def test_busy_wait_is_bounded_and_connection_recovers(tmp_path: Path) -> None:
     from qcodes.dataset import initialise_or_create_database_at
 
@@ -1892,6 +1893,7 @@ def test_busy_wait_is_bounded_and_connection_recovers(tmp_path: Path) -> None:
     assert _artifact_state(database_path) == before
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "interruption_kind",
     ["deadline", "cancel-event", "cross-thread-interrupt"],

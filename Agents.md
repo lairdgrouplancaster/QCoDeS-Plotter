@@ -71,6 +71,12 @@ macOS/Linux:
 ```bash
 python -m pytest
 ```
+
+These commands run every test. For a faster full run with `-n auto`, use the
+two-pass recipe in `docs/testing.md`: `python -m pytest -n auto -m "not timing"`,
+then `python -m pytest -m timing` serially. Do not run the `timing` tests with
+`-n auto`.
+
 ## After code changes
 
 If you modify application code, before the final response:

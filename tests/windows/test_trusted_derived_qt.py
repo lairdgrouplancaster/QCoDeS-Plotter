@@ -1912,6 +1912,7 @@ def test_unsupported_and_malformed_images_are_bounded_and_nonfatal(
     assert window.RunList.preview_updates[-1][1][0]["unsupported"] is True
 
 
+@pytest.mark.timing
 def test_shutdown_is_prompt_and_disarms_timers_and_queued_publication(
     bound_bridge,
 ) -> None:

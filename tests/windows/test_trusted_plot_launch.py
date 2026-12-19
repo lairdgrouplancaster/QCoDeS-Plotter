@@ -18,6 +18,9 @@ from tests.support.windows.trusted_plot_launch import (
     wait_for as wait_for,
 )
 
+# Real plot launches against live readers have timed out under parallel load.
+pytestmark = pytest.mark.timing
+
 
 @pytest.fixture
 def auto_plot_window(tmp_path, monkeypatch):

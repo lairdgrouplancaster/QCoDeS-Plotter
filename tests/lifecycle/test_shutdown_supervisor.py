@@ -145,6 +145,7 @@ def test_launcher_popen_failure_is_exact(
     )
 
 
+@pytest.mark.timing
 def test_external_launcher_alone_kills_a_gil_holding_child(tmp_path: Path) -> None:
     record_path = tmp_path / "gil-child.json"
     result = _run_supervised_child(
@@ -273,6 +274,7 @@ def test_forced_shutdown_terminates_the_complete_contained_process_tree(
             sentinel.wait(timeout=1.0)
 
 
+@pytest.mark.timing
 def test_forced_shutdown_reaps_a_real_stuck_trusted_live_helper_and_preserves_wal(
     tmp_path: Path,
 ) -> None:
@@ -397,6 +399,7 @@ def test_forced_shutdown_reaps_a_real_stuck_trusted_live_helper_and_preserves_wa
             assert json.loads(writer_stdout.splitlines()[-1]) == {"closed": True}
 
 
+@pytest.mark.timing
 def test_never_hello_gil_holding_child_is_boundedly_terminated(
     tmp_path: Path,
 ) -> None:
@@ -434,6 +437,7 @@ def test_never_hello_gil_holding_child_is_boundedly_terminated(
     _assert_supervised_processes_gone(result)
 
 
+@pytest.mark.timing
 def test_slow_hello_authentication_cannot_commit_ready_after_startup_deadline(
     tmp_path: Path,
 ) -> None:
@@ -587,6 +591,7 @@ def test_pre_arm_channel_failure_is_observe_only(
     _assert_supervised_processes_gone(result)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("mode", ("eof", "invalid", "duplicate", "lost-ack"))
 def test_post_arm_traffic_cannot_cancel_or_extend_first_deadline(
     tmp_path: Path,
@@ -687,6 +692,7 @@ def test_already_expired_arm_kills_before_acknowledgement(tmp_path: Path) -> Non
     _assert_supervised_processes_gone(result)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     ("failure_environment", "expected_diagnostic"),
     (
@@ -1112,6 +1118,7 @@ def test_posix_live_observation_rechecks_deadline_before_sleep(
     assert events[2][0] == "diagnostics"
 
 
+@pytest.mark.timing
 @pytest.mark.skipif(os.name == "nt", reason="POSIX launcher signal regression")
 @pytest.mark.parametrize("launcher_signal", (signal.SIGTERM, signal.SIGINT))
 @pytest.mark.parametrize("phase", ("ready-pre-arm", "armed"))
@@ -1164,6 +1171,7 @@ def test_targeted_launcher_signal_terminates_and_reaps_the_owned_tree(
     _assert_supervised_processes_gone(result)
 
 
+@pytest.mark.timing
 @pytest.mark.skipif(os.name == "nt", reason="POSIX inherited signal-mask regression")
 def test_inherited_blocked_sigterm_is_unblocked_for_launcher_and_child(
     tmp_path: Path,
