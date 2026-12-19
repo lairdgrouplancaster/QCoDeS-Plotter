@@ -1332,12 +1332,11 @@ samples held in memory. It gives each distinct coordinate its own cell,
 assigns samples to spatial bins, keeps an axis exact when its distinct count
 fits its bin count, and chooses a bounded bin shape with `bounded_grid_shape`.
 Its mean reduction wraps `FiniteBinMeans`: it accumulates in chunks with
-cancellation checks, sums cells whose rounded total could be inexact exactly
-(replaying their original samples when the plot reduces in chunks; the
+cancellation checks, sums exactly the cells whose rounded total could be
+inexact (replaying their original samples when the plot reduces in chunks; the
 preview's single pass needs no replay), and averages complex samples before
-projecting them. Results
-are a frozen `HeatmapGrid` of centres, values and source counts. Empty cells
-stay NaN; the module never interpolates. Plot processing adds its cell budget,
+projecting them. Results are a frozen `HeatmapGrid` of centres, values and
+source counts. Empty cells stay NaN; the module never interpolates. Plot processing adds its cell budget,
 memory guard and resolution metadata. The legacy snapshot preview uses the same
 assignment and means but keeps its own policy in `preview.py`: planned-shape
 framing, bin counts from sample density and the thumbnail's gap filling and
