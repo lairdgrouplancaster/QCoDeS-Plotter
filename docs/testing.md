@@ -425,6 +425,16 @@ On macOS/Linux:
 default database location and audits snapshot-connection cleanup. Integration
 isolation is the default. Only audited `pure` tests bypass it; neither those
 tests nor their fixtures may need Qt initialisation or database fixtures.
+Each test process also writes qPlot's default log to its own temporary
+directory, never to `~/.qplot`.
+
+Nobody can answer a modal window on the offscreen platform, so an unexpected
+one would block its pytest worker indefinitely. Integration tests therefore run
+with two guards. `ErrorDialog.exec()` is answered at once and the test fails at
+teardown with the dialog's title, message and details. Any other modal dialog
+or popup menu still open after 60 s is closed and fails the test in the same
+way. A test that answers a real error dialog itself uses the `modal_dialogs`
+marker; patching `ErrorDialog.exec` in the test also takes precedence.
 
 Generate test measurements only in owned temporary locations. Preserve the
 database-access invariant when exercising qPlot: its source main database and
