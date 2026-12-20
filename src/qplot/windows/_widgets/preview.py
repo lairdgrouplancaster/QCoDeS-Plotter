@@ -39,6 +39,7 @@ from qplot.tools.heatmap_gridding import (
     axis_cell_indices,
     exact_axis_indices,
     mean_grid,
+    planned_axis_groupings,
     unique_coordinate_grid,
 )
 from qplot.tools.preview_raster import (
@@ -2552,24 +2553,37 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     if shape is None or (max_cells is not None and shape[0] * shape[1] > max_cells):
         return None
     xs, ys = np.unique(x), np.unique(y)
+    x_cells, y_cells = (xs, exact_axis_indices(x, xs)), (ys, exact_axis_indices(y, ys))
     if xs.size > shape[1] or ys.size > shape[0]:
-        # A planned shape cannot place unplanned coordinates in acquisition order.
-        return None
+        # Read-back coordinates can exceed the plan. Group them to the planned
+        # setpoints as the plot does; anything else cannot be placed in
+        # acquisition order, so leave it to the unique or binned grid.
+        groupings = planned_axis_groupings(
+            (xs, ys), (shape[1], shape[0]), observations=int(x.size), check_cancelled=check_cancelled,
+        )
+        if any(grouping.attempted and grouping.groups is None for grouping in groupings):
+            return None
+        x_groups, y_groups = groupings[0].groups, groupings[1].groups
+        if x_groups is not None:
+            x_cells = (x_groups.centres, x_groups.indices(x))
+        if y_groups is not None:
+            y_cells = (y_groups.centres, y_groups.indices(y))
+    (x_centres, column_index), (y_centres, row_index) = x_cells, y_cells
     # Unmeasured planned cells are reserved at the end each sweep has not
     # reached yet; with an unknown direction, only the acquired extent shows.
-    rows = planned_axis_frame(ys.size, shape[0], sweep_direction(y))
-    columns = planned_axis_frame(xs.size, shape[1], sweep_direction(x))
+    rows = planned_axis_frame(y_centres.size, shape[0], sweep_direction(y))
+    columns = planned_axis_frame(x_centres.size, shape[1], sweep_direction(x))
     grid = _measured_mean_grid(
         (rows.length, columns.length),
-        exact_axis_indices(y, ys) + rows.offset,
-        exact_axis_indices(x, xs) + columns.offset,
+        row_index + rows.offset,
+        column_index + columns.offset,
         z, check_cancelled,
     )
     # Unmeasured planned cells have no coordinates yet; such an axis is
     # drawn in index order.
     return (
-        xs if columns.length == xs.size else None,
-        ys if rows.length == ys.size else None,
+        x_centres if columns.length == x_centres.size else None,
+        y_centres if rows.length == y_centres.size else None,
         grid,
     )
 

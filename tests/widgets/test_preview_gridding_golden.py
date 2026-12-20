@@ -27,7 +27,11 @@ from tests.support.tools.golden_grids import (
     load_golden,
     write_golden,
 )
-from tests.support.tools.heatmap_gridding_cases import REAL_CASES, HeatmapCase
+from tests.support.tools.heatmap_gridding_cases import (
+    PLANNED_JITTER_CASES,
+    REAL_CASES,
+    HeatmapCase,
+)
 
 GOLDEN_FILE = "preview_heatmap_grids.json"
 PREVIEW_SIZE = 16
@@ -45,11 +49,15 @@ def jittered_large():
     return HeatmapCase(x, y, z, planned_shape=(rows, columns))
 
 
-CASES = {**REAL_CASES, "jittered_large": jittered_large}
+CASES = {**REAL_CASES, **PLANNED_JITTER_CASES, "jittered_large": jittered_large}
 ROUTES = [
     *((case, route) for case in REAL_CASES for route in ("fixed", "unique", "binned", "binned_planned")),
     ("jittered_large", "unbounded"),
+    # Read-back coordinates grouped to the planned setpoints (re-recorded
+    # when planned binning was introduced; it was density-binned before).
     ("jittered_large", "unbounded_planned"),
+    # Planned-shape binning of read-back coordinates, with each case's plan.
+    *((case, "fixed") for case in PLANNED_JITTER_CASES),
 ]
 
 
@@ -112,5 +120,19 @@ def test_preview_grid_matches_golden(golden, case_name, route):
     assert_golden(preview_record(case_name, route), golden[key], where=key)
 
 
+def _record_routes(keys):
+    """Re-record only ``keys`` and any missing routes, leaving the rest untouched."""
+    records = load_golden(GOLDEN_FILE)
+    for route in ROUTES:
+        if _key(*route) in keys or _key(*route) not in records:
+            records[_key(*route)] = preview_record(*route)
+    return write_golden(GOLDEN_FILE, records)
+
+
 if __name__ == "__main__":
-    print(write_golden(GOLDEN_FILE, {_key(*route): preview_record(*route) for route in ROUTES}))
+    import sys
+
+    if "--record" in sys.argv:
+        print(_record_routes(set(sys.argv[sys.argv.index("--record") + 1:])))
+    else:
+        print(write_golden(GOLDEN_FILE, {_key(*route): preview_record(*route) for route in ROUTES}))
