@@ -963,6 +963,16 @@ class MainWindow(
         Shows an error both in the status bar and in a message box.
 
         """
+        # A replacement load can fail inside the run error's nested event
+        # loop. Wait until that dialog has returned before showing another.
+        active = qtw.QApplication.activeModalWidget()
+        if isinstance(active, ErrorDialog) and active.parent() is self:
+            def show_next_error():
+                self.show_error(title, message, details)
+
+            active.finished.connect(lambda: QtCore.QTimer.singleShot(0, show_next_error))
+            return
+
         log_user_error(title, message, details, __name__)
         self.show_status(message, 10_000)
 

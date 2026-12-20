@@ -11,6 +11,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from PyQt6 import QtCore, QtWidgets
 from qcodes.dataset import (
     Measurement,
     initialise_or_create_database_at,
@@ -18,6 +19,8 @@ from qcodes.dataset import (
 )
 
 from qplot.windows._database_detail_state import detail_channel
+from qplot.windows._database_load_ui import DatabaseLoadUi
+from qplot.windows._error_dialog import ErrorDialog
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     database_artifact_state,
@@ -178,3 +181,38 @@ def test_plot_button_does_not_rebind_an_open_plot(open_stale_plot):
     window, errors, _statuses, first, second = open_stale_plot
     window.plotRunButton.click()
     _assert_retired_once(window, errors, first, second)
+
+
+@pytest.mark.modal_dialogs
+def test_failed_reload_waits_for_run_error_to_close(open_stale_plot, monkeypatch):
+    window, errors, _statuses, _first, _second = open_stale_plot
+    path = window.fileTextbox.text()
+    dialogs = []
+    execute = ErrorDialog.exec
+    pending = []
+
+    def observe_dialog(dialog):
+        dialogs.append((dialog.findChild(QtWidgets.QLabel).text(),
+                        QtWidgets.QApplication.activeModalWidget()))
+
+        def respond():
+            if pending:
+                worker = pending.pop()
+                worker.signals.finished.emit(
+                    worker.generation, path, None, RuntimeError("Reload failed"),
+                )
+            dialog.accept()
+
+        QtCore.QTimer.singleShot(0, respond)
+        return execute(dialog)
+
+    monkeypatch.setattr(DatabaseLoadUi, "submit_worker", lambda _ui, worker: pending.append(worker))
+    monkeypatch.setattr(ErrorDialog, "exec", observe_dialog)
+    # Remove the fixture's recorder so the real main window runs both dialogs.
+    monkeypatch.delattr(window, "show_error")
+
+    window.open_selected_run_all()
+
+    wait_for(lambda: len(dialogs) >= 2)
+    assert dialogs == [("Run Load Failed", None), ("Database Load Failed", None)]
+    assert not errors
