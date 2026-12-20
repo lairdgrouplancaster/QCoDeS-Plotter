@@ -271,7 +271,7 @@ def _trusted_rgb(observation, size):
     return lambda x, y: tuple(rgba[(y * size + x) * 4:(y * size + x) * 4 + 3])
 
 
-def test_interrupted_descending_sweep_matches_the_trusted_thumbnail(qapplication):
+def test_interrupted_descending_sweep_matches_the_trusted_thumbnail_colours(qapplication):
     # 100 pixels place each of 10 cells' centres on the same cell in both
     # renderers, so the missing cells can be compared directly.
     written, size = 3, 100
@@ -282,8 +282,10 @@ def test_interrupted_descending_sweep_matches_the_trusted_thumbnail(qapplication
     x, y, z = _descending_rows(written)
     snapshot = render_heatmap_preview(x, y, z, size=size, grid_shape=(10, 10))
 
+    # Both renderers share one colour table and normalisation, so every
+    # measured and missing cell has the same colour.
     for row in range(10):
         for column in range(10):
             px, py = column * 10 + 5, size - 1 - (row * 10 + 5)
-            assert (trusted(px, py) == MISSING) == (_rgb(snapshot, px, py) == MISSING), (row, column)
+            assert trusted(px, py) == _rgb(snapshot, px, py), (row, column)
     assert trusted(5, 4) != MISSING and trusted(5, size - 5) == MISSING

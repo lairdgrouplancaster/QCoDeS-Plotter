@@ -14,7 +14,6 @@ from PyQt6 import QtWidgets as qtw
 from qplot.datahandling._sqlite_identifiers import (
     quote_identifier_text as _sqlite_identifier,
 )
-from qplot.datahandling._trusted_preview_raster import _normalised_position
 from qplot.datahandling.dimensions import (
     MAX_SUPPORTED_PLOT_DIMENSIONS,
     MAX_VIEWER_DIMENSIONS,
@@ -46,8 +45,10 @@ from qplot.tools.preview_raster import (
     ASCENDING,
     DESCENDING,
     UNKNOWN_DIRECTION,
+    normalised_position,
     planned_axis_frame,
     sweep_direction,
+    viridis_rgb_grid,
 )
 
 from .._dragdrop import make_run_previews_mime
@@ -91,19 +92,6 @@ PREVIEW_SQL_PROGRESS_OPCODES = 1_000
 PREVIEW_SELECTED_PROPERTY = "previewSelected"
 PREVIEW_CACHE_MAX_BYTES = 128 * 1024 * 1024
 PREVIEW_CACHE_MAX_ENTRIES = 512
-VIRIDIS_STOPS = np.asarray([
-    (68, 1, 84),
-    (72, 35, 116),
-    (64, 67, 135),
-    (52, 94, 141),
-    (41, 120, 142),
-    (32, 144, 140),
-    (34, 167, 132),
-    (68, 190, 112),
-    (121, 209, 81),
-    (189, 223, 38),
-    (253, 231, 37),
-    ], dtype=np.float64)
 
 
 def _bounded_preview_error(error):
@@ -2059,7 +2047,7 @@ def _preview_values(values):
             if ((magnitude >= 2**53 and high - low <= 2**53)
                     or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
                 result = np.full(values.shape, np.nan)
-                result[finite] = [_normalised_position(value, low, high) for value in samples]
+                result[finite] = [normalised_position(value, low, high) for value in samples]
                 return result
     return values.astype(float, copy=False)
 
@@ -2255,7 +2243,7 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False):
     grid = _relative_preview_signal(grid)
     if not projected:
         grid = _prepare_heatmap_display_grid(grid, size)
-    rgb = _viridis_rgb(grid)
+    rgb = viridis_rgb_grid(grid)
     rgb = np.flipud(rgb)
     rgb_bytes = rgb.tobytes()
     source = QtGui.QImage(
@@ -2659,35 +2647,6 @@ def _normalise_grid_shape(grid_shape):
     return rows, columns
 
 
-def _viridis_rgb(values):
-    low = float(np.nanmin(values))
-    high = float(np.nanmax(values))
-    if high == low:
-        scaled = np.where(np.isfinite(values), 0.5, np.nan)
-    else:
-        span = high - low
-        if np.isfinite(span):
-            scaled = (values - low) / span
-        else:
-            # Preserve finite measured cells when opposite-sign endpoints
-            # have a span too large for direct subtraction.
-            magnitude = max(abs(low), abs(high))
-            scaled_low, scaled_high = low / magnitude, high / magnitude
-            scaled = (values / magnitude - scaled_low) / (scaled_high - scaled_low)
-
-    nan_values = ~np.isfinite(scaled)
-    scaled = np.nan_to_num(scaled, nan=0.0)
-    positions = scaled * (len(VIRIDIS_STOPS) - 1)
-    lower = np.floor(positions).astype(int)
-    upper = np.clip(lower + 1, 0, len(VIRIDIS_STOPS) - 1)
-    fraction = (positions - lower)[..., None]
-
-    rgb = VIRIDIS_STOPS[lower] * (1 - fraction) + VIRIDIS_STOPS[upper] * fraction
-    rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-    rgb[nan_values] = np.array([230, 230, 230], dtype=np.uint8)
-    return rgb
-
-
 def _preview_grid_shape(metadata, parameter):
     run_description = _json_dict(metadata.get("run_description"))
     shapes = run_description.get("shapes")
@@ -2912,7 +2871,7 @@ def _rows_to_float_arrays(rows, column_count):
             if finite:
                 low, high = min(finite), max(finite)
                 values = [
-                    _normalised_position(value, low, high)
+                    normalised_position(value, low, high)
                     if row[-1] is not None and isfinite(value) else np.nan
                     for value, row in zip(values, rows, strict=True)
                 ]
