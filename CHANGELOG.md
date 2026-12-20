@@ -18,9 +18,28 @@ a reference.
   cells**, alone sets the size of an aggregated heatmap grid.
 - Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
   file, matching the limit already enforced by Preferences and when plotting.
+- Heatmap thumbnails and previews no longer fill gaps by interpolation. Missing,
+  infinite and not-yet-measured cells now always appear in the neutral grey
+  used by live-session thumbnails, so an interrupted run no longer looks
+  complete once it passes 75 %. Scattered or read-back setpoints can look
+  speckled where no measurement falls in a cell.
+- Draw non-uniform heatmap axes, such as log-spaced sweeps, at their physical
+  widths, as in the plot. This applies to snapshot fallback and plot-derived
+  thumbnails and previews once an axis has reached its planned extent, and to
+  live-session thumbnails when every sampled row or column has a coordinate.
+  An axis that is still being swept is drawn in index order.
+- Snapshot fallback thumbnails of larger runs keep each setpoint in its own
+  cell, rather than binning nearby setpoints together, when an axis's distinct
+  values fit in the preview grid.
+- Use the same viridis colours in every heatmap thumbnail and preview. Snapshot
+  fallback and plot-derived thumbnails change colour slightly.
 
 ### Fixed
 
+- Draw an interrupted heatmap whose slow (or fast) sweep runs downwards at the
+  correct end of its planned extent in snapshot fallback thumbnails and
+  previews. When a sweep's direction cannot yet be determined, the preview
+  shows only the acquired extent on that axis.
 - Keep the selected run selected when qPlot discards a cached copy of its data
   because the database's SQLite sidecar files changed, for example when a
   writer starts a transaction. **Plot** and **Export CSV…** no longer ask for a

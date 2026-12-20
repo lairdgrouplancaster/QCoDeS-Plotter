@@ -29,8 +29,9 @@ from qplot.datahandling.trusted_work_scheduler import (
     RenderingOptions,
     TrustedWorkKind,
 )
+from qplot.tools.preview_raster import nearest_coordinate_bins, normalised_position
 
-TRUSTED_DERIVED_RENDERER_VERSION = "trusted-derived-renderer-v12"
+TRUSTED_DERIVED_RENDERER_VERSION = "trusted-derived-renderer-v13"
 TRUSTED_DERIVED_MAX_IMAGES = 8
 TRUSTED_DERIVED_MAX_IMAGE_WIDTH = 2_048
 TRUSTED_DERIVED_MAX_IMAGE_HEIGHT = 2_048
@@ -354,6 +355,9 @@ def _render_2d(
     grid_size = len(sampled_vertical) * grid_width
     grid_sum: list[int | float | Fraction] = [0] * grid_size
     grid_count = [0] * grid_size
+    # Recorded setpoints of exactly sampled bins, by scientific bin.
+    vertical_coordinates: dict[int, int | float | Fraction] = {}
+    horizontal_coordinates: dict[int, int | float | Fraction] = {}
     points = 0
     for index, row in enumerate(observation.sample_rows):
         if index % 128 == 0:
@@ -382,9 +386,11 @@ def _render_2d(
             raise _UnsupportedNumericData(
                 "The validated grid sample has a non-numeric dependency."
             )
-        if z is None:
-            continue
         slow_index, fast_index = grid_index
+        slow_sampled = slow_index in slow_bins
+        fast_sampled = fast_index in fast_bins
+        if z is None and not (slow_sampled and fast_sampled):
+            continue
         slow_bin = slow_bins.get(slow_index)
         if slow_bin is None:
             slow_bin = _scaled_grid_index(
@@ -409,11 +415,17 @@ def _render_2d(
             len(sampled_fast) - 1 - fast_bin if row_fast_reversed else fast_bin
         )
         if layout.fast_axis_index == 0:
-            vertical_bin = scientific_fast_bin
-            horizontal_bin = scientific_slow_bin
+            vertical_bin, vertical_value, vertical_sampled = scientific_fast_bin, fast, fast_sampled
+            horizontal_bin, horizontal_value, horizontal_sampled = scientific_slow_bin, slow, slow_sampled
         else:
-            vertical_bin = scientific_slow_bin
-            horizontal_bin = scientific_fast_bin
+            vertical_bin, vertical_value, vertical_sampled = scientific_slow_bin, slow, slow_sampled
+            horizontal_bin, horizontal_value, horizontal_sampled = scientific_fast_bin, fast, fast_sampled
+        if vertical_sampled:
+            vertical_coordinates.setdefault(vertical_bin, vertical_value)
+        if horizontal_sampled:
+            horizontal_coordinates.setdefault(horizontal_bin, horizontal_value)
+        if z is None:
+            continue
         display_row = len(sampled_vertical) - 1 - vertical_bin
         target = display_row * grid_width + horizontal_bin
         # Preserve SQLite integers until colour normalisation. Extra rows
@@ -444,12 +456,18 @@ def _render_2d(
         colours.append(
             _MISSING_CELL_RGBA if value is None else _viridis_rgba(value, z_min, z_max)
         )
-    source_rows = _nearest_sample_bins(
+    # Non-uniform axes map pixels by recorded coordinate; any other axis
+    # keeps the source-index mapping.
+    source_rows = _coordinate_sample_bins(
+        height, vertical_count, sampled_vertical, vertical_coordinates, top_down=True,
+    ) or _nearest_sample_bins(
         height,
         vertical_count,
         sampled_vertical,
     )
-    source_columns = _nearest_sample_bins(
+    source_columns = _coordinate_sample_bins(
+        width, horizontal_count, sampled_horizontal, horizontal_coordinates, top_down=False,
+    ) or _nearest_sample_bins(
         width,
         horizontal_count,
         sampled_horizontal,
@@ -486,6 +504,54 @@ def _scaled_grid_index(index: int, source_count: int, target_count: int) -> int:
     if source_count <= 1 or target_count <= 1:
         return 0
     return min(target_count - 1, index * (target_count - 1) // (source_count - 1))
+
+
+_UNIFORM_POSITION_TOLERANCE = 1e-9
+
+
+def _coordinate_sample_bins(
+    pixel_count: int,
+    source_count: int,
+    sampled_indexes: tuple[int, ...],
+    coordinates: dict[int, int | float | Fraction],
+    *,
+    top_down: bool,
+) -> tuple[int, ...] | None:
+    """Map pixels to displayed bins by recorded coordinate, when that differs.
+
+    Only the bounded sample's own setpoints are used. ``coordinates`` holds
+    the value of each scientific bin, in increasing order of coordinate.
+    Returns ``None``, keeping the source-index mapping, unless every sampled
+    bin has a coordinate, both axis ends were sampled, the coordinates
+    strictly increase, and they are not evenly spaced in source index. An
+    interrupted run's unmeasured bins have no coordinate, so such an axis
+    stays in index space.
+    """
+    bin_count = len(sampled_indexes)
+    if (
+        bin_count < 3
+        or len(coordinates) != bin_count
+        or sampled_indexes[0] != 0
+        or sampled_indexes[-1] != source_count - 1
+    ):
+        return None
+    values = [coordinates[index] for index in range(bin_count)]
+    if any(right <= left for left, right in zip(values, values[1:], strict=False)):
+        return None
+    low, high = values[0], values[-1]
+    positions = [float(normalised_position(value, low, high)) for value in values]
+    if not all(math.isfinite(position) for position in positions):
+        return None
+    # Display order runs from the first pixel: top-down rows show the highest
+    # coordinate first, matching the index mapping's display rows.
+    display = [1.0 - position for position in reversed(positions)] if top_down else positions
+    index_positions = [index / (source_count - 1) for index in sampled_indexes]
+    if all(
+        abs(position - index_position) <= _UNIFORM_POSITION_TOLERANCE
+        for position, index_position in zip(display, index_positions, strict=True)
+    ):
+        return None
+    return nearest_coordinate_bins(pixel_count, display)
 
 
 def _nearest_sample_bins(

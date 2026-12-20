@@ -9,7 +9,6 @@ without regard to key order; lists and tuples are compared in order.
 from __future__ import annotations
 
 import json
-import platform
 import struct
 from fractions import Fraction
 from pathlib import Path
@@ -18,10 +17,6 @@ from typing import Any
 import numpy as np
 
 GOLDEN_DIRECTORY = Path(__file__).with_name("golden")
-
-# np.interp may be compiled with fused multiply-add on other architectures.
-# The goldens were recorded on x86-64, where interpolated cells are bit-exact.
-EXACT_INTERPOLATION = platform.machine().lower() in {"amd64", "x86_64", "x64", "i386", "i686"}
 
 
 def encode(value: Any) -> Any:

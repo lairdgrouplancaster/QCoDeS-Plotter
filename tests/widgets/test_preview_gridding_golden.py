@@ -2,9 +2,11 @@
 
 The legacy snapshot preview's small path builds a grid from selected samples
 in one of three ways: the planned (fixed) shape, the unique coordinates, or
-density-based bins with gap filling. The grid passed to the display step is
-captured through the public ``render_heatmap_preview`` entry point and compared
-exactly, including dtype and NaN positions.
+density-based bins, where an axis that fits its bins stays exact as in the
+plot. Empty cells stay NaN: previews never fill gaps. The grid
+passed to the display step is captured through the public
+``render_heatmap_preview`` entry point and compared exactly, including dtype and
+NaN positions.
 
 Regenerate only when a behaviour change is intended and reviewed:
 ``python -m tests.widgets.test_preview_gridding_golden``.
@@ -20,7 +22,6 @@ import pytest
 
 from qplot.windows._widgets import preview
 from tests.support.tools.golden_grids import (
-    EXACT_INTERPOLATION,
     assert_golden,
     encode,
     load_golden,
@@ -50,7 +51,6 @@ ROUTES = [
     ("jittered_large", "unbounded"),
     ("jittered_large", "unbounded_planned"),
 ]
-INTERPOLATED_ROUTES = {"binned", "binned_planned", "unbounded", "unbounded_planned"}
 
 
 def _key(case, route):
@@ -87,7 +87,7 @@ def preview_record(case_name, route):
             # Reject the planned and unique grids so the binned path runs.
             stack.enter_context(patch.object(preview, "MAX_PREVIEW_GRID_CELLS", 1))
         if route == "binned":
-            # One sample per bin leaves empty bins for the gap filling to reach.
+            # One sample per bin leaves empty bins, which must stay missing.
             stack.enter_context(patch.object(preview, "PREVIEW_SAMPLES_PER_CELL", 1))
         if route in {"fixed", "binned_planned", "unbounded_planned"}:
             grid_shape = _planned_shape(case, x, y, z)
@@ -109,12 +109,7 @@ def test_golden_covers_every_route(golden):
 @pytest.mark.parametrize(("case_name", "route"), ROUTES, ids=[_key(*route) for route in ROUTES])
 def test_preview_grid_matches_golden(golden, case_name, route):
     key = _key(case_name, route)
-    # Gap filling uses np.interp; see EXACT_INTERPOLATION.
-    interpolated = route in INTERPOLATED_ROUTES and not EXACT_INTERPOLATION
-    assert_golden(
-        preview_record(case_name, route), golden[key],
-        approximate={"grid"} if interpolated else frozenset(), where=key,
-    )
+    assert_golden(preview_record(case_name, route), golden[key], where=key)
 
 
 if __name__ == "__main__":

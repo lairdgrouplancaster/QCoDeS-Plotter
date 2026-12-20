@@ -1481,21 +1481,24 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         self.assertLess(left.green(), 80)
 
     def test_heatmap_preview_uses_full_setpoint_shape_for_partial_data(self):
+        # Three fast values give an ascending direction; two could be flicker.
         heatmap = render_heatmap_preview(
-            np.array([0, 1], dtype=float),
-            np.array([0, 0], dtype=float),
-            np.array([1, 2], dtype=float),
+            np.array([0, 1, 2], dtype=float),
+            np.array([0, 0, 0], dtype=float),
+            np.array([1, 2, 3], dtype=float),
             size=40,
             grid_shape=(2, 4),
         )
 
         measured = QtGui.QColor(heatmap.pixel(15, 30))
         empty_future_column = QtGui.QColor(heatmap.pixel(35, 30))
-        empty_future_row = QtGui.QColor(heatmap.pixel(15, 5))
+        acquired_row = QtGui.QColor(heatmap.pixel(15, 5))
 
         self.assertNotEqual(measured, QtGui.QColor(230, 230, 230))
         self.assertEqual(empty_future_column, QtGui.QColor(230, 230, 230))
-        self.assertEqual(empty_future_row, QtGui.QColor(230, 230, 230))
+        # One slow value gives no sweep direction, so no future rows are
+        # reserved: the acquired row fills the height.
+        self.assertEqual(acquired_row, measured)
 
     def test_heatmap_preview_does_not_allocate_oversized_grid_shape(self):
         old_max_cells = preview_module.MAX_PREVIEW_GRID_CELLS
@@ -1513,39 +1516,6 @@ class RunDetailsTabsTestCase(unittest.TestCase):
 
         self.assertEqual(heatmap.width(), 20)
         self.assertEqual(heatmap.height(), 20)
-
-    def test_heatmap_preview_downsamples_grid_by_averaging(self):
-        grid = np.array(
-            [
-                [0.0, 0.0],
-                [100.0, 100.0],
-                [0.0, 0.0],
-                [100.0, 100.0],
-            ]
-        )
-
-        display_grid = preview_module._prepare_heatmap_display_grid(grid, size=2)
-
-        np.testing.assert_allclose(display_grid, np.full((2, 2), 50.0))
-
-    def test_heatmap_preview_fills_small_rendering_gaps_only(self):
-        mostly_complete = np.arange(16, dtype=float).reshape(4, 4)
-        mostly_complete[1, 1] = np.nan
-        sparse = np.full((4, 4), np.nan)
-        sparse[0, 0] = 1.0
-        sparse[0, 1] = 2.0
-
-        filled = preview_module._prepare_heatmap_display_grid(
-            mostly_complete,
-            size=4,
-        )
-        sparse_display = preview_module._prepare_heatmap_display_grid(
-            sparse,
-            size=4,
-        )
-
-        self.assertTrue(np.isfinite(filled).all())
-        self.assertTrue(np.isnan(sparse_display[1:, :]).all())
 
     def test_generate_2d_preview_matches_full_plot_axis_defaults(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1611,6 +1581,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                     [
                         (0.0, 0.0, 1.0),
                         (0.0, 1.0, 2.0),
+                        (0.0, 2.0, 3.0),
                     ],
                 )
                 conn.commit()
@@ -1623,7 +1594,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 {
                     "run_id": 8,
                     "result_table_name": "results",
-                    "result_count": 2,
+                    "result_count": 3,
                     "setpoint_shape": [2, 4],
                     "measure_parameters": ["signal"],
                     "sweep_parameters": ["slow_y", "fast_x"],
@@ -1643,11 +1614,13 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         heatmap = previews[0]["image"]
         measured = QtGui.QColor(heatmap.pixel(15, 30))
         empty_future_column = QtGui.QColor(heatmap.pixel(35, 30))
-        empty_future_row = QtGui.QColor(heatmap.pixel(15, 5))
+        acquired_row = QtGui.QColor(heatmap.pixel(15, 5))
 
         self.assertNotEqual(measured, QtGui.QColor(230, 230, 230))
         self.assertEqual(empty_future_column, QtGui.QColor(230, 230, 230))
-        self.assertEqual(empty_future_row, QtGui.QColor(230, 230, 230))
+        # One slow value gives no sweep direction, so no future rows are
+        # reserved: the acquired row fills the height.
+        self.assertEqual(acquired_row, measured)
 
     def test_preview_tab_arranges_images_horizontally_with_tooltips(self):
         preview = PreviewTab(preview_size=150)
@@ -2660,11 +2633,17 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         try:
             cursor = conn.cursor()
             cursor.execute(
-                "CREATE TABLE results (slow_y REAL, fast_x REAL, signal REAL)"
+                "CREATE TABLE results "
+                "(id INTEGER PRIMARY KEY, slow_y REAL, fast_x REAL, signal REAL)"
             )
-            values = [(0.0, float(column), float(column % 2)) for column in range(40)]
+            # Three of four planned slow rows, swept upwards.
+            values = [
+                (float(row), float(column), float(column % 2))
+                for row in range(3)
+                for column in range(40)
+            ]
             cursor.executemany(
-                "INSERT INTO results VALUES (?, ?, ?)",
+                "INSERT INTO results (slow_y, fast_x, signal) VALUES (?, ?, ?)",
                 values,
             )
             metadata = {
@@ -2693,8 +2672,8 @@ class RunDetailsTabsTestCase(unittest.TestCase):
 
         grid = preview["image"]
         self.assertEqual(grid.shape, (4, 4))
-        np.testing.assert_allclose(grid[0], np.full(4, 0.5))
-        self.assertTrue(np.isnan(grid[1:]).all())
+        np.testing.assert_allclose(grid[:3], np.full((3, 4), 0.5))
+        self.assertTrue(np.isnan(grid[3:]).all())
 
     def test_large_preview_without_shape_uses_spatial_means(self):
         old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
@@ -2820,7 +2799,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         old_samples_per_cell = preview_module.PREVIEW_SAMPLES_PER_CELL
         preview_module.PREVIEW_SAMPLES_PER_CELL = 4
         try:
-            grid = preview_module._binned_preview_grid(
+            _, y_centres, grid = preview_module._binned_preview_grid(
                 np.arange(20, dtype=float),
                 np.zeros(20, dtype=float),
                 np.arange(20, dtype=float),
@@ -2831,6 +2810,8 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             preview_module.PREVIEW_SAMPLES_PER_CELL = old_samples_per_cell
 
         self.assertLessEqual(grid.size, 5)
+        # The single slow value keeps one exact row rather than an empty bin.
+        np.testing.assert_array_equal(y_centres, [0.0])
         self.assertTrue(np.isfinite(grid).all())
 
     def test_double_clicking_preview_requests_matching_parameter_plot(self):
