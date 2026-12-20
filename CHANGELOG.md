@@ -19,6 +19,16 @@ a reference.
 - Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
   file, matching the limit already enforced by Preferences and when plotting.
 
+### Fixed
+
+- Stop a run's open plots from losing their data when the database's SQLite
+  sidecar files change, for example when a writer starts a transaction, and you
+  then add that run to another plot or plot it again. qPlot showed repeated
+  **Database Load Failed** errors and kept reloading the database. It now
+  closes that database's plots once, reloads it and explains why, as
+  **Refresh** already does in this situation. You can plot the run again when
+  the reload has finished.
+
 ## 1.7.0
 
 You can now explore a 3D measurement one slice at a time, compare a frozen

@@ -354,7 +354,12 @@ its active plot-window user count, and any delayed-release timer.
 `_dataset_registry.py` owns retained-handle creation, release, eviction, and
 unowned connection cleanup. It resolves the current selected dataset at each
 close boundary, including after database-view rollback; action methods retain
-source identity validation and selection/UI changes.
+source identity validation and selection/UI changes. A plot window holds only
+its dataset key and reads its dataset through this mapping, so the registry
+never discards a stale handle that a plot still uses. When an action finds such
+a handle, for example after a writer's transaction created a SQLite sidecar
+that the plot's exact key does not include, it retires the plot as a replaced
+source, which closes plots before evicting their handles, and stops.
 
 `src/qplot/windows/_plot_export.py` contains shared plot output behaviour:
 native printing, pyqtgraph export-dialog setup, PDF rendering, clipboard image
