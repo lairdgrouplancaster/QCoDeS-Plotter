@@ -289,3 +289,111 @@ def test_interrupted_descending_sweep_matches_the_trusted_thumbnail_colours(qapp
             px, py = column * 10 + 5, size - 1 - (row * 10 + 5)
             assert trusted(px, py) == _rgb(snapshot, px, py), (row, column)
     assert trusted(5, 4) != MISSING and trusted(5, size - 5) == MISSING
+
+
+# Coordinate-faithful pixel mapping.
+
+LOG_X = np.array([1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0])
+
+
+def _column_colours(image, row=None):
+    y = image.height() // 2 if row is None else row
+    return [_rgb(image, x, y) for x in range(image.width())]
+
+
+def _expected_columns(centres, values, pixels):
+    """Independent model: cells span midway to their neighbours. A pixel holding
+    cell centres shows their mean; any other pixel shows the cell it lies in."""
+    centres = np.asarray(centres, dtype=float)
+    values = np.asarray(values, dtype=float)
+    edges = np.concatenate([[1.5 * centres[0] - 0.5 * centres[1]],
+                            (centres[:-1] + centres[1:]) / 2,
+                            [1.5 * centres[-1] - 0.5 * centres[-2]]])
+    low, span = edges[0], edges[-1] - edges[0]
+    owner = np.clip(((centres - low) / span * pixels).astype(int), 0, pixels - 1)
+    columns = []
+    for pixel in range(pixels):
+        if np.any(owner == pixel):
+            columns.append(values[owner == pixel].mean())
+        else:
+            centre = low + (pixel + 0.5) * span / pixels
+            columns.append(values[np.clip(np.searchsorted(edges, centre, side="right") - 1, 0, centres.size - 1)])
+    return np.asarray(columns)
+
+
+def _expected_colours(centres, values, pixels):
+    columns = _expected_columns(centres, values, pixels)
+    return [_colour_of(value, columns.min(), columns.max()) for value in columns]
+
+
+def _colour_of(value, low, high):
+    from qplot.tools.preview_raster import viridis_rgb
+    return viridis_rgb(float(value), float(low), float(high))
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_snapshot_preview_draws_log_spaced_axis_at_physical_widths(qapplication, planned):
+    x, y, _ = _mesh(4, LOG_X.size, fast=LOG_X)
+    z = np.tile(np.arange(LOG_X.size, dtype=float), 4)
+    size = 100
+
+    image = render_heatmap_preview(x, y, z, size=size, grid_shape=(4, LOG_X.size) if planned else None)
+
+    assert _column_colours(image) == _expected_colours(LOG_X, np.arange(10), size)
+    # Index-space drawing would give each cell 10 pixels; the widest, last
+    # cell now covers 40 % of the image.
+    assert _column_colours(image).count(_colour_of(9, 1.5, 9)) == 40
+
+
+def test_snapshot_preview_keeps_uniform_axes_unchanged(qapplication):
+    grid = np.arange(12.0).reshape(3, 4)
+    with_centres = preview_module.render_heatmap_grid_preview(
+        grid, size=40, x=np.array([0.0, 0.25, 0.5, 0.75]), y=np.array([1.0, 2.0, 3.0]))
+    assert with_centres == preview_module.render_heatmap_grid_preview(grid, size=40)
+
+
+def test_plot_derived_preview_draws_log_spaced_axis_at_physical_widths(qapplication):
+    grid = np.tile(np.arange(LOG_X.size, dtype=float), (4, 1))
+    worker = SimpleNamespace(axis_data={"x": LOG_X, "y": np.arange(4.0)}, dataGrid=grid)
+
+    preview = render_displayed_plot_preview(worker, SimpleNamespace(name="z", depends_on_=("y", "x")), 100)
+
+    assert _column_colours(preview["image"]) == _expected_colours(LOG_X, np.arange(10), 100)
+
+
+def test_incomplete_planned_axis_stays_in_index_space(qapplication):
+    # Unmeasured cells have no coordinates, so that axis cannot be physical.
+    x = LOG_X[:6]
+    y = np.zeros(6)
+    image = render_heatmap_preview(x, y, np.arange(6.0), size=100, grid_shape=(4, LOG_X.size))
+    colours = _column_colours(image)
+    assert colours[60:] == [MISSING] * 40
+    assert colours[:10] == [_colour_of(0, 0, 5)] * 10
+
+
+def _trusted_log_observation(slow_count=4):
+    rows = slow_count * LOG_X.size
+    observation = _trusted_incomplete_observation(
+        rows, slow_values=np.arange(float(slow_count)), fast_values=LOG_X, slow_reversed=False,
+    )
+    # Signal = fast index, so each column's colour names its cell.
+    sample_rows = tuple((*row[:3], float(index % LOG_X.size)) for index, row in enumerate(observation.sample_rows))
+    layout = observation.validated_2d_layouts[0]
+    from dataclasses import replace
+    return replace(observation, sample_rows=sample_rows,
+                   validated_2d_layouts=(replace(layout, complete=True),))
+
+
+def test_trusted_thumbnail_draws_log_spaced_axis_by_coordinate(qapplication):
+    size = 100
+    trusted = _trusted_rgb(_trusted_log_observation(), size)
+    colours = [trusted(px, size // 2) for px in range(size)]
+
+    # The trusted renderer anchors the outer cell centres at the image edges
+    # and gives each pixel its nearest sampled cell by coordinate.
+    positions = (LOG_X - LOG_X[0]) / (LOG_X[-1] - LOG_X[0])
+    targets = np.arange(size) / (size - 1)
+    nearest = np.argmin(np.abs(targets[:, None] - positions[None, :]), axis=1)
+    assert colours == [_colour_of(value, 0, 9) for value in nearest]
+    assert colours.count(_colour_of(9, 0, 9)) > 20
+    assert colours.count(_colour_of(1, 0, 9)) == 0

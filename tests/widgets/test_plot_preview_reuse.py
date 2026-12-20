@@ -64,7 +64,11 @@ def test_swapped_heatmap_preview_keeps_acquisition_axes():
     )
     preview = render_displayed_plot_preview(displayed, current, 64)
     assert preview["axes"] == ["field", "gate"]
-    assert preview["image"] == render_heatmap_grid_preview(acquired, size=64)
+    # The swapped plot's coordinates follow its grid: the non-uniform gate
+    # axis is horizontal and drawn at physical widths.
+    expected = render_heatmap_grid_preview(acquired, size=64, x=np.array([-2., 0., 4.]), y=np.array([5., 10.]))
+    assert preview["image"] == expected
+    assert expected != render_heatmap_grid_preview(acquired, size=64)
 
 
 @pytest.mark.parametrize("complex_mode", [None, "phase"])

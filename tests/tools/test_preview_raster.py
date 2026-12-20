@@ -13,6 +13,9 @@ from qplot.tools.preview_raster import (
     UNKNOWN_DIRECTION,
     VIRIDIS_RGB,
     AxisFrame,
+    display_grid,
+    nearest_coordinate_bins,
+    non_uniform_axis,
     planned_axis_frame,
     sweep_direction,
     viridis_rgb,
@@ -85,3 +88,62 @@ def test_table_is_matplotlib_viridis_with_the_documented_end_points():
     assert viridis_rgb(0.0, 0.0, 1.0) == (68, 1, 84)
     assert viridis_rgb(1.0, 0.0, 1.0) == (253, 231, 36)
     assert viridis_rgb(0.5, 0.0, 1.0) == (32, 144, 140)
+
+
+def test_display_grid_downsamples_by_averaging():
+    grid = np.array([[0.0, 0.0], [100.0, 100.0], [0.0, 0.0], [100.0, 100.0]])
+    np.testing.assert_allclose(display_grid(grid, size=2), np.full((2, 2), 50.0))
+
+
+def test_display_grid_never_fills_gaps():
+    # Previews never invent values, however complete the rest of the grid.
+    mostly_complete = np.arange(16, dtype=float).reshape(4, 4)
+    mostly_complete[1, 1] = np.nan
+    sparse = np.full((4, 4), np.nan)
+    sparse[0, :2] = [1.0, 2.0]
+
+    np.testing.assert_array_equal(display_grid(mostly_complete, size=4), mostly_complete)
+    sparse_display = display_grid(sparse, size=4)
+    assert np.isnan(sparse_display[1:, :]).all()
+    np.testing.assert_array_equal(sparse_display[0, :2], [1.0, 2.0])
+
+
+def test_display_grid_averages_finite_cells_only():
+    grid = np.array([[1.0, np.inf, 3.0, np.nan], [np.nan, np.nan, -np.inf, 5.0]])
+    np.testing.assert_array_equal(display_grid(grid, size=2), [[1.0, 3.0], [np.nan, 5.0]])
+
+
+def test_uniform_and_unknown_axes_stay_in_index_space():
+    grid = np.arange(12.0).reshape(3, 4)
+    assert non_uniform_axis(np.array([0.0, 0.5, 1.0, 1.5]), 4) is None
+    assert non_uniform_axis(np.array([0.0, 10.0]), 2) is None
+    assert non_uniform_axis(None, 4) is None
+    assert non_uniform_axis(np.array([0.0, 2.0, 1.0, 3.0]), 4) is None
+    np.testing.assert_array_equal(
+        display_grid(grid, 2, x=np.array([0.0, 0.5, 1.0, 1.5]), y=np.array([3.0, 4.0, 5.0])),
+        display_grid(grid, 2),
+    )
+
+
+def test_non_uniform_axis_is_resampled_at_physical_widths():
+    # Edges at -0.5, 0.5, 1.5, 6 and 14: physical widths 1, 1, 4.5 and 8.
+    x = np.array([0.0, 1.0, 2.0, 10.0])
+    columns = display_grid(np.array([[10.0, 20.0, 30.0, 40.0]]), 29, x=x)[0]
+    assert columns.shape == (29,)
+    # 29 pixels over 14.5 units: two pixels per unit.
+    np.testing.assert_array_equal(columns, [10.0] * 2 + [20.0] * 2 + [30.0] * 9 + [40.0] * 16)
+
+
+def test_non_uniform_axis_averages_cells_sharing_a_pixel():
+    x = np.array([0.0, 0.1, 0.2, 10.0])
+    columns = display_grid(np.array([[1.0, 2.0, np.nan, 7.0]]), 4, x=x)[0]
+    # The three closely spaced centres share the first pixel; NaN is skipped.
+    assert columns[0] == 1.5
+    np.testing.assert_array_equal(columns[1:], [7.0, 7.0, 7.0])
+
+
+def test_nearest_coordinate_bins_follows_positions():
+    positions = [0.0, 0.001, 0.5, 1.0]
+    # Pixel 1 (0.25) is nearer 0.001; pixel 3 (0.75) ties and takes the lower bin.
+    assert nearest_coordinate_bins(5, positions) == (0, 1, 2, 2, 3)
+    assert nearest_coordinate_bins(1, positions) == (2,)

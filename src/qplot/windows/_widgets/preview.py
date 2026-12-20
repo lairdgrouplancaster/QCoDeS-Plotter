@@ -45,6 +45,7 @@ from qplot.tools.preview_raster import (
     ASCENDING,
     DESCENDING,
     UNKNOWN_DIRECTION,
+    display_grid,
     normalised_position,
     planned_axis_frame,
     sweep_direction,
@@ -2090,8 +2091,10 @@ def render_displayed_plot_preview(worker, parameter, size):
         grid = np.asarray(getattr(worker, "dataGrid", []))
         if grid.ndim != 2 or not grid.size or not numeric_isfinite(grid).any():
             return None
+        x_centres, y_centres = _plot_cell_centres(axis_data, grid.shape)
         if swapped:
             grid = grid.T
+            x_centres, y_centres = y_centres, x_centres
         if complex_samples is not None:
             # Only projected values remain here. Sample the displayed cells
             # directly so averaging cannot invent a phase at ±180°.
@@ -2102,7 +2105,11 @@ def render_displayed_plot_preview(worker, parameter, size):
             max_axis = max(1, 4 * size)
             row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
             column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
-            image = render_heatmap_grid_preview(grid[::row_step, ::column_step], size=size)
+            image = render_heatmap_grid_preview(
+                grid[::row_step, ::column_step], size=size,
+                x=None if x_centres is None else x_centres[::column_step],
+                y=None if y_centres is None else y_centres[::row_step],
+            )
     name = str(parameter.name)
     return {
         "parameter": name,
@@ -2112,6 +2119,16 @@ def render_displayed_plot_preview(worker, parameter, size):
         "complex": complex_samples is not None,
         "complex_mode": complex_samples.mode if complex_samples is not None else None,
     }
+
+
+def _plot_cell_centres(axis_data, shape):
+    """Return a plotted grid's (X, Y) cell centres, or ``None`` where they do not fit it."""
+    def centres(name, count):
+        values = np.asarray(axis_data.get(name, []))
+        if values.ndim != 1 or values.size != count or values.dtype.kind not in "iuf":
+            return None
+        return values
+    return centres("x", shape[1]), centres("y", shape[0])
 
 
 def _preview_2d_row_limit(grid_shape):
@@ -2210,7 +2227,7 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
     y = y[valid]
     z = _relative_preview_signal(z[valid])
 
-    grid = _fixed_heatmap_grid(
+    cells = _fixed_heatmap_grid(
         x,
         y,
         z,
@@ -2218,21 +2235,28 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
         max_cells=MAX_PREVIEW_GRID_CELLS,
         check_cancelled=check_cancelled,
         )
-    if grid is None:
-        grid = _unique_axis_heatmap_grid(
+    if cells is None:
+        cells = _unique_axis_heatmap_grid(
             x,
             y,
             z,
             max_cells=MAX_PREVIEW_GRID_CELLS,
             check_cancelled=check_cancelled,
             )
-    if grid is None:
-        _, _, grid = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
+    if cells is None:
+        cells = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
 
-    return render_heatmap_grid_preview(grid, size=size)
+    x_centres, y_centres, grid = cells
+    return render_heatmap_grid_preview(grid, size=size, x=x_centres, y=y_centres)
 
 
-def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False):
+def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=None, y=None):
+    """Draw a ``(rows, columns)`` grid with row 0 at the bottom.
+
+    ``x`` and ``y`` are the column and row cell centres, when known, so a
+    non-uniform axis is drawn with physical cell widths. Projected complex
+    cells are drawn as given, without averaging.
+    """
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
@@ -2242,7 +2266,7 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False):
 
     grid = _relative_preview_signal(grid)
     if not projected:
-        grid = _prepare_heatmap_display_grid(grid, size)
+        grid = display_grid(grid, size, x=x, y=y)
     rgb = viridis_rgb_grid(grid)
     rgb = np.flipud(rgb)
     rgb_bytes = rgb.tobytes()
@@ -2513,11 +2537,18 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     # reached yet; with an unknown direction, only the acquired extent shows.
     rows = planned_axis_frame(ys.size, shape[0], sweep_direction(y))
     columns = planned_axis_frame(xs.size, shape[1], sweep_direction(x))
-    return mean_grid(
+    grid = mean_grid(
         (rows.length, columns.length),
         exact_axis_indices(y, ys) + rows.offset,
         exact_axis_indices(x, xs) + columns.offset,
         z, check_cancelled=check_cancelled, occupied_only=True,
+    )
+    # Unmeasured planned cells have no coordinates yet; such an axis is
+    # drawn in index order.
+    return (
+        xs if columns.length == xs.size else None,
+        ys if rows.length == ys.size else None,
+        grid,
     )
 
 
@@ -2525,9 +2556,10 @@ def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: Non
     xs, ys = np.unique(x), np.unique(y)
     if not xs.size or not ys.size or xs.size * ys.size > max_cells:
         return None
-    return unique_coordinate_grid(
+    grid = unique_coordinate_grid(
         x, y, z, unique=(xs, ys), check_cancelled=check_cancelled, occupied_only=True,
-    ).values
+    )
+    return grid.x, grid.y, grid.values
 
 
 def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
@@ -2547,55 +2579,6 @@ def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_c
         check_cancelled=check_cancelled, occupied_only=True,
     )
     return x_centres, y_centres, grid
-
-
-def _prepare_heatmap_display_grid(grid, size):
-    grid = np.asarray(grid, dtype=float)
-    if grid.size == 0:
-        return grid
-
-    # Missing, non-finite and not-yet-measured cells stay missing. Only
-    # downsampling averages, and only over finite cells.
-    rows, columns = grid.shape
-    target_rows = min(max(1, int(size)), rows)
-    target_columns = min(max(1, int(size)), columns)
-
-    if rows > target_rows:
-        grid = _downsample_heatmap_axis(grid, target_rows, axis=0)
-    if columns > target_columns:
-        grid = _downsample_heatmap_axis(grid, target_columns, axis=1)
-
-    return grid
-
-
-def _downsample_heatmap_axis(grid, target_count, axis):
-    grid = np.asarray(grid, dtype=float)
-    axis_length = grid.shape[axis]
-    target_count = max(1, min(int(target_count), axis_length))
-    if target_count == axis_length:
-        return grid
-
-    parts = np.array_split(np.arange(axis_length), target_count)
-    if axis == 0:
-        out = np.full((target_count, grid.shape[1]), np.nan, dtype=float)
-        for index, part in enumerate(parts):
-            out[index, :] = _nanmean_no_warning(grid[part, :], axis=0)
-    else:
-        out = np.full((grid.shape[0], target_count), np.nan, dtype=float)
-        for index, part in enumerate(parts):
-            out[:, index] = _nanmean_no_warning(grid[:, part], axis=1)
-
-    return out
-
-
-def _nanmean_no_warning(values, axis):
-    values = np.asarray(values, dtype=float)
-    finite = np.isfinite(values)
-    count = np.sum(finite, axis=axis)
-    total = np.nansum(values, axis=axis)
-    out = np.full(total.shape, np.nan, dtype=float)
-    np.divide(total, count, out=out, where=count > 0)
-    return out
 
 
 def _preview_bin_shape(grid_shape, size, max_cells):

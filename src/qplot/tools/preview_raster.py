@@ -4,9 +4,14 @@ Every heatmap preview colours its cells here: the legacy snapshot preview,
 the provisional thumbnail drawn from an open plot and the trusted live
 renderers. They share one viridis table, one min-max normalisation and one
 missing colour, so equal values have equal colours in every thumbnail. The
-snapshot preview also takes its planned-extent framing from this module.
-Cell assignment and means belong to :mod:`qplot.tools.heatmap_gridding`; Qt
-image assembly stays with the caller.
+snapshot preview also takes its planned-extent framing and its display grid
+from this module. Cell assignment and means belong to
+:mod:`qplot.tools.heatmap_gridding`; Qt image assembly stays with the caller.
+
+Thumbnails map pixels by coordinate, as the plot does: a non-uniform axis
+(for example, log-spaced) is drawn with physical cell widths. A uniform axis,
+or one whose coordinates are unknown, is drawn with equal-width cells, which
+is the same picture.
 
 Previews never invent values. Missing, non-finite and not-yet-measured cells
 keep the neutral missing colour.
@@ -19,6 +24,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 import numpy as np
+
+from qplot.tools.heatmap_geometry import AxisGeometry
 
 MISSING_CELL_RGB = (230, 230, 230)
 # Matplotlib's 256-entry viridis table, as packed RGB bytes.
@@ -89,6 +96,112 @@ def planned_axis_frame(observed: int, planned: int, direction: int) -> AxisFrame
     if direction == DESCENDING:
         return AxisFrame(planned, planned - observed)
     return AxisFrame(observed, 0)
+
+
+def display_grid(grid, size, *, x=None, y=None) -> np.ndarray:
+    """Reduce a ``(rows, columns)`` cell grid to at most ``size`` pixels per axis.
+
+    ``x`` and ``y`` are the column and row cell centres, when known. A
+    non-uniform axis is resampled to exactly ``size`` pixels by coordinate;
+    any other axis keeps its cells in index order, averaged down to at most
+    ``size`` cells, for the caller to stretch evenly. Averages use finite
+    cells only, and a pixel with no finite cell stays missing.
+    """
+    grid = np.asarray(grid, dtype=float)
+    if grid.size == 0:
+        return grid
+    size = max(1, int(size))
+    for axis, centres in ((0, y), (1, x)):
+        geometry = non_uniform_axis(centres, grid.shape[axis])
+        if geometry is not None:
+            grid = _resample_by_coordinate(grid, geometry, size, axis)
+        elif grid.shape[axis] > size:
+            grid = _downsample_axis(grid, size, axis)
+    return grid
+
+
+def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
+    """Return the geometry of a non-uniform axis of ``count`` cells, else ``None``.
+
+    Uniformity uses the plot's own tolerance (:class:`AxisGeometry`). Axes
+    that are unknown, uniform, unordered or too wide to subtract stay in
+    index space.
+    """
+    if centres is None:
+        return None
+    centres = np.asarray(centres)
+    if centres.ndim != 1 or centres.size != count or count < 3:
+        return None
+    try:
+        geometry = AxisGeometry(centres.astype(float))
+    except (TypeError, ValueError):
+        return None
+    if geometry.is_uniform or not math.isfinite(geometry.span):
+        return None
+    return geometry
+
+
+def _downsample_axis(grid, target_count, axis):
+    parts = np.array_split(np.arange(grid.shape[axis]), target_count)
+    return np.stack([_finite_mean(np.take(grid, part, axis=axis), axis) for part in parts], axis=axis)
+
+
+def _finite_mean(values, axis):
+    finite = np.isfinite(values)
+    count = np.sum(finite, axis=axis)
+    total = np.sum(np.where(finite, values, 0.0), axis=axis)
+    out = np.full(total.shape, np.nan)
+    np.divide(total, count, out=out, where=count > 0)
+    return out
+
+
+def _resample_by_coordinate(grid, geometry, pixels, axis):
+    """Give each of ``pixels`` equal coordinate intervals its cells' finite mean.
+
+    Cells span midway to their neighbours, as in the plot. A pixel holding
+    one or more cell centres averages them; a pixel inside a wider cell
+    takes that cell's value.
+    """
+    centres = np.asarray(geometry.centres)
+    edges = np.asarray(geometry.edges)
+    low, span = edges[0], geometry.span
+    owner = np.clip(((centres - low) / span * pixels).astype(np.intp), 0, pixels - 1)
+    cells = np.moveaxis(grid, axis, 0)
+    finite = np.isfinite(cells)
+    totals = np.zeros((pixels, *cells.shape[1:]))
+    counts = np.zeros((pixels, *cells.shape[1:]))
+    np.add.at(totals, owner, np.where(finite, cells, 0.0))
+    np.add.at(counts, owner, finite)
+    means = np.full(totals.shape, np.nan)
+    np.divide(totals, counts, out=means, where=counts > 0)
+    pixel_centres = low + (np.arange(pixels) + 0.5) * (span / pixels)
+    containing = np.clip(np.searchsorted(edges, pixel_centres, side="right") - 1, 0, centres.size - 1)
+    has_centre = np.bincount(owner, minlength=pixels) > 0
+    shape = (pixels,) + (1,) * (cells.ndim - 1)
+    resampled = np.where(has_centre.reshape(shape), means, cells[containing])
+    return np.moveaxis(resampled, 0, axis)
+
+
+def nearest_coordinate_bins(pixel_count: int, positions) -> tuple[int, ...]:
+    """Map pixels to the nearest displayed bin by normalised coordinate.
+
+    ``positions`` are the bins' coordinates normalised to ``[0, 1]`` in
+    display order. The first and last pixels are the ends of the axis, as in
+    the trusted renderer's index mapping.
+    """
+    positions = np.asarray(positions, dtype=float)
+    if pixel_count == 1:
+        targets = np.array([0.5])
+    else:
+        targets = np.arange(pixel_count) / (pixel_count - 1)
+    order = np.argsort(positions, kind="stable")
+    ordered = positions[order]
+    upper = np.clip(np.searchsorted(ordered, targets), 1, max(1, ordered.size - 1))
+    lower = upper - 1
+    if ordered.size == 1:
+        return tuple(int(order[0]) for _ in targets)
+    nearest = np.where(targets - ordered[lower] <= ordered[upper] - targets, lower, upper)
+    return tuple(int(index) for index in order[nearest])
 
 
 def normalised_position(value, low, high):
