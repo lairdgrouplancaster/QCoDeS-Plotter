@@ -80,6 +80,11 @@ class HeatmapGrid:
     binned: bool
 
 
+# Crossing a reader threshold must not change which setpoints are merged.
+MAX_PLANNED_AXIS_VALUES = 262_144
+MAX_PLANNED_GROUPS = 1_024
+PLANNED_GROUP_SQL_LIMIT_REASON = "too many planned setpoints for a bounded grouping query"
+
 PLANNED_GROUP_SEPARATION = 2.0
 # Clean-split candidates examined per axis, finest first. Realistic jitter
 # yields one or two; the cap bounds adversarial gap distributions.
@@ -350,9 +355,12 @@ def planned_axis_groupings(
         if observations > total:
             return PlannedAxisGrouping(count, observed, reason=(
                 f"the run has {observations:,} samples, more than the {total:,} planned"))
-        if values is None:
+        if values is None or max(counts) > MAX_PLANNED_AXIS_VALUES:
             return PlannedAxisGrouping(count, observed, reason=UNAVAILABLE_DISTINCT_REASON)
-        return group_planned_axis(values, count, complete=complete, check_cancelled=check_cancelled)
+        item = group_planned_axis(values, count, complete=complete, check_cancelled=check_cancelled)
+        if item.groups is not None and item.groups.count > MAX_PLANNED_GROUPS:
+            return without_groups(item, PLANNED_GROUP_SQL_LIMIT_REASON)
+        return item
 
     proposals = (grouping(0), grouping(1))
     if coordinates is None:

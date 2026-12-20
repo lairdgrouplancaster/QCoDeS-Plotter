@@ -6,7 +6,11 @@ from fractions import Fraction
 import numpy as np
 
 from qplot.tools.heatmap_geometry import spatial_axis_bins
-from qplot.tools.heatmap_gridding import reject_planned_grid
+from qplot.tools.heatmap_gridding import (
+    MAX_PLANNED_GROUPS,
+    PLANNED_GROUP_SQL_LIMIT_REASON,
+    reject_planned_grid,
+)
 
 
 def spatial_group(column, lower, upper, count, bins):
@@ -23,10 +27,8 @@ def spatial_group(column, lower, upper, count, bins):
 # A planned grouping is a binary CASE tree with one bound edge per split.
 # These bounds keep two grouped axes within one trusted query's limits on
 # bindings (4,096) and SQL text (256 KiB).
-MAX_PLANNED_GROUP_EDGES = 1_023
+MAX_PLANNED_GROUP_EDGES = MAX_PLANNED_GROUPS - 1
 MAX_PLANNED_GROUP_SQL_BYTES = 96 * 1024
-PLANNED_GROUP_SQL_LIMIT_REASON = (
-    "too many planned setpoints for a bounded grouping query")
 
 
 def planned_group(column, thresholds):

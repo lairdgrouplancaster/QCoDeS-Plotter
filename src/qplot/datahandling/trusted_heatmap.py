@@ -11,6 +11,7 @@ import numpy as np
 
 from qplot.tools.heatmap_geometry import MAX_AGGREGATED_HEATMAP_CELLS
 from qplot.tools.heatmap_gridding import (
+    MAX_PLANNED_AXIS_VALUES,
     PlannedGridCheck,
     choose_bin_shape,
     planned_axis_groupings,
@@ -39,7 +40,7 @@ LARGE_SUMMARY_ROWS = 262_144
 # amortise helper/transaction overhead while retaining the reply split limit.
 AGGREGATE_ROWS = 262_144
 MAX_GROUPS = 32_768
-MAX_AXIS_VALUES = 262_144
+MAX_AXIS_VALUES = MAX_PLANNED_AXIS_VALUES
 MAX_NUMERIC_HEATMAP_CELLS = MAX_AGGREGATED_HEATMAP_CELLS
 
 COORDINATE_PRECISION_ERROR = (

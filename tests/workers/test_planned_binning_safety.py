@@ -47,6 +47,8 @@ DRIFT[3:, 0] += 0.3
     pytest.param(_scan([0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13, 19]),
                  (13, 1), False, id="skewed-singleton"),
     pytest.param(_scan([0.], np.arange(7) * 1e307), (7, 1), True, id="overflowing-offset-sum"),
+    pytest.param(_scan(np.arange(1024) * 10, [-1, 0, 1]), (3, 1024), True, id="last-sql-split"),
+    pytest.param(_scan(np.arange(1025) * 10, [-1, 0, 1]), (3, 1025), False, id="over-sql-limit"),
     pytest.param(CLOSE, (4, 4), False, id="overlap-complete"),
     pytest.param(CLOSE, (6, 4), False, id="overlap-incomplete"),
     pytest.param(FALSE_SPLIT, (4, 4), False, id="false-split-complete"),
@@ -77,7 +79,7 @@ def test_planned_grid_never_combines_observations(tmp_path, monkeypatch, scan, s
             worker = make_worker(dataset, force_sql_heatmap=True, max_full_heatmap_points=1)
             run_worker(worker)
             results[route] = worker.axis_data["x"], worker.dataGrid
-        monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2)
+        monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2 if columns < 100 else 32768)
         plan = NumericHeatmapPlan("fast", "slow", "signal", 1, 250_000, (None, None), False, shape[::-1])
         with closing(sqlite3.connect(tmp_path / "array_heatmap.db")) as connection:
             heatmap = finish_steps(numeric_heatmap(_SqlExecutor(connection), dataset, plan, scan.size, True))
@@ -93,3 +95,32 @@ def test_planned_grid_never_combines_observations(tmp_path, monkeypatch, scan, s
             np.testing.assert_array_equal(grid, np.take_along_axis(signals, scan.argsort(), axis=1))
         else:
             np.testing.assert_array_equal(grid[slow, np.searchsorted(x, scan.ravel())], signals.ravel())
+
+
+@pytest.mark.parametrize("base, step", [(0., 0.125), (float(2**60), 256.), (-1., 2**-52)])
+def test_sql_case_has_the_same_closed_boundary_as_memory(base, step):
+    from qplot.datahandling.heatmap_reduction import planned_group
+    from qplot.tools.heatmap_gridding import PlannedAxisGroups
+
+    centres = base + np.arange(5) * step
+    groups = PlannedAxisGroups(centres, centres, centres)
+    edges = groups.thresholds
+    values = np.concatenate([np.nextafter(edges, -np.inf), edges, np.nextafter(edges, np.inf)])
+    expression, bindings = planned_group("x", edges)
+    with closing(sqlite3.connect(":memory:")) as db:
+        assigned = [db.execute(f"SELECT {expression} FROM (SELECT ? AS x)",
+                               (*bindings, value)).fetchone()[0] for value in values]
+    np.testing.assert_array_equal(assigned, groups.indices(values))
+
+
+def test_distinct_budget_is_independent_of_reader():
+    from qplot.tools.heatmap_gridding import (
+        MAX_PLANNED_AXIS_VALUES,
+        planned_axis_groupings,
+    )
+
+    n = MAX_PLANNED_AXIS_VALUES
+    for count in (n, n + 1):
+        x = np.r_[np.arange(n // 2), 1_000_000 + np.arange(count - n // 2)]
+        grouping, _ = planned_axis_groupings((x, np.arange(n)), (2, n), observations=count)
+        assert (grouping.groups is not None) == (count == n)

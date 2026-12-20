@@ -52,7 +52,7 @@ from qplot.datahandling.trusted_heatmap import (
 from qplot.datahandling.trusted_live import TrustedLiveSourceChangedError
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_geometry import spatial_singleton_spans
-from qplot.tools.heatmap_gridding import PlannedGridCheck
+from qplot.tools.heatmap_gridding import MAX_PLANNED_AXIS_VALUES, PlannedGridCheck
 from qplot.tools.operation_registry import OperationExecutionError
 from qplot.tools.plot_processing import (
     CANCELLATION_CHUNK_SIZE as CANCELLATION_CHUNK_SIZE,
@@ -80,7 +80,7 @@ if TYPE_CHECKING:
     import qcodes
 
 MAX_SQL_HEATMAP_SOURCE_ROWS = 250_000
-MAX_ARRAY_HEATMAP_AXIS_VALUES = 262_144
+MAX_ARRAY_HEATMAP_AXIS_VALUES = MAX_PLANNED_AXIS_VALUES
 
 
 @dataclass(frozen=True)
