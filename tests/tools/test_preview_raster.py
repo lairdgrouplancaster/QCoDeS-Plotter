@@ -13,6 +13,8 @@ from qplot.tools.preview_raster import (
     UNKNOWN_DIRECTION,
     VIRIDIS_RGB,
     AxisFrame,
+    colour_index,
+    colour_indices,
     direction_from_ends,
     display_grid,
     nearest_coordinate_bins,
@@ -162,3 +164,12 @@ def test_nearest_coordinate_bins_follows_positions():
     # Pixel 1 (0.25) is nearer 0.001; pixel 3 (0.75) ties and takes the lower bin.
     assert nearest_coordinate_bins(5, positions) == (0, 1, 2, 2, 3)
     assert nearest_coordinate_bins(1, positions) == (2,)
+
+
+def test_grid_colour_indices_match_the_scalar_index():
+    fractions = np.concatenate([
+        np.linspace(-0.5, 1.5, 4001),
+        [0.0, 1.0, 255 / 256, np.nextafter(255 / 256, 0.0), 1 / 256, np.nextafter(1 / 256, 0.0),
+         np.nextafter(1.0, 0.0), np.nextafter(0.0, 1.0)],
+    ])
+    assert colour_indices(fractions).tolist() == [colour_index(float(value)) for value in fractions]

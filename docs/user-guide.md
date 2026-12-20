@@ -524,9 +524,11 @@ Heatmap thumbnails and previews never fill gaps. Missing, infinite and
 not-yet-measured cells appear grey, so an interrupted run shows its unmeasured
 rows as grey at the end its sweep had not reached. In a snapshot fallback
 session, before a sweep's direction is known (for example, during its first
-row), the thumbnail shows only the measured extent of that axis. Non-uniform axes, such as log-spaced sweeps, are
-drawn at their physical widths, as in the plot. All thumbnails use the same
-viridis colours, scaled from the lowest to the highest finite value shown.
+two rows), the thumbnail shows only the measured extent of that axis.
+Non-uniform axes, such as log-spaced sweeps, are drawn at their physical
+widths, as in the plot, wherever their coordinates are known; an axis that is
+still being swept is drawn in index order. All thumbnails use the same viridis
+colours, scaled from the lowest to the highest finite value shown.
 
 Trusted plot actions request a connection-free run description, then capture
 that run’s result prefix or aggregate a large numeric heatmap through the broker.

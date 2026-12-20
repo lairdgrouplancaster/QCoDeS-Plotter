@@ -241,8 +241,19 @@ def normalised_position(value, low, high):
 
 
 def colour_index(fraction: float) -> int:
-    """Return the viridis table index of one normalised value."""
+    """Return the viridis table index of one normalised value.
+
+    :func:`colour_indices` is the same arithmetic for a whole grid; the
+    scalar form stays in plain Python because the trusted renderers call it
+    once per pixel.
+    """
     return min(255, int(max(0.0, min(1.0, fraction)) * 256.0))
+
+
+def colour_indices(fractions: np.ndarray) -> np.ndarray:
+    """Return :func:`colour_index` for every finite fraction; NaN maps to 0."""
+    clipped = np.clip(np.nan_to_num(fractions), 0.0, 1.0)
+    return np.minimum(255, (clipped * 256.0).astype(np.intp))
 
 
 def viridis_rgb(value, low, high) -> tuple[int, int, int]:
@@ -267,13 +278,9 @@ def normalised_grid(values) -> np.ndarray:
     if high == low:
         result[finite] = 0.5
         return result
-    span = high - low
-    if math.isfinite(span):
-        result[finite] = (samples - low) / span
-    else:
-        # Finite opposite-sign endpoints can have a span too large to subtract.
-        scale = max(abs(low), abs(high))
-        result[finite] = (samples / scale - low / scale) / (high / scale - low / scale)
+    # Float samples take normalised_position's float branches element-wise,
+    # including its rescaling when the span itself overflows.
+    result[finite] = normalised_position(samples, low, high)
     return result
 
 
@@ -281,7 +288,6 @@ def viridis_rgb_grid(values) -> np.ndarray:
     """Return ``uint8`` RGB colours for a grid; non-finite cells get the missing colour."""
     fractions = normalised_grid(values)
     missing = np.isnan(fractions)
-    indices = np.minimum(255, (np.clip(np.nan_to_num(fractions), 0.0, 1.0) * 256.0).astype(np.intp))
-    rgb = _VIRIDIS_TABLE[indices]
+    rgb = _VIRIDIS_TABLE[colour_indices(fractions)]
     rgb[missing] = _MISSING_CELL
     return rgb

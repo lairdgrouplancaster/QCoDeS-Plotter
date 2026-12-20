@@ -24,13 +24,15 @@ a reference.
   complete once it passes 75 %. Scattered or read-back setpoints can look
   speckled where no measurement falls in a cell.
 - Draw non-uniform heatmap axes, such as log-spaced sweeps, at their physical
-  widths in thumbnails and previews, as in the plot.
+  widths, as in the plot. This applies to snapshot fallback and plot-derived
+  thumbnails and previews once an axis has reached its planned extent, and to
+  live-session thumbnails when every sampled row or column has a coordinate.
+  An axis that is still being swept is drawn in index order.
+- Snapshot fallback thumbnails of larger runs keep each setpoint in its own
+  cell, rather than binning nearby setpoints together, when an axis's distinct
+  values fit in the preview grid.
 - Use the same viridis colours in every heatmap thumbnail and preview. Snapshot
   fallback and plot-derived thumbnails change colour slightly.
-- Run-list thumbnails in live sessions still draw large regular scans from up
-  to 4,095 representative rows, so fine periodic patterns can alias. The
-  spatial-mean previews introduced in an earlier release apply to snapshot
-  fallback sessions.
 
 ### Fixed
 
