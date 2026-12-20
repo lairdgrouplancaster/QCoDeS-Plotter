@@ -367,7 +367,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             self._queue_pending_refresh()
             return
 
-        self.load_data()
+        self.load_data(automatic=True)
 
     def _ensure_refresh_monitor(self) -> None:
         """Restart polling when a terminal worker/display remains pending."""
@@ -422,6 +422,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             self,
             wait_on_thread: bool = False,
             *,
+            automatic: bool = False,
             force_sql_heatmap: bool = False,
             heatmap_axis_ranges: dict[str, tuple[float, float]] | None = None,
             heatmap_full_axis_ranges: dict[str, tuple[float, float]] | None = None,
@@ -461,7 +462,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
         controller = self._refresh_controller()
         request = PlotRefreshRequest(
             operations, force_sql_heatmap, heatmap_axis_ranges,
-            heatmap_full_axis_ranges, status_message,
+            heatmap_full_axis_ranges, status_message, automatic=automatic,
         )
         # Connect before submission, and do not enter a nested loop when a
         # synchronous completion or failed startup already settled the job.
@@ -519,6 +520,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not self._source_database_is_current():
             return
 
+        if not force and self.plot_start_failed:
+            return
+
         retry = False
         dataset = None
 
@@ -532,20 +536,15 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     self.show_status("Refresh queued after the current load.", 3000)
                 return
 
-            # Only an explicit (forced) refresh retries a failed start.
-            if not force and self._refresh_controller().start_failed:
-                return
-
             # Retry the initial read without rebuilding existing renderers.
             if not hasattr(self, "worker"):
-                self.load_data()
+                self.load_data(automatic=not force)
                 retry = True
                 return
 
             # Check if new data has been added to the dataset
             if current_ds_len != self.last_ds_len or force:
-                # The actual refresh line
-                self.load_data()
+                self.load_data(automatic=not force)
 
             elif self._refresh_monitor_required(dataset):
                 # Source completion is global, but this parameter/cache/display

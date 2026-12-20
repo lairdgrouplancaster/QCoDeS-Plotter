@@ -997,6 +997,65 @@ def test_navigation_during_paused_volume_refresh(tmp_path, main, navigation):
         experiment.conn.close()
 
 
+@pytest.mark.parametrize("stage", ["create_worker", "submit_worker"])
+def test_live_volume_does_not_restart_a_failed_cut(tmp_path, main, monkeypatch, stage):
+    window, errors = main
+    window.monitorIntervalChanged(0.)
+    path = tmp_path / "live-cut.db"
+    initialise_or_create_database_at(str(path), journal_mode="WAL")
+    experiment = load_or_create_experiment("cut", "synthetic")
+    measurement = Measurement(exp=experiment)
+    for name in ("field", "bias", "gate"):
+        measurement.register_custom_parameter(name)
+    measurement.register_custom_parameter("signal", setpoints=("field", "bias", "gate"))
+    try:
+        with measurement.run(write_in_background=False) as saver:
+            def add(field):
+                saver.add_result(("field", field), ("bias", 0.), ("gate", 0.), ("signal", 10. * field))
+                saver.flush_data_to_database(block=True)
+
+            add(1.)
+            add(2.)
+            assert window.load_file(str(path))
+            wait_for(lambda: not window._database_load_active)
+            window.openPlot(saver.dataset.guid)
+            wait_for(lambda: window.windows and loaded(window.windows[0]))
+            volume = window.windows[0]
+            volume.show_hover_pixel_outline(0, 0)
+            volume.openSweep("d")
+            wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+            cut = window.windows[-1]
+
+            attempts = []
+
+            def reject(_):
+                attempts.append(True)
+                raise RuntimeError("cut unavailable")
+
+            host = cut._refresh_controller().host
+            with monkeypatch.context() as fault:
+                fault.setattr(host, stage, reject)
+                window.refresh_all()
+                wait_for(lambda: loaded(volume) and not window._database_refresh_active)
+                assert len(attempts) == 1
+            assert cut.plot_state_overlay.title_label.text() == "Plot could not start"
+            add(3.)
+            before = trusted_database_artifact_state(path)
+            volume.monitor.timeout.emit()
+            wait_for(lambda: loaded(volume) and len(volume.volume.axes["field"]) == 3)
+            assert cut.plot_state_overlay.title_label.text() == "Plot could not start"
+            assert not cut.marker.isVisible()
+            cut.refresh_plot_data()
+            wait_for(lambda: loaded(cut))
+            np.testing.assert_array_equal(cut.axis_data["y"], [10., 20., 30.])
+            assert cut.marker.isVisible()
+            assert not errors
+            assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+        saver.dataset.conn.close()
+    finally:
+        experiment.conn.close()
+
+
 def test_live_refresh_preserves_coordinate_and_follow_latest_acquisition(tmp_path, main, monkeypatch):
     from tests.support.datahandling.trusted_plot import prohibit_snapshots
 

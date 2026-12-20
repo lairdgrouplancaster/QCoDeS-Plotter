@@ -296,7 +296,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         window.last_ds_len = 0
         window.load_calls = []
         window.restart_intervals = []
-        window.load_data = lambda: window.load_calls.append("load")
+        window.load_data = lambda *, automatic: window.load_calls.append("load")
         window.show_status = lambda *args: None
         window.monitorIntervalChanged = lambda interval: (
             window.restart_intervals.append(interval)

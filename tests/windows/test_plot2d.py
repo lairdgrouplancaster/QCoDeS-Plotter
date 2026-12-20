@@ -760,7 +760,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         window.last_ds_len = 4
         loads = []
         restarts = []
-        window.load_data = lambda: loads.append(True)
+        window.load_data = lambda *, automatic: loads.append(True)
         window.monitorIntervalChanged = lambda interval: (
             restarts.append(interval),
             setattr(window.monitor, "active", True),

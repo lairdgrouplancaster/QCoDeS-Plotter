@@ -20,6 +20,7 @@ class PlotRefreshRequest:
     heatmap_full_axis_ranges: dict[str, tuple[float, float]] | None = None
     status_message: str | None = None
     heatmap_overview: HeatmapOverview | None = None
+    automatic: bool = False
 
 
 @dataclass(eq=False)
