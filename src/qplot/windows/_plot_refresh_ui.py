@@ -22,6 +22,8 @@ from ._plot_refresh_controller import PlotRefreshRequest, PlotRefreshSession
 if TYPE_CHECKING:
     from ._plot_refresh import PlotRefreshMixin
 
+START_RETRY_HINT = "Refresh the plot to retry."
+
 
 class _WorkerCallbacks(QtCore.QObject):
     """Keep callbacks on the window's thread, including trusted-reader completion."""
@@ -174,9 +176,15 @@ class PlotRefreshUi:
         log_exception(message, error, __name__)
         window = self.window
         generation = window._refresh_controller().generation
-        window.show_status(f"{message}: {error}", 10_000)
+        detail = str(error)
+        if startup:
+            # A failed start is not retried automatically; say how to retry.
+            if detail and not detail.endswith((".", "!", "?")):
+                detail += "."
+            detail = f"{detail} {START_RETRY_HINT}".lstrip()
+        window.show_status(f"{message}: {detail}", 10_000)
         if generation == window._refresh_controller().generation:
-            window.show_plot_state(message, str(error), kind="error")
+            window.show_plot_state(message, detail, kind="error")
 
     def settled(self, session: PlotRefreshSession) -> None:
         window = self.window

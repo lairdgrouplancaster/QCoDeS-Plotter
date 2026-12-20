@@ -329,6 +329,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _refresh_monitor_required(self, dataset: Any | None = None) -> bool:
         """Keep polling until this plot has committed its terminal display."""
 
+        # A failed start waits for an explicit retry, even for a running run.
+        if self._refresh_controller().start_failed:
+            return False
         if dataset is None:
             dataset = self.ds
         if getattr(dataset, "running", False):
@@ -522,6 +525,10 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 self._queue_pending_refresh(force=force)
                 if force:
                     self.show_status("Refresh queued after the current load.", 3000)
+                return
+
+            # Only an explicit (forced) refresh retries a failed start.
+            if not force and self._refresh_controller().start_failed:
                 return
 
             # Retry the initial read without rebuilding existing renderers.

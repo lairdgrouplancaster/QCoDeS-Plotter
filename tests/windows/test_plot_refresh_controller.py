@@ -137,6 +137,21 @@ def test_failed_start_retires_registration_and_allows_retry(job, stage):
     assert job.host.registered == {current.worker}
 
 
+@pytest.mark.parametrize("stage", ["create", "prepare", "connect", "loading", "submit"])
+def test_failed_start_stays_stopped_until_the_next_start(job, stage):
+    # The window's monitor reads this state while the failure settles.
+    observed = []
+    job.host.hooks[stage] = fail
+    job.host.hooks["settled"] = lambda: observed.append(job.controller.start_failed)
+    assert not job.controller.start_failed
+    assert not job.start()
+    assert job.controller.start_failed
+    assert observed == [True]
+    job.host.hooks.clear()
+    assert job.start()
+    assert not job.controller.start_failed
+
+
 @pytest.mark.parametrize("stage", ["create", "prepare", "connect", "loading"])
 def test_cancellation_during_startup_never_submits(job, stage):
     job.host.hooks[stage] = job.controller.cancel
