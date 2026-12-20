@@ -2470,7 +2470,10 @@ def _sql_sweep_direction(cursor, table, column, valid):
             first,
         )
         second = cursor.fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as error:
+        # A cancelled preview interrupts SQLite; only a missing id is unknown.
+        if "interrupted" in str(error).lower():
+            raise
         return UNKNOWN_DIRECTION
     if second is None:
         return UNKNOWN_DIRECTION

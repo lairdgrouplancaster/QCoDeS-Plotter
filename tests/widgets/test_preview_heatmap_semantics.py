@@ -397,3 +397,16 @@ def test_trusted_thumbnail_draws_log_spaced_axis_by_coordinate(qapplication):
     assert colours == [_colour_of(value, 0, 9) for value in nearest]
     assert colours.count(_colour_of(9, 0, 9)) > 20
     assert colours.count(_colour_of(1, 0, 9)) == 0
+
+
+def test_cancelled_direction_read_is_not_mistaken_for_an_unknown_direction():
+    connection = sqlite3.connect(":memory:")
+    try:
+        cursor = connection.cursor()
+        cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, slow_y REAL)")
+        cursor.executemany("INSERT INTO results (slow_y) VALUES (?)", [(float(value),) for value in range(2000)])
+        connection.set_progress_handler(lambda: 1, 1)
+        with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+            preview_module._sql_sweep_direction(cursor, '"results"', '"slow_y"', "1")
+    finally:
+        connection.close()
