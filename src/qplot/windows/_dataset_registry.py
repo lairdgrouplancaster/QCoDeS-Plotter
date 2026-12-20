@@ -43,7 +43,18 @@ class DatasetRegistry:
             return False
 
     def discard(self, key: DatasetKey, handle: DatasetHandle) -> None:
-        """A stale source must close even when the selection still refers to it."""
+        """Close a stale handle that no plot uses.
+
+        A stale source must close even when the selection still refers to it.
+        A plot reads its dataset through this mapping, so a handle a plot
+        still uses is never removed from under it: the caller retires those
+        plots first.
+        """
+        if handle.in_use:
+            raise RuntimeError(
+                "A plot still uses this dataset; retire the plot before "
+                "discarding its dataset."
+            )
         if self.handles.get(key) is handle:
             self.handles.pop(key, None)
         self._close_handle(handle, "Stale plot dataset cleanup failed")

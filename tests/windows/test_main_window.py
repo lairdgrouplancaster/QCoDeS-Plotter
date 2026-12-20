@@ -746,8 +746,10 @@ class DatasetHandleTestCase(unittest.TestCase):
             replacement_path.write_bytes(b"replacement")
             old_key = DatasetKey(database_path, "shared-guid")
             dataset = type("Dataset", (), {"conn": Connection()})()
+            # Its plot has closed; the handle waits out its grace period.
             old_handle = DatasetHandle(
                 dataset,
+                users=0,
                 database_identity=old_key.database_identity,
             )
             harness = type("Harness", (PlotActionsMixin,), {})()

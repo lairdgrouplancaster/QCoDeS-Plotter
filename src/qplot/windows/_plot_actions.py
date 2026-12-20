@@ -155,13 +155,14 @@ class PlotActionsMixin:
             return False
         if not self._generation_gate_allows_action(key.database_path, "opening plots"):
             return True
+        ready = getattr(self, "_trusted_plot_ready", {})
         try:
             self._ensure_dataset_key_can_be_read(key)
+            prepared = key in ready or self._dataset_handle_for_key(key) is not None
         except Exception as error:
             self.show_error("Plot Load Failed", "Could not open the selected source.", str(error))
             return True
-        ready = getattr(self, "_trusted_plot_ready", {})
-        if key in ready or self._dataset_handle_for_key(key) is not None:
+        if prepared:
             return False
         service = getattr(self, "_trusted_read_service", None)
         if (service is None or service.closing or service.closed
@@ -380,7 +381,20 @@ class PlotActionsMixin:
 
 
     def _discard_dataset_handle(self, dataset_key, handle):
-        """Remove and close one handle that cannot represent its key safely."""
+        """Remove and close one handle that cannot represent its key safely.
+
+        Plots that still use the handle retain its exact source identities and
+        cannot read that source again either. They are retired as a replaced
+        source, which closes them before their handles, and the action that
+        found the stale handle stops.
+        """
+        if handle.in_use:
+            self._request_plot_source_recovery(dataset_key)
+            raise RuntimeError(
+                "The database's SQLite sidecars changed while open plots were "
+                "using this run, so qPlot is reloading the database. Try again "
+                "when it has loaded."
+            )
         self.run_selection.forget_discarded_dataset(handle.dataset)
         dataset_registry(self).discard(dataset_key, handle)
 

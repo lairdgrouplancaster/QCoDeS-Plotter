@@ -1,0 +1,141 @@
+"""An open plot is not left without its dataset when its handle goes stale.
+
+A retained plot binds the exact SQLite sidecars it was opened with. When a
+writer's transaction creates a rollback journal, a later action on the same
+run looks the run up under the new sidecar set and finds the plot's handle
+stale. That handle must not be pulled from under the open plot: the plot is
+retired as a replaced source, once, and the action reports why it stopped.
+"""
+
+import sqlite3
+from contextlib import closing
+
+import pytest
+from qcodes.dataset import (
+    Measurement,
+    initialise_or_create_database_at,
+    load_or_create_experiment,
+)
+
+from qplot.windows._database_detail_state import detail_channel
+from tests.support.windows.plot3d import main as main
+from tests.support.windows.plot_integration import (
+    database_artifact_state,
+    force_snapshot_fallback,
+    wait_for,
+)
+
+
+def _build(path):
+    """Write two completed runs, each with two measurements against one gate."""
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    experiment = load_or_create_experiment("plots", "stale handle")
+    guids = []
+    try:
+        for offset in (13, 37):
+            measurement = Measurement(exp=experiment)
+            measurement.register_custom_parameter("gate")
+            measurement.register_custom_parameter("signal", setpoints=("gate",))
+            measurement.register_custom_parameter("reference", setpoints=("gate",))
+            with measurement.run(write_in_background=False) as saver:
+                for value in (-3, -1, 2, 4, 9):
+                    saver.add_result(("gate", value), ("signal", offset + value),
+                                     ("reference", offset + value * value))
+            guids.append(saver.dataset.guid)
+    finally:
+        experiment.conn.close()
+    return guids
+
+
+def _plot_named(window, guid, parameter):
+    matches = [plot for plot in window.windows
+               if plot._dataset_key.guid == guid and plot.label.endswith(parameter)]
+    assert len(matches) == 1, [plot.label for plot in window.windows]
+    return matches[0]
+
+
+def _loaded(window):
+    return not window._database_load_active and not detail_channel(window).active
+
+
+@pytest.fixture
+def open_stale_plot(tmp_path, main, monkeypatch):
+    """Keep run 2's plots open across a writer's new rollback journal."""
+    window, errors = main
+    force_snapshot_fallback(monkeypatch)
+    path = tmp_path / "plots.db"
+    first, second = _build(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: _loaded(window))
+    window.monitor.stop()
+    statuses = []
+    show_status = window.show_status
+    monkeypatch.setattr(window, "show_status",
+                        lambda message, *args: (statuses.append(message),
+                                                show_status(message, *args)))
+
+    window.openPlot(second)
+    wait_for(lambda: errors or len(window.windows) == 2)
+    assert not errors
+
+    # The test is QCoDeS's writer here: its open transaction creates the
+    # rollback journal. Opening run 1 afterwards accepts the journal as the
+    # loaded database's new sidecar, so run 2's open plots now hold the only
+    # handle bound to the older sidecar set.
+    writer = sqlite3.connect(path, isolation_level=None)
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("CREATE TABLE writer_activity (x)")
+        protected = database_artifact_state(path)
+        window.openPlot(first)
+        wait_for(lambda: errors or len(window.windows) == 4)
+        assert not errors
+        assert window._loaded_database_instance.sidecar_identities
+        stale = _plot_named(window, second, "signal")
+        assert stale._dataset_key.sidecar_identities != (
+            window._loaded_database_instance.sidecar_identities
+        )
+        yield window, errors, statuses, first, second
+        assert database_artifact_state(path) == protected
+    finally:
+        with closing(writer):
+            writer.execute("ROLLBACK")
+
+
+def _assert_retired_once(window, errors, first, second):
+    """The stale plots close cleanly, the database reloads, and work resumes."""
+    assert [title for title, *_ in errors] == ["Run Load Failed"]
+    assert "reloading the database" in errors[0][2]
+    errors.clear()
+    wait_for(lambda: _loaded(window) and window._loaded_database_instance is not None)
+    assert not errors
+    assert not window.windows
+    assert not window.dataset_holder
+
+    # Nothing still refers to a dataset whose handle was taken away.
+    window.openPlot(first)
+    wait_for(lambda: errors or len(window.windows) == 2)
+    target = _plot_named(window, first, "signal")
+    assert window.add_trace_to_plot(target, second, "reference") is True
+    assert not errors
+    assert [key.guid for key in window.dataset_holder].count(second) == 1
+
+
+def test_adding_a_trace_retires_the_plot_whose_handle_is_stale(open_stale_plot):
+    window, errors, _statuses, first, second = open_stale_plot
+    target = _plot_named(window, first, "signal")
+
+    added = window.add_trace_to_plot(target, second, "reference")
+
+    _assert_retired_once(window, errors, first, second)
+    assert added is False
+
+
+def test_plotting_the_selected_run_again_retires_its_plot_with_a_stale_handle(open_stale_plot):
+    window, errors, statuses, first, second = open_stale_plot
+    assert window.run_selection.guid == second
+
+    window.open_selected_run_all()
+
+    assert "Selected plot windows are already open." not in statuses
+    _assert_retired_once(window, errors, first, second)
