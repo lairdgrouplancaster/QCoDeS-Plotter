@@ -143,3 +143,33 @@ def test_run_actions_still_target_the_selected_run_after_its_handle_is_discarded
         "run_2_signal.csv",
     ]
     assert not errors
+
+
+def test_plot_opens_the_selected_run_after_its_handle_is_discarded(
+    stale_handle_window, monkeypatch,
+):
+    window, errors, target, guid = stale_handle_window
+    selection = window.run_selection
+    window.add_trace_to_plot(target, guid, "reference")
+    assert selection.dataset is None
+    statuses = []
+    show_status = window.show_status
+    monkeypatch.setattr(window, "show_status",
+                        lambda message, *args: (statuses.append(message),
+                                                show_status(message, *args)))
+
+    def run_2_plots():
+        return [plot for plot in window.windows
+                if plot._dataset_key.guid == guid and plot.label.endswith("signal")]
+
+    window.plotRunButton.click()
+    wait_for(lambda: errors or "Enter a Run ID before plotting or exporting." in statuses
+             or (run_2_plots() and not run_2_plots()[0].worker.running))
+
+    assert "Enter a Run ID before plotting or exporting." not in statuses
+    assert not errors
+    assert len(run_2_plots()) == 1
+    assert (selection.run_id, selection.guid) == (2, guid)
+    assert selection.dataset is not None
+    assert (selection.dataset.run_id, selection.dataset.guid) == (2, guid)
+    assert selection.dataset.conn.execute("SELECT 1").fetchone() == (1,)
