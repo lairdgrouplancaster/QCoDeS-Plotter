@@ -1350,7 +1350,9 @@ memory guard and resolution metadata. The legacy snapshot preview uses the same
 assignment and means, including the exact-axis rule for its density bins, but
 keeps its own policy: bin counts from sample density in `preview.py`, and
 planned-shape framing and display in `tools/preview_raster.py`. The trusted
-thumbnail renderer and the SQL reductions in `datahandling` do not use it yet.
+thumbnail renderer does not use it. The trusted live heatmap reader in
+`datahandling` takes its bin shape and planned-setpoint groups from it, but
+keeps its own SQL reductions.
 
 The streamed array path is a deliberate exception. When snapshot array records
 exceed the buffered-row limit, the worker streams them twice from its private
@@ -1360,6 +1362,77 @@ because its replay re-reads the database rather than retained samples, and a
 saturated axis has only a cardinality lower bound. It still takes its bin
 shape, spatial bins and accumulators from `heatmap_gridding` through the plot
 processor.
+
+#### Planned-shape binning of read-back coordinates
+
+Read-back (jittered) setpoints make every recorded coordinate distinct, so an
+exact pivot of a 100 × 100 scan can become 100 × 10,000 cells, 1 % occupied.
+When a run has a planned shape (QCoDeS `shapes`) and an axis has more distinct
+coordinates than planned setpoints, `heatmap_gridding.group_planned_axis`
+tries to group that axis's sorted distinct coordinates into at most the
+planned count. The rule, with `PLANNED_GROUP_SEPARATION` = 2:
+
+- Split at the largest gaps between neighbouring distinct coordinates. A
+  candidate split must show a clear break: its smallest split gap is more than
+  twice the largest gap it leaves inside a group.
+- Every split gap must be more than twice the spread (largest minus smallest
+  coordinate) of both groups beside it.
+- The clean split with the most groups, at most the planned count, wins, so a
+  finer clean split is never merged. Gaps are tried on a linear scale and, for
+  single-signed axes, a logarithmic one, where relative noise on a log-spaced
+  sweep is uniform. Equal-width bins are never used for grouping, because they
+  would merge closely spaced setpoints of a non-uniform sweep.
+- An incomplete run may form fewer groups than planned. A complete run (valid
+  samples at least the planned product, and no viewport crop) must form
+  exactly the planned count.
+- The groups must hold more than two distinct coordinates each on average;
+  a few differing positions are not evidence of read-back scatter.
+- Every coordinate must fall strictly inside its own cell's edges, the
+  midpoints between centres, so hover, cuts and complex readouts agree.
+
+Otherwise the axis keeps its exact coordinates, as before, and the reason is
+recorded. A run with more samples than planned does not follow its plan and is
+not grouped. A group's cell centre is the mean of its distinct coordinates,
+summed with `math.fsum` so that every reader gets bit-identical centres. A
+coordinate's group is the number of `PlannedAxisGroups.thresholds` below it;
+each threshold is the midpoint of a split gap. Cell values are the existing
+exact means. Runs without a planned shape, and axes within their plan, are
+gridded exactly as before.
+
+`choose_bin_shape(..., planned=...)` counts a grouped axis's groups instead of
+its distinct coordinates, so the bounded path keeps the planned aspect ratio:
+a 260 × 260 read-back scan is no longer reduced to 31 × 8,062 cells. If the
+groups exceed the cell budget, that axis uses spatial bins sized by its group
+count. Both thresholds stay: readers still choose a bounded path by row count,
+and the in-memory processor compares the cells it would allocate (groups,
+where grouped) with `max_full_heatmap_points`.
+
+Paths:
+
+- **In-memory plot (`PlotProcessor`)**: the exact and bounded paths group
+  from the distinct values already computed. Operated grids are not grouped
+  again, because operations can replace coordinates.
+- **Snapshot SQL (`worker`)**: up to 250,000 rows go through the in-memory
+  path. Larger reads already run `COUNT(DISTINCT)`; an axis that exceeds its
+  plan, with at most 262,144 distinct values, also reads them with one bounded
+  `SELECT DISTINCT … LIMIT`. Streamed array records use the distinct sets they
+  already retain.
+- **Trusted live (`trusted_heatmap.numeric_heatmap`)**: groups from the
+  distinct sets its paged scan already retains (`MAX_AXIS_VALUES`), with no
+  new query. An axis that saturates that set falls back.
+- SQL readers assign groups with a bound binary `CASE` expression
+  (`heatmap_reduction.planned_group`). It has at most 1,023 thresholds and
+  96 KiB of SQL per axis, to stay within one trusted query's 4,096 bindings and
+  256 KiB of SQL. A larger grouped axis falls back to the previous binning.
+- **Snapshot fallback preview (V1)**: the small path's planned (fixed) grid
+  groups read-back axes with the same rule, and frames incomplete runs as
+  before. Its large SQL aggregation path keeps planned-shape spatial bins.
+
+Each attempted axis's outcome (planned count, observed count, and groups or
+the fallback reason) is kept in `heatmap_planned_binning`. The resolution
+report says the coordinates were binned to the planned setpoints, the warning
+button's tooltip says the heatmap is binned, and the load status message
+names each binned axis or the reason it stayed exact.
 
 `tools/plot_result.py` defines the successful `PlotLoadResult`, its source
 identity, and optional cache update. The worker snapshots output mappings once

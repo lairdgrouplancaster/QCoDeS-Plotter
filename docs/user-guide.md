@@ -748,6 +748,19 @@ proportionally. If one dimension reaches one bin, the other can use the
 remaining budget. For example, 2,000 by 100 fits unchanged, while 1,000 by
 1,000 becomes 500 by 500. Window resizing does not change this budget.
 
+Some instruments record the measured (read-back) value of a setpoint, which
+scatters slightly around the value requested. Every recorded coordinate is then
+different, and an exact heatmap would be a sparse grid of thin stripes. When the
+run has a planned shape and the readings of each setpoint are clearly separated
+from those of its neighbours, qPlot bins them to the planned setpoints instead:
+a 100 × 100 scan is shown as a filled 100 × 100 grid. Each cell is centred on the
+mean of its distinct readings, and its value is the exact mean of its samples. This also works for
+log-spaced and other non-uniform sweeps, and for incomplete runs. The
+resolution report says that the coordinates were binned to the planned
+setpoints. If the readings of neighbouring setpoints overlap, or a run has no
+planned shape, the heatmap keeps every recorded coordinate as before, and the
+status message gives the reason.
+
 There is no separate per-axis preference. `Full-resolution
 heatmap limit` remains a separate control for full-resolution loading and
 operations. Streaming coordinate discovery has its own bounded memory: after
