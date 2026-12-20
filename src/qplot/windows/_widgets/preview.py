@@ -2486,7 +2486,8 @@ def _sql_sweep_direction(cursor, table, column, valid, distinct_count):
         if "interrupted" in str(error).lower():
             raise
         return UNKNOWN_DIRECTION
-    return direction_from_ends(*ends, distinct_count)
+    first, latest = ends
+    return direction_from_ends(first, latest, distinct_count)
 
 
 def _spatial_preview_grid_shapes(
