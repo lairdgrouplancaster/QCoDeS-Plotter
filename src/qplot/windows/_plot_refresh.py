@@ -99,6 +99,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
         return controller
 
     @property
+    def plot_start_failed(self) -> bool:
+        """A retained source may have displayed data but no current worker."""
+        return self._refresh_controller().start_failed
+
+    @property
     def worker(self) -> Any:
         worker = self._refresh_controller().worker
         if worker is None:

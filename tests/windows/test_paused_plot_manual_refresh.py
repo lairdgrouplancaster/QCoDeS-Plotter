@@ -182,6 +182,37 @@ def test_trusted_submission_failure_waits_for_database_refresh(tmp_path, monkeyp
         assert not dialogs
 
 
+@pytest.mark.parametrize("stage", ["create_worker", "submit_worker"])
+def test_failed_hidden_source_warns_its_host_until_refresh(tmp_path, monkeypatch, stage):
+    with _live_mixed_plot(tmp_path, monkeypatch, False, False) as (window, plot, layer, append):
+        source = layer.from_win
+        host = source._refresh_controller().host
+        window.monitorIntervalChanged(60.)
+        append(2, 4)
+
+        def reject(_):
+            raise RuntimeError("source unavailable")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(host, stage, reject)
+            source.monitor.timeout.emit()
+        assert source.plot_state_overlay.title_label.text() == "Plot could not start"
+        assert not source.monitor.isActive()
+        plot.monitor.timeout.emit()
+        _wait_for(lambda: _idle(plot))
+        warning = plot.findChild(qtw.QLabel, "plotSourceStartFailure")
+        assert warning is not None and warning.isVisible()
+        assert not plot.plot_state_overlay.frame.isVisible()
+        np.testing.assert_array_equal(_values(plot), [1., 2., 3., 4.])
+        assert "for b." in warning.text() and "Refresh" in warning.text()
+        np.testing.assert_array_equal(_layer_values(layer, False), [11., 12.])
+        _manual_refresh(plot)
+        _wait_for(lambda: _idle(plot) and _idle(source))
+        assert not warning.isVisible()
+        assert source.monitor.isActive()
+        np.testing.assert_array_equal(_layer_values(layer, False), [11., 12., 13., 14.])
+
+
 def _record_loads(monkeypatch, *plots):
     counts = {plot: 0 for plot in plots}
     for plot in plots:
