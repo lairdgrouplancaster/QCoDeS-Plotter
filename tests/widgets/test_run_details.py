@@ -2820,7 +2820,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         old_samples_per_cell = preview_module.PREVIEW_SAMPLES_PER_CELL
         preview_module.PREVIEW_SAMPLES_PER_CELL = 4
         try:
-            grid = preview_module._binned_heatmap_grid(
+            grid = preview_module._binned_preview_grid(
                 np.arange(20, dtype=float),
                 np.zeros(20, dtype=float),
                 np.arange(20, dtype=float),

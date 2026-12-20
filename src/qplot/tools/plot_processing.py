@@ -26,15 +26,19 @@ from qplot.datahandling.numeric_samples import (
     numeric_isfinite,
     numeric_isnan,
 )
-from qplot.tools.finite_means import FiniteBinMeans
 from qplot.tools.general import data2matrix
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
     MAX_AGGREGATED_HEATMAP_CELLS,
-    bounded_grid_shape,
     canonicalize_heatmap_data,
-    spatial_axis_bins,
     spatial_singleton_spans,
+)
+from qplot.tools.heatmap_gridding import (
+    bin_means,
+    binned_grid,
+    choose_bin_shape,
+    spatial_bin_indices,
+    unique_coordinate_grid,
 )
 from qplot.tools.operation_registry import (
     OperationCall,
@@ -44,49 +48,12 @@ from qplot.tools.operation_registry import (
 
 MAX_FULL_HEATMAP_POINTS = 2_000_000
 MAX_SQL_HEATMAP_GRID_CELLS = 250_000
-SQL_HEATMAP_SAMPLES_PER_CELL = 4
 CANCELLATION_CHUNK_SIZE = 65_536
 MAX_TRUSTED_FULL_PLOT_DECODE_BYTES = 1024 * 1024 * 1024
 
 
 class PlotWorkCancelled(InterruptedError):
     """Unwind numerical work without publishing a partial result."""
-
-
-class _ComplexBinMeans:
-    """Reduce paired finite samples coherently before applying the display mode."""
-
-    def __init__(self, shape, check_cancelled, mode, dtype):
-        # Narrowing both components of a tiny diagonal to zero would rotate
-        # its phase. Keep extended arrays wide until after projection.
-        self.dtype = np.result_type(dtype, np.complex128)
-        component = self.dtype.type(0).real.dtype
-        self.real = FiniteBinMeans(shape, check_cancelled, dtype=component)
-        self.imag = FiniteBinMeans(shape, check_cancelled, dtype=component)
-        self.mode = mode
-
-    @property
-    def counts(self):
-        return self.real.counts
-
-    def add(self, indices, values):
-        self.real.add(indices, values.real)
-        self.imag.add(indices, values.imag)
-
-    def begin_exact_replay(self):
-        # Both components must reset their promoted bins before either replays.
-        real = self.real.begin_exact_replay()
-        imag = self.imag.begin_exact_replay()
-        return real or imag
-
-    def replay(self, indices, values):
-        self.real.replay(indices, values.real)
-        self.imag.replay(indices, values.imag)
-
-    def means(self):
-        values = self.real.means().astype(self.dtype)
-        values.imag = self.imag.means()
-        return project_complex(values, self.mode)
 
 
 @dataclass(frozen=True)
@@ -706,20 +673,16 @@ class PlotProcessor:
                 source_grid_columns,
             )
 
-        if not getattr(
-            self, "sampled_heatmap_source", False
-        ) and self._bounded_grid_shape(
+        bins = self._bounded_grid_shape(
             unique_x.size,
             unique_y.size,
             max_cells=max_cells,
-        ) == (unique_x.size, unique_y.size):
-            x_axis, y_axis, data_grid = self._unique_heatmap_grid(
-                x_data,
-                y_data,
-                z_data,
-                unique_x,
-                unique_y,
+        )
+        if bins == (unique_x.size, unique_y.size):
+            grid = unique_coordinate_grid(
+                x_data, y_data, z_data, unique=(unique_x, unique_y), **self._gridding_options(),
             )
+            x_axis, y_axis, data_grid = grid.x, grid.y, grid.values
             self._heatmap_grid_info = {
                 "unique_x_count": int(unique_x.size),
                 "unique_y_count": int(unique_y.size),
@@ -741,34 +704,10 @@ class PlotProcessor:
                 self._heatmap_grid_info["occupied_cells"] = int(data_grid.size - missing)
             return x_axis, y_axis, data_grid
 
-        if getattr(self, "sampled_heatmap_source", False):
-            max_cells = min(
-                max_cells,
-                max(1, int(z_data.size) // SQL_HEATMAP_SAMPLES_PER_CELL),
-            )
-            (
-                x_axis,
-                y_axis,
-                data_grid,
-                empty_bins_filled,
-            ) = self._sampled_overview_grid(
-                x_data,
-                y_data,
-                z_data,
-                unique_x,
-                unique_y,
-                max_cells=max_cells,
-            )
-        else:
-            x_axis, y_axis, data_grid = self._binned_heatmap_grid(
-                x_data,
-                y_data,
-                z_data,
-                unique_x,
-                unique_y,
-                max_cells=max_cells,
-            )
-            empty_bins_filled = False
+        grid = binned_grid(
+            x_data, y_data, z_data, bins, unique=(unique_x, unique_y), **self._gridding_options(),
+        )
+        x_axis, y_axis, data_grid = grid.x, grid.y, grid.values
         self.heatmap_singleton_spans = spatial_singleton_spans(
             (x_axis, y_axis), (unique_x.size, unique_y.size),
             ((unique_x[0], unique_x[-1]), (unique_y[0], unique_y[-1])),
@@ -785,9 +724,10 @@ class PlotProcessor:
             "grid_cell_count": int(data_grid.size),
             "grid_binned": True,
             "grid_cell_limit": int(max_cells),
-            # A smaller effective budget can come from the point cap or sample density.
+            # A smaller effective budget can come from the full-resolution point cap.
             "grid_cell_limit_reached": bool(max_cells == display_limit and exact_cells > display_limit),
-            "empty_bins_filled": empty_bins_filled,
+            # Binned means never fill empty cells.
+            "empty_bins_filled": False,
         }
         return x_axis, y_axis, data_grid
 
@@ -967,136 +907,18 @@ class PlotProcessor:
 
         return dimensions[y_dimension], dimensions[x_dimension]
 
-    def _unique_heatmap_grid(self, x_data, y_data, z_data, unique_x, unique_y):
-        self._check_cancelled()
-        x_index = np.searchsorted(unique_x, x_data)
-        self._check_cancelled()
-        y_index = np.searchsorted(unique_y, y_data)
-        grid = self._mean_heatmap_grid((unique_y.size, unique_x.size), x_index, y_index, z_data)
-        return unique_x, unique_y, grid
-
-    def _binned_heatmap_grid(
-        self,
-        x_data,
-        y_data,
-        z_data,
-        unique_x,
-        unique_y,
-        max_cells=None,
-    ):
-        self._check_cancelled()
-        x_bins, y_bins = self._bounded_grid_shape(
-            unique_x.size,
-            unique_y.size,
-            max_cells=max_cells,
-        )
-        x_centres, x_index = self._heatmap_axis_indices(x_data, unique_x, x_bins)
-        y_centres, y_index = self._heatmap_axis_indices(y_data, unique_y, y_bins)
-        self._check_cancelled()
-
-        grid = self._mean_heatmap_grid((y_centres.size, x_centres.size), x_index, y_index, z_data)
-        return x_centres, y_centres, grid
+    def _gridding_options(self):
+        """Bind this plot's cancellation, chunking and complex projection."""
+        return {
+            "check_cancelled": self._check_cancelled,
+            "chunk_size": self.chunk_size,
+            "complex_mode": self.complex_mode,
+        }
 
     def heatmap_bin_means(self, shape, dtype):
-        if dtype.kind == "c":
-            return _ComplexBinMeans(shape, self._check_cancelled, self.complex_mode, dtype)
-        return FiniteBinMeans(shape, self._check_cancelled)
-
-    def _mean_heatmap_grid(self, shape, x_index, y_index, z_data):
-        means = self.heatmap_bin_means(shape, z_data.dtype)
-        for start in range(0, z_data.size, self.chunk_size):
-            self._check_cancelled()
-            stop = start + self.chunk_size
-            indices = (y_index[start:stop], x_index[start:stop])
-            means.add(indices, z_data[start:stop])
-
-        if means.begin_exact_replay():
-            for start in range(0, z_data.size, self.chunk_size):
-                self._check_cancelled()
-                stop = start + self.chunk_size
-                means.replay(
-                    (y_index[start:stop], x_index[start:stop]), z_data[start:stop]
-                )
-
-        self._check_cancelled()
-        return means.means()
-
-    def _heatmap_axis_indices(self, values, unique_values, bin_count):
-        """Preserve an axis exactly unless its own cardinality needs binning."""
-
-        self._check_cancelled()
-        if unique_values.size <= bin_count:
-            indices = np.searchsorted(unique_values, values)
-            self._check_cancelled()
-            return unique_values, indices
-
-        # A viewport filters the observations. Its limits need not be recorded
-        # setpoints. Use the observed extent, as on streamed and SQL paths.
-        bounds = float(unique_values[0]), float(unique_values[-1])
-        return self._scaled_axis_indices(values, bin_count, bounds, source_count=unique_values.size)
-
-    def _sampled_overview_grid(
-        self,
-        x_data,
-        y_data,
-        z_data,
-        unique_x,
-        unique_y,
-        *,
-        max_cells,
-    ):
-        """Build a sampled overview whose display-only gaps are interpolated."""
-
-        x_axis, y_axis, data_grid = self._binned_heatmap_grid(
-            x_data,
-            y_data,
-            z_data,
-            unique_x,
-            unique_y,
-            max_cells=max_cells,
+        return bin_means(
+            shape, dtype, check_cancelled=self._check_cancelled, complex_mode=self.complex_mode,
         )
-        empty_bins_filled = bool(
-            np.any(~np.isfinite(data_grid)) and np.any(np.isfinite(data_grid))
-        )
-        if empty_bins_filled:
-            data_grid = self._fill_empty_heatmap_bins(data_grid)
-
-        return x_axis, y_axis, data_grid, empty_bins_filled
-
-    def _fill_empty_heatmap_bins(self, data_grid):
-        self._check_cancelled()
-        if data_grid.size == 0 or np.all(np.isfinite(data_grid)):
-            return data_grid
-        if not np.any(np.isfinite(data_grid)):
-            return data_grid
-
-        filled = np.array(data_grid, dtype=float, copy=True)
-        row_positions = np.arange(filled.shape[0], dtype=float)
-        column_positions = np.arange(filled.shape[1], dtype=float)
-
-        for column in range(filled.shape[1]):
-            self._check_cancelled()
-            values = filled[:, column]
-            finite = np.isfinite(values)
-            if np.any(finite) and not np.all(finite):
-                values[~finite] = np.interp(
-                    row_positions[~finite],
-                    row_positions[finite],
-                    values[finite],
-                )
-
-        for row in range(filled.shape[0]):
-            self._check_cancelled()
-            values = filled[row, :]
-            finite = np.isfinite(values)
-            if np.any(finite) and not np.all(finite):
-                values[~finite] = np.interp(
-                    column_positions[~finite],
-                    column_positions[finite],
-                    values[finite],
-                )
-
-        return filled
 
     def visible_heatmap_values(self, arrays):
         """Apply the same inclusive selection to cached samples and array chunks."""
@@ -1141,7 +963,7 @@ class PlotProcessor:
             if max_cells is None
             else int(max_cells)
         )
-        shape = bounded_grid_shape(x_count, y_count, max_cells=max_cells, exact=exact)
+        shape = choose_bin_shape((x_count, y_count), max_cells=max_cells, exact=exact)
         if shape[0] * shape[1] > MAX_AGGREGATED_HEATMAP_CELLS:
             raise OperationExecutionError(
                 "The heatmap exceeds its bounded aggregation memory budget. "
@@ -1151,13 +973,9 @@ class PlotProcessor:
 
     def _scaled_axis_indices(self, values, bin_count, bounds, *, source_count):
         """Use the same half-cell edges and binary scaling as grouped SQL."""
-        self._check_cancelled()
-        lower, upper = bounds
-        bins = spatial_axis_bins(lower, upper, source_count, bin_count)
-        self._check_cancelled()
-        indices = bins.indices(values)
-        self._check_cancelled()
-        return bins.centres, indices
+        return spatial_bin_indices(
+            values, bounds, source_count, bin_count, check_cancelled=self._check_cancelled,
+        )
 
     def _reject_complex_line(self, parameter_name):
         detail = (
@@ -1512,10 +1330,10 @@ class PlotProcessor:
             return {"x": x_axis, "y": y_axis}, axis_param, data_grid
 
         if np.iscomplexobj(z_data):
-            x_axis, y_axis, grid = self._unique_heatmap_grid(
-                x_data, y_data, z_data, unique_x, unique_y
+            grid = unique_coordinate_grid(
+                x_data, y_data, z_data, unique=(unique_x, unique_y), **self._gridding_options(),
             )
-            return {"x": x_axis, "y": y_axis}, axis_param, grid
+            return {"x": grid.x, "y": grid.y}, axis_param, grid.values
 
         dataGrid = data2matrix(
             y_data,

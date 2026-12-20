@@ -87,7 +87,7 @@
     "foreign-private-access": 3
   },
   "src/qplot/tools/plot_processing.py": {
-    "self-getattr-default": 23,
+    "self-getattr-default": 21,
     "self-hasattr": 4
   },
   "src/qplot/tools/plot_result.py": {
@@ -956,7 +956,7 @@
     "test-private-monkeypatch": 1
   },
   "tests/workers/test_worker_heatmap_limits.py": {
-    "test-private-monkeypatch": 5
+    "test-private-monkeypatch": 3
   },
   "tests/workers/test_worker_shaped_coordinate_validity.py": {
     "test-private-monkeypatch": 1

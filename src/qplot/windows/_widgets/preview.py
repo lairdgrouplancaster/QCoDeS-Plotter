@@ -36,8 +36,12 @@ from qplot.datahandling.readonly import (
 )
 from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
-from qplot.tools.finite_means import FiniteBinMeans
-from qplot.tools.heatmap_geometry import spatial_axis_bins
+from qplot.tools.heatmap_gridding import (
+    exact_axis_indices,
+    mean_grid,
+    spatial_bin_indices,
+    unique_coordinate_grid,
+)
 
 from .._dragdrop import make_run_previews_mime
 from ._preview_controller import (
@@ -2229,7 +2233,7 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
             check_cancelled=check_cancelled,
             )
     if grid is None:
-        grid = _binned_heatmap_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
+        grid = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
 
     return render_heatmap_grid_preview(grid, size=size)
 
@@ -2455,49 +2459,45 @@ def _covered_preview_bin_count(observed_count, planned_count, target_count):
     return min(target_count, max(1, covered))
 
 
-def _preview_mean_grid(shape, rows, columns, z, check_cancelled):
-    """Average repeat visits without allocating accumulators for missing cells."""
-    grid = np.full(shape, np.nan)
-    indices = np.ravel_multi_index((rows, columns), shape)
-    occupied, targets = np.unique(indices, return_inverse=True)
-    if occupied.size == z.size:
-        grid.ravel()[indices] = z
-    else:
-        # Only one chunk. Every risky bin is identified before the first
-        # addition, so there is no earlier rounded history to replay.
-        means = FiniteBinMeans((occupied.size,), check_cancelled)
-        means.add((targets,), z)
-        grid.ravel()[occupied] = means.means()
-    return grid
-
-
 def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=lambda: None):
     shape = _normalise_grid_shape(grid_shape)
     if shape is None or (max_cells is not None and shape[0] * shape[1] > max_cells):
         return None
-    xs, columns = np.unique(x, return_inverse=True)
-    ys, rows = np.unique(y, return_inverse=True)
+    xs, ys = np.unique(x), np.unique(y)
     if xs.size > shape[1] or ys.size > shape[0]:
         # A planned shape cannot place unplanned coordinates in acquisition order.
         return None
-    return _preview_mean_grid(shape, rows, columns, z, check_cancelled)
+    # Observed coordinates take the leading planned cells, whatever the sweep direction.
+    return mean_grid(
+        shape, exact_axis_indices(y, ys), exact_axis_indices(x, xs), z,
+        check_cancelled=check_cancelled, occupied_only=True,
+    )
 
 
 def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: None):
-    xs, columns = np.unique(x, return_inverse=True)
-    ys, rows = np.unique(y, return_inverse=True)
+    xs, ys = np.unique(x), np.unique(y)
     if not xs.size or not ys.size or xs.size * ys.size > max_cells:
         return None
-    return _preview_mean_grid((ys.size, xs.size), rows, columns, z, check_cancelled)
+    return unique_coordinate_grid(
+        x, y, z, unique=(xs, ys), check_cancelled=check_cancelled, occupied_only=True,
+    ).values
 
 
-def _binned_heatmap_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
+def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
+    """Bin by sample density, spreading every axis over the bins, then fill gaps."""
     rows, columns = _preview_bin_shape(
         grid_shape, size, max_cells=max(1, z.size // PREVIEW_SAMPLES_PER_CELL),
     )
-    x_bins = spatial_axis_bins(float(x.min()), float(x.max()), np.unique(x).size, columns)
-    y_bins = spatial_axis_bins(float(y.min()), float(y.max()), np.unique(y).size, rows)
-    grid = _preview_mean_grid((rows, columns), y_bins.indices(y), x_bins.indices(x), z, check_cancelled)
+    # Unlike the plot, keep spatial bins even where an axis has fewer values.
+    _, column_index = spatial_bin_indices(
+        x, (float(x.min()), float(x.max())), np.unique(x).size, columns, check_cancelled=check_cancelled,
+    )
+    _, row_index = spatial_bin_indices(
+        y, (float(y.min()), float(y.max())), np.unique(y).size, rows, check_cancelled=check_cancelled,
+    )
+    grid = mean_grid(
+        (rows, columns), row_index, column_index, z, check_cancelled=check_cancelled, occupied_only=True,
+    )
     return _fill_empty_heatmap_bins(grid)
 
 
