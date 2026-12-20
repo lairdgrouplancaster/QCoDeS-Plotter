@@ -1481,10 +1481,11 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         self.assertLess(left.green(), 80)
 
     def test_heatmap_preview_uses_full_setpoint_shape_for_partial_data(self):
+        # Three fast values give an ascending direction; two could be flicker.
         heatmap = render_heatmap_preview(
-            np.array([0, 1], dtype=float),
-            np.array([0, 0], dtype=float),
-            np.array([1, 2], dtype=float),
+            np.array([0, 1, 2], dtype=float),
+            np.array([0, 0, 0], dtype=float),
+            np.array([1, 2, 3], dtype=float),
             size=40,
             grid_shape=(2, 4),
         )
@@ -1580,6 +1581,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                     [
                         (0.0, 0.0, 1.0),
                         (0.0, 1.0, 2.0),
+                        (0.0, 2.0, 3.0),
                     ],
                 )
                 conn.commit()
@@ -1592,7 +1594,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 {
                     "run_id": 8,
                     "result_table_name": "results",
-                    "result_count": 2,
+                    "result_count": 3,
                     "setpoint_shape": [2, 4],
                     "measure_parameters": ["signal"],
                     "sweep_parameters": ["slow_y", "fast_x"],
@@ -2634,10 +2636,10 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 "CREATE TABLE results "
                 "(id INTEGER PRIMARY KEY, slow_y REAL, fast_x REAL, signal REAL)"
             )
-            # Two of four planned slow rows, swept upwards.
+            # Three of four planned slow rows, swept upwards.
             values = [
                 (float(row), float(column), float(column % 2))
-                for row in range(2)
+                for row in range(3)
                 for column in range(40)
             ]
             cursor.executemany(
@@ -2670,8 +2672,8 @@ class RunDetailsTabsTestCase(unittest.TestCase):
 
         grid = preview["image"]
         self.assertEqual(grid.shape, (4, 4))
-        np.testing.assert_allclose(grid[:2], np.full((2, 4), 0.5))
-        self.assertTrue(np.isnan(grid[2:]).all())
+        np.testing.assert_allclose(grid[:3], np.full((3, 4), 0.5))
+        self.assertTrue(np.isnan(grid[3:]).all())
 
     def test_large_preview_without_shape_uses_spatial_means(self):
         old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS

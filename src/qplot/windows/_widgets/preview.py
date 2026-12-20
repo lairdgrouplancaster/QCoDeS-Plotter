@@ -43,8 +43,9 @@ from qplot.tools.heatmap_gridding import (
 )
 from qplot.tools.preview_raster import (
     ASCENDING,
-    DESCENDING,
+    MIN_DIRECTION_VALUES,
     UNKNOWN_DIRECTION,
+    direction_from_ends,
     display_grid,
     normalised_position,
     planned_axis_frame,
@@ -2435,10 +2436,13 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
     shape = _normalise_grid_shape(grid_shape)
 
     def direction(column, observed, planned):
-        # Only an incomplete axis needs its sweep direction.
+        # Only an incomplete axis needs its sweep direction, and fewer than
+        # three distinct values leave it unknown without reading the table.
         if shape is None or observed >= planned:
             return ASCENDING
-        return _sql_sweep_direction(cursor, table, column, valid)
+        if observed < MIN_DIRECTION_VALUES:
+            return UNKNOWN_DIRECTION
+        return _sql_sweep_direction(cursor, table, column, valid, observed)
 
     directions = (
         direction(y, y_count, shape[0] if shape else 0),
@@ -2454,30 +2458,26 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
     return source, (*x_bindings, *y_bindings), full_shape, offsets
 
 
-def _sql_sweep_direction(cursor, table, column, valid):
-    """Compare the first two distinct values in acquisition order.
+def _sql_sweep_direction(cursor, table, column, valid, distinct_count):
+    """Compare the first and latest acquired values of one axis.
 
-    Both reads stop at their first match. QCoDeS orders results by its
-    ``id`` primary key; without it, the direction is unknown.
+    Each read walks QCoDeS's ``id`` primary key from one end and stops at
+    the first eligible row. Without an ``id`` column the direction is unknown.
     """
+    ends = []
     try:
-        cursor.execute(f"SELECT {column} FROM {table} WHERE {valid} ORDER BY id LIMIT 1")
-        first = cursor.fetchone()
-        if first is None:
-            return UNKNOWN_DIRECTION
-        cursor.execute(
-            f"SELECT {column} FROM {table} WHERE {valid} AND {column} <> ? ORDER BY id LIMIT 1",
-            first,
-        )
-        second = cursor.fetchone()
+        for order in ("", " DESC"):
+            cursor.execute(f"SELECT {column} FROM {table} WHERE {valid} ORDER BY id{order} LIMIT 1")
+            row = cursor.fetchone()
+            if row is None:
+                return UNKNOWN_DIRECTION
+            ends.append(row[0])
     except sqlite3.OperationalError as error:
         # A cancelled preview interrupts SQLite; only a missing id is unknown.
         if "interrupted" in str(error).lower():
             raise
         return UNKNOWN_DIRECTION
-    if second is None:
-        return UNKNOWN_DIRECTION
-    return ASCENDING if second[0] > first[0] else DESCENDING
+    return direction_from_ends(*ends, distinct_count)
 
 
 def _spatial_preview_grid_shapes(

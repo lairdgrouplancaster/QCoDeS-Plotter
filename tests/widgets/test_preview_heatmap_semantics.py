@@ -407,6 +407,70 @@ def test_cancelled_direction_read_is_not_mistaken_for_an_unknown_direction():
         cursor.executemany("INSERT INTO results (slow_y) VALUES (?)", [(float(value),) for value in range(2000)])
         connection.set_progress_handler(lambda: 1, 1)
         with pytest.raises(sqlite3.OperationalError, match="interrupted"):
-            preview_module._sql_sweep_direction(cursor, '"results"', '"slow_y"', "1")
+            preview_module._sql_sweep_direction(cursor, '"results"', '"slow_y"', "1", 2000)
     finally:
         connection.close()
+
+
+def _slow_rows(slow_values, columns=10, *, serpentine=False):
+    """Rows in acquisition order; a serpentine scan reverses alternate rows."""
+    xs, ys = [], []
+    for index, slow in enumerate(slow_values):
+        fast = np.arange(float(columns))
+        xs.append(fast[::-1] if serpentine and index % 2 else fast)
+        ys.append(np.full(columns, slow, dtype=float))
+    x, y = np.concatenate(xs), np.concatenate(ys)
+    return x, y, x + 10 * np.round(y)
+
+
+def _flicker_rows():
+    # A read-back slow axis: the first reading is 0, then it settles one LSB
+    # lower for the rest of the first row; five of 20 planned rows written.
+    x, y, z = _slow_rows([0.0, 1.0, 2.0, 3.0, 4.0])
+    y[1:10] = -0.001
+    return x, y, z
+
+
+def test_read_back_flicker_does_not_reverse_the_framing(qapplication):
+    x, y, z = _flicker_rows()
+    image = render_heatmap_preview(x, y, z, size=40, grid_shape=(20, 10))
+    # Six distinct slow values sit at the bottom; the unmeasured rows above.
+    assert _missing_rows(_cell_colours(image, 20, 10)) == list(range(6, 20))
+
+
+def test_read_back_flicker_large_path_does_not_reverse_the_framing():
+    x, y, z = _flicker_rows()
+    grid, _ = _sql_preview(list(zip(y, x, z, strict=True)), planned_shape=(20, 10), size=20, max_rows=400)
+    assert grid.shape == (20, 10)
+    assert np.isnan(grid[10:]).all()
+    assert np.isfinite(grid[:2]).any()
+
+
+def test_serpentine_interrupted_scan_reserves_rows_above(qapplication):
+    x, y, z = _slow_rows(range(5), serpentine=True)
+    image = render_heatmap_preview(x, y, z, size=40, grid_shape=(20, 10))
+    colours = _cell_colours(image, 20, 10)
+    assert _missing_rows(colours) == list(range(5, 20))
+    # Reversed rows are placed by coordinate, not by acquisition order:
+    # z = x + 10 * row, so row 1 runs from 10 at x = 0 to 19 at x = 9.
+    assert colours[1][0] == _colour_of(10, 0, 49)
+    assert colours[1][9] == _colour_of(19, 0, 49)
+
+
+def test_slow_axis_turning_back_keeps_its_overall_direction(qapplication):
+    x, y, z = _slow_rows([0.0, 1.0, 2.0, 3.0, 4.0, 3.0, 2.0])
+    image = render_heatmap_preview(x, y, z, size=40, grid_shape=(20, 10))
+    assert _missing_rows(_cell_colours(image, 20, 10)) == list(range(5, 20))
+
+
+@pytest.mark.parametrize("slow_values", [[0.0, 1.0], [9.0, 8.0]])
+@pytest.mark.parametrize("large", [False, True])
+def test_two_row_run_has_unknown_direction(qapplication, slow_values, large):
+    x, y, z = _slow_rows(slow_values)
+    if large:
+        grid, image = _sql_preview(list(zip(y, x, z, strict=True)), planned_shape=(10, 10))
+        assert grid.shape == (2, 10)
+    else:
+        image = render_heatmap_preview(x, y, z, size=40, grid_shape=(10, 10))
+    # Only the acquired extent is shown, filling the image.
+    assert _missing_rows(_cell_colours(image, 10, 10)) == []

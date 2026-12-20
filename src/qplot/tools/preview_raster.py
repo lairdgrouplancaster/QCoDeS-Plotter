@@ -55,19 +55,30 @@ DESCENDING = -1
 UNKNOWN_DIRECTION = 0
 
 
-def sweep_direction(values) -> int:
-    """Return the direction of the first change in acquisition order.
+# Fewer distinct values cannot separate a one-step sweep from read-back flicker.
+MIN_DIRECTION_VALUES = 3
 
-    ``values`` are one axis's finite coordinates in acquisition order. The
-    first two distinct values decide; with fewer, the direction is unknown.
+
+def direction_from_ends(first, latest, distinct_count: int) -> int:
+    """Return a sweep's direction from its first and latest acquired values.
+
+    The direction is the sign of ``latest - first``. One noisy early step
+    (for example, a read-back slow axis flickering by one LSB) cannot decide
+    it, and a sweep that turns back mid-run keeps its overall direction. With
+    fewer than three distinct values, or when the latest value equals the
+    first, the direction is unknown.
     """
+    if distinct_count < MIN_DIRECTION_VALUES or latest == first:
+        return UNKNOWN_DIRECTION
+    return ASCENDING if latest > first else DESCENDING
+
+
+def sweep_direction(values) -> int:
+    """Return the direction of one axis's finite coordinates in acquisition order."""
     values = np.asarray(values)
     if not values.size:
         return UNKNOWN_DIRECTION
-    changed = np.flatnonzero(values != values[0])
-    if not changed.size:
-        return UNKNOWN_DIRECTION
-    return ASCENDING if values[changed[0]] > values[0] else DESCENDING
+    return direction_from_ends(values[0], values[-1], np.unique(values).size)
 
 
 @dataclass(frozen=True, slots=True)

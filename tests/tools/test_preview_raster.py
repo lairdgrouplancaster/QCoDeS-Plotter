@@ -13,6 +13,7 @@ from qplot.tools.preview_raster import (
     UNKNOWN_DIRECTION,
     VIRIDIS_RGB,
     AxisFrame,
+    direction_from_ends,
     display_grid,
     nearest_coordinate_bins,
     non_uniform_axis,
@@ -28,15 +29,29 @@ from qplot.tools.preview_raster import (
     [
         ([], UNKNOWN_DIRECTION),
         ([3.0, 3.0, 3.0], UNKNOWN_DIRECTION),
-        ([0.0, 0.0, 1.0, 1.0], ASCENDING),
-        ([9.0, 9.0, 8.0], DESCENDING),
-        # Serpentine fast axes: the first change decides.
-        ([0.0, 1.0, 2.0, 2.0, 1.0, 0.0], ASCENDING),
-        (np.array([2**60 + 1, 2**60], dtype=object), DESCENDING),
+        # Two distinct values cannot separate a one-step sweep from flicker.
+        ([0.0, 0.0, 1.0, 1.0], UNKNOWN_DIRECTION),
+        ([9.0, 9.0, 8.0], UNKNOWN_DIRECTION),
+        ([0.0, 1.0, 2.0], ASCENDING),
+        ([9.0, 8.0, 8.0, 7.0], DESCENDING),
+        # One-LSB read-back flicker at the start does not decide.
+        ([0.0, -0.001, -0.001, 1.0, 2.0], ASCENDING),
+        # A sweep that turns back mid-run keeps its overall direction.
+        ([0.0, 1.0, 2.0, 3.0, 2.0, 1.0], ASCENDING),
+        # A completed serpentine row returns to its start: unknown.
+        ([0.0, 1.0, 2.0, 2.0, 1.0, 0.0], UNKNOWN_DIRECTION),
+        (np.array([2**60 + 2, 2**60 + 1, 2**60], dtype=object), DESCENDING),
     ],
 )
-def test_sweep_direction_uses_the_first_two_distinct_values(values, expected):
+def test_sweep_direction_compares_the_first_and_latest_values(values, expected):
     assert sweep_direction(values) == expected
+
+
+def test_direction_from_ends_needs_three_distinct_values():
+    assert direction_from_ends(0.0, 5.0, 2) == UNKNOWN_DIRECTION
+    assert direction_from_ends(0.0, 5.0, 3) == ASCENDING
+    assert direction_from_ends(5.0, 0.0, 3) == DESCENDING
+    assert direction_from_ends(1.0, 1.0, 9) == UNKNOWN_DIRECTION
 
 
 @pytest.mark.parametrize(
