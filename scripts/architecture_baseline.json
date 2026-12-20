@@ -172,7 +172,7 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_heatmap_viewport_ui.py": {
-    "foreign-private-access": 3
+    "foreign-private-access": 2
   },
   "src/qplot/windows/_help.py": {
     "cross-package-private-import": 2,
