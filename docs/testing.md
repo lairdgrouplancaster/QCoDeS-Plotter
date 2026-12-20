@@ -442,6 +442,14 @@ itself uses the `modal_dialogs` marker; patching `ErrorDialog.exec` in the test
 also takes precedence. Dialogs opened in module- or session-scoped fixtures, or
 in fixtures set up before `integration_state`, are outside both guards.
 
+Every test also has a default limit of 300 s (`timeout` in `pyproject.toml`,
+using pytest-timeout's thread method). A hang that is not a modal window, such
+as a deadlock or a join without a bound, then fails with thread stack dumps
+instead of stalling a local run. The thread method ends the stalled process:
+under `-n`, its worker is replaced and the run continues; in a serial run, the
+run stops. CI's explicit `--timeout=90` and per-module `timeout` marks take
+precedence over this default.
+
 Generate test measurements only in owned temporary locations. Preserve the
 database-access invariant when exercising qPlot: its source main database and
 WAL handles stay physically read-only, and it must not modify the main database,
