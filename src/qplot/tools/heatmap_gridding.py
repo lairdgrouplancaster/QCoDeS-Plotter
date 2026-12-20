@@ -8,6 +8,33 @@ preview. The bound SQL counterparts of the same bins and means are in
 
 Cells are always addressed as ``(row, column)``: rows follow Y and columns
 follow X. Empty cells are NaN. Values are never interpolated here.
+
+Planned-setpoint grouping
+-------------------------
+Read-back (jittered) setpoints make every recorded coordinate distinct, so an
+exact pivot is sparse and striped. When a run has a planned shape and an axis
+has more distinct coordinates than planned setpoints, :func:`group_planned_axis`
+tries to group the sorted distinct coordinates into at most the planned count
+of cells. It splits at the largest gaps between neighbouring coordinates and
+accepts a split only when it is unambiguous:
+
+- the split gaps are all more than ``PLANNED_GROUP_SEPARATION`` times every
+  gap left inside a group (a clear break in the sorted gap sizes); and
+- every split gap is more than ``PLANNED_GROUP_SEPARATION`` times the spread
+  (largest minus smallest coordinate) of both groups beside it.
+
+Among the clean splits into at most the planned count, the one with the most
+groups is chosen, so nothing is merged that a finer clean split would keep
+apart. The rule assumes no spacing, so it suits non-uniform setpoints. Axes
+whose coordinates share one sign are also tried on a logarithmic scale, where
+relative read-back noise on a log-spaced sweep is uniform; the clean split
+with more groups wins. An incomplete run can form fewer groups than planned;
+a complete one must form exactly the planned count. Otherwise the axis keeps its exact coordinates, as before, and
+the reason is reported. A group's cell centre is the mean of its distinct
+coordinates, which every reader can compute from the same distinct values.
+Every grouped coordinate must lie strictly inside its own cell's edges
+(midpoints between centres), so hover, cuts and complex readouts find it in
+that cell; on the linear scale the separation rule already implies this.
 """
 
 from __future__ import annotations
@@ -43,25 +70,247 @@ class HeatmapGrid:
     binned: bool
 
 
+PLANNED_GROUP_SEPARATION = 2.0
+# Clean-split candidates examined per axis, finest first. Realistic jitter
+# yields one or two; the cap bounds adversarial gap distributions.
+MAX_PLANNED_GROUP_CANDIDATES = 16
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedAxisGroups:
+    """Sorted distinct coordinates grouped into planned setpoints."""
+
+    # Mean of each group's distinct coordinates; strictly increasing.
+    centres: np.ndarray
+    # Smallest and largest distinct coordinate in each group.
+    lower: np.ndarray
+    upper: np.ndarray
+
+    @property
+    def count(self) -> int:
+        return int(self.centres.size)
+
+    def indices(self, values: np.ndarray) -> np.ndarray:
+        """Index the group of each value; values must be grouped coordinates."""
+        return np.searchsorted(self.upper, values, side="left")
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedAxisGrouping:
+    """Outcome of comparing one axis's distinct coordinates with its plan."""
+
+    planned_count: int | None
+    observed_count: int
+    groups: PlannedAxisGroups | None = None
+    # Why an axis with more distinct coordinates than planned stays exact.
+    reason: str | None = None
+
+    @property
+    def attempted(self) -> bool:
+        return self.planned_count is not None and self.observed_count > self.planned_count
+
+    def describe(self) -> dict[str, Any]:
+        record: dict[str, Any] = {"planned": self.planned_count, "observed": self.observed_count}
+        if self.groups is not None:
+            record["groups"] = self.groups.count
+        if self.reason is not None:
+            record["reason"] = self.reason
+        return record
+
+
+def _groups(values: np.ndarray, splits: np.ndarray) -> PlannedAxisGroups:
+    starts = np.concatenate(([0], splits + 1))
+    ends = np.concatenate((splits, [values.size - 1]))
+    lower, upper = values[starts], values[ends]
+    sizes = ends - starts + 1
+    # Average offsets from each group's smallest value: no cancellation at
+    # a large common offset, and no overflow near the float limit.
+    offsets = values - np.repeat(lower, sizes)
+    centres = lower + np.add.reduceat(offsets, starts) / sizes
+    return PlannedAxisGroups(np.clip(centres, lower, upper), lower, upper)
+
+
+def _inside_cells(groups: PlannedAxisGroups) -> bool:
+    """Check that every grouped coordinate lies strictly inside its cell's edges."""
+    centres = groups.centres
+    if centres.size < 2:
+        return True
+    edges = centres[:-1] / 2 + centres[1:] / 2
+    return bool(np.all(groups.upper[:-1] < edges) and np.all(edges < groups.lower[1:]))
+
+
+def _clean_split(scale: np.ndarray, gaps: np.ndarray, threshold: float):
+    """Return split positions if splitting at every gap >= ``threshold`` is clean."""
+    splits = np.flatnonzero(gaps >= threshold)
+    starts = np.concatenate(([0], splits + 1))
+    ends = np.concatenate((splits, [scale.size - 1]))
+    spreads = scale[ends] - scale[starts]
+    beside = np.maximum(spreads[:-1], spreads[1:])
+    with np.errstate(over="ignore"):
+        clean = gaps[splits] > PLANNED_GROUP_SEPARATION * beside
+    return splits if bool(np.all(clean)) else None
+
+
+def _finest_clean_split(scale, max_splits, check_cancelled):
+    """Return the clean split of sorted ``scale`` values with the most groups.
+
+    Only splits at the largest gaps, with a clear break before the next gap,
+    are candidates; at most ``max_splits`` gaps are split.
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        gaps = np.diff(scale)
+    if max_splits < 1 or not np.all(np.isfinite(gaps)):
+        return None
+    # The max_splits + 1 largest gaps, in descending order.
+    count = max_splits + 1
+    top = np.sort(np.partition(gaps, gaps.size - count)[gaps.size - count:])[::-1]
+    with np.errstate(over="ignore"):
+        breaks = np.flatnonzero(top[:-1] > PLANNED_GROUP_SEPARATION * top[1:]) + 1
+    for splits_count in breaks[::-1][:MAX_PLANNED_GROUP_CANDIDATES]:
+        check_cancelled()
+        splits = _clean_split(scale, gaps, top[splits_count - 1])
+        if splits is not None:
+            return splits
+    return None
+
+
+def _clean_splits(values, max_splits, check_cancelled):
+    """Return the finest clean split on a linear or, if single-signed, log scale.
+
+    Relative read-back noise on a log-spaced sweep can exceed the smallest
+    setpoint spacing at the far end of the sweep. No single absolute gap then
+    separates every setpoint, but logarithmic gaps do.
+    """
+    found = []
+    linear = _finest_clean_split(values, max_splits, check_cancelled)
+    if linear is not None:
+        found.append(linear)
+    if values[0] > 0 or values[-1] < 0:
+        check_cancelled()
+        with np.errstate(divide="ignore"):
+            scale = np.log(values) if values[0] > 0 else -np.log(-values)
+        logarithmic = _finest_clean_split(scale, max_splits, check_cancelled)
+        if logarithmic is not None:
+            found.append(logarithmic)
+    # More groups merge less; on a tie, prefer the linear scale.
+    return max(found, key=lambda splits: splits.size, default=None)
+
+
+def group_planned_axis(
+    distinct: np.ndarray,
+    planned_count: int | None,
+    *,
+    complete: bool = False,
+    check_cancelled: CancellationCheck = _not_cancelled,
+) -> PlannedAxisGrouping:
+    """Group sorted, distinct coordinates into at most ``planned_count`` setpoints.
+
+    ``complete`` states that every planned observation was recorded, so the
+    axis must form exactly ``planned_count`` groups. An axis that does not
+    exceed its plan, or has no plan, is not grouped and has no reason.
+    """
+    values = np.asarray(distinct)
+    observed = int(values.size)
+    if planned_count is None or int(planned_count) < 1:
+        return PlannedAxisGrouping(None, observed)
+    planned = int(planned_count)
+    if observed <= planned:
+        return PlannedAxisGrouping(planned, observed)
+
+    def fallback(reason):
+        return PlannedAxisGrouping(planned, observed, reason=reason)
+
+    if values.dtype.kind not in "fiu":
+        return fallback("the coordinates are not real numbers")
+    values = values.astype(float, copy=False)
+    if not np.all(np.isfinite(values)):
+        return fallback("some coordinates are not finite")
+    check_cancelled()
+    with np.errstate(over="ignore", invalid="ignore"):
+        gaps = np.diff(values)
+    if not np.all(np.isfinite(gaps)):
+        return fallback("the coordinate range is too large to compare spacings")
+    if not np.all(gaps > 0):
+        raise ValueError("Planned grouping needs sorted, distinct coordinates.")
+    check_cancelled()
+
+    if planned == 1:
+        # The plan has one setpoint. Refuse only if the readings themselves
+        # show separate groups.
+        if _clean_splits(values, min(observed - 2, MAX_PLANNED_GROUP_CANDIDATES), check_cancelled) is not None:
+            return fallback("the coordinates form separate groups, but one setpoint was planned")
+        return PlannedAxisGrouping(planned, observed, _groups(values, np.array([], dtype=np.int64)))
+
+    splits = _clean_splits(values, min(planned - 1, observed - 2), check_cancelled)
+    if splits is None:
+        return fallback(f"the coordinates do not separate cleanly into at most {planned:,} groups")
+    if complete and splits.size + 1 < planned:
+        return fallback(
+            f"the complete run forms only {splits.size + 1:,} separate groups "
+            f"for {planned:,} planned setpoints")
+    check_cancelled()
+    groups = _groups(values, splits)
+    if not _inside_cells(groups):
+        return fallback("grouped coordinates would fall outside their cells")
+    return PlannedAxisGrouping(planned, observed, groups)
+
+
+def planned_axis_groupings(
+    unique: tuple[np.ndarray, np.ndarray],
+    planned: tuple[int, int] | None,
+    *,
+    observations: int,
+    cropped: bool = False,
+    check_cancelled: CancellationCheck = _not_cancelled,
+) -> tuple[PlannedAxisGrouping, PlannedAxisGrouping]:
+    """Group both axes against a planned ``(x_count, y_count)``.
+
+    ``observations`` counts the gridded samples. A run with more samples than
+    planned does not follow its plan, so neither axis is grouped. A cropped
+    viewport is never treated as complete.
+    """
+    x_values, y_values = unique
+    if planned is None:
+        return PlannedAxisGrouping(None, int(x_values.size)), PlannedAxisGrouping(None, int(y_values.size))
+    x_planned, y_planned = int(planned[0]), int(planned[1])
+    total = x_planned * y_planned
+    if observations > total:
+        reason = f"the run has {observations:,} samples, more than the {total:,} planned"
+
+        def unplanned(values, count):
+            return PlannedAxisGrouping(count, int(values.size),
+                                       reason=reason if values.size > count else None)
+
+        return unplanned(x_values, x_planned), unplanned(y_values, y_planned)
+    complete = not cropped and observations >= total
+    return (
+        group_planned_axis(x_values, x_planned, complete=complete, check_cancelled=check_cancelled),
+        group_planned_axis(y_values, y_planned, complete=complete, check_cancelled=check_cancelled),
+    )
+
+
 def choose_bin_shape(
     unique_counts: tuple[int, int],
     *,
     max_cells: int,
     exact: tuple[bool, bool] = (True, True),
+    planned: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] | None = None,
 ) -> tuple[int, int]:
     """Return ``(x_bins, y_bins)`` fitting ``max_cells`` without clipping the aspect ratio.
 
     ``unique_counts`` are the distinct observed X and Y coordinates. ``exact``
     marks counts that are known exactly rather than lower bounds from a
-    saturated streaming set.
-
-    Extension point: a later change may add a keyword-only ``planned`` shape
-    here, so that read-back (jittered) coordinates are binned to the planned
-    acquisition grid. Every current caller passes keywords, so adding it will
-    not change them.
+    saturated streaming set. ``planned`` holds each axis's accepted planned
+    grouping, if any; a grouped axis counts its groups instead of its
+    distinct read-back coordinates.
     """
-    x_count, y_count = unique_counts
-    return bounded_grid_shape(x_count, y_count, max_cells=max_cells, exact=exact)
+    counts = list(unique_counts)
+    flags = list(exact)
+    for axis, groups in enumerate(planned or (None, None)):
+        if groups is not None:
+            counts[axis] = groups.count
+            flags[axis] = True
+    return bounded_grid_shape(counts[0], counts[1], max_cells=max_cells, exact=tuple(flags))
 
 
 def exact_axis_indices(values: np.ndarray, unique_values: np.ndarray) -> np.ndarray:
@@ -96,10 +345,24 @@ def axis_cell_indices(
     unique_values: np.ndarray,
     bin_count: int,
     *,
+    groups: PlannedAxisGroups | None = None,
     check_cancelled: CancellationCheck = _not_cancelled,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Keep an axis exact unless its own cardinality needs binning."""
+    """Keep an axis exact unless its own cardinality needs binning.
+
+    A planned grouping gives each group its own cell when the bins allow;
+    otherwise its group count, not its read-back count, sets the spatial bins.
+    """
     check_cancelled()
+    if groups is not None:
+        if groups.count <= bin_count:
+            indices = groups.indices(values)
+            check_cancelled()
+            return groups.centres, indices
+        bounds = float(unique_values[0]), float(unique_values[-1])
+        return spatial_bin_indices(
+            values, bounds, groups.count, bin_count, check_cancelled=check_cancelled,
+        )
     if unique_values.size <= bin_count:
         indices = exact_axis_indices(values, unique_values)
         check_cancelled()
@@ -283,6 +546,7 @@ def binned_grid(
     bins: tuple[int, int],
     *,
     unique: tuple[np.ndarray, np.ndarray],
+    planned: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] | None = None,
     check_cancelled: CancellationCheck = _not_cancelled,
     chunk_size: int | None = None,
     complex_mode: str = "magnitude",
@@ -291,13 +555,17 @@ def binned_grid(
 
     Choose ``bins`` with :func:`choose_bin_shape`. ``unique`` holds the sorted,
     distinct observed coordinates. An axis whose distinct count fits its bin
-    count keeps those exact coordinates; any other axis uses spatial bins.
+    count keeps those exact coordinates; an axis with a ``planned`` grouping
+    uses its groups; any other axis uses spatial bins.
     """
     check_cancelled()
     unique_x, unique_y = unique
     x_bins, y_bins = bins
-    x_centres, columns = axis_cell_indices(x, unique_x, x_bins, check_cancelled=check_cancelled)
-    y_centres, rows = axis_cell_indices(y, unique_y, y_bins, check_cancelled=check_cancelled)
+    x_groups, y_groups = planned or (None, None)
+    x_centres, columns = axis_cell_indices(
+        x, unique_x, x_bins, groups=x_groups, check_cancelled=check_cancelled)
+    y_centres, rows = axis_cell_indices(
+        y, unique_y, y_bins, groups=y_groups, check_cancelled=check_cancelled)
     check_cancelled()
     grid = mean_grid(
         (y_centres.size, x_centres.size), rows, columns, values,
