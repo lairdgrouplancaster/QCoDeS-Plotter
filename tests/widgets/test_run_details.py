@@ -1491,11 +1491,13 @@ class RunDetailsTabsTestCase(unittest.TestCase):
 
         measured = QtGui.QColor(heatmap.pixel(15, 30))
         empty_future_column = QtGui.QColor(heatmap.pixel(35, 30))
-        empty_future_row = QtGui.QColor(heatmap.pixel(15, 5))
+        acquired_row = QtGui.QColor(heatmap.pixel(15, 5))
 
         self.assertNotEqual(measured, QtGui.QColor(230, 230, 230))
         self.assertEqual(empty_future_column, QtGui.QColor(230, 230, 230))
-        self.assertEqual(empty_future_row, QtGui.QColor(230, 230, 230))
+        # One slow value gives no sweep direction, so no future rows are
+        # reserved: the acquired row fills the height.
+        self.assertEqual(acquired_row, measured)
 
     def test_heatmap_preview_does_not_allocate_oversized_grid_shape(self):
         old_max_cells = preview_module.MAX_PREVIEW_GRID_CELLS
@@ -1646,11 +1648,13 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         heatmap = previews[0]["image"]
         measured = QtGui.QColor(heatmap.pixel(15, 30))
         empty_future_column = QtGui.QColor(heatmap.pixel(35, 30))
-        empty_future_row = QtGui.QColor(heatmap.pixel(15, 5))
+        acquired_row = QtGui.QColor(heatmap.pixel(15, 5))
 
         self.assertNotEqual(measured, QtGui.QColor(230, 230, 230))
         self.assertEqual(empty_future_column, QtGui.QColor(230, 230, 230))
-        self.assertEqual(empty_future_row, QtGui.QColor(230, 230, 230))
+        # One slow value gives no sweep direction, so no future rows are
+        # reserved: the acquired row fills the height.
+        self.assertEqual(acquired_row, measured)
 
     def test_preview_tab_arranges_images_horizontally_with_tooltips(self):
         preview = PreviewTab(preview_size=150)
@@ -2663,11 +2667,17 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         try:
             cursor = conn.cursor()
             cursor.execute(
-                "CREATE TABLE results (slow_y REAL, fast_x REAL, signal REAL)"
+                "CREATE TABLE results "
+                "(id INTEGER PRIMARY KEY, slow_y REAL, fast_x REAL, signal REAL)"
             )
-            values = [(0.0, float(column), float(column % 2)) for column in range(40)]
+            # Two of four planned slow rows, swept upwards.
+            values = [
+                (float(row), float(column), float(column % 2))
+                for row in range(2)
+                for column in range(40)
+            ]
             cursor.executemany(
-                "INSERT INTO results VALUES (?, ?, ?)",
+                "INSERT INTO results (slow_y, fast_x, signal) VALUES (?, ?, ?)",
                 values,
             )
             metadata = {
@@ -2696,8 +2706,8 @@ class RunDetailsTabsTestCase(unittest.TestCase):
 
         grid = preview["image"]
         self.assertEqual(grid.shape, (4, 4))
-        np.testing.assert_allclose(grid[0], np.full(4, 0.5))
-        self.assertTrue(np.isnan(grid[1:]).all())
+        np.testing.assert_allclose(grid[:2], np.full((2, 4), 0.5))
+        self.assertTrue(np.isnan(grid[2:]).all())
 
     def test_large_preview_without_shape_uses_spatial_means(self):
         old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS

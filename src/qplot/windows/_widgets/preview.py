@@ -42,6 +42,13 @@ from qplot.tools.heatmap_gridding import (
     mean_grid,
     unique_coordinate_grid,
 )
+from qplot.tools.preview_raster import (
+    ASCENDING,
+    DESCENDING,
+    UNKNOWN_DIRECTION,
+    planned_axis_frame,
+    sweep_direction,
+)
 
 from .._dragdrop import make_run_previews_mime
 from ._preview_controller import (
@@ -2353,12 +2360,13 @@ def _spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled
     setup = _spatial_preview_aggregation_setup(cursor, table_name, parameter, **layout)
     if setup is None:
         return None
-    source, parameters, full_shape = setup
+    source, parameters, full_shape, (row_offset, column_offset) = setup
     xs, ys, means, _ = grouped_means(cursor, source, parameters, check_cancelled)
     if not means:
         return None
     grid = np.full(full_shape, np.nan)
-    grid[ys, xs] = _preview_values(np.asarray(means, dtype=object))
+    grid[np.asarray(ys) + row_offset, np.asarray(xs) + column_offset] = _preview_values(
+        np.asarray(means, dtype=object))
     return grid
 
 
@@ -2367,14 +2375,14 @@ def _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, *, check
     setup = _spatial_preview_aggregation_setup(cursor, table_name, parameter, **layout)
     if setup is None:
         return None
-    source, parameters, full_shape = setup
+    source, parameters, full_shape, (row_offset, column_offset) = setup
     totals: dict[tuple[int, int], Fraction] = {}
     counts = np.zeros(full_shape, dtype=np.int64)
     cursor.execute(source, parameters)
     for number, (x, y, value) in enumerate(cursor):
         if number % 1024 == 0:
             check_cancelled()
-        key = (y, x)
+        key = (y + row_offset, x + column_offset)
         totals[key] = totals.get(key, 0) + Fraction(value)
         counts[key] += 1
     if not totals:
@@ -2412,14 +2420,49 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
     x_min, x_max, x_count, y_min, y_max, y_count = cursor.fetchone()
     if not x_count or not y_count:
         return None
-    full_shape, (rows, columns) = _spatial_preview_grid_shapes(
-        grid_shape, observed_rows=y_count, observed_columns=x_count, size=size,
+    shape = _normalise_grid_shape(grid_shape)
+
+    def direction(column, observed, planned):
+        # Only an incomplete axis needs its sweep direction.
+        if shape is None or observed >= planned:
+            return ASCENDING
+        return _sql_sweep_direction(cursor, table, column, valid)
+
+    directions = (
+        direction(y, y_count, shape[0] if shape else 0),
+        direction(x, x_count, shape[1] if shape else 0),
+    )
+    (full_shape, (rows, columns)), offsets = _spatial_preview_grid_shapes(
+        shape, observed_rows=y_count, observed_columns=x_count, size=size, directions=directions,
     )
     gx, x_bindings = _preview_axis_group(x, x_min, x_max, x_count, columns)
     gy, y_bindings = _preview_axis_group(y, y_min, y_max, y_count, rows)
     source = (f"SELECT {gx} AS x_group, {gy} AS y_group, {z} AS z_value "
               f"FROM {table} WHERE {valid}")
-    return source, (*x_bindings, *y_bindings), full_shape
+    return source, (*x_bindings, *y_bindings), full_shape, offsets
+
+
+def _sql_sweep_direction(cursor, table, column, valid):
+    """Compare the first two distinct values in acquisition order.
+
+    Both reads stop at their first match. QCoDeS orders results by its
+    ``id`` primary key; without it, the direction is unknown.
+    """
+    try:
+        cursor.execute(f"SELECT {column} FROM {table} WHERE {valid} ORDER BY id LIMIT 1")
+        first = cursor.fetchone()
+        if first is None:
+            return UNKNOWN_DIRECTION
+        cursor.execute(
+            f"SELECT {column} FROM {table} WHERE {valid} AND {column} <> ? ORDER BY id LIMIT 1",
+            first,
+        )
+        second = cursor.fetchone()
+    except sqlite3.OperationalError:
+        return UNKNOWN_DIRECTION
+    if second is None:
+        return UNKNOWN_DIRECTION
+    return ASCENDING if second[0] > first[0] else DESCENDING
 
 
 def _spatial_preview_grid_shapes(
@@ -2428,7 +2471,13 @@ def _spatial_preview_grid_shapes(
         observed_rows,
         observed_columns,
         size,
+        directions=(ASCENDING, ASCENDING),
         ):
+    """Return the displayed and aggregated shapes and the aggregate's offset.
+
+    ``directions`` are the (row, column) sweep directions; they only matter
+    for an axis that has not yet covered its planned extent.
+    """
     max_cells = min(MAX_PREVIEW_ROWS, max(1, int(size) * int(size)))
     observed_shape = (int(observed_rows), int(observed_columns))
     shape = _normalise_grid_shape(grid_shape)
@@ -2438,14 +2487,20 @@ def _spatial_preview_grid_shapes(
             size,
             max_cells=max_cells,
             )
-        return target_shape, target_shape
+        return (target_shape, target_shape), (0, 0)
 
     full_shape = _preview_bin_shape(shape, size, max_cells=max_cells)
     aggregate_shape = (
         _covered_preview_bin_count(observed_rows, shape[0], full_shape[0]),
         _covered_preview_bin_count(observed_columns, shape[1], full_shape[1]),
         )
-    return full_shape, aggregate_shape
+    frames = [
+        planned_axis_frame(covered, target, direction)
+        for covered, target, direction in zip(aggregate_shape, full_shape, directions, strict=True)
+    ]
+    displayed = tuple(frame.length for frame in frames)
+    offsets = tuple(frame.offset for frame in frames)
+    return (displayed, aggregate_shape), offsets
 
 
 def _covered_preview_bin_count(observed_count, planned_count, target_count):
@@ -2466,10 +2521,15 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     if xs.size > shape[1] or ys.size > shape[0]:
         # A planned shape cannot place unplanned coordinates in acquisition order.
         return None
-    # Observed coordinates take the leading planned cells, whatever the sweep direction.
+    # Unmeasured planned cells are reserved at the end each sweep has not
+    # reached yet; with an unknown direction, only the acquired extent shows.
+    rows = planned_axis_frame(ys.size, shape[0], sweep_direction(y))
+    columns = planned_axis_frame(xs.size, shape[1], sweep_direction(x))
     return mean_grid(
-        shape, exact_axis_indices(y, ys), exact_axis_indices(x, xs), z,
-        check_cancelled=check_cancelled, occupied_only=True,
+        (rows.length, columns.length),
+        exact_axis_indices(y, ys) + rows.offset,
+        exact_axis_indices(x, xs) + columns.offset,
+        z, check_cancelled=check_cancelled, occupied_only=True,
     )
 
 
