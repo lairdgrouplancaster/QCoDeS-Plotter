@@ -67,7 +67,12 @@ def _settled(window, count):
 
 
 @pytest.fixture
-def open_stale_plot(tmp_path, main, monkeypatch):
+def shared_selection():
+    return False
+
+
+@pytest.fixture
+def open_stale_plot(tmp_path, main, monkeypatch, shared_selection):
     """Keep run 2's plots open across a writer's new rollback journal."""
     window, errors = main
     force_snapshot_fallback(monkeypatch)
@@ -82,7 +87,11 @@ def open_stale_plot(tmp_path, main, monkeypatch):
                         lambda message, *args: (statuses.append(message),
                                                 show_status(message, *args)))
 
-    window.openPlot(second)
+    if shared_selection:
+        window.plotRunButton.click()
+        assert window.run_selection.dataset is not None
+    else:
+        window.openPlot(second)
     # A plot still polling would itself see the journal below and reload the
     # database before any action could look the run up.
     wait_for(lambda: errors or _settled(window, 2))
@@ -105,7 +114,18 @@ def open_stale_plot(tmp_path, main, monkeypatch):
         assert stale._dataset_key.sidecar_identities != (
             window._loaded_database_instance.sidecar_identities
         )
+        handles = list(window.dataset_holder.values())
+        reloads = []
+        load_file = window.load_file
+
+        def record_load(*args, **kwargs):
+            reloads.append(kwargs.get("replacement"))
+            return load_file(*args, **kwargs)
+
+        monkeypatch.setattr(window, "load_file", record_load)
         yield window, errors, statuses, first, second
+        assert reloads == [True]
+        assert all(handle.closed and not handle.in_use for handle in handles)
         assert database_artifact_state(path) == protected
     finally:
         with closing(writer):
@@ -141,11 +161,20 @@ def test_adding_a_trace_retires_the_plot_whose_handle_is_stale(open_stale_plot):
     assert added is False
 
 
-def test_plotting_the_selected_run_again_retires_its_plot_with_a_stale_handle(open_stale_plot):
+@pytest.mark.parametrize("shared_selection", [False, True])
+def test_plotting_the_selected_run_again_retires_its_plot_with_a_stale_handle(
+    open_stale_plot, shared_selection,
+):
     window, errors, statuses, first, second = open_stale_plot
     assert window.run_selection.guid == second
 
     window.open_selected_run_all()
 
     assert "Selected plot windows are already open." not in statuses
+    _assert_retired_once(window, errors, first, second)
+
+
+def test_plot_button_does_not_rebind_an_open_plot(open_stale_plot):
+    window, errors, _statuses, first, second = open_stale_plot
+    window.plotRunButton.click()
     _assert_retired_once(window, errors, first, second)

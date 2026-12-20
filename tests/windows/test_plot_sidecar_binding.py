@@ -689,6 +689,7 @@ def test_first_sidecars_are_promoted_into_plot_and_holder_key(tmp_path):
             self.dataset_holder = {
                 initial_key: DatasetHandle(
                     dataset,
+                    users=0,  # No open plot is bound to the transient key.
                     database_identity=initial_key.database_identity,
                     sidecar_identities=initial_key.sidecar_identities,
                 )

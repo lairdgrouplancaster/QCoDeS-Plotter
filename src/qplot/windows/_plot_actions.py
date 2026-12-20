@@ -297,8 +297,13 @@ class PlotActionsMixin:
         for held_key in list(self.dataset_holder):
             if held_key != prior_key:
                 continue
-            handle = self.dataset_holder.pop(held_key)
+            handle = self.dataset_holder[held_key]
             held_sidecars = handle.sidecar_identities
+            # A selected dataset can bypass the usual handle lookup. Only
+            # transient keys may adopt a sidecar that appeared during a read.
+            if (handle.in_use and held_sidecars is not None
+                    and held_sidecars != bound_key.sidecar_identities):
+                self._discard_dataset_handle(held_key, handle)
             if (
                     held_sidecars is not None
                     and not held_sidecars.issubset(bound_key.sidecar_identities)
@@ -306,8 +311,8 @@ class PlotActionsMixin:
                 # This handle came from a different exact sidecar lineage even
                 # though DatasetKey deliberately excludes sidecars from hash
                 # equality.  Do not let it satisfy the promoted plot key.
-                self.dataset_holder[held_key] = handle
                 return False
+            self.dataset_holder.pop(held_key)
             handle.sidecar_identities = bound_key.sidecar_identities
             self.dataset_holder[bound_key] = handle
             return True
@@ -2240,7 +2245,11 @@ class PlotActionsMixin:
                 getattr(dataset, "guid", "")
                 ):
             dataset_key = self._current_dataset_key(str(dataset.guid))
-        bound_key = PlotActionsMixin._bind_plot_dataset_key(self, dataset_key)
+        try:
+            bound_key = PlotActionsMixin._bind_plot_dataset_key(self, dataset_key)
+        except RuntimeError as error:
+            self.show_error("Run Load Failed", "Could not load the selected run.", str(error))
+            return None
         if bound_key is not None:
             self._plot_target_dataset_key = bound_key
             return bound_key
