@@ -14,7 +14,6 @@ from PyQt6 import QtWidgets as qtw
 from qplot.datahandling._sqlite_identifiers import (
     quote_identifier_text as _sqlite_identifier,
 )
-from qplot.datahandling._trusted_preview_raster import _normalised_position
 from qplot.datahandling.dimensions import (
     MAX_SUPPORTED_PLOT_DIMENSIONS,
     MAX_VIEWER_DIMENSIONS,
@@ -37,10 +36,21 @@ from qplot.datahandling.readonly import (
 from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_gridding import (
+    axis_cell_indices,
     exact_axis_indices,
     mean_grid,
-    spatial_bin_indices,
     unique_coordinate_grid,
+)
+from qplot.tools.preview_raster import (
+    ASCENDING,
+    MIN_DIRECTION_VALUES,
+    UNKNOWN_DIRECTION,
+    direction_from_ends,
+    display_grid,
+    normalised_position,
+    planned_axis_frame,
+    sweep_direction,
+    viridis_rgb_grid,
 )
 
 from .._dragdrop import make_run_previews_mime
@@ -79,25 +89,11 @@ MAX_PREVIEW_GRID_CELLS = 250_000
 MAX_PREVIEW_DEPENDENCIES = 8_192
 PREVIEW_SAMPLES_PER_CELL = 4
 PREVIEW_ROWID_CHUNK = 900
-PREVIEW_FILL_EMPTY_MIN_COVERAGE = 0.75
 PREVIEW_MAX_ACTIVE_WORKERS = 2
 PREVIEW_SQL_PROGRESS_OPCODES = 1_000
 PREVIEW_SELECTED_PROPERTY = "previewSelected"
 PREVIEW_CACHE_MAX_BYTES = 128 * 1024 * 1024
 PREVIEW_CACHE_MAX_ENTRIES = 512
-VIRIDIS_STOPS = np.asarray([
-    (68, 1, 84),
-    (72, 35, 116),
-    (64, 67, 135),
-    (52, 94, 141),
-    (41, 120, 142),
-    (32, 144, 140),
-    (34, 167, 132),
-    (68, 190, 112),
-    (121, 209, 81),
-    (189, 223, 38),
-    (253, 231, 37),
-    ], dtype=np.float64)
 
 
 def _bounded_preview_error(error):
@@ -2053,7 +2049,7 @@ def _preview_values(values):
             if ((magnitude >= 2**53 and high - low <= 2**53)
                     or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
                 result = np.full(values.shape, np.nan)
-                result[finite] = [_normalised_position(value, low, high) for value in samples]
+                result[finite] = [normalised_position(value, low, high) for value in samples]
                 return result
     return values.astype(float, copy=False)
 
@@ -2096,11 +2092,13 @@ def render_displayed_plot_preview(worker, parameter, size):
         grid = np.asarray(getattr(worker, "dataGrid", []))
         if grid.ndim != 2 or not grid.size or not numeric_isfinite(grid).any():
             return None
+        x_centres, y_centres = _plot_cell_centres(axis_data, grid.shape)
         if swapped:
             grid = grid.T
+            x_centres, y_centres = y_centres, x_centres
         if complex_samples is not None:
             # Only projected values remain here. Sample the displayed cells
-            # directly so averaging or filling cannot invent a phase at ±180°.
+            # directly so averaging cannot invent a phase at ±180°.
             rows, columns = (np.linspace(0, n - 1, min(n, size)).round().astype(np.intp) for n in grid.shape)
             image = render_heatmap_grid_preview(grid[np.ix_(rows, columns)], size=size, projected=True)
         else:
@@ -2108,7 +2106,11 @@ def render_displayed_plot_preview(worker, parameter, size):
             max_axis = max(1, 4 * size)
             row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
             column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
-            image = render_heatmap_grid_preview(grid[::row_step, ::column_step], size=size)
+            image = render_heatmap_grid_preview(
+                grid[::row_step, ::column_step], size=size,
+                x=None if x_centres is None else x_centres[::column_step],
+                y=None if y_centres is None else y_centres[::row_step],
+            )
     name = str(parameter.name)
     return {
         "parameter": name,
@@ -2118,6 +2120,16 @@ def render_displayed_plot_preview(worker, parameter, size):
         "complex": complex_samples is not None,
         "complex_mode": complex_samples.mode if complex_samples is not None else None,
     }
+
+
+def _plot_cell_centres(axis_data, shape):
+    """Return a plotted grid's (X, Y) cell centres, or ``None`` where they do not fit it."""
+    def centres(name, count):
+        values = np.asarray(axis_data.get(name, []))
+        if values.ndim != 1 or values.size != count or values.dtype.kind not in "iuf":
+            return None
+        return values
+    return centres("x", shape[1]), centres("y", shape[0])
 
 
 def _preview_2d_row_limit(grid_shape):
@@ -2208,15 +2220,21 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
     x = _preview_values(x)
     y = _preview_values(y)
     z = _preview_values(z)
-    valid = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
-    if not np.any(valid):
+    located = np.isfinite(x) & np.isfinite(y)
+    if not np.any(located & np.isfinite(z)):
         return image
 
-    x = x[valid]
-    y = y[valid]
-    z = _relative_preview_signal(z[valid])
+    # Every located row places its coordinates and sweep direction, so a row
+    # whose readings are all non-finite keeps its place and stays missing.
+    # Only the means need finite readings; the others become NaN.
+    x = x[located]
+    y = y[located]
+    z = z[located]
+    measured = np.isfinite(z)
+    z = np.where(measured, z, np.nan)
+    z[measured] = _relative_preview_signal(z[measured])
 
-    grid = _fixed_heatmap_grid(
+    cells = _fixed_heatmap_grid(
         x,
         y,
         z,
@@ -2224,21 +2242,28 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
         max_cells=MAX_PREVIEW_GRID_CELLS,
         check_cancelled=check_cancelled,
         )
-    if grid is None:
-        grid = _unique_axis_heatmap_grid(
+    if cells is None:
+        cells = _unique_axis_heatmap_grid(
             x,
             y,
             z,
             max_cells=MAX_PREVIEW_GRID_CELLS,
             check_cancelled=check_cancelled,
             )
-    if grid is None:
-        grid = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
+    if cells is None:
+        cells = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
 
-    return render_heatmap_grid_preview(grid, size=size)
+    x_centres, y_centres, grid = cells
+    return render_heatmap_grid_preview(grid, size=size, x=x_centres, y=y_centres)
 
 
-def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False):
+def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=None, y=None):
+    """Draw a ``(rows, columns)`` grid with row 0 at the bottom.
+
+    ``x`` and ``y`` are the column and row cell centres, when known, so a
+    non-uniform axis is drawn with physical cell widths. Projected complex
+    cells are drawn as given, without averaging.
+    """
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
@@ -2248,8 +2273,8 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False):
 
     grid = _relative_preview_signal(grid)
     if not projected:
-        grid = _prepare_heatmap_display_grid(grid, size)
-    rgb = _viridis_rgb(grid)
+        grid = display_grid(grid, size, x=x, y=y)
+    rgb = viridis_rgb_grid(grid)
     rgb = np.flipud(rgb)
     rgb_bytes = rgb.tobytes()
     source = QtGui.QImage(
@@ -2354,12 +2379,13 @@ def _spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled
     setup = _spatial_preview_aggregation_setup(cursor, table_name, parameter, **layout)
     if setup is None:
         return None
-    source, parameters, full_shape = setup
+    source, parameters, full_shape, (row_offset, column_offset) = setup
     xs, ys, means, _ = grouped_means(cursor, source, parameters, check_cancelled)
     if not means:
         return None
     grid = np.full(full_shape, np.nan)
-    grid[ys, xs] = _preview_values(np.asarray(means, dtype=object))
+    grid[np.asarray(ys) + row_offset, np.asarray(xs) + column_offset] = _preview_values(
+        np.asarray(means, dtype=object))
     return grid
 
 
@@ -2368,14 +2394,14 @@ def _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, *, check
     setup = _spatial_preview_aggregation_setup(cursor, table_name, parameter, **layout)
     if setup is None:
         return None
-    source, parameters, full_shape = setup
+    source, parameters, full_shape, (row_offset, column_offset) = setup
     totals: dict[tuple[int, int], Fraction] = {}
     counts = np.zeros(full_shape, dtype=np.int64)
     cursor.execute(source, parameters)
     for number, (x, y, value) in enumerate(cursor):
         if number % 1024 == 0:
             check_cancelled()
-        key = (y, x)
+        key = (y + row_offset, x + column_offset)
         totals[key] = totals.get(key, 0) + Fraction(value)
         counts[key] += 1
     if not totals:
@@ -2405,22 +2431,63 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
     table = _sqlite_identifier(table_name)
     x, y, z = map(_sqlite_identifier, (x_axis, y_axis, parameter))
     limit = float(np.finfo(float).max)
-    valid = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y, z))
+    # Rows with finite setpoints define the axes and sweep direction, so a row
+    # whose readings are all missing keeps its place; means need a reading.
+    located = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y))
+    valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
     cursor.execute(
         f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
-        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}) FROM {table} WHERE {valid}"
+        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}) FROM {table} WHERE {located}"
     )
     x_min, x_max, x_count, y_min, y_max, y_count = cursor.fetchone()
     if not x_count or not y_count:
         return None
-    full_shape, (rows, columns) = _spatial_preview_grid_shapes(
-        grid_shape, observed_rows=y_count, observed_columns=x_count, size=size,
+    shape = _normalise_grid_shape(grid_shape)
+
+    def direction(column, observed, planned):
+        # Only an incomplete axis needs its sweep direction, and fewer than
+        # three distinct values leave it unknown without reading the table.
+        if shape is None or observed >= planned:
+            return ASCENDING
+        if observed < MIN_DIRECTION_VALUES:
+            return UNKNOWN_DIRECTION
+        return _sql_sweep_direction(cursor, table, column, located, observed)
+
+    directions = (
+        direction(y, y_count, shape[0] if shape else 0),
+        direction(x, x_count, shape[1] if shape else 0),
+    )
+    (full_shape, (rows, columns)), offsets = _spatial_preview_grid_shapes(
+        shape, observed_rows=y_count, observed_columns=x_count, size=size, directions=directions,
     )
     gx, x_bindings = _preview_axis_group(x, x_min, x_max, x_count, columns)
     gy, y_bindings = _preview_axis_group(y, y_min, y_max, y_count, rows)
     source = (f"SELECT {gx} AS x_group, {gy} AS y_group, {z} AS z_value "
               f"FROM {table} WHERE {valid}")
-    return source, (*x_bindings, *y_bindings), full_shape
+    return source, (*x_bindings, *y_bindings), full_shape, offsets
+
+
+def _sql_sweep_direction(cursor, table, column, valid, distinct_count):
+    """Compare the first and latest acquired values of one axis.
+
+    Each read walks QCoDeS's ``id`` primary key from one end and stops at
+    the first eligible row. Without an ``id`` column the direction is unknown.
+    """
+    ends = []
+    try:
+        for order in ("", " DESC"):
+            cursor.execute(f"SELECT {column} FROM {table} WHERE {valid} ORDER BY id{order} LIMIT 1")
+            row = cursor.fetchone()
+            if row is None:
+                return UNKNOWN_DIRECTION
+            ends.append(row[0])
+    except sqlite3.OperationalError as error:
+        # A cancelled preview interrupts SQLite; only a missing id is unknown.
+        if "interrupted" in str(error).lower():
+            raise
+        return UNKNOWN_DIRECTION
+    first, latest = ends
+    return direction_from_ends(first, latest, distinct_count)
 
 
 def _spatial_preview_grid_shapes(
@@ -2429,7 +2496,13 @@ def _spatial_preview_grid_shapes(
         observed_rows,
         observed_columns,
         size,
+        directions=(ASCENDING, ASCENDING),
         ):
+    """Return the displayed and aggregated shapes and the aggregate's offset.
+
+    ``directions`` are the (row, column) sweep directions; they only matter
+    for an axis that has not yet covered its planned extent.
+    """
     max_cells = min(MAX_PREVIEW_ROWS, max(1, int(size) * int(size)))
     observed_shape = (int(observed_rows), int(observed_columns))
     shape = _normalise_grid_shape(grid_shape)
@@ -2439,14 +2512,20 @@ def _spatial_preview_grid_shapes(
             size,
             max_cells=max_cells,
             )
-        return target_shape, target_shape
+        return (target_shape, target_shape), (0, 0)
 
     full_shape = _preview_bin_shape(shape, size, max_cells=max_cells)
     aggregate_shape = (
         _covered_preview_bin_count(observed_rows, shape[0], full_shape[0]),
         _covered_preview_bin_count(observed_columns, shape[1], full_shape[1]),
         )
-    return full_shape, aggregate_shape
+    frames = [
+        planned_axis_frame(covered, target, direction)
+        for covered, target, direction in zip(aggregate_shape, full_shape, directions, strict=True)
+    ]
+    displayed = tuple(frame.length for frame in frames)
+    offsets = tuple(frame.offset for frame in frames)
+    return (displayed, aggregate_shape), offsets
 
 
 def _covered_preview_bin_count(observed_count, planned_count, target_count):
@@ -2459,6 +2538,15 @@ def _covered_preview_bin_count(observed_count, planned_count, target_count):
     return min(target_count, max(1, covered))
 
 
+def _measured_mean_grid(shape, rows, columns, z, check_cancelled):
+    """Average the finite readings per cell; cells with none stay NaN."""
+    measured = np.isfinite(z)
+    return mean_grid(
+        shape, rows[measured], columns[measured], z[measured],
+        check_cancelled=check_cancelled, occupied_only=True,
+    )
+
+
 def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=lambda: None):
     shape = _normalise_grid_shape(grid_shape)
     if shape is None or (max_cells is not None and shape[0] * shape[1] > max_cells):
@@ -2467,10 +2555,22 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     if xs.size > shape[1] or ys.size > shape[0]:
         # A planned shape cannot place unplanned coordinates in acquisition order.
         return None
-    # Observed coordinates take the leading planned cells, whatever the sweep direction.
-    return mean_grid(
-        shape, exact_axis_indices(y, ys), exact_axis_indices(x, xs), z,
-        check_cancelled=check_cancelled, occupied_only=True,
+    # Unmeasured planned cells are reserved at the end each sweep has not
+    # reached yet; with an unknown direction, only the acquired extent shows.
+    rows = planned_axis_frame(ys.size, shape[0], sweep_direction(y))
+    columns = planned_axis_frame(xs.size, shape[1], sweep_direction(x))
+    grid = _measured_mean_grid(
+        (rows.length, columns.length),
+        exact_axis_indices(y, ys) + rows.offset,
+        exact_axis_indices(x, xs) + columns.offset,
+        z, check_cancelled,
+    )
+    # Unmeasured planned cells have no coordinates yet; such an axis is
+    # drawn in index order.
+    return (
+        xs if columns.length == xs.size else None,
+        ys if rows.length == ys.size else None,
+        grid,
     )
 
 
@@ -2478,117 +2578,32 @@ def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: Non
     xs, ys = np.unique(x), np.unique(y)
     if not xs.size or not ys.size or xs.size * ys.size > max_cells:
         return None
-    return unique_coordinate_grid(
-        x, y, z, unique=(xs, ys), check_cancelled=check_cancelled, occupied_only=True,
-    ).values
+    # The axes include located rows without a reading; their cells stay NaN.
+    measured = np.isfinite(z)
+    grid = unique_coordinate_grid(
+        x[measured], y[measured], z[measured], unique=(xs, ys),
+        check_cancelled=check_cancelled, occupied_only=True,
+    )
+    return grid.x, grid.y, grid.values
 
 
 def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
-    """Bin by sample density, spreading every axis over the bins, then fill gaps."""
+    """Bin by sample density; return the cell centres and the mean grid.
+
+    As in the plot, an axis whose distinct coordinates fit its bins keeps
+    them exactly, so sparse bins cannot leave empty stripes between measured
+    rows. Empty bins stay missing: a preview never invents values.
+    """
+    measured = int(np.count_nonzero(np.isfinite(z)))
     rows, columns = _preview_bin_shape(
-        grid_shape, size, max_cells=max(1, z.size // PREVIEW_SAMPLES_PER_CELL),
+        grid_shape, size, max_cells=max(1, measured // PREVIEW_SAMPLES_PER_CELL),
     )
-    # Unlike the plot, keep spatial bins even where an axis has fewer values.
-    _, column_index = spatial_bin_indices(
-        x, (float(x.min()), float(x.max())), np.unique(x).size, columns, check_cancelled=check_cancelled,
+    x_centres, column_index = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
+    y_centres, row_index = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
+    grid = _measured_mean_grid(
+        (y_centres.size, x_centres.size), row_index, column_index, z, check_cancelled,
     )
-    _, row_index = spatial_bin_indices(
-        y, (float(y.min()), float(y.max())), np.unique(y).size, rows, check_cancelled=check_cancelled,
-    )
-    grid = mean_grid(
-        (rows, columns), row_index, column_index, z, check_cancelled=check_cancelled, occupied_only=True,
-    )
-    return _fill_empty_heatmap_bins(grid)
-
-
-def _fill_empty_heatmap_bins(grid):
-    if grid.size == 0 or np.all(np.isfinite(grid)):
-        return grid
-    if not np.any(np.isfinite(grid)):
-        return grid
-
-    filled = np.array(grid, dtype=float, copy=True)
-    row_positions = np.arange(filled.shape[0], dtype=float)
-    column_positions = np.arange(filled.shape[1], dtype=float)
-
-    for column in range(filled.shape[1]):
-        values = filled[:, column]
-        finite = np.isfinite(values)
-        if np.any(finite) and not np.all(finite):
-            values[~finite] = np.interp(
-                row_positions[~finite],
-                row_positions[finite],
-                values[finite],
-                )
-
-    for row in range(filled.shape[0]):
-        values = filled[row, :]
-        finite = np.isfinite(values)
-        if np.any(finite) and not np.all(finite):
-            values[~finite] = np.interp(
-                column_positions[~finite],
-                column_positions[finite],
-                values[finite],
-                )
-
-    return filled
-
-
-def _prepare_heatmap_display_grid(grid, size):
-    grid = np.asarray(grid, dtype=float)
-    if grid.size == 0:
-        return grid
-
-    if _finite_fraction(grid) >= PREVIEW_FILL_EMPTY_MIN_COVERAGE:
-        grid = _fill_empty_heatmap_bins(grid)
-
-    rows, columns = grid.shape
-    target_rows = min(max(1, int(size)), rows)
-    target_columns = min(max(1, int(size)), columns)
-
-    if rows > target_rows:
-        grid = _downsample_heatmap_axis(grid, target_rows, axis=0)
-    if columns > target_columns:
-        grid = _downsample_heatmap_axis(grid, target_columns, axis=1)
-
-    return grid
-
-
-def _downsample_heatmap_axis(grid, target_count, axis):
-    grid = np.asarray(grid, dtype=float)
-    axis_length = grid.shape[axis]
-    target_count = max(1, min(int(target_count), axis_length))
-    if target_count == axis_length:
-        return grid
-
-    parts = np.array_split(np.arange(axis_length), target_count)
-    if axis == 0:
-        out = np.full((target_count, grid.shape[1]), np.nan, dtype=float)
-        for index, part in enumerate(parts):
-            out[index, :] = _nanmean_no_warning(grid[part, :], axis=0)
-    else:
-        out = np.full((grid.shape[0], target_count), np.nan, dtype=float)
-        for index, part in enumerate(parts):
-            out[:, index] = _nanmean_no_warning(grid[:, part], axis=1)
-
-    return out
-
-
-def _nanmean_no_warning(values, axis):
-    values = np.asarray(values, dtype=float)
-    finite = np.isfinite(values)
-    count = np.sum(finite, axis=axis)
-    total = np.nansum(values, axis=axis)
-    out = np.full(total.shape, np.nan, dtype=float)
-    np.divide(total, count, out=out, where=count > 0)
-    return out
-
-
-def _finite_fraction(values):
-    values = np.asarray(values)
-    if values.size == 0:
-        return 0.0
-    return float(np.count_nonzero(np.isfinite(values))) / float(values.size)
+    return x_centres, y_centres, grid
 
 
 def _preview_bin_shape(grid_shape, size, max_cells):
@@ -2638,35 +2653,6 @@ def _normalise_grid_shape(grid_shape):
     if rows <= 0 or columns <= 0:
         return None
     return rows, columns
-
-
-def _viridis_rgb(values):
-    low = float(np.nanmin(values))
-    high = float(np.nanmax(values))
-    if high == low:
-        scaled = np.where(np.isfinite(values), 0.5, np.nan)
-    else:
-        span = high - low
-        if np.isfinite(span):
-            scaled = (values - low) / span
-        else:
-            # Preserve finite measured cells when opposite-sign endpoints
-            # have a span too large for direct subtraction.
-            magnitude = max(abs(low), abs(high))
-            scaled_low, scaled_high = low / magnitude, high / magnitude
-            scaled = (values / magnitude - scaled_low) / (scaled_high - scaled_low)
-
-    nan_values = ~np.isfinite(scaled)
-    scaled = np.nan_to_num(scaled, nan=0.0)
-    positions = scaled * (len(VIRIDIS_STOPS) - 1)
-    lower = np.floor(positions).astype(int)
-    upper = np.clip(lower + 1, 0, len(VIRIDIS_STOPS) - 1)
-    fraction = (positions - lower)[..., None]
-
-    rgb = VIRIDIS_STOPS[lower] * (1 - fraction) + VIRIDIS_STOPS[upper] * fraction
-    rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-    rgb[nan_values] = np.array([230, 230, 230], dtype=np.uint8)
-    return rgb
 
 
 def _preview_grid_shape(metadata, parameter):
@@ -2893,7 +2879,7 @@ def _rows_to_float_arrays(rows, column_count):
             if finite:
                 low, high = min(finite), max(finite)
                 values = [
-                    _normalised_position(value, low, high)
+                    normalised_position(value, low, high)
                     if row[-1] is not None and isfinite(value) else np.nan
                     for value, row in zip(values, rows, strict=True)
                 ]

@@ -81,6 +81,9 @@ include = ["qplot", "qplot.*"]
 [tool.pytest.ini_options]
 addopts = "-ra"
 pythonpath = ["src"]
+# Local backstop for hangs; CI's explicit --timeout and timeout marks take precedence.
+timeout = 300
+timeout_method = "thread"
 testpaths = ["tests"]
 markers = [
     "pure: audited unit tests that need neither Qt initialization nor database fixtures",
@@ -200,6 +203,7 @@ files = [
     "src/qplot/tools/operation_registry.py",
     "src/qplot/tools/native_transform_math.py",
     "src/qplot/tools/plot_tools.py",
+    "src/qplot/tools/preview_raster.py",
     "src/qplot/tools/plot_csv.py",
     "src/qplot/tools/plot_result.py",
     "src/qplot/tools/plot_processing.py",

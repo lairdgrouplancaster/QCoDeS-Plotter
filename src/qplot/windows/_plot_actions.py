@@ -395,7 +395,7 @@ class PlotActionsMixin:
                 "using this run, so qPlot is reloading the database. Try again "
                 "when it has loaded."
             )
-        self.run_selection.forget_discarded_dataset(handle.dataset)
+        self.run_selection.detach_dataset(handle.dataset)
         dataset_registry(self).discard(dataset_key, handle)
 
 

@@ -381,7 +381,10 @@ renderer covers both complete 2D extents with representative samples, keeps
 missing or not-yet-measured cells neutral, restores reversed/serpentine axes,
 uses dependency 0 vertically and dependency 1 horizontally, and gives
 thumbnails and previews the same scientific mapping. Dependents render
-independently, and a finite singleton 1D point remains visible. In snapshot
+independently, and a finite singleton 1D point remains visible. Because each
+pixel shows one representative sample, a large scan with fine periodic
+structure can look different from its plot; open the plot to see every
+point. In snapshot
 fallback, ordinary selection shows cached run-list basics rather than starting
 an additional selected-detail snapshot. Fallback metadata and the separately
 retained legacy-preview path can still create private snapshots.
@@ -516,6 +519,16 @@ sample even when trace snapping is turned off. Raw measurement CSV exports
 preserve both components. Setpoint axes must remain real-valued.
 If a thumbnail is unavailable, double-click its `1D` or `2D` tile to open the
 plot; an unavailable preview does not disable plotting.
+
+Heatmap thumbnails and previews never fill gaps. Missing, infinite and
+not-yet-measured cells appear grey, so an interrupted run shows its unmeasured
+rows as grey at the end its sweep had not reached. In a snapshot fallback
+session, before a sweep's direction is known (for example, during its first
+two rows), the thumbnail shows only the measured extent of that axis.
+Non-uniform axes, such as log-spaced sweeps, are drawn at their physical
+widths, as in the plot, wherever their coordinates are known; an axis that is
+still being swept is drawn in index order. All thumbnails use the same viridis
+colours, scaled from the lowest to the highest finite value shown.
 
 Trusted plot actions request a connection-free run description, then capture
 that run’s result prefix or aggregate a large numeric heatmap through the broker.

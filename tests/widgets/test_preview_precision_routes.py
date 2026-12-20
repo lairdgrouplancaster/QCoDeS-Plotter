@@ -21,7 +21,8 @@ from tests.support.workers.worker_array_heatmaps import heatmap_dataset
 @pytest.mark.parametrize("axis", ["signal", "fast"])
 @pytest.mark.parametrize("offset", [2**60, -(2**60)])
 def test_spatial_overview_keeps_counter_steps(tmp_path, route, axis, offset):
-    # The second sweep reverses direction. Leave an entire final row unmeasured.
+    # The second sweep reverses direction. Leave an entire final row unmeasured;
+    # three acquired rows fix the slow direction (two could be flicker).
     path = tmp_path / "counters.db"
     initialise_or_create_database_at(str(path), journal_mode="DELETE")
     with closing(connect(str(path))) as writer:
@@ -31,7 +32,7 @@ def test_spatial_overview_keeps_counter_steps(tmp_path, route, axis, offset):
         measurement.register_custom_parameter("fast")
         measurement.register_custom_parameter("signal", setpoints=("slow", "fast"))
         with measurement.run(write_in_background=False, in_memory_cache=False) as saver:
-            for slow, order in enumerate(([0, 1, 2], [2, 1, 0])):
+            for slow, order in enumerate(([0, 1, 2], [2, 1, 0], [0, 1, 2])):
                 positions = np.asarray(order, dtype=np.int64)
                 saver.add_result(("slow", np.full_like(positions, slow)),
                                  ("fast", positions + (offset if axis == "fast" else 0)),
@@ -41,17 +42,17 @@ def test_spatial_overview_keeps_counter_steps(tmp_path, route, axis, offset):
               else preview._streaming_spatial_mean_preview_grid)
     with closing(sqlite_read_only_connection(path)) as source:
         stored = [row[0] for row in source.execute(f'SELECT "{axis}" FROM "{table}"')]
-        assert sorted(set(stored)) == list(range(offset, offset + (3 if axis == "fast" else 6)))
+        assert sorted(set(stored)) == list(range(offset, offset + (3 if axis == "fast" else 9)))
         grid = reduce(source.cursor(), table, "signal", x_axis="fast", y_axis="slow",
-                      grid_shape=(3, 3), size=60)
-    assert np.isnan(grid[2]).all()
-    assert np.isfinite(grid[:2]).all()
+                      grid_shape=(4, 3), size=60)
+    assert np.isnan(grid[3]).all()
+    assert np.isfinite(grid[:3]).all()
     # Preview grids may use relative units, only their normalised colours matter.
     actual = preview.render_heatmap_grid_preview(grid, size=60)
-    expected = preview.render_heatmap_grid_preview([[0, 1, 2], [3, 4, 5], [np.nan] * 3], size=60)
-    for row in range(3):
+    expected = preview.render_heatmap_grid_preview([[0, 1, 2], [3, 4, 5], [6, 7, 8], [np.nan] * 3], size=60)
+    for row in range(4):
         for col in range(3):
-            x, y = 10 + 20 * col, 50 - 20 * row
+            x, y = 10 + 20 * col, 52 - 15 * row
             assert actual.pixel(x, y) == expected.pixel(x, y), (route, axis, row, col, grid)
 
 
