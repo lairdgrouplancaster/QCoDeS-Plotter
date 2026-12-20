@@ -83,9 +83,12 @@ class DatasetRegistry:
         return True
 
     def evict(self, key: DatasetKey) -> bool:
-        handle = self.handles.pop(key, None)
-        if handle is None:
+        # Replacement cleanup is best effort. A plot or secondary trace
+        # that failed to close still needs its mapping until final release.
+        handle = self.handles.get(key)
+        if handle is None or handle.in_use:
             return False
+        self.handles.pop(key)
         handle.cancel_delete_timer()
         if handle.dataset is not self._selected_dataset():
             self._close_handle(handle, "Plot dataset cleanup failed")
