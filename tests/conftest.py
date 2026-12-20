@@ -14,6 +14,37 @@ pytest.register_assert_rewrite("tests.support")
 
 pytest_plugins = ["tests._ci_scheduling"]
 
+_TEST_LOG_DIRECTORY = pytest.StashKey[tuple[Path, object]]()
+
+
+def pytest_configure(config):
+    """Keep this pytest process's diagnostics out of the user's qPlot log.
+
+    qPlot logs to ``~/.qplot/qplot.log`` by default. Test processes sharing
+    that file would also contend for its rotation, which fails on Windows
+    while another process holds the file open. This covers the pytest process
+    only: a child process that logs must be given its own log file.
+    """
+    from qplot import diagnostics
+    from tests.support import log_directories
+
+    directory = log_directories.create()
+    config.stash[_TEST_LOG_DIRECTORY] = (directory, diagnostics.default_log_file)
+    diagnostics.default_log_file = lambda: directory / diagnostics.LOG_FILE_NAME
+
+
+def pytest_unconfigure(config):
+    import shutil
+
+    from qplot import diagnostics
+
+    stashed = config.stash.get(_TEST_LOG_DIRECTORY, None)
+    if stashed is not None:
+        directory, original_default_log_file = stashed
+        diagnostics._reset_logging_for_tests()
+        diagnostics.default_log_file = original_default_log_file
+        shutil.rmtree(directory, ignore_errors=True)
+
 
 def pytest_sessionstart(session):
     """CI must test the exact downloaded wheels in every pytest worker."""
@@ -37,11 +68,60 @@ def qapplication():
     return ensure_qapplication()
 
 
+# Below CI's 90 s per-test timeout, so the watchdog's report comes first.
+MODAL_LIMIT_SECONDS = 30
+
+
+@pytest.fixture
+def modal_watchdog(qapplication):
+    """Fail, rather than hang, when a test leaves a modal window unanswered."""
+    from tests.support.modal_watchdog import ModalWatchdog
+
+    watchdog = ModalWatchdog(MODAL_LIMIT_SECONDS)
+    watchdog.start()
+    yield watchdog
+    watchdog.stop()
+    if watchdog.closed:
+        pytest.fail(
+            f"Closed modal or popup windows left unanswered for {MODAL_LIMIT_SECONDS} s: "
+            + "; ".join(closed.describe() for closed in watchdog.closed),
+            pytrace=False,
+        )
+
+
+@pytest.fixture
+def unexpected_error_dialogs(request, qapplication):
+    """Answer qPlot's error dialogs at once, then fail the test at teardown.
+
+    Tests that answer a real error dialog themselves use the ``modal_dialogs``
+    marker. Tests may also patch ``ErrorDialog.exec`` as before.
+    """
+    if request.node.get_closest_marker("modal_dialogs") is not None:
+        yield None
+        return
+    from qplot.windows._error_dialog import ErrorDialog
+    from tests.support.modal_watchdog import UnexpectedErrorDialogs
+
+    guard = UnexpectedErrorDialogs()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ErrorDialog, "exec", guard.exec_replacement())
+        yield guard
+    if guard.count:
+        pytest.fail(
+            "Unexpected qPlot error dialog (answered automatically): "
+            + guard.summary(),
+            pytrace=False,
+        )
+
+
 @pytest.fixture(autouse=True)
 def integration_state(request):
     """Keep database isolation mandatory unless the test is explicitly pure."""
     if request.node.get_closest_marker("pure") is None:
         request.getfixturevalue("qapplication")
+        # Set up before, and torn down after, the test's own window fixtures.
+        request.getfixturevalue("modal_watchdog")
+        request.getfixturevalue("unexpected_error_dialogs")
         request.getfixturevalue("restore_qcodes_database_location")
         request.getfixturevalue("assert_qcodes_snapshot_connections_closed")
 

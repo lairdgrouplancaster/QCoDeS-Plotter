@@ -1,4 +1,6 @@
 import logging
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,6 +14,7 @@ from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     UnverifiableDatabaseWalError,
 )
+from tests.support import log_directories
 
 
 class DiagnosticsTestCase(unittest.TestCase):
@@ -323,3 +326,44 @@ class DiagnosticsTestCase(unittest.TestCase):
         self.assertTrue(
             any(isinstance(handler, logging.NullHandler) for handler in logger.handlers)
             )
+
+
+def test_test_processes_never_log_to_the_user_qplot_directory():
+    # Code that logs without an explicit destination must not reach ~/.qplot.
+    user_directory = (Path.home() / ".qplot").resolve()
+    default = diagnostics.default_log_file().resolve()
+    assert not default.is_relative_to(user_directory)
+    assert default.parent.parent == log_directories.default_parent().resolve()
+    assert default.parent.name.startswith(log_directories.owner_tag() + "-")
+    diagnostics._reset_logging_for_tests()
+    try:
+        diagnostics.log_event("isolated test log", logger_name=__name__)
+        handlers = diagnostics._owned_handlers(diagnostics.get_logger())
+        assert [Path(handler.baseFilename).resolve() for handler in handlers] == [default]
+    finally:
+        diagnostics._reset_logging_for_tests()
+
+
+def test_abandoned_test_log_directories_are_pruned_but_live_ones_kept(tmp_path):
+    # Timed-out or killed pytest processes cannot remove their own directory.
+    exited = subprocess.Popen([sys.executable, "-c", "pass"])
+    exited.wait()
+    long_ago = 0
+    tag = log_directories.owner_tag()
+    directories = {
+        "live": tmp_path / f"{tag}-live",
+        "exited": tmp_path / f"{exited.pid}-1-exited",
+        "reused_pid": tmp_path / f"{os.getpid()}-1-reused",
+        "unknown_recent": tmp_path / "unknown-recent",
+        "unknown_old": tmp_path / "unknown-old",
+    }
+    for directory in directories.values():
+        directory.mkdir()
+        (directory / diagnostics.LOG_FILE_NAME).write_text("log", encoding="utf-8")
+    for name in ("live", "unknown_old"):
+        os.utime(directories[name], (long_ago, long_ago))
+
+    log_directories.prune_stale(tmp_path)
+
+    assert {name for name, directory in directories.items() if directory.exists()} == {
+        "live", "unknown_recent"}
