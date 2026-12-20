@@ -118,3 +118,20 @@ def test_complex_readings_bind_to_their_planned_cells():
     edges = x_axis[:-1] / 2 + x_axis[1:] / 2
     columns = np.searchsorted(edges, samples.coordinates[0])
     np.testing.assert_array_equal(columns, np.tile(np.arange(12), 5))
+
+
+def test_crop_near_zero_does_not_turn_jitter_into_extra_log_setpoints():
+    # A crop removes the negative readings around zero. On a log scale the
+    # remaining five readings look like five different singleton setpoints.
+    from tests.support.tools.heatmap_gridding_cases import jittered_incomplete_planned
+
+    case = jittered_incomplete_planned()
+    data = {"x": case.x, "y": case.y, "signal": case.z}
+    capture = PlotProcessingInput(data, {"signal": case.written}, case.planned_shape)
+    full = _processor().process(capture)
+    x, y = full.axis_data["x"], full.axis_data["y"]
+    cropped = _processor(
+        max_full_heatmap_points=59, heatmap_axis_ranges={"x": (x[0], x[-1]), "y": (y[0], y[-2])},
+    ).process(capture)
+    assert cropped.heatmap_planned_binning["y"]["groups"] == 4
+    np.testing.assert_allclose(cropped.axis_data["y"], [0, 0.5, 1, 1.5], atol=0.0003)

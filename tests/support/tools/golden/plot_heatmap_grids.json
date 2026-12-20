@@ -2779,14 +2779,14 @@
  "jittered_incomplete_planned/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -2.90909e-05 to 0.999968\nY: -5e-05 to 1.49997\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 9 x 6 = 54 cells.\n\nSource rows:\nSpatial averaging used 33 matching source rows.\nEstimated rows in the visible range: 33.\n\nDisplay grid:\nAggregated values were displayed on a 9 x 6 display grid.\nThe source x/y positions would form up to 33 x 33 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 8 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -2.90909e-05 to 0.999968\nY: -5e-05 to 1.49997\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 12 x 4 = 48 cells.\n\nSource rows:\nSpatial averaging used 33 matching source rows.\nEstimated rows in the visible range: 33.\n\nDisplay grid:\nAggregated values were displayed on a 12 x 4 display grid.\nThe source x/y positions would form up to 33 x 33 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 4 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
-    "bytes": "000000000000f87fdcb66ddbb6ede33f922449922449dfbf000000000000f87f000000000080ea3f4a9224499224d2bf000000000000f87f922449922489f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fffffffffffbfee3f902449922449c03fdcb66ddbb66ddbbf204992244992a8bf942449922449d53f244992244992ccbf489224499224c43f6edbb66ddb36e13fa0244992244992bf6ddbb66ddb36d73f9224499224c9e73f000000000000c83fdbb66ddbb62de23fb66ddbb66d5bee3f489224499224d93f6edbb66ddb36dcbf6edbb66ddb76f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66de0bf000000000000f87f6edbb66ddbb6e93f6edbb66ddbb6d3bf000000000000f87f499224499224f03f902449922449babf000000000000f87f",
+    "bytes": "000000000000f87fdcb66ddbb6ede33f000000000000f87f922449922449dfbf000000000000f87f000000000080ea3f000000000000f87f4a9224499224d2bf000000000000f87f922449922489f03f000000000000f87f000000000000f87f000000000000f87f2449922449d2f33fb66ddbb66ddbe53f902449922449c03fdcb66ddbb66ddbbf000000000080efbfdcb66ddbb66dec3f942449922449d53f244992244992ccbfdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f244992244992d7bf244992244912f83fb66ddbb66d5bee3f489224499224d93fb86ddbb66ddbc4bf000000000000e7bf6edbb66ddb76f23f000000000000f87f000000000000f87fdcb66ddbb66de0bf000000000000f87f6edbb66ddbb6e93f000000000000f87f6edbb66ddbb6d3bf000000000000f87f499224499224f03f000000000000f87f902449922449babf000000000000f87f",
     "shape": [
-     6,
-     9
+     4,
+     12
     ]
    },
    "info": {
@@ -2813,14 +2813,14 @@
      "exact_cell_count": "int:1089",
      "full_resolution_point_limit": "int:59",
      "grid_binned": "bool:True",
-     "grid_cell_count": "int:54",
+     "grid_cell_count": "int:48",
      "grid_cell_limit": "int:59",
-     "grid_cell_limit_reached": "bool:True",
-     "grid_columns": "int:9",
-     "grid_rows": "int:6",
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:12",
+     "grid_rows": "int:4",
      "loaded_point_count": "int:33",
      "planned_group_columns": "int:12",
-     "planned_group_rows": "int:8",
+     "planned_group_rows": "int:4",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -2848,7 +2848,7 @@
      },
      "y": {
       "dict": {
-       "groups": "int:8",
+       "groups": "int:4",
        "observed": "int:33",
        "planned": "int:9"
       }
@@ -2883,19 +2883,19 @@
      "int:53"
     ]
    },
-   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 9 \u00d7 6 (columns \u00d7 rows)\nThe display grid is limited to 59 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 8 y setpoints).",
+   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 4 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 4 y setpoints).",
    "x": {
     "array": "<f8",
-    "bytes": "9063951558238f3f96f85d109575c13f7a4db14f7a7cd03fa99e33172a3ed83fd8efb5ded9ffdf3f83201cd3c4e0e33f1a49ddb69cc1e73fb1719e9a74a2eb3f499a5f7e4c83ef3f",
+    "bytes": "ebd41e8cf7980c3f9bef18379948b73f27826a4b0446c73f031cbfab4374d13f3121ae831f45d73f20fcb7096116dd3f37a760c5c274e13faf946588635de43f46175d74d145e73fbe046237722eea3f54875923e016ed3fcc865406e2feef3f",
     "shape": [
-     9
+     12
     ]
    },
    "y": {
     "array": "<f8",
-    "bytes": "0a04fd44e34ca23f2a7575322192d43feaa425fe526de33f3e8f10639591ec3fc9bcfde3ebdaf23ff33173160d6df73f",
+    "bytes": "2c431cebe2361a3f000000000000e03f7b39d9f32200f03fa36d0f550bfff73f",
     "shape": [
-     6
+     4
     ]
    }
   }

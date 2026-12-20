@@ -53,8 +53,10 @@ from qplot.datahandling.complex_data import project_complex
 from qplot.tools.finite_means import FiniteBinMeans
 from qplot.tools.heatmap_geometry import (
     MAX_AGGREGATED_HEATMAP_CELLS,
+    AxisGeometry,
     bounded_grid_shape,
     spatial_axis_bins,
+    spatial_singleton_width,
 )
 
 CancellationCheck = Callable[[], None]
@@ -145,24 +147,29 @@ def _groups(values: np.ndarray, splits: np.ndarray) -> PlannedAxisGroups:
     starts = np.concatenate(([0], splits + 1))
     ends = np.concatenate((splits, [values.size - 1]))
     lower, upper = values[starts], values[ends]
-    sizes = ends - starts + 1
-    # Average offsets from each group's smallest value: no cancellation at
-    # a large common offset, and no overflow near the float limit. An exactly
-    # rounded sum makes every reader's centres identical, whatever the order
-    # or memory alignment of its distinct values.
-    offsets = values - np.repeat(lower, sizes)
-    sums = np.array([math.fsum(offsets[start:end + 1]) for start, end in zip(starts, ends, strict=True)])
-    centres = lower + sums / sizes
+    # Keep small differences at a large common offset. For extreme finite
+    # inputs even the offset sum can overflow, so scale before summation.
+    def centre(start, end):
+        chunk = values[start:end + 1]
+        with np.errstate(over="ignore"):
+            offsets = chunk - chunk[0]
+        if offsets[-1] >= np.finfo(float).max / chunk.size:
+            return math.fsum(chunk / chunk.size)
+        return chunk[0] + math.fsum(offsets) / chunk.size
+
+    centres = np.array([centre(start, end) for start, end in zip(starts, ends, strict=True)])
     return PlannedAxisGroups(np.clip(centres, lower, upper), lower, upper)
 
 
-def _inside_cells(groups: PlannedAxisGroups) -> bool:
-    """Check that every grouped coordinate lies strictly inside its cell's edges."""
-    centres = groups.centres
-    if centres.size < 2:
-        return True
-    edges = centres[:-1] / 2 + centres[1:] / 2
-    return bool(np.all(groups.upper[:-1] < edges) and np.all(edges < groups.lower[1:]))
+def _inside_cells(groups: PlannedAxisGroups, observed: int) -> bool:
+    """Use the renderer's actual outer edges, including asymmetric singletons."""
+    width = (spatial_singleton_width(groups.lower[0], groups.upper[0], observed)
+             if groups.count == 1 else 1.0)
+    try:
+        edges = np.asarray(AxisGeometry(groups.centres, singleton_span=width).edges)
+    except ValueError:
+        return False
+    return bool(np.all(edges[:-1] < groups.lower) and np.all(groups.upper < edges[1:]))
 
 
 def _clean_split(scale: np.ndarray, gaps: np.ndarray, threshold: float):
@@ -177,7 +184,7 @@ def _clean_split(scale: np.ndarray, gaps: np.ndarray, threshold: float):
     return splits if bool(np.all(clean)) else None
 
 
-def _finest_clean_split(scale, max_splits, check_cancelled):
+def _finest_clean_split(scale, max_splits, check_cancelled, *, logarithmic=False):
     """Return the clean split of sorted ``scale`` values with the most groups.
 
     Only splits at the largest gaps, with a clear break before the next gap,
@@ -188,15 +195,25 @@ def _finest_clean_split(scale, max_splits, check_cancelled):
     if max_splits < 1 or not np.all(np.isfinite(gaps)):
         return None
     # The max_splits + 1 largest gaps, in descending order.
-    count = max_splits + 1
+    # Also look beyond the metadata for contradictory clusters. A stepped
+    # change can create an extra cluster without causing a cell collision.
+    count = max(max_splits + 1, scale.size // (MIN_READINGS_PER_GROUP + 1))
     top = np.sort(np.partition(gaps, gaps.size - count)[gaps.size - count:])[::-1]
     with np.errstate(over="ignore"):
         breaks = np.flatnonzero(top[:-1] > PLANNED_GROUP_SEPARATION * top[1:]) + 1
     for splits_count in breaks[::-1][:MAX_PLANNED_GROUP_CANDIDATES]:
         check_cancelled()
         splits = _clean_split(scale, gaps, top[splits_count - 1])
-        if splits is not None:
-            return splits
+        if splits is None:
+            continue
+        sizes = np.diff(np.concatenate(([0], splits + 1, [scale.size])))
+        if splits.size > max_splits and np.any(sizes <= MIN_READINGS_PER_GROUP):
+            continue
+        # Taking logs after a crop through zero can magnify individual
+        # readings into a whole sequence of spurious singleton setpoints.
+        if logarithmic and np.count_nonzero(sizes == 1) > 1:
+            continue
+        return splits
     return None
 
 
@@ -215,7 +232,7 @@ def _clean_splits(values, max_splits, check_cancelled):
         check_cancelled()
         with np.errstate(divide="ignore"):
             scale = np.log(values) if values[0] > 0 else -np.log(-values)
-        logarithmic = _finest_clean_split(scale, max_splits, check_cancelled)
+        logarithmic = _finest_clean_split(scale, max_splits, check_cancelled, logarithmic=True)
         if logarithmic is not None:
             found.append(logarithmic)
     # More groups merge less; on a tie, prefer the linear scale.
@@ -272,11 +289,16 @@ def group_planned_axis(
             return fallback(_too_few_readings(observed, 1))
         if _clean_splits(values, min(observed - 2, MAX_PLANNED_GROUP_CANDIDATES), check_cancelled) is not None:
             return fallback("the coordinates form separate groups, but one setpoint was planned")
-        return PlannedAxisGrouping(planned, observed, _groups(values, np.array([], dtype=np.int64)))
+        groups = _groups(values, np.array([], dtype=np.int64))
+        if not _inside_cells(groups, observed):
+            return fallback("grouped coordinates would fall outside their cells")
+        return PlannedAxisGrouping(planned, observed, groups)
 
     splits = _clean_splits(values, min(planned - 1, observed - 2), check_cancelled)
     if splits is None:
         return fallback(f"the coordinates do not separate cleanly into at most {planned:,} groups")
+    if splits.size + 1 > planned:
+        return fallback("the coordinates form more separate groups than planned")
     if observed <= MIN_READINGS_PER_GROUP * (splits.size + 1):
         return fallback(_too_few_readings(observed, splits.size + 1))
     if complete and splits.size + 1 < planned:
@@ -285,7 +307,7 @@ def group_planned_axis(
             f"for {planned:,} planned setpoints")
     check_cancelled()
     groups = _groups(values, splits)
-    if not _inside_cells(groups):
+    if not _inside_cells(groups, observed):
         return fallback("grouped coordinates would fall outside their cells")
     return PlannedAxisGrouping(planned, observed, groups)
 

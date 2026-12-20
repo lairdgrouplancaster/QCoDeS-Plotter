@@ -38,7 +38,15 @@ CHANGED = _scan([0, 1, 4], OFFSETS)
 CHANGED[-1, 1] = 0.025
 
 
+DRIFT = _scan([0, 10], [-0.01, 0., 0.01] * 2)
+DRIFT[3:, 0] += 0.3
+
+
 @pytest.mark.parametrize("scan, shape, accepted", [
+    pytest.param(DRIFT, (6, 2), False, id="extra-cluster-without-collision"),
+    pytest.param(_scan([0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13, 19]),
+                 (13, 1), False, id="skewed-singleton"),
+    pytest.param(_scan([0.], np.arange(7) * 1e307), (7, 1), True, id="overflowing-offset-sum"),
     pytest.param(CLOSE, (4, 4), False, id="overlap-complete"),
     pytest.param(CLOSE, (6, 4), False, id="overlap-incomplete"),
     pytest.param(FALSE_SPLIT, (4, 4), False, id="false-split-complete"),
