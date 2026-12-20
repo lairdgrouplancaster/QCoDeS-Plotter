@@ -22,7 +22,12 @@ from qplot.datahandling.file_identity import (
     database_file_identity,
     database_sidecar_identities,
 )
-from qplot.datahandling.heatmap_reduction import grouped_means, spatial_group
+from qplot.datahandling.heatmap_reduction import (
+    PLANNED_GROUP_SQL_LIMIT_REASON,
+    grouped_means,
+    planned_group,
+    spatial_group,
+)
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
 )
@@ -47,6 +52,7 @@ from qplot.datahandling.trusted_heatmap import (
 from qplot.datahandling.trusted_live import TrustedLiveSourceChangedError
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_geometry import spatial_singleton_spans
+from qplot.tools.heatmap_gridding import without_groups
 from qplot.tools.operation_registry import OperationExecutionError
 from qplot.tools.plot_processing import (
     CANCELLATION_CHUNK_SIZE as CANCELLATION_CHUNK_SIZE,
@@ -641,10 +647,12 @@ class loader(QtCore.QRunnable):
         if any(self.param_dict[name].type != 'numeric' for name in names):
             return None
         ranges = self.processing.selected_heatmap_ranges() or {}
+        self._heatmap_source_grid_shape_from_metadata()
         return NumericHeatmapPlan(
             *names, self.max_full_heatmap_points, self.max_heatmap_grid_cells,
             (ranges.get('x'), ranges.get('y')),
             bool(self.operations),
+            planned=self.processing.planned_axis_counts(),
         )
 
     def _load_trusted_numeric_heatmap(self, result):
@@ -672,6 +680,8 @@ class loader(QtCore.QRunnable):
             'axis_ranges': self.processing.selected_heatmap_ranges(),
         }
         source_shape = self.heatmap_source_grid_shape or result.unique_counts[::-1]
+        self.processing.streamed_planned_groups = result.planned_groups
+        self.processing.heatmap_planned_binning = result.planned_binning
         _, _, self.dataGrid = self.processing._spatial_aggregation_grid(result.grid[indices], *source_shape)
         full_ranges = self._normalised_heatmap_axis_ranges(self.heatmap_full_axis_ranges)
         if full_ranges is not None:
@@ -1373,14 +1383,30 @@ class loader(QtCore.QRunnable):
 
         counts = tuple(len(values) if values is not None else axis_limit + 1
                        for values in unique)
-        bins = self.processing._bounded_grid_shape(*counts, exact=tuple(v is not None for v in unique))
-        exact = [values is not None and len(values) <= count
-                 for values, count in zip(unique, bins, strict=True)]
+        # Read-back coordinates may be grouped to the planned shape from the
+        # retained distinct values; a saturated axis is binned as before.
+        groupings = self.processing.planned_axis_groupings(
+            tuple(None if values is None else np.array(sorted(values), dtype=float) for values in unique),
+            observations=matching_count, cropped=bool(self.processing.selected_heatmap_ranges()),
+            observed_counts=counts,
+        )
+        groups = tuple(grouping.groups for grouping in groupings)
+        self.processing.streamed_planned_groups = tuple(
+            None if axis_groups is None else axis_groups.count for axis_groups in groups)
+        bins = self.processing._bounded_grid_shape(
+            *counts, exact=tuple(v is not None for v in unique), planned=groups)
+        grouped = [axis_groups is not None and axis_groups.count <= count
+                   for axis_groups, count in zip(groups, bins, strict=True)]
+        exact = [axis_groups is None and values is not None and len(values) <= count
+                 for axis_groups, values, count in zip(groups, unique, bins, strict=True)]
+        sources = [counts[axis] if axis_groups is None else axis_groups.count
+                   for axis, axis_groups in enumerate(groups)]
         axes = [
-            np.array(sorted(values), dtype=float) if exact[axis] and values is not None
+            groups[axis].centres if grouped[axis]  # type: ignore[union-attr]
+            else np.array(sorted(values), dtype=float) if exact[axis] and values is not None
             else self.processing._scaled_axis_indices(
                 np.array([lower[axis], upper[axis]]), bins[axis],
-                (lower[axis], upper[axis]), source_count=counts[axis],
+                (lower[axis], upper[axis]), source_count=sources[axis],
             )[0]
             for axis, values in enumerate(unique)
         ]
@@ -1400,10 +1426,11 @@ class loader(QtCore.QRunnable):
                     self._check_cancelled()
                     x_data, y_data, z_data = self.processing.visible_heatmap_values(arrays)
                     indices = [
-                        np.searchsorted(axes[axis], values) if exact[axis]
+                        groups[axis].indices(values) if grouped[axis]  # type: ignore[union-attr]
+                        else np.searchsorted(axes[axis], values) if exact[axis]
                         else self.processing._scaled_axis_indices(
                             values, bins[axis], (lower[axis], upper[axis]),
-                            source_count=counts[axis],
+                            source_count=sources[axis],
                         )[1]
                         for axis, values in enumerate((x_data, y_data))
                     ]
@@ -1488,35 +1515,63 @@ class loader(QtCore.QRunnable):
             self.aggregated_heatmap_source = False
             return self.processing._arrays_from_values([], [], [])
 
-        x_bins, y_bins = self.processing._bounded_grid_shape(summary.x_count, summary.y_count)
         table = _sqlite_identifier(self.table_name)
         x_column = _sqlite_identifier(self.axes_dict["x"])
         y_column = _sqlite_identifier(self.axes_dict["y"])
         z_column = _sqlite_identifier(self.param.name)
+        columns = (x_column, y_column)
+        counts = (summary.x_count, summary.y_count)
+        groupings = list(self._planned_sql_groupings(conn, where_sql, parameters, summary))
+        groups = [grouping.groups for grouping in groupings]
+        expressions: list = [None, None]
+        while True:
+            x_bins, y_bins = self.processing._bounded_grid_shape(*counts, planned=tuple(groups))
+            unexpressed = [(axis, axis_groups) for axis, axis_groups in enumerate(groups)
+                           if axis_groups is not None and (x_bins, y_bins)[axis] >= axis_groups.count
+                           and expressions[axis] is None]
+            if not unexpressed:
+                break
+            axis, axis_groups = unexpressed[0]
+            expressions[axis] = planned_group(columns[axis], axis_groups.thresholds)
+            if expressions[axis] is None:
+                groupings[axis] = without_groups(groupings[axis], PLANNED_GROUP_SQL_LIMIT_REASON)
+                groups[axis] = None
+        self.processing.record_planned_binning(groupings)
+        self.processing.streamed_planned_groups = tuple(
+            None if axis_groups is None else axis_groups.count for axis_groups in groups)
 
-        x_exact = x_bins >= summary.x_count
-        y_exact = y_bins >= summary.y_count
+        x_exact = groups[0] is None and x_bins >= summary.x_count
+        y_exact = groups[1] is None and y_bins >= summary.y_count
         query_parameters: list[float | int] = []
+        x_groups, y_groups = groups
         if x_exact:
             x_group_sql = x_column
+        elif x_groups is not None and x_bins >= x_groups.count:
+            x_centres = x_groups.centres
+            x_group_sql, bindings = expressions[0]
+            query_parameters.extend(bindings)
         else:
             x_centres, x_group_sql, bindings = spatial_group(
                 x_column,
                 float(summary.x_min),
                 float(summary.x_max),
-                summary.x_count,
+                summary.x_count if x_groups is None else x_groups.count,
                 x_bins,
                 )
             query_parameters.extend(bindings)
 
         if y_exact:
             y_group_sql = y_column
+        elif y_groups is not None and y_bins >= y_groups.count:
+            y_centres = y_groups.centres
+            y_group_sql, bindings = expressions[1]
+            query_parameters.extend(bindings)
         else:
             y_centres, y_group_sql, bindings = spatial_group(
                 y_column,
                 float(summary.y_min),
                 float(summary.y_max),
-                summary.y_count,
+                summary.y_count if y_groups is None else y_groups.count,
                 y_bins,
                 )
             query_parameters.extend(bindings)
@@ -1588,6 +1643,37 @@ class loader(QtCore.QRunnable):
             "strategy": "spatial mean",
             })
         return x_centres[x_index_data], y_centres[y_index_data], z_data
+
+
+    def _planned_sql_groupings(self, conn, where_sql, parameters, summary):
+        """Group read-back axes to the planned shape with bounded DISTINCT reads.
+
+        Only an axis with more distinct coordinates than planned, and no more
+        than ``MAX_ARRAY_HEATMAP_AXIS_VALUES``, reads its distinct values.
+        """
+        planned = self.processing.planned_axis_counts()
+        table = _sqlite_identifier(self.table_name)
+        unique: list[np.ndarray | None] = [None, None]
+        counts = (summary.x_count, summary.y_count)
+        for axis, name in enumerate(("x", "y")):
+            if (planned is None or counts[axis] <= planned[axis]
+                    or counts[axis] > MAX_ARRAY_HEATMAP_AXIS_VALUES):
+                continue
+            column = _sqlite_identifier(self.axes_dict[name])
+            values = []
+            with closing(conn.execute(
+                    f"SELECT DISTINCT {column} FROM {table} WHERE {where_sql} LIMIT ?",
+                    (*parameters, MAX_ARRAY_HEATMAP_AXIS_VALUES + 1))) as cursor:
+                for number, (value,) in enumerate(cursor):
+                    if number % 1024 == 0:
+                        self._check_cancelled()
+                    values.append(value)
+            unique[axis] = np.array(sorted(values), dtype=float)
+        return self.processing.planned_axis_groupings(
+            tuple(unique), observations=summary.matching_rows,
+            cropped=bool(self.processing.selected_heatmap_ranges()),
+            observed_counts=counts,
+        )
 
 
     def _selected_parameter_row_count(self, conn):

@@ -199,3 +199,14 @@ def test_grouping_is_cancellable():
 
     with pytest.raises(InterruptedError):
         group_planned_axis(values, 50, check_cancelled=check)
+
+
+def test_a_few_differing_positions_are_not_read_back_scatter():
+    # A second sweep that moved one position is not evidence of jitter.
+    few = group_planned_axis(np.array([-1.0, 0.0, 0.9, 1.0]), 3, complete=True)
+    assert few.groups is None
+    assert few.reason == "4 distinct coordinates are too few to show read-back scatter in 3 groups"
+    single = group_planned_axis(np.array([0.0, 2e-12]), 1)
+    assert single.groups is None and "too few" in single.reason
+    # Three readings per setpoint are.
+    assert group_planned_axis(np.array([-1.0, -0.999, -0.998, 1.0, 1.001, 1.002]), 2).groups.count == 2

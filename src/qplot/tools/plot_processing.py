@@ -920,12 +920,17 @@ class PlotProcessor:
         return None if shape is None else (int(shape[1]), int(shape[0]))
 
     def planned_axis_groupings(
-        self, unique, *, observations, cropped=False,
+        self, unique, *, observations, cropped=False, observed_counts=None,
     ) -> tuple[PlannedAxisGrouping, PlannedAxisGrouping]:
-        """Group read-back coordinates to the planned shape and record the outcome."""
+        """Group read-back coordinates to the planned shape and record the outcome.
+
+        ``unique`` holds each axis's sorted distinct coordinates, or ``None``
+        when a bounded reader did not retain them (see ``observed_counts``).
+        """
         groupings = planned_axis_groupings(
             unique, self.planned_axis_counts(), observations=observations,
-            cropped=cropped, check_cancelled=self._check_cancelled,
+            cropped=cropped, observed_counts=observed_counts,
+            check_cancelled=self._check_cancelled,
         )
         self.record_planned_binning(groupings)
         return groupings

@@ -2769,7 +2769,7 @@
    },
    "y": {
     "array": "<f8",
-    "bytes": "30431cebe2360abf85c6260cddffdf3f7b39d9f32200f03ffa35cef5dffff73f98b023fb0d000040",
+    "bytes": "28431cebe2360abf85c6260cddffdf3f7b39d9f32200f03ffa35cef5dffff73f98b023fb0d000040",
     "shape": [
      5
     ]
@@ -2802,7 +2802,7 @@
        },
        "y": {
         "tuple": [
-         "float:30431cebe2360abf",
+         "float:28431cebe2360abf",
          "float:fa35cef5dffff73f"
         ]
        }
@@ -3509,7 +3509,7 @@
    "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 8 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).",
    "x": {
     "array": "<f8",
-    "bytes": "2c431cebe2361a3f5ce91f25c147b73f3baefb9bd944c73fbc6d87d19f74d13f6f27a795f745d73f21e1c6594f17dd3fe03ba82ec174e13f432a0371ff5ce43f1d071353ab45e73ff7e32235572eea3fcfc032170317ed3fe08ef916f5feef3f",
+    "bytes": "2e431cebe2361a3f5ce91f25c147b73f3baefb9bd944c73fbc6d87d19f74d13f6f27a795f745d73f21e1c6594f17dd3fe03ba82ec174e13f432a0371ff5ce43f1d071353ab45e73ff7e32235572eea3fcfc032170317ed3fe08ef916f5feef3f",
     "shape": [
      12
     ]
@@ -3999,7 +3999,7 @@
    "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 7 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).",
    "x": {
     "array": "<f8",
-    "bytes": "b482fef7b44c2c3f7ebccef0479cc93f6005a64eeb99d93f6ec7267ee132e33fa27eff8a069ae93f5f43d361f2ffef3f0f84531cef32f33fa9dfbfa28166f63f71894f787399f93fccf9b39c3fcbfc3f",
+    "bytes": "b382fef7b44c2c3f7ebccef0479cc93f6005a64eeb99d93f6ec7267ee132e33fa27eff8a069ae93f5f43d361f2ffef3f0f84531cef32f33fa9dfbfa28166f63f71894f787399f93fccf9b39c3fcbfc3f",
     "shape": [
      10
     ]

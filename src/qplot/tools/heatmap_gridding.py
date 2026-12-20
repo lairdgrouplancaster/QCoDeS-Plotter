@@ -28,17 +28,21 @@ groups is chosen, so nothing is merged that a finer clean split would keep
 apart. The rule assumes no spacing, so it suits non-uniform setpoints. Axes
 whose coordinates share one sign are also tried on a logarithmic scale, where
 relative read-back noise on a log-spaced sweep is uniform; the clean split
-with more groups wins. An incomplete run can form fewer groups than planned;
-a complete one must form exactly the planned count. Otherwise the axis keeps its exact coordinates, as before, and
-the reason is reported. A group's cell centre is the mean of its distinct
-coordinates, which every reader can compute from the same distinct values.
-Every grouped coordinate must lie strictly inside its own cell's edges
-(midpoints between centres), so hover, cuts and complex readouts find it in
-that cell; on the linear scale the separation rule already implies this.
+with more groups wins. An incomplete run can form fewer groups than planned; a
+complete one must form exactly the planned count. The groups must also hold
+more than two distinct coordinates each on average: a handful of differing
+positions is not evidence of read-back scatter. Otherwise the axis keeps its
+exact coordinates, as before, and the reason is reported. A group's cell
+centre is the mean of its distinct coordinates, which every reader can compute
+from the same distinct values. Every grouped coordinate must lie strictly
+inside its own cell's edges (midpoints between centres), so hover, cuts and
+complex readouts find it in that cell; on the linear scale the separation rule
+already implies this.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -74,6 +78,10 @@ PLANNED_GROUP_SEPARATION = 2.0
 # Clean-split candidates examined per axis, finest first. Realistic jitter
 # yields one or two; the cap bounds adversarial gap distributions.
 MAX_PLANNED_GROUP_CANDIDATES = 16
+# Read-back scatter is shown by repeated, differing readings of a setpoint.
+# With at most this many distinct coordinates per group on average, a
+# grouping cannot be told apart from genuinely distinct positions.
+MIN_READINGS_PER_GROUP = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +98,20 @@ class PlannedAxisGroups:
     def count(self) -> int:
         return int(self.centres.size)
 
+    @property
+    def thresholds(self) -> np.ndarray:
+        """Split points: a coordinate above the ``i``-th belongs to a later group.
+
+        Each lies at the middle of its split gap, so a coordinate that a
+        reader decodes a few ULP differently still finds its group.
+        """
+        upper, lower = self.upper[:-1], self.lower[1:]
+        middle = upper / 2 + lower / 2
+        return np.where((middle >= upper) & (middle < lower), middle, upper)
+
     def indices(self, values: np.ndarray) -> np.ndarray:
-        """Index the group of each value; values must be grouped coordinates."""
-        return np.searchsorted(self.upper, values, side="left")
+        """Index the group of each coordinate."""
+        return np.searchsorted(self.thresholds, values, side="left")
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,9 +143,12 @@ def _groups(values: np.ndarray, splits: np.ndarray) -> PlannedAxisGroups:
     lower, upper = values[starts], values[ends]
     sizes = ends - starts + 1
     # Average offsets from each group's smallest value: no cancellation at
-    # a large common offset, and no overflow near the float limit.
+    # a large common offset, and no overflow near the float limit. An exactly
+    # rounded sum makes every reader's centres identical, whatever the order
+    # or memory alignment of its distinct values.
     offsets = values - np.repeat(lower, sizes)
-    centres = lower + np.add.reduceat(offsets, starts) / sizes
+    sums = np.array([math.fsum(offsets[start:end + 1]) for start, end in zip(starts, ends, strict=True)])
+    centres = lower + sums / sizes
     return PlannedAxisGroups(np.clip(centres, lower, upper), lower, upper)
 
 
@@ -196,6 +218,11 @@ def _clean_splits(values, max_splits, check_cancelled):
     return max(found, key=lambda splits: splits.size, default=None)
 
 
+def _too_few_readings(observed, groups):
+    return (f"{observed:,} distinct coordinates are too few to show read-back scatter "
+            f"in {groups:,} groups")
+
+
 def group_planned_axis(
     distinct: np.ndarray,
     planned_count: int | None,
@@ -236,7 +263,9 @@ def group_planned_axis(
 
     if planned == 1:
         # The plan has one setpoint. Refuse only if the readings themselves
-        # show separate groups.
+        # show separate groups, or are too few to show scatter.
+        if observed <= MIN_READINGS_PER_GROUP:
+            return fallback(_too_few_readings(observed, 1))
         if _clean_splits(values, min(observed - 2, MAX_PLANNED_GROUP_CANDIDATES), check_cancelled) is not None:
             return fallback("the coordinates form separate groups, but one setpoint was planned")
         return PlannedAxisGrouping(planned, observed, _groups(values, np.array([], dtype=np.int64)))
@@ -244,6 +273,8 @@ def group_planned_axis(
     splits = _clean_splits(values, min(planned - 1, observed - 2), check_cancelled)
     if splits is None:
         return fallback(f"the coordinates do not separate cleanly into at most {planned:,} groups")
+    if observed <= MIN_READINGS_PER_GROUP * (splits.size + 1):
+        return fallback(_too_few_readings(observed, splits.size + 1))
     if complete and splits.size + 1 < planned:
         return fallback(
             f"the complete run forms only {splits.size + 1:,} separate groups "
@@ -255,38 +286,53 @@ def group_planned_axis(
     return PlannedAxisGrouping(planned, observed, groups)
 
 
+UNAVAILABLE_DISTINCT_REASON = "too many distinct coordinates to group within the bounded scan"
+
+
 def planned_axis_groupings(
-    unique: tuple[np.ndarray, np.ndarray],
+    unique: tuple[np.ndarray | None, np.ndarray | None],
     planned: tuple[int, int] | None,
     *,
     observations: int,
     cropped: bool = False,
+    observed_counts: tuple[int, int] | None = None,
     check_cancelled: CancellationCheck = _not_cancelled,
 ) -> tuple[PlannedAxisGrouping, PlannedAxisGrouping]:
     """Group both axes against a planned ``(x_count, y_count)``.
 
     ``observations`` counts the gridded samples. A run with more samples than
     planned does not follow its plan, so neither axis is grouped. A cropped
-    viewport is never treated as complete.
+    viewport is never treated as complete. A bounded reader passes ``None``
+    for an axis whose distinct values it did not retain, with its distinct
+    count (or lower bound) in ``observed_counts``; that axis is not grouped.
     """
-    x_values, y_values = unique
-    if planned is None:
-        return PlannedAxisGrouping(None, int(x_values.size)), PlannedAxisGrouping(None, int(y_values.size))
-    x_planned, y_planned = int(planned[0]), int(planned[1])
-    total = x_planned * y_planned
-    if observations > total:
-        reason = f"the run has {observations:,} samples, more than the {total:,} planned"
-
-        def unplanned(values, count):
-            return PlannedAxisGrouping(count, int(values.size),
-                                       reason=reason if values.size > count else None)
-
-        return unplanned(x_values, x_planned), unplanned(y_values, y_planned)
-    complete = not cropped and observations >= total
-    return (
-        group_planned_axis(x_values, x_planned, complete=complete, check_cancelled=check_cancelled),
-        group_planned_axis(y_values, y_planned, complete=complete, check_cancelled=check_cancelled),
+    fallback_counts = observed_counts or (0, 0)
+    counts = tuple(
+        int(values.size) if values is not None else int(fallback_counts[axis])
+        for axis, values in enumerate(unique)
     )
+    if planned is None:
+        return PlannedAxisGrouping(None, counts[0]), PlannedAxisGrouping(None, counts[1])
+    total = int(planned[0]) * int(planned[1])
+    complete = not cropped and observations >= total
+
+    def grouping(axis):
+        count, observed, values = int(planned[axis]), counts[axis], unique[axis]
+        if observed <= count:
+            return PlannedAxisGrouping(count, observed)
+        if observations > total:
+            return PlannedAxisGrouping(count, observed, reason=(
+                f"the run has {observations:,} samples, more than the {total:,} planned"))
+        if values is None:
+            return PlannedAxisGrouping(count, observed, reason=UNAVAILABLE_DISTINCT_REASON)
+        return group_planned_axis(values, count, complete=complete, check_cancelled=check_cancelled)
+
+    return grouping(0), grouping(1)
+
+
+def without_groups(grouping: PlannedAxisGrouping, reason: str) -> PlannedAxisGrouping:
+    """Keep an axis exact when a reader cannot express its accepted groups."""
+    return PlannedAxisGrouping(grouping.planned_count, grouping.observed_count, reason=reason)
 
 
 def choose_bin_shape(

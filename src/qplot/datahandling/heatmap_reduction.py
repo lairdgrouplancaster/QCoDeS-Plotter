@@ -19,6 +19,41 @@ def spatial_group(column, lower, upper, count, bins):
     return axis.centres, expression, bindings
 
 
+# A planned grouping is a binary CASE tree with one bound edge per split.
+# These bounds keep two grouped axes within one trusted query's limits on
+# bindings (4,096) and SQL text (256 KiB).
+MAX_PLANNED_GROUP_EDGES = 1_023
+MAX_PLANNED_GROUP_SQL_BYTES = 96 * 1024
+PLANNED_GROUP_SQL_LIMIT_REASON = (
+    "too many planned setpoints for a bounded grouping query")
+
+
+def planned_group(column, thresholds):
+    """Return a bound SQLite expression for each row's planned group index.
+
+    ``thresholds`` are ``PlannedAxisGroups.thresholds``: a coordinate's group
+    is the number of thresholds below it, as in ``PlannedAxisGroups.indices``.
+    Returns ``None`` if the expression would exceed its bounds.
+    """
+    edges = [float(value) for value in thresholds]
+    if len(edges) > MAX_PLANNED_GROUP_EDGES:
+        return None
+
+    def tree(first, last):
+        if first == last:
+            return str(first), []
+        middle = (first + last + 1) // 2
+        above, above_bindings = tree(middle, last)
+        below, below_bindings = tree(first, middle - 1)
+        return (f"CASE WHEN {column} > ? THEN {above} ELSE {below} END",
+                [edges[middle - 1], *above_bindings, *below_bindings])
+
+    expression, bindings = tree(0, len(edges))
+    if len(expression.encode("utf-8")) > MAX_PLANNED_GROUP_SQL_BYTES:
+        return None
+    return expression, tuple(bindings)
+
+
 def mean_needs_replay(total, count, minimum, maximum, integer, fractional):
     """Detect unsafe SQL totals or averages, for one group or a grid of groups.
 
