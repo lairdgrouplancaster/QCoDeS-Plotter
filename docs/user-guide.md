@@ -1166,6 +1166,13 @@ In the database window, the refresh button and **File → Refresh runs and live 
 refresh the run table and all live plots once. In a plot window, **View → Refresh plot**
 refreshes that plot's sources. Set the main interval to `0.0 s` for manual refresh only.
 
+If you see **Plot could not start**, the plot has stopped updating, even if
+the measurement is still running. Press `R` in the plot to retry. Use
+**Refresh runs and live plots** in the database window to retry all live
+sources, including a closed volume that supplies a cut. Applying operations,
+changing a setting that reloads the plot or reopening the plot also retries
+it. Changing the refresh interval alone leaves it stopped.
+
 ## Keyboard and Mouse Controls
 
 **Help → Keyboard and mouse controls** shows the bindings for your platform.

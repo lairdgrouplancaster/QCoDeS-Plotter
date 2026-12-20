@@ -371,7 +371,11 @@ Main-window refresh and plot-window refresh are separate.
 * Each plot window remains a separate action-owned dataset consumer and checks
   for new data in that run.
 
-Set the relevant refresh interval above `0.0 s`, or refresh manually with `R`.
+If you see **Plot could not start** or a warning about a hidden source, use
+**Refresh runs and live plots** in the database window. Changing the interval
+alone will not retry a failed start.
+
+Otherwise, set the refresh interval above `0.0 s`, or refresh manually with `R`.
 Overlapping main-window timer requests are coalesced. If qPlot reports that the
 accepted database or one of its sidecars was replaced, reload it so a fresh
 helper incarnation can establish a new identity and `data_version` baseline.

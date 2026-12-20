@@ -44,13 +44,9 @@ a reference.
   because the database's SQLite sidecar files changed, for example when a
   writer starts a transaction. **Plot** and **Export CSV…** no longer ask for a
   Run ID while the run is still shown in the Run field and the run table.
-
-### Fixed
-
-- A plot that could not start no longer retries and reports the failure again
-  every refresh interval. It keeps the **Plot could not start** message, which
-  now says to refresh the plot to retry, and stays stopped until you refresh it,
-  change a setting that reloads it, apply its operations or reopen it.
+- If a plot cannot start, qPlot shows **Plot could not start** once and waits
+  for you to retry. Use **Refresh plot** or **Refresh runs and live plots**.
+  A plot also warns you if a hidden source stops updating.
 
 ## 1.7.0
 
