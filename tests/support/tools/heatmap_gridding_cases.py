@@ -161,6 +161,73 @@ def nonuniform_axes():
     return HeatmapCase(x, y, _signal(x.size))
 
 
+def _readback_noise(count, amplitude, *, step=37, period=23):
+    # Exactly rounded, platform-independent offsets in [-amplitude, amplitude].
+    index = np.arange(count, dtype=np.int64)
+    return ((((index * step) % period) - period // 2) / (period // 2)) * amplitude
+
+
+def jittered_planned():
+    # Read-back X: every recorded X is distinct, but the 12 setpoints are
+    # 1/11 apart and the noise is at most 2e-4.
+    x, y = _mesh(np.arange(12, dtype=float) / 11.0, np.arange(9, dtype=float) * 0.5)
+    return HeatmapCase(x + _readback_noise(x.size, 2e-4), y, _signal(x.size),
+                       planned_shape=(9, 12), written=x.size)
+
+
+def jittered_planned_unplanned():
+    # The same read-back scan without a planned shape keeps its exact pivot.
+    case = jittered_planned()
+    return HeatmapCase(case.x, case.y, case.z)
+
+
+def jittered_log_planned():
+    # A 1-2-5 sweep with relative read-back noise: at 1,000 the noise spans
+    # more than the 1-to-2 spacing, so only logarithmic gaps separate it.
+    x, y = _mesh([1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0],
+                 np.arange(7, dtype=float))
+    x = x * (1.0 + _readback_noise(x.size, 2e-3))
+    y = y + _readback_noise(y.size, 1e-3, step=29, period=19)
+    return HeatmapCase(x, y, _signal(x.size), planned_shape=(7, 10), written=x.size)
+
+
+def jittered_incomplete_planned():
+    # Four of nine planned slow rows and five points of the fifth; both
+    # coordinates are read back.
+    x, y = _mesh(np.arange(12, dtype=float) / 11.0, np.arange(9, dtype=float) * 0.5)
+    written = 4 * 12 + 5
+    x = (x + _readback_noise(x.size, 2e-4))[:written]
+    y = (y + _readback_noise(y.size, 3e-4, step=29, period=19))[:written]
+    return HeatmapCase(x, y, _signal(written), planned_shape=(9, 12), written=written)
+
+
+def jittered_serpentine_planned():
+    x, y = _mesh(np.arange(10, dtype=float) * 0.2, np.arange(8, dtype=float))
+    x = x.reshape(8, 10)
+    x[1::2] = x[1::2, ::-1]
+    x = x.ravel() + _readback_noise(x.size, 5e-4)
+    return HeatmapCase(x, y, _signal(x.size), planned_shape=(8, 10), written=x.size)
+
+
+def jitter_too_large_planned():
+    # Noise of 0.4 of the setpoint spacing makes neighbours overlap, so the
+    # axis keeps its exact read-back coordinates.
+    x, y = _mesh(np.arange(10, dtype=float), np.arange(6, dtype=float))
+    return HeatmapCase(x + _readback_noise(x.size, 0.4), y, _signal(x.size),
+                       planned_shape=(6, 10), written=x.size)
+
+
+# Read-back (jittered) coordinates with and without a planned shape. Kept
+# apart from REAL_CASES so preview characterisation is unaffected.
+PLANNED_JITTER_CASES = {
+    "jittered_planned": jittered_planned,
+    "jittered_planned_unplanned": jittered_planned_unplanned,
+    "jittered_log_planned": jittered_log_planned,
+    "jittered_incomplete_planned": jittered_incomplete_planned,
+    "jittered_serpentine_planned": jittered_serpentine_planned,
+    "jitter_too_large_planned": jitter_too_large_planned,
+}
+
 REAL_CASES = {
     "regular": regular_complete,
     "incomplete_shaped": incomplete_shaped,

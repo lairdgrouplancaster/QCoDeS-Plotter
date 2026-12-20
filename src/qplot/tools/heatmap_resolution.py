@@ -102,6 +102,13 @@ class HeatmapResolutionReport:
     y_range: tuple[float, float] | None = None
     grid_cell_limit_reached: bool = False
     grid_cell_limit: int | None = None
+    # Planned setpoint groups formed from read-back X and Y coordinates.
+    planned_columns: int | None = None
+    planned_rows: int | None = None
+
+    @property
+    def planned_binned(self) -> bool:
+        return self.planned_columns is not None or self.planned_rows is not None
 
     @property
     def reduced(self) -> bool:
@@ -116,7 +123,8 @@ class HeatmapResolutionReport:
             return None
         cropped = self.x_range is not None or self.y_range is not None
         rows = self.estimated_range_rows if cropped else self.source_rows
-        cells = (self.unique_x or 0) * (self.unique_y or 0)
+        # Planned groups, not read-back positions, set the cells a grid needs.
+        cells = (self.planned_columns or self.unique_x or 0) * (self.planned_rows or self.unique_y or 0)
         if max(rows or 0, cells) > self.full_resolution_limit:
             return FULL_HEATMAP_POINTS_KEY
         return None
@@ -148,6 +156,8 @@ class HeatmapResolutionReport:
             grid_cell_limit=_count(info.get("grid_cell_limit")),
             x_range=_range(ranges.get("x")),
             y_range=_range(ranges.get("y")),
+            planned_columns=_count(info.get("planned_group_columns")),
+            planned_rows=_count(info.get("planned_group_rows")),
         )
 
 
@@ -221,6 +231,37 @@ def _ordinal(number: int) -> str:
     return f"{number:,}{suffix}"
 
 
+def planned_binning_text(report: HeatmapResolutionReport) -> str:
+    """Describe read-back coordinates binned to their planned setpoints."""
+    parts = [f"{count:,} {axis} setpoints"
+             for axis, count in (("x", report.planned_columns), ("y", report.planned_rows))
+             if count is not None]
+    return ("Read-back coordinates were binned to the planned setpoints ("
+            + " and ".join(parts) + ").")
+
+
+def planned_binning_status(binning: Mapping[str, Any] | None) -> str:
+    """Return a status-bar suffix for planned binning, or an empty string.
+
+    ``binning`` maps ``"x"``/``"y"`` to the outcome for each axis whose
+    distinct read-back coordinates exceeded its planned setpoints.
+    """
+    if not isinstance(binning, Mapping) or not binning:
+        return ""
+    grouped = [f"{axis} to {_format_count(_count(outcome.get('groups')))} setpoints"
+               for axis, outcome in sorted(binning.items())
+               if isinstance(outcome, Mapping) and outcome.get("groups") is not None]
+    kept = [f"{axis}: {outcome.get('reason')}"
+            for axis, outcome in sorted(binning.items())
+            if isinstance(outcome, Mapping) and outcome.get("reason")]
+    parts = []
+    if grouped:
+        parts.append("binned read-back " + " and ".join(grouped))
+    if kept:
+        parts.append("read-back coordinates kept exact (" + "; ".join(kept) + ")")
+    return "; " + "; ".join(parts) if parts else ""
+
+
 def resolution_summary(report: HeatmapResolutionReport) -> str:
     lines = []
     for label, grid in (("Source", report.source), ("Displayed", report.displayed)):
@@ -247,6 +288,8 @@ def resolution_summary(report: HeatmapResolutionReport) -> str:
         lines.append("Loaded values were averaged into display cells.")
     elif report.inferred_reduction:
         lines.append("The displayed grid is smaller than the source grid.")
+    if report.planned_binned:
+        lines.append(planned_binning_text(report))
     return "\n".join(lines)
 
 
@@ -315,6 +358,9 @@ def resolution_details(report: HeatmapResolutionReport) -> str:
                          if report.dimensions_limited else "Exact source-axis counts are unavailable.")
         else:
             lines.append(f"The source x/y positions would form up to {report.unique_x:,} x {report.unique_y:,} cells.")
+        if report.planned_binned:
+            lines.append(planned_binning_text(report))
+            lines.append("Each cell is centred on the mean of its group's distinct coordinates.")
     elif report.inferred_reduction:
         lines.append(f"Loaded values were displayed on a {columns} x {rows} grid.")
         lines.append("The reduction method is unavailable in the result metadata.")

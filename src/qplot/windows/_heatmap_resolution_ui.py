@@ -58,6 +58,12 @@ class HeatmapResolutionUi(QtCore.QObject):
         self._report = report
         revision = self._revision = object()
         self.button.setVisible(report is not None)
+        self.button.setToolTip(
+            "This heatmap is binned to its planned setpoints. Click for details."
+            if report is not None and report.planned_binned
+            and not (report.sampled or report.aggregated or report.grid_cell_limit_reached)
+            else "This heatmap is downsampled. Click for details."
+        )
         if self._revision is not revision:
             return
         if report is not None:

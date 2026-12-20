@@ -61,6 +61,7 @@ class PlotLoadResult:
     slice_frame: Any = None
     complex_samples: ComplexSamples | None = None
     heatmap_singleton_spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS
+    heatmap_planned_binning: dict[str, Any] | None = None
 
 
 def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None = None) -> PlotLoadResult:
@@ -114,4 +115,5 @@ def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None =
         _heatmap_source_sample_stride=getattr(worker, "_heatmap_source_sample_stride", None),
         complex_samples=processed.complex_samples,
         heatmap_singleton_spans=processed.heatmap_singleton_spans,
+        heatmap_planned_binning=processed.heatmap_planned_binning,
     )
