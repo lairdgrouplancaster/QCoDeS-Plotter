@@ -263,7 +263,11 @@ is implemented by `_plot_refresh_ui.py`, which constructs workers, binds Qt
 signals to GUI-thread receivers and manages status feedback. Worker and pending
 request observations on the window are read-only. Construction, configuration,
 signal connection, loading feedback and submission failures retire the failed
-job and allow retry without replacing the displayed data.
+job and allow retry without replacing the displayed data. The controller then
+records `start_failed` until the next start: the plot's refresh monitor stops,
+even for a running measurement, and automatic refreshes do not start it again.
+Only an explicit request retries, such as a forced refresh, a reapplied setting
+or operation, or reopening the plot, so a persistent fault is reported once.
 
 The controller retains ownership through the entire concrete rendering callback,
 including volume and cut publication. Duplicate, cancelled and superseded

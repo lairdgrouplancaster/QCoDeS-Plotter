@@ -19,6 +19,13 @@ a reference.
 - Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
   file, matching the limit already enforced by Preferences and when plotting.
 
+### Fixed
+
+- A plot that could not start no longer retries and reports the failure again
+  every refresh interval. It keeps the **Plot could not start** message, which
+  now says to refresh the plot to retry, and stays stopped until you refresh it,
+  change a setting that reloads it, apply its operations or reopen it.
+
 ## 1.7.0
 
 You can now explore a 3D measurement one slice at a time, compare a frozen
