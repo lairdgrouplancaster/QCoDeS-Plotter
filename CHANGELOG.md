@@ -44,13 +44,11 @@ a reference.
   because the database's SQLite sidecar files changed, for example when a
   writer starts a transaction. **Plot** and **Export CSV…** no longer ask for a
   Run ID while the run is still shown in the Run field and the run table.
-- Stop a run's open plots from losing their data when the database's SQLite
-  sidecar files change, for example when a writer starts a transaction, and you
-  then add that run to another plot or plot it again. qPlot showed repeated
-  **Database Load Failed** errors and kept reloading the database. It now
-  closes that database's plots once, reloads it and explains why, as
-  **Refresh** already does in this situation. You can plot the run again when
-  the reload has finished.
+- Stop repeated **Database Load Failed** dialogs when you plot an open run
+  again or add it to another plot after the database's SQLite sidecar files
+  change. This can happen when a writer starts a transaction. As with
+  **Refresh**, qPlot closes all plots from that database and reloads it.
+  You can plot the run again once the reload finishes.
 
 ## 1.7.0
 
