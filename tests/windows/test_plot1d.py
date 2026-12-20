@@ -2776,6 +2776,7 @@ class SnapToTraceTestCase(unittest.TestCase):
                 "monitorIntervalChanged": plotWidget.monitorIntervalChanged,
                 "_can_process_refresh": plotWidget._can_process_refresh,
                 "_refresh_monitor_required": plotWidget._refresh_monitor_required,
+                "_refresh_controller": plotWidget._refresh_controller,
             },
         )()
         first_parent = type(
