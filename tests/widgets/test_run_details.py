@@ -1528,14 +1528,15 @@ class RunDetailsTabsTestCase(unittest.TestCase):
 
         np.testing.assert_allclose(display_grid, np.full((2, 2), 50.0))
 
-    def test_heatmap_preview_fills_small_rendering_gaps_only(self):
+    def test_heatmap_preview_never_fills_rendering_gaps(self):
+        # Previews never invent values, however complete the rest of the grid.
         mostly_complete = np.arange(16, dtype=float).reshape(4, 4)
         mostly_complete[1, 1] = np.nan
         sparse = np.full((4, 4), np.nan)
         sparse[0, 0] = 1.0
         sparse[0, 1] = 2.0
 
-        filled = preview_module._prepare_heatmap_display_grid(
+        display = preview_module._prepare_heatmap_display_grid(
             mostly_complete,
             size=4,
         )
@@ -1544,8 +1545,10 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             size=4,
         )
 
-        self.assertTrue(np.isfinite(filled).all())
+        expected = mostly_complete.copy()
+        np.testing.assert_array_equal(display, expected)
         self.assertTrue(np.isnan(sparse_display[1:, :]).all())
+        np.testing.assert_array_equal(sparse_display[0, :2], [1.0, 2.0])
 
     def test_generate_2d_preview_matches_full_plot_axis_defaults(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -2831,7 +2834,9 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             preview_module.PREVIEW_SAMPLES_PER_CELL = old_samples_per_cell
 
         self.assertLessEqual(grid.size, 5)
-        self.assertTrue(np.isfinite(grid).all())
+        # The single slow value occupies one bin row; the other stays missing.
+        self.assertTrue(np.isfinite(grid[0]).all())
+        self.assertTrue(np.isnan(grid[1:]).all())
 
     def test_double_clicking_preview_requests_matching_parameter_plot(self):
         preview = PreviewTab(preview_size=100)

@@ -79,7 +79,6 @@ MAX_PREVIEW_GRID_CELLS = 250_000
 MAX_PREVIEW_DEPENDENCIES = 8_192
 PREVIEW_SAMPLES_PER_CELL = 4
 PREVIEW_ROWID_CHUNK = 900
-PREVIEW_FILL_EMPTY_MIN_COVERAGE = 0.75
 PREVIEW_MAX_ACTIVE_WORKERS = 2
 PREVIEW_SQL_PROGRESS_OPCODES = 1_000
 PREVIEW_SELECTED_PROPERTY = "previewSelected"
@@ -2100,7 +2099,7 @@ def render_displayed_plot_preview(worker, parameter, size):
             grid = grid.T
         if complex_samples is not None:
             # Only projected values remain here. Sample the displayed cells
-            # directly so averaging or filling cannot invent a phase at ±180°.
+            # directly so averaging cannot invent a phase at ±180°.
             rows, columns = (np.linspace(0, n - 1, min(n, size)).round().astype(np.intp) for n in grid.shape)
             image = render_heatmap_grid_preview(grid[np.ix_(rows, columns)], size=size, projected=True)
         else:
@@ -2484,7 +2483,10 @@ def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: Non
 
 
 def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
-    """Bin by sample density, spreading every axis over the bins, then fill gaps."""
+    """Bin by sample density, spreading every axis over the bins.
+
+    Empty bins stay missing: a preview never invents values.
+    """
     rows, columns = _preview_bin_shape(
         grid_shape, size, max_cells=max(1, z.size // PREVIEW_SAMPLES_PER_CELL),
     )
@@ -2495,43 +2497,9 @@ def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_c
     _, row_index = spatial_bin_indices(
         y, (float(y.min()), float(y.max())), np.unique(y).size, rows, check_cancelled=check_cancelled,
     )
-    grid = mean_grid(
+    return mean_grid(
         (rows, columns), row_index, column_index, z, check_cancelled=check_cancelled, occupied_only=True,
     )
-    return _fill_empty_heatmap_bins(grid)
-
-
-def _fill_empty_heatmap_bins(grid):
-    if grid.size == 0 or np.all(np.isfinite(grid)):
-        return grid
-    if not np.any(np.isfinite(grid)):
-        return grid
-
-    filled = np.array(grid, dtype=float, copy=True)
-    row_positions = np.arange(filled.shape[0], dtype=float)
-    column_positions = np.arange(filled.shape[1], dtype=float)
-
-    for column in range(filled.shape[1]):
-        values = filled[:, column]
-        finite = np.isfinite(values)
-        if np.any(finite) and not np.all(finite):
-            values[~finite] = np.interp(
-                row_positions[~finite],
-                row_positions[finite],
-                values[finite],
-                )
-
-    for row in range(filled.shape[0]):
-        values = filled[row, :]
-        finite = np.isfinite(values)
-        if np.any(finite) and not np.all(finite):
-            values[~finite] = np.interp(
-                column_positions[~finite],
-                column_positions[finite],
-                values[finite],
-                )
-
-    return filled
 
 
 def _prepare_heatmap_display_grid(grid, size):
@@ -2539,9 +2507,8 @@ def _prepare_heatmap_display_grid(grid, size):
     if grid.size == 0:
         return grid
 
-    if _finite_fraction(grid) >= PREVIEW_FILL_EMPTY_MIN_COVERAGE:
-        grid = _fill_empty_heatmap_bins(grid)
-
+    # Missing, non-finite and not-yet-measured cells stay missing. Only
+    # downsampling averages, and only over finite cells.
     rows, columns = grid.shape
     target_rows = min(max(1, int(size)), rows)
     target_columns = min(max(1, int(size)), columns)
@@ -2582,13 +2549,6 @@ def _nanmean_no_warning(values, axis):
     out = np.full(total.shape, np.nan, dtype=float)
     np.divide(total, count, out=out, where=count > 0)
     return out
-
-
-def _finite_fraction(values):
-    values = np.asarray(values)
-    if values.size == 0:
-        return 0.0
-    return float(np.count_nonzero(np.isfinite(values))) / float(values.size)
 
 
 def _preview_bin_shape(grid_shape, size, max_cells):
