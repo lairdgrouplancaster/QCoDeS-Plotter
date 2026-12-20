@@ -88,16 +88,33 @@ class ModalWatchdog:
 
 
 class UnexpectedErrorDialogs:
-    """Answer each qPlot error dialog at once and remember what it reported."""
+    """Answer each qPlot error dialog at once and remember what it reported.
 
-    def __init__(self) -> None:
+    Only the first few texts are kept, so a dialog repeated on every refresh
+    tick still gives a short failure message.
+    """
+
+    def __init__(self, keep: int = 5) -> None:
+        self.keep = keep
         self.recorded: list[str] = []
+        self.count = 0
+
+    def summary(self) -> str:
+        text = "; ".join(self.recorded)
+        omitted = self.count - len(self.recorded)
+        return text + (f"; and {omitted} more" if omitted else "")
+
+    def clear(self) -> None:
+        self.recorded.clear()
+        self.count = 0
 
     def exec_replacement(self):
         def exec_(dialog: QtWidgets.QDialog) -> int:
             # Raising here would escape a Qt slot; answer and fail at teardown.
-            self.recorded.append(_visible_text(dialog))
-            dialog.deleteLater()
+            # Like a real exec(), this leaves the dialog's lifetime to its caller.
+            self.count += 1
+            if len(self.recorded) < self.keep:
+                self.recorded.append(_visible_text(dialog))
             return QtWidgets.QDialog.DialogCode.Rejected.value
 
         return exec_

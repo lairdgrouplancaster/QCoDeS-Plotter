@@ -14,22 +14,22 @@ pytest.register_assert_rewrite("tests.support")
 
 pytest_plugins = ["tests._ci_scheduling"]
 
-_TEST_LOG_DIRECTORY = pytest.StashKey[Path]()
+_TEST_LOG_DIRECTORY = pytest.StashKey[tuple[Path, object]]()
 
 
 def pytest_configure(config):
-    """Keep each test process's diagnostics out of the user's qPlot log.
+    """Keep this pytest process's diagnostics out of the user's qPlot log.
 
     qPlot logs to ``~/.qplot/qplot.log`` by default. Test processes sharing
     that file would also contend for its rotation, which fails on Windows
-    while another process holds the file open.
+    while another process holds the file open. This covers the pytest process
+    only: a child process that logs must be given its own log file.
     """
-    import tempfile
-
     from qplot import diagnostics
+    from tests.support import log_directories
 
-    directory = Path(tempfile.mkdtemp(prefix="qplot-test-log-"))
-    config.stash[_TEST_LOG_DIRECTORY] = directory
+    directory = log_directories.create()
+    config.stash[_TEST_LOG_DIRECTORY] = (directory, diagnostics.default_log_file)
     diagnostics.default_log_file = lambda: directory / diagnostics.LOG_FILE_NAME
 
 
@@ -38,9 +38,11 @@ def pytest_unconfigure(config):
 
     from qplot import diagnostics
 
-    directory = config.stash.get(_TEST_LOG_DIRECTORY, None)
-    if directory is not None:
+    stashed = config.stash.get(_TEST_LOG_DIRECTORY, None)
+    if stashed is not None:
+        directory, original_default_log_file = stashed
         diagnostics._reset_logging_for_tests()
+        diagnostics.default_log_file = original_default_log_file
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -66,7 +68,8 @@ def qapplication():
     return ensure_qapplication()
 
 
-MODAL_LIMIT_SECONDS = 60
+# Below CI's 90 s per-test timeout, so the watchdog's report comes first.
+MODAL_LIMIT_SECONDS = 30
 
 
 @pytest.fixture
@@ -88,7 +91,7 @@ def modal_watchdog(qapplication):
 
 @pytest.fixture
 def unexpected_error_dialogs(request, qapplication):
-    """Fail at once, with its text, when qPlot opens an unanswered error dialog.
+    """Answer qPlot's error dialogs at once, then fail the test at teardown.
 
     Tests that answer a real error dialog themselves use the ``modal_dialogs``
     marker. Tests may also patch ``ErrorDialog.exec`` as before.
@@ -103,10 +106,10 @@ def unexpected_error_dialogs(request, qapplication):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(ErrorDialog, "exec", guard.exec_replacement())
         yield guard
-    if guard.recorded:
+    if guard.count:
         pytest.fail(
             "Unexpected qPlot error dialog (answered automatically): "
-            + "; ".join(guard.recorded),
+            + guard.summary(),
             pytrace=False,
         )
 

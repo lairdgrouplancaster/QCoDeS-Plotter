@@ -3,7 +3,7 @@
 import time
 
 import pytest
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtWidgets, sip
 
 from qplot.windows._error_dialog import ErrorDialog
 from tests.support.modal_watchdog import ModalWatchdog, UnexpectedErrorDialogs
@@ -92,7 +92,8 @@ def test_answered_dialog_is_not_reported():
 
 def test_integration_tests_run_under_the_modal_watchdog(modal_watchdog):
     assert modal_watchdog.active
-    assert modal_watchdog.limit_seconds == 60
+    # CI stops a test after 90 s; the watchdog must report first.
+    assert modal_watchdog.limit_seconds == 30
 
 
 def test_unexpected_error_dialog_is_answered_at_once_with_its_text(unexpected_error_dialogs):
@@ -107,7 +108,7 @@ def test_unexpected_error_dialog_is_answered_at_once_with_its_text(unexpected_er
             "Refresh Failed | A terminal trusted-reader failure | TrustedReadSessionFailedError"]
     finally:
         # This test expects the dialog; the guard must not fail it at teardown.
-        unexpected_error_dialogs.recorded.clear()
+        unexpected_error_dialogs.clear()
 
 
 def test_recovery_choice_is_not_taken_by_the_guard():
@@ -116,6 +117,30 @@ def test_recovery_choice_is_not_taken_by_the_guard():
     dialog.add_recovery_action("Choose database…")
     assert guard.exec_replacement()(dialog) != ErrorDialog.RecoveryRequested
     assert guard.recorded == ["Database Load Failed | Could not load this database."]
+
+
+def test_repeated_error_dialogs_keep_the_failure_message_short():
+    # A failure repeated on every refresh tick reopens the same dialog.
+    guard = UnexpectedErrorDialogs(keep=2)
+    for attempt in range(50):
+        dialog = ErrorDialog("Refresh Failed", f"Attempt {attempt}")
+        guard.exec_replacement()(dialog)
+        dialog.deleteLater()
+    assert guard.count == 50
+    assert guard.summary() == "Refresh Failed | Attempt 0; Refresh Failed | Attempt 1; and 48 more"
+
+
+def test_answered_error_dialog_is_left_to_its_caller():
+    # A real exec() does not delete the dialog; neither may the guard.
+    guard = UnexpectedErrorDialogs()
+    dialog = ErrorDialog("Refresh Failed", "A failure")
+    destroyed = []
+    dialog.destroyed.connect(lambda: destroyed.append(True))
+    guard.exec_replacement()(dialog)
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)
+    QtWidgets.QApplication.processEvents()
+    assert destroyed == [] and not sip.isdeleted(dialog)
+    dialog.deleteLater()
 
 
 @pytest.mark.modal_dialogs
