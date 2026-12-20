@@ -15,6 +15,7 @@ from qcodes.dataset import (
 )
 
 from qplot.datahandling.complex_data import COMPLEX_ND_KEY
+from qplot.windows._refresh_interval import DEFAULT_REFRESH_RATE_KEY
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
@@ -130,12 +131,15 @@ def test_failed_projection_keeps_colour_range_and_cuts_on_displayed_component(ma
     protected = trusted_database_artifact_state(path)
     window, errors = main
     window.config.update(COMPLEX_ND_KEY, "real")
+    # apply_current_settings restores every plot's interval from the
+    # configuration. A failed submission leaves the display unsynchronised, so
+    # a positive interval would retry the projection while the cut loads.
+    window.config.update(DEFAULT_REFRESH_RATE_KEY, 0)
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active)
     window.openPlot(guid)
     wait_for(lambda: window.windows and window.windows[0]._range_complete)
     volume = window.windows[0]
-    volume.spinBox.setValue(0.)
     volume.show_hover_pixel_outline(1, 1)
     recorded = np.array([readings[FIELDS[0], BIASES[1], delay] for delay in DELAYS])
     all_values = np.array(list(readings.values()))
@@ -148,6 +152,7 @@ def test_failed_projection_keeps_colour_range_and_cuts_on_displayed_component(ma
         window.config.update(COMPLEX_ND_KEY, "imag")
         window.apply_current_settings()
     assert volume.plot_state_overlay.title_label.text() == "Plot could not start"
+    assert volume.spinBox.value() == 0. and not volume.monitor.isActive()
     np.testing.assert_array_equal(volume.dataGrid[1], recorded.real)
     volume.autoscale_color()
     wait_for(lambda: volume._range_complete)

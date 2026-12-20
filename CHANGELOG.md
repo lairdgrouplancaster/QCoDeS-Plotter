@@ -49,6 +49,10 @@ a reference.
   correct end of its planned extent in snapshot fallback thumbnails and
   previews. When a sweep's direction cannot yet be determined, the preview
   shows only the acquired extent on that axis.
+- Keep the selected run selected when qPlot discards a cached copy of its data
+  because the database's SQLite sidecar files changed, for example when a
+  writer starts a transaction. **Plot** and **Export CSV…** no longer ask for a
+  Run ID while the run is still shown in the Run field and the run table.
 
 ## 1.7.0
 

@@ -9,6 +9,7 @@ from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows._plot_feedback import PlotWindowFeedbackMixin
 
 
+@pytest.mark.modal_dialogs
 def test_choose_database_reopens_picker_after_failure_dialog_closes(qapplication):
     picked = []
 

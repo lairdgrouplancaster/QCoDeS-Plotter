@@ -81,10 +81,14 @@ include = ["qplot", "qplot.*"]
 [tool.pytest.ini_options]
 addopts = "-ra"
 pythonpath = ["src"]
+# Local backstop for hangs; CI's explicit --timeout and timeout marks take precedence.
+timeout = 300
+timeout_method = "thread"
 testpaths = ["tests"]
 markers = [
     "pure: audited unit tests that need neither Qt initialization nor database fixtures",
     "timing: pass or fail depends on wall-clock time under load; run serially in the fast recipe (docs/testing.md)",
+    "modal_dialogs: the test answers real qPlot error dialogs itself, so the automatic error-dialog guard is off",
 ]
 
 [tool.coverage.run]

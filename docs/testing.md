@@ -425,6 +425,30 @@ On macOS/Linux:
 default database location and audits snapshot-connection cleanup. Integration
 isolation is the default. Only audited `pure` tests bypass it; neither those
 tests nor their fixtures may need Qt initialisation or database fixtures.
+Each pytest process also writes qPlot's default log to its own directory
+under `qplot-test-logs` in the system temporary directory, never to
+`~/.qplot`. A later pytest process removes directories whose owner has exited,
+for example after a timeout or a killed worker. This covers the pytest process
+only: a child process that a test starts must be given its own log file if it
+logs.
+
+Nobody can answer a modal window on the offscreen platform, so an unexpected
+one would block its pytest worker indefinitely. Integration tests therefore run
+with two guards. `ErrorDialog.exec()` is answered at once and the test fails at
+teardown with the dialog's title, message and details. Any other modal dialog
+or popup menu still open after 30 s is closed and fails the test in the same
+way, before CI's 90 s per-test timeout. A test that answers a real error dialog
+itself uses the `modal_dialogs` marker; patching `ErrorDialog.exec` in the test
+also takes precedence. Dialogs opened in module- or session-scoped fixtures, or
+in fixtures set up before `integration_state`, are outside both guards.
+
+Every test also has a default limit of 300 s (`timeout` in `pyproject.toml`,
+using pytest-timeout's thread method). A hang that is not a modal window, such
+as a deadlock or a join without a bound, then fails with thread stack dumps
+instead of stalling a local run. The thread method ends the stalled process:
+under `-n`, its worker is replaced and the run continues; in a serial run, the
+run stops. CI's explicit `--timeout=90` and per-module `timeout` marks take
+precedence over this default.
 
 Generate test measurements only in owned temporary locations. Preserve the
 database-access invariant when exercising qPlot: its source main database and

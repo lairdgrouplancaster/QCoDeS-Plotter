@@ -90,3 +90,33 @@ def test_next_test_restores_global_database_location():
         assert result.returncode == 1, output
         assert "DID NOT RAISE" in output
         assert "2 passed, 1 error" in output
+
+
+def test_unanswered_error_dialog_fails_its_test_promptly_with_its_text(tmp_path):
+    # Two pytest workers once blocked for hours in show_error's modal dialog.
+    result = _run_suite(tmp_path, """
+import time
+from PyQt6 import QtWidgets
+from qplot.windows import main as main_window
+
+class Host(QtWidgets.QMainWindow):
+    show_error = main_window.MainWindow.show_error
+    def show_status(self, *args):
+        pass
+
+def test_worker_failure_reaches_show_error():
+    host = Host()
+    started = time.monotonic()
+    host.show_error("Refresh Failed", "A terminal trusted-reader failure",
+                    "TrustedLiveHelperReplyTimeoutError")
+    assert time.monotonic() - started < 5
+    host.deleteLater()
+
+def test_next_test_still_runs():
+    pass
+""")
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "2 passed, 1 error" in output
+    assert ("Unexpected qPlot error dialog (answered automatically): Refresh Failed | "
+            "A terminal trusted-reader failure | TrustedLiveHelperReplyTimeoutError") in output
