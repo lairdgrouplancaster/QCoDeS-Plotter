@@ -2,7 +2,8 @@
 
 The legacy snapshot preview's small path builds a grid from selected samples
 in one of three ways: the planned (fixed) shape, the unique coordinates, or
-density-based bins. Empty cells stay NaN: previews never fill gaps. The grid
+density-based bins, where an axis that fits its bins stays exact as in the
+plot. Empty cells stay NaN: previews never fill gaps. The grid
 passed to the display step is captured through the public
 ``render_heatmap_preview`` entry point and compared exactly, including dtype and
 NaN positions.

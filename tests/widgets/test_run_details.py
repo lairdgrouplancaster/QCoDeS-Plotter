@@ -2823,7 +2823,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         old_samples_per_cell = preview_module.PREVIEW_SAMPLES_PER_CELL
         preview_module.PREVIEW_SAMPLES_PER_CELL = 4
         try:
-            grid = preview_module._binned_preview_grid(
+            _, y_centres, grid = preview_module._binned_preview_grid(
                 np.arange(20, dtype=float),
                 np.zeros(20, dtype=float),
                 np.arange(20, dtype=float),
@@ -2834,9 +2834,9 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             preview_module.PREVIEW_SAMPLES_PER_CELL = old_samples_per_cell
 
         self.assertLessEqual(grid.size, 5)
-        # The single slow value occupies one bin row; the other stays missing.
-        self.assertTrue(np.isfinite(grid[0]).all())
-        self.assertTrue(np.isnan(grid[1:]).all())
+        # The single slow value keeps one exact row rather than an empty bin.
+        np.testing.assert_array_equal(y_centres, [0.0])
+        self.assertTrue(np.isfinite(grid).all())
 
     def test_double_clicking_preview_requests_matching_parameter_plot(self):
         preview = PreviewTab(preview_size=100)

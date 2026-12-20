@@ -37,9 +37,9 @@ from qplot.datahandling.readonly import (
 from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_gridding import (
+    axis_cell_indices,
     exact_axis_indices,
     mean_grid,
-    spatial_bin_indices,
     unique_coordinate_grid,
 )
 
@@ -2232,7 +2232,7 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
             check_cancelled=check_cancelled,
             )
     if grid is None:
-        grid = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
+        _, _, grid = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
 
     return render_heatmap_grid_preview(grid, size=size)
 
@@ -2483,23 +2483,22 @@ def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: Non
 
 
 def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
-    """Bin by sample density, spreading every axis over the bins.
+    """Bin by sample density; return the cell centres and the mean grid.
 
-    Empty bins stay missing: a preview never invents values.
+    As in the plot, an axis whose distinct coordinates fit its bins keeps
+    them exactly, so sparse bins cannot leave empty stripes between measured
+    rows. Empty bins stay missing: a preview never invents values.
     """
     rows, columns = _preview_bin_shape(
         grid_shape, size, max_cells=max(1, z.size // PREVIEW_SAMPLES_PER_CELL),
     )
-    # Unlike the plot, keep spatial bins even where an axis has fewer values.
-    _, column_index = spatial_bin_indices(
-        x, (float(x.min()), float(x.max())), np.unique(x).size, columns, check_cancelled=check_cancelled,
+    x_centres, column_index = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
+    y_centres, row_index = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
+    grid = mean_grid(
+        (y_centres.size, x_centres.size), row_index, column_index, z,
+        check_cancelled=check_cancelled, occupied_only=True,
     )
-    _, row_index = spatial_bin_indices(
-        y, (float(y.min()), float(y.max())), np.unique(y).size, rows, check_cancelled=check_cancelled,
-    )
-    return mean_grid(
-        (rows, columns), row_index, column_index, z, check_cancelled=check_cancelled, occupied_only=True,
-    )
+    return x_centres, y_centres, grid
 
 
 def _prepare_heatmap_display_grid(grid, size):
