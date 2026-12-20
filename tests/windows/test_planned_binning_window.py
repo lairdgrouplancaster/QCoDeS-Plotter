@@ -78,7 +78,8 @@ def _jittered_plot(tmp_path, monkeypatch, *, planned=True, full_points=None):
         wait_for(lambda: len(window.windows) == 1)
         plot = window.windows[0]
         plot.monitor.stop()
-        wait_for(lambda: getattr(plot, "dataGrid", None) is not None)
+        # Plotting 10,000 rows can be slow while the suite runs in parallel.
+        wait_for(lambda: getattr(plot, "dataGrid", None) is not None, timeout=60)
         idle(plot)
         yield plot
     finally:

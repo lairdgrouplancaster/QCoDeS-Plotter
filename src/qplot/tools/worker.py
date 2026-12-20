@@ -1391,8 +1391,7 @@ class loader(QtCore.QRunnable):
             observed_counts=counts,
         )
         groups = tuple(grouping.groups for grouping in groupings)
-        self.processing.streamed_planned_groups = tuple(
-            None if axis_groups is None else axis_groups.count for axis_groups in groups)
+        self.processing.record_streamed_planned_groups(groups)
         bins = self.processing._bounded_grid_shape(
             *counts, exact=tuple(v is not None for v in unique), planned=groups)
         grouped = [axis_groups is not None and axis_groups.count <= count
@@ -1537,8 +1536,7 @@ class loader(QtCore.QRunnable):
                 groupings[axis] = without_groups(groupings[axis], PLANNED_GROUP_SQL_LIMIT_REASON)
                 groups[axis] = None
         self.processing.record_planned_binning(groupings)
-        self.processing.streamed_planned_groups = tuple(
-            None if axis_groups is None else axis_groups.count for axis_groups in groups)
+        self.processing.record_streamed_planned_groups(groups)
 
         x_exact = groups[0] is None and x_bins >= summary.x_count
         y_exact = groups[1] is None and y_bins >= summary.y_count

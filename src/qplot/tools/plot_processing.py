@@ -35,6 +35,7 @@ from qplot.tools.heatmap_geometry import (
 )
 from qplot.tools.heatmap_gridding import (
     PlannedAxisGrouping,
+    PlannedAxisGroups,
     bin_means,
     binned_grid,
     choose_bin_shape,
@@ -687,7 +688,7 @@ class PlotProcessor:
                 source_grid_columns,
             )
 
-        groups = (None, None)
+        groups: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] = (None, None)
         if planned:
             groupings = self.planned_axis_groupings(
                 (unique_x, unique_y), observations=int(z_data.size),
@@ -941,6 +942,14 @@ class PlotProcessor:
                      for axis, grouping in zip(("x", "y"), groupings, strict=True)
                      if grouping.attempted}
         self.heatmap_planned_binning = attempted or None
+
+    def record_streamed_planned_groups(self, groups) -> None:
+        """Keep the group counts of a grid aggregated outside this processor."""
+        x_groups, y_groups = groups
+        self.streamed_planned_groups = (
+            None if x_groups is None else x_groups.count,
+            None if y_groups is None else y_groups.count,
+        )
 
     def _record_planned_groups(self, groups) -> None:
         if all(axis_groups is None for axis_groups in groups):
