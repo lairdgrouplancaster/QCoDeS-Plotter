@@ -574,14 +574,10 @@ class loader(QtCore.QRunnable):
         if not isinstance(dataset, TrustedPlotDataset) or not self.read_data:
             pool.start(self)
             return
-        try:
-            self._trusted_request = dataset.service.submit_plot_prefix(
-                dataset, deadline=self.deadline, heatmap_plan=self._trusted_heatmap_plan(),
-            )
-        except Exception as error:
-            self._trusted_submission_error = error
-            pool.start(self)
-            return
+        # A rejected broker request is a start failure, before any worker runs.
+        self._trusted_request = dataset.service.submit_plot_prefix(
+            dataset, deadline=self.deadline, heatmap_plan=self._trusted_heatmap_plan(),
+        )
         timer = QtCore.QTimer(self.emitter)
         self._trusted_wait_timer = timer
 
@@ -596,7 +592,12 @@ class loader(QtCore.QRunnable):
                 self._trusted_request = None
                 self._finish_cancelled()
             else:
-                pool.start(self)
+                # The controller's synchronous submission call has returned.
+                try:
+                    pool.start(self)
+                except Exception as error:
+                    self._trusted_request = None
+                    self.emitter.submissionFailed.emit(error)
 
         timer.timeout.connect(ready)
         timer.start(10)
@@ -615,8 +616,6 @@ class loader(QtCore.QRunnable):
         dataset = getattr(self.cache, "_dataset", None)
         if not isinstance(dataset, TrustedPlotDataset) or not self.read_data:
             return
-        if (error := getattr(self, "_trusted_submission_error", None)) is not None:
-            raise error
         request = getattr(self, "_trusted_request", None)
         if request is None:
             # Direct worker users may run synchronously outside the GUI.
@@ -1678,5 +1677,6 @@ class _emitter(QtCore.QObject):
     """
     printer = QtCore.pyqtSignal([str]) # FOR USE IN PLACE OF PRINT()
     finished = QtCore.pyqtSignal([bool]) # Callback to main to say fetch data
+    submissionFailed = QtCore.pyqtSignal(Exception)
     errorOccurred = QtCore.pyqtSignal([Exception]) # Errors do not display in threads
     

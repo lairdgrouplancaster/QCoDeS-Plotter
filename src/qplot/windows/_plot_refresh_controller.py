@@ -125,6 +125,24 @@ class PlotRefreshController:
     def _settled(self, session: PlotRefreshSession) -> None:
         quietly(lambda: self.host.settled(session), "Plot completion feedback failed", __name__)
 
+    def _start_failure(self, session: PlotRefreshSession, error: Exception) -> None:
+        if not self.owns(session):
+            return
+        self.start_failed = True
+        self._failed(error, startup=True)
+        if self.owns(session):
+            self._settled(session)
+            if self.owns(session):
+                self.schedule_pending()
+
+    def submission_failed(self, session: PlotRefreshSession, error: Exception) -> None:
+        """Retire a trusted worker rejected by its pool after broker capture."""
+        if not self.accepts(session):
+            self._release(session.worker)
+            return
+        self._abandon(session)
+        self._start_failure(session, error)
+
     def start(self, request: PlotRefreshRequest) -> bool:
         previous = self.session
         session = PlotRefreshSession(self._fence.advance(), request=request)
@@ -140,15 +158,6 @@ class PlotRefreshController:
         def create() -> None:
             session.worker = self.host.create_worker(request)
 
-        def failed(error: Exception) -> None:
-            if self.owns(session):
-                self.start_failed = True
-                self._failed(error, startup=True)
-                if self.owns(session):
-                    self._settled(session)
-                    if self.owns(session):
-                        self.schedule_pending()
-
         if not run_startup(
             (
                 create,
@@ -159,7 +168,7 @@ class PlotRefreshController:
             ),
             current=lambda: self.accepts(session),
             abandon=lambda: self._abandon(session),
-            failed=failed,
+            failed=lambda error: self._start_failure(session, error),
         ):
             return False
         session.starting = False

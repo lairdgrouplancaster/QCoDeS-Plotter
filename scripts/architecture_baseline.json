@@ -101,7 +101,7 @@
   "src/qplot/tools/worker.py": {
     "cross-package-private-import": 2,
     "foreign-private-access": 43,
-    "self-getattr-default": 18,
+    "self-getattr-default": 17,
     "self-hasattr": 3
   },
   "src/qplot/windows/_appearance_layout.py": {
@@ -296,7 +296,7 @@
     "self-hasattr": 1
   },
   "src/qplot/windows/_plot_refresh_ui.py": {
-    "foreign-private-access": 20
+    "foreign-private-access": 18
   },
   "src/qplot/windows/_plot_source_promotion.py": {
     "foreign-private-access": 48

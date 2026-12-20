@@ -506,6 +506,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
             def __init__(self):
                 self.finished = Signal()
                 self.errorOccurred = Signal()
+                self.submissionFailed = Signal()
                 self.printer = Signal()
 
         class Worker:
