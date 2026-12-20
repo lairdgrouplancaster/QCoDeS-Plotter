@@ -2220,13 +2220,19 @@ def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check
     x = _preview_values(x)
     y = _preview_values(y)
     z = _preview_values(z)
-    valid = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
-    if not np.any(valid):
+    located = np.isfinite(x) & np.isfinite(y)
+    if not np.any(located & np.isfinite(z)):
         return image
 
-    x = x[valid]
-    y = y[valid]
-    z = _relative_preview_signal(z[valid])
+    # Every located row places its coordinates and sweep direction, so a row
+    # whose readings are all non-finite keeps its place and stays missing.
+    # Only the means need finite readings; the others become NaN.
+    x = x[located]
+    y = y[located]
+    z = z[located]
+    measured = np.isfinite(z)
+    z = np.where(measured, z, np.nan)
+    z[measured] = _relative_preview_signal(z[measured])
 
     cells = _fixed_heatmap_grid(
         x,
@@ -2425,10 +2431,13 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
     table = _sqlite_identifier(table_name)
     x, y, z = map(_sqlite_identifier, (x_axis, y_axis, parameter))
     limit = float(np.finfo(float).max)
-    valid = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y, z))
+    # Rows with finite setpoints define the axes and sweep direction, so a row
+    # whose readings are all missing keeps its place; means need a reading.
+    located = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y))
+    valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
     cursor.execute(
         f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
-        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}) FROM {table} WHERE {valid}"
+        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}) FROM {table} WHERE {located}"
     )
     x_min, x_max, x_count, y_min, y_max, y_count = cursor.fetchone()
     if not x_count or not y_count:
@@ -2442,7 +2451,7 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
             return ASCENDING
         if observed < MIN_DIRECTION_VALUES:
             return UNKNOWN_DIRECTION
-        return _sql_sweep_direction(cursor, table, column, valid, observed)
+        return _sql_sweep_direction(cursor, table, column, located, observed)
 
     directions = (
         direction(y, y_count, shape[0] if shape else 0),
@@ -2528,6 +2537,15 @@ def _covered_preview_bin_count(observed_count, planned_count, target_count):
     return min(target_count, max(1, covered))
 
 
+def _measured_mean_grid(shape, rows, columns, z, check_cancelled):
+    """Average the finite readings per cell; cells with none stay NaN."""
+    measured = np.isfinite(z)
+    return mean_grid(
+        shape, rows[measured], columns[measured], z[measured],
+        check_cancelled=check_cancelled, occupied_only=True,
+    )
+
+
 def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=lambda: None):
     shape = _normalise_grid_shape(grid_shape)
     if shape is None or (max_cells is not None and shape[0] * shape[1] > max_cells):
@@ -2540,11 +2558,11 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     # reached yet; with an unknown direction, only the acquired extent shows.
     rows = planned_axis_frame(ys.size, shape[0], sweep_direction(y))
     columns = planned_axis_frame(xs.size, shape[1], sweep_direction(x))
-    grid = mean_grid(
+    grid = _measured_mean_grid(
         (rows.length, columns.length),
         exact_axis_indices(y, ys) + rows.offset,
         exact_axis_indices(x, xs) + columns.offset,
-        z, check_cancelled=check_cancelled, occupied_only=True,
+        z, check_cancelled,
     )
     # Unmeasured planned cells have no coordinates yet; such an axis is
     # drawn in index order.
@@ -2559,8 +2577,11 @@ def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: Non
     xs, ys = np.unique(x), np.unique(y)
     if not xs.size or not ys.size or xs.size * ys.size > max_cells:
         return None
+    # The axes include located rows without a reading; their cells stay NaN.
+    measured = np.isfinite(z)
     grid = unique_coordinate_grid(
-        x, y, z, unique=(xs, ys), check_cancelled=check_cancelled, occupied_only=True,
+        x[measured], y[measured], z[measured], unique=(xs, ys),
+        check_cancelled=check_cancelled, occupied_only=True,
     )
     return grid.x, grid.y, grid.values
 
@@ -2572,14 +2593,14 @@ def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_c
     them exactly, so sparse bins cannot leave empty stripes between measured
     rows. Empty bins stay missing: a preview never invents values.
     """
+    measured = int(np.count_nonzero(np.isfinite(z)))
     rows, columns = _preview_bin_shape(
-        grid_shape, size, max_cells=max(1, z.size // PREVIEW_SAMPLES_PER_CELL),
+        grid_shape, size, max_cells=max(1, measured // PREVIEW_SAMPLES_PER_CELL),
     )
     x_centres, column_index = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
     y_centres, row_index = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
-    grid = mean_grid(
-        (y_centres.size, x_centres.size), row_index, column_index, z,
-        check_cancelled=check_cancelled, occupied_only=True,
+    grid = _measured_mean_grid(
+        (y_centres.size, x_centres.size), row_index, column_index, z, check_cancelled,
     )
     return x_centres, y_centres, grid
 

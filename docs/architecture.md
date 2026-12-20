@@ -1437,7 +1437,9 @@ They share these rules:
   three values reads its first and latest rows, with `ORDER BY id` and
   `ORDER BY id DESC` reads that each stop at the first eligible row.
   Unmeasured cells have no coordinates, so a reserved axis is drawn in index
-  order.
+  order. Axes, framing and direction come from every row with finite
+  setpoints; the signal filter applies only to the cell means, so a row whose
+  signal is entirely non-finite stays in its own place as a missing row.
 * **Physical axis widths.** Where cell coordinates are known, a non-uniform
   axis is drawn in proportion, as in the plot. Uniform axes, and axes binned
   spatially, look exactly as they would in index order. The snapshot and

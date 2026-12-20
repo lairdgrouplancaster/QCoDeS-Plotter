@@ -474,3 +474,29 @@ def test_two_row_run_has_unknown_direction(qapplication, slow_values, large):
         image = render_heatmap_preview(x, y, z, size=40, grid_shape=(10, 10))
     # Only the acquired extent is shown, filling the image.
     assert _missing_rows(_cell_colours(image, 10, 10)) == []
+
+
+# A row whose signal is entirely non-finite still has located coordinates.
+
+def _complete_run_with_missing_row(slow_values, missing_slow):
+    x, y, z = _slow_rows(slow_values)
+    z[y == missing_slow] = np.nan
+    return x, y, z
+
+
+@pytest.mark.parametrize("slow_values", [np.arange(10.), np.arange(9., -1., -1.)], ids=["ascending", "descending"])
+@pytest.mark.parametrize("missing_slow", [4.0, 0.0, 9.0])
+@pytest.mark.parametrize("large", [False, True])
+def test_all_missing_row_stays_in_place(qapplication, slow_values, missing_slow, large):
+    x, y, z = _complete_run_with_missing_row(slow_values, missing_slow)
+    if large:
+        grid, image = _sql_preview(list(zip(y, x, z, strict=True)), planned_shape=(10, 10))
+        assert grid.shape == (10, 10)
+        assert np.isnan(grid[int(missing_slow)]).all()
+        assert np.isfinite(np.delete(grid, int(missing_slow), axis=0)).all()
+    else:
+        image = render_heatmap_preview(x, y, z, size=40, grid_shape=(10, 10))
+    colours = _cell_colours(image, 10, 10)
+    # Rows are ordered by coordinate, so the unmeasured row keeps its own place.
+    assert _missing_rows(colours) == [int(missing_slow)]
+    assert not any(colour == MISSING for row, cells in enumerate(colours) if row != missing_slow for colour in cells)
