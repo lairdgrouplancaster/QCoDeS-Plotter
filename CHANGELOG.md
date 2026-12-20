@@ -18,6 +18,26 @@ a reference.
   cells**, alone sets the size of an aggregated heatmap grid.
 - Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
   file, matching the limit already enforced by Preferences and when plotting.
+- Heatmap thumbnails and previews no longer fill gaps by interpolation. Missing,
+  infinite and not-yet-measured cells now always appear in the neutral grey
+  used by live-session thumbnails, so an interrupted run no longer looks
+  complete once it passes 75 %. Scattered or read-back setpoints can look
+  speckled where no measurement falls in a cell.
+- Draw non-uniform heatmap axes, such as log-spaced sweeps, at their physical
+  widths in thumbnails and previews, as in the plot.
+- Use the same viridis colours in every heatmap thumbnail and preview. Snapshot
+  fallback and plot-derived thumbnails change colour slightly.
+- Run-list thumbnails in live sessions still draw large regular scans from up
+  to 4,095 representative rows, so fine periodic patterns can alias. The
+  spatial-mean previews introduced in an earlier release apply to snapshot
+  fallback sessions.
+
+### Fixed
+
+- Draw an interrupted heatmap whose slow (or fast) sweep runs downwards at the
+  correct end of its planned extent in snapshot fallback thumbnails and
+  previews. When a sweep's direction cannot yet be determined, the preview
+  shows only the acquired extent on that axis.
 
 ## 1.7.0
 

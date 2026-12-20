@@ -199,6 +199,7 @@ files = [
     "src/qplot/tools/operation_registry.py",
     "src/qplot/tools/native_transform_math.py",
     "src/qplot/tools/plot_tools.py",
+    "src/qplot/tools/preview_raster.py",
     "src/qplot/tools/plot_csv.py",
     "src/qplot/tools/plot_result.py",
     "src/qplot/tools/plot_processing.py",
