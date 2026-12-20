@@ -181,10 +181,15 @@ clearing, attaching or rebinding a dataset, releasing it, and capturing and
 restoring a snapshot for database-view rollback. The dataset and its key change
 together, attaching a dataset adopts its key's GUID, and a released dataset is
 detached before the window's closing policy, supplied once at construction,
-decides whether to close it. Three operations deliberately clear only part of
-the selection, preserving existing behaviour: a staged database publication
-keeps the dataset until it commits or rolls back, and replaced or discarded
-datasets clear the run ID but keep the GUID. The module has no Qt dependency.
+decides whether to close it. Losing the dataset does not deselect the run:
+when a cached handle is discarded, for example because its SQLite sidecars
+changed, the selection detaches its dataset and keeps the run ID and GUID, so
+run actions reload the run the window still shows. Two operations deliberately
+clear only part of the selection, preserving existing behaviour: a staged
+database publication keeps the dataset until it commits or rolls back, and a
+replaced database's dataset is released with the run ID while the GUID remains
+until the replacement reload clears the selection. The module has no Qt
+dependency.
 
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
@@ -489,7 +494,9 @@ be tested without constructing Qt widgets.
 `src/qplot/windows/_widgets/preview.py` creates and renders run preview
 thumbnails. It also handles preview selection and drag payloads. Trusted
 sessions receive decoded Stage 5C images from the bridge; retained compatibility
-paths may still use the bounded legacy preview queue.
+paths may still use the bounded legacy preview queue. For heatmaps it keeps the
+SQL access, cell formation and QImage assembly; the display policy is in
+`tools/preview_raster.py` (see [Heatmap preview semantics](#heatmap-preview-semantics)).
 
 `_widgets/_preview_controller.py` owns that snapshot preview queue, priorities,
 worker sessions, generation changes and deferred starts. Widget observations of
@@ -524,8 +531,8 @@ reusable UI controls used inside plot windows.
 
 `tools/__init__.py` exposes `data2matrix`, `unpack_param` and `loader` lazily.
 Importing numerical modules such as `heatmap_geometry`, `heatmap_gridding`,
-`sample_statistics`, `finite_means` or `native_transform_math` must not import
-Qt, QCoDeS or the plot worker. `general.py` needs QCoDeS only for a type
+`preview_raster`, `sample_statistics`, `finite_means` or `native_transform_math`
+must not import Qt, QCoDeS or the plot worker. `general.py` needs QCoDeS only for a type
 annotation and imports pandas only when constructing a dataframe. Internal
 worker code imports helpers from their defining modules, avoiding a cycle
 through the package exports.
@@ -874,7 +881,13 @@ data it renders declared dependency 0 vertically and dependency 1 horizontally,
 independent of which axis changed fastest physically; reversed and serpentine
 acquisition is restored to scientific orientation. Nearest representative
 source-domain bins cover both full extents, missing and not-yet-measured cells
-remain neutral, and finite cells use the embedded Viridis table. Scalar heatmap
+remain neutral, and finite cells use the shared Viridis table in
+`tools/preview_raster.py`. A non-uniform axis maps pixels to the nearest
+sampled bin by its recorded setpoint, using only coordinates already in the
+bounded sample; an axis with unmeasured bins or evenly spaced coordinates keeps
+the source-index mapping. Each pixel shows one representative sample rather
+than a spatial mean, so a large regular scan with fine periodic structure can
+alias; this is the accepted cost of adding no grouped query. Scalar heatmap
 previews retain integer samples and exact bin means until colour normalisation.
 The renderer version in the cache key prevents reuse of older images. Dependents are
 rendered independently, so a missing cell in one does not blank another;
@@ -886,9 +899,10 @@ binary, and image fields are validated before retention. Unsupported, empty,
 malformed, non-finite/extreme numeric, or higher-dimensional sources become
 bounded descriptions.
 
-`_trusted_preview_raster.py` provides shared exact numeric normalisation,
-Viridis colours, pixel/line drawing, and 1D rendering for scalar and array
-previews. Neither renderer imports the other for these primitives. Payload
+`_trusted_preview_raster.py` provides pixel/line drawing and 1D rendering for
+scalar and array previews, and re-exports the exact numeric normalisation and
+Viridis colours of `tools/preview_raster.py`, which the snapshot preview also
+uses. Neither renderer imports the other for these primitives. Payload
 validation and PNG encoding remain in `trusted_derived_rendering.py`.
 
 `trusted_derived_cache.py` cache format version 3 stores only canonical,
@@ -1342,10 +1356,10 @@ preview's single pass needs no replay), and averages complex samples before
 projecting them. Results are a frozen `HeatmapGrid` of centres, values and
 source counts. Empty cells stay NaN; the module never interpolates. Plot processing adds its cell budget,
 memory guard and resolution metadata. The legacy snapshot preview uses the same
-assignment and means but keeps its own policy in `preview.py`: planned-shape
-framing, bin counts from sample density and the thumbnail's gap filling and
-downsampling. The trusted thumbnail renderer and the SQL reductions in
-`datahandling` do not use it yet.
+assignment and means, including the exact-axis rule for its density bins, but
+keeps its own policy: bin counts from sample density in `preview.py`, and
+planned-shape framing and display in `tools/preview_raster.py`. The trusted
+thumbnail renderer and the SQL reductions in `datahandling` do not use it yet.
 
 The streamed array path is a deliberate exception. When snapshot array records
 exceed the buffered-row limit, the worker streams them twice from its private
@@ -1400,6 +1414,60 @@ them.
 `datahandling/numeric_samples.py` shares precision-preserving dtype selection,
 concatenation, and missing-value classification without importing QCoDeS.
 `parameter_data.py` retains acquisition-record decoding and database integration.
+
+### Heatmap preview semantics
+
+Four renderers draw heatmap thumbnails and previews:
+
+* the trusted live renderer (`datahandling/trusted_derived_rendering.py`), the
+  normal path;
+* the complex and array sample renderer (`datahandling/trusted_array_preview.py`);
+* the legacy snapshot preview (`windows/_widgets/preview.py`), used in snapshot
+  fallback sessions;
+* the provisional thumbnail drawn from an open plot's grid
+  (`render_displayed_plot_preview`), shown until a background image arrives or
+  when none can be produced.
+
+They share these rules:
+
+* **No invented values.** No preview interpolates. Missing, infinite and
+  not-yet-measured cells take the neutral missing colour. Reducing cells to
+  pixels averages finite cells only.
+* **Planned extent by sweep direction.** An interrupted run is framed in its
+  planned shape. The unmeasured cells are reserved at the end that each sweep
+  has not reached. The trusted renderer reads this from its proved row layout.
+  The snapshot preview takes each axis's direction from the sign of its latest
+  acquired value minus its first, so one noisy early step (read-back flicker)
+  cannot reverse it and a sweep that turns back mid-run keeps its overall
+  direction. With fewer than three distinct values, or when the latest value
+  equals the first, the direction is unknown: no future space is reserved on
+  that axis and only the acquired extent is shown. On the SQL path the
+  existing distinct count decides first; only an incomplete axis with at least
+  three values reads its first and latest rows, with `ORDER BY id` and
+  `ORDER BY id DESC` reads that each stop at the first eligible row.
+  Unmeasured cells have no coordinates, so a reserved axis is drawn in index
+  order. Axes, framing and direction come from every row with finite
+  setpoints; the signal filter applies only to the cell means, so a row whose
+  signal is entirely non-finite stays in its own place as a missing row.
+* **Physical axis widths.** Where cell coordinates are known, a non-uniform
+  axis is drawn in proportion, as in the plot. Uniform axes, and axes binned
+  spatially, look exactly as they would in index order. The snapshot and
+  plot-derived previews give each cell the span midway to its neighbours and
+  test uniformity with the plot's `AxisGeometry` tolerance. The trusted
+  renderer anchors its outer cell centres at the image edges, as its index
+  mapping does.
+* **One colour scale.** `tools/preview_raster.py` owns the 256-entry Viridis
+  table, min–max normalisation over finite cells, and the missing colour.
+  Equal normalised values have identical colours in every renderer.
+
+The aggregation differs by path. The snapshot preview averages every row it
+reads into its cells: with grouped SQL spatial means above its row and cell
+limits, and otherwise from a bounded stratified selection (at most 50,000
+rows, or the planned cell count up to 250,000). Trusted live thumbnails
+sample at most 4,095 representative rows and draw the nearest sample. They
+make no large-result COUNT/DISTINCT/GROUP BY query, so a large regular scan
+can alias; the anti-aliasing spatial means apply to snapshot fallback
+previews only.
 
 ## Configuration
 

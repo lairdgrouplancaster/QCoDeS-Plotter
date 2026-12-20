@@ -1,0 +1,175 @@
+"""Qt-free heatmap thumbnail display policy."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from qplot.datahandling.trusted_derived_rendering import _viridis_rgba
+from qplot.tools.preview_raster import (
+    ASCENDING,
+    DESCENDING,
+    MISSING_CELL_RGB,
+    UNKNOWN_DIRECTION,
+    VIRIDIS_RGB,
+    AxisFrame,
+    colour_index,
+    colour_indices,
+    direction_from_ends,
+    display_grid,
+    nearest_coordinate_bins,
+    non_uniform_axis,
+    planned_axis_frame,
+    sweep_direction,
+    viridis_rgb,
+    viridis_rgb_grid,
+)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([], UNKNOWN_DIRECTION),
+        ([3.0, 3.0, 3.0], UNKNOWN_DIRECTION),
+        # Two distinct values cannot separate a one-step sweep from flicker.
+        ([0.0, 0.0, 1.0, 1.0], UNKNOWN_DIRECTION),
+        ([9.0, 9.0, 8.0], UNKNOWN_DIRECTION),
+        ([0.0, 1.0, 2.0], ASCENDING),
+        ([9.0, 8.0, 8.0, 7.0], DESCENDING),
+        # One-LSB read-back flicker at the start does not decide.
+        ([0.0, -0.001, -0.001, 1.0, 2.0], ASCENDING),
+        # A sweep that turns back mid-run keeps its overall direction.
+        ([0.0, 1.0, 2.0, 3.0, 2.0, 1.0], ASCENDING),
+        # A completed serpentine row returns to its start: unknown.
+        ([0.0, 1.0, 2.0, 2.0, 1.0, 0.0], UNKNOWN_DIRECTION),
+        (np.array([2**60 + 2, 2**60 + 1, 2**60], dtype=object), DESCENDING),
+    ],
+)
+def test_sweep_direction_compares_the_first_and_latest_values(values, expected):
+    assert sweep_direction(values) == expected
+
+
+def test_direction_from_ends_needs_three_distinct_values():
+    assert direction_from_ends(0.0, 5.0, 2) == UNKNOWN_DIRECTION
+    assert direction_from_ends(0.0, 5.0, 3) == ASCENDING
+    assert direction_from_ends(5.0, 0.0, 3) == DESCENDING
+    assert direction_from_ends(1.0, 1.0, 9) == UNKNOWN_DIRECTION
+
+
+@pytest.mark.parametrize(
+    ("observed", "planned", "direction", "expected"),
+    [
+        (10, 10, UNKNOWN_DIRECTION, AxisFrame(10, 0)),
+        (3, 10, ASCENDING, AxisFrame(10, 0)),
+        (3, 10, DESCENDING, AxisFrame(10, 7)),
+        (1, 10, UNKNOWN_DIRECTION, AxisFrame(1, 0)),
+        (3, 10, UNKNOWN_DIRECTION, AxisFrame(3, 0)),
+    ],
+)
+def test_planned_axis_frame_reserves_the_unreached_end(observed, planned, direction, expected):
+    assert planned_axis_frame(observed, planned, direction) == expected
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.linspace(-3.0, 7.0, 1001),
+        np.array([0.0, 1.0, 0.5, 255 / 256, 1 / 256, 0.25, np.nextafter(1.0, 0.0)]),
+        np.array([4.0, 4.0, 4.0]),
+        np.array([-np.finfo(float).max, 0.0, np.finfo(float).max, 1e308]),
+        np.array([1e-300, 2e-300, 3e-300]),
+    ],
+)
+def test_grid_and_single_value_colours_are_identical(values):
+    """The snapshot preview's grid colours equal the trusted renderers' per-cell colours."""
+    low, high = float(values.min()), float(values.max())
+    expected = np.array([viridis_rgb(float(value), low, high) for value in values], dtype=np.uint8)
+    np.testing.assert_array_equal(viridis_rgb_grid(values), expected)
+    assert [_viridis_rgba(float(value), low, high) for value in values] == [
+        (*colour, 255) for colour in expected.tolist()
+    ]
+
+
+def test_non_finite_cells_take_the_missing_colour_and_leave_the_scale_alone():
+    values = np.array([[0.0, np.nan], [np.inf, 1.0], [-np.inf, 0.5]])
+    rgb = viridis_rgb_grid(values)
+    for index in ((0, 1), (1, 0), (2, 0)):
+        assert tuple(rgb[index]) == MISSING_CELL_RGB
+    assert tuple(rgb[0, 0]) == viridis_rgb(0.0, 0.0, 1.0)
+    assert tuple(rgb[1, 1]) == viridis_rgb(1.0, 0.0, 1.0)
+    assert tuple(viridis_rgb_grid(np.full((2, 2), np.nan))[0, 0]) == MISSING_CELL_RGB
+
+
+def test_table_is_matplotlib_viridis_with_the_documented_end_points():
+    assert len(VIRIDIS_RGB) == 256 * 3
+    assert viridis_rgb(0.0, 0.0, 1.0) == (68, 1, 84)
+    assert viridis_rgb(1.0, 0.0, 1.0) == (253, 231, 36)
+    assert viridis_rgb(0.5, 0.0, 1.0) == (32, 144, 140)
+
+
+def test_display_grid_downsamples_by_averaging():
+    grid = np.array([[0.0, 0.0], [100.0, 100.0], [0.0, 0.0], [100.0, 100.0]])
+    np.testing.assert_allclose(display_grid(grid, size=2), np.full((2, 2), 50.0))
+
+
+def test_display_grid_never_fills_gaps():
+    # Previews never invent values, however complete the rest of the grid.
+    mostly_complete = np.arange(16, dtype=float).reshape(4, 4)
+    mostly_complete[1, 1] = np.nan
+    sparse = np.full((4, 4), np.nan)
+    sparse[0, :2] = [1.0, 2.0]
+
+    np.testing.assert_array_equal(display_grid(mostly_complete, size=4), mostly_complete)
+    sparse_display = display_grid(sparse, size=4)
+    assert np.isnan(sparse_display[1:, :]).all()
+    np.testing.assert_array_equal(sparse_display[0, :2], [1.0, 2.0])
+
+
+def test_display_grid_averages_finite_cells_only():
+    grid = np.array([[1.0, np.inf, 3.0, np.nan], [np.nan, np.nan, -np.inf, 5.0]])
+    np.testing.assert_array_equal(display_grid(grid, size=2), [[1.0, 3.0], [np.nan, 5.0]])
+
+
+def test_uniform_and_unknown_axes_stay_in_index_space():
+    grid = np.arange(12.0).reshape(3, 4)
+    assert non_uniform_axis(np.array([0.0, 0.5, 1.0, 1.5]), 4) is None
+    assert non_uniform_axis(np.array([0.0, 10.0]), 2) is None
+    assert non_uniform_axis(None, 4) is None
+    assert non_uniform_axis(np.array([0.0, 2.0, 1.0, 3.0]), 4) is None
+    np.testing.assert_array_equal(
+        display_grid(grid, 2, x=np.array([0.0, 0.5, 1.0, 1.5]), y=np.array([3.0, 4.0, 5.0])),
+        display_grid(grid, 2),
+    )
+
+
+def test_non_uniform_axis_is_resampled_at_physical_widths():
+    # Edges at -0.5, 0.5, 1.5, 6 and 14: physical widths 1, 1, 4.5 and 8.
+    x = np.array([0.0, 1.0, 2.0, 10.0])
+    columns = display_grid(np.array([[10.0, 20.0, 30.0, 40.0]]), 29, x=x)[0]
+    assert columns.shape == (29,)
+    # 29 pixels over 14.5 units: two pixels per unit.
+    np.testing.assert_array_equal(columns, [10.0] * 2 + [20.0] * 2 + [30.0] * 9 + [40.0] * 16)
+
+
+def test_non_uniform_axis_averages_cells_sharing_a_pixel():
+    x = np.array([0.0, 0.1, 0.2, 10.0])
+    columns = display_grid(np.array([[1.0, 2.0, np.nan, 7.0]]), 4, x=x)[0]
+    # The three closely spaced centres share the first pixel; NaN is skipped.
+    assert columns[0] == 1.5
+    np.testing.assert_array_equal(columns[1:], [7.0, 7.0, 7.0])
+
+
+def test_nearest_coordinate_bins_follows_positions():
+    positions = [0.0, 0.001, 0.5, 1.0]
+    # Pixel 1 (0.25) is nearer 0.001; pixel 3 (0.75) ties and takes the lower bin.
+    assert nearest_coordinate_bins(5, positions) == (0, 1, 2, 2, 3)
+    assert nearest_coordinate_bins(1, positions) == (2,)
+
+
+def test_grid_colour_indices_match_the_scalar_index():
+    fractions = np.concatenate([
+        np.linspace(-0.5, 1.5, 4001),
+        [0.0, 1.0, 255 / 256, np.nextafter(255 / 256, 0.0), 1 / 256, np.nextafter(1 / 256, 0.0),
+         np.nextafter(1.0, 0.0), np.nextafter(0.0, 1.0)],
+    ])
+    assert colour_indices(fractions).tolist() == [colour_index(float(value)) for value in fractions]

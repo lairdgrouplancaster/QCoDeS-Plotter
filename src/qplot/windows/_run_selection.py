@@ -16,11 +16,17 @@ Invariants kept by every operation:
   closing policy never sees it as still selected.
 * The fence only moves forward; restoring a snapshot does not move it.
 
-Three operations deliberately leave the selection partly cleared, preserving
+Losing the dataset is not losing the run. ``detach_dataset`` drops a dataset
+whose handle is discarded, for example when its SQLite sidecars changed, and
+keeps the run ID and GUID: the run is still the one the window shows, and run
+actions reload it from the current source.
+
+Two operations deliberately leave the selection partly cleared, preserving
 their callers' behaviour: ``forget_run_identity`` keeps the dataset while a
 staged database view is published or rolled back, and
-``release_replaced_dataset`` and ``forget_discarded_dataset`` clear the run ID
-but keep the GUID.
+``release_replaced_dataset`` clears the run ID but keeps the GUID while a
+replaced database's consumers are released; the replacement reload then clears
+the selection.
 """
 
 from __future__ import annotations
@@ -133,7 +139,10 @@ class RunSelection:
         return self._close_dataset(previous, context=SELECTED_DATASET_CLEANUP)
 
     def detach_dataset(self, dataset: object | None) -> bool:
-        """Detach ``dataset`` without closing it if it is the selected one."""
+        """Detach ``dataset`` without closing it if it is the selected one.
+
+        The run ID and GUID are kept. The caller owns closing the dataset.
+        """
         if self._dataset is not dataset:
             return False
         self._detach()
@@ -149,19 +158,12 @@ class RunSelection:
         self._guid = None
 
     def release_replaced_dataset(self) -> None:
-        """Release a dataset whose database was replaced, keeping the GUID."""
+        """Release a dataset whose database was replaced, keeping the GUID.
+
+        The replacement reload that follows clears the whole selection.
+        """
         self.release_dataset()
         self._run_id = None
-
-    def forget_discarded_dataset(self, dataset: object | None) -> bool:
-        """Drop a dataset whose handle is being discarded, keeping the GUID.
-
-        The handle's owner closes the dataset, so it is not offered here.
-        """
-        if not self.detach_dataset(dataset):
-            return False
-        self._run_id = None
-        return True
 
     def snapshot(self) -> RunSelectionSnapshot:
         return RunSelectionSnapshot(self._run_id, self._guid, self._dataset, self._dataset_key)
