@@ -181,10 +181,15 @@ clearing, attaching or rebinding a dataset, releasing it, and capturing and
 restoring a snapshot for database-view rollback. The dataset and its key change
 together, attaching a dataset adopts its key's GUID, and a released dataset is
 detached before the window's closing policy, supplied once at construction,
-decides whether to close it. Three operations deliberately clear only part of
-the selection, preserving existing behaviour: a staged database publication
-keeps the dataset until it commits or rolls back, and replaced or discarded
-datasets clear the run ID but keep the GUID. The module has no Qt dependency.
+decides whether to close it. Losing the dataset does not deselect the run:
+when a cached handle is discarded, for example because its SQLite sidecars
+changed, the selection detaches its dataset and keeps the run ID and GUID, so
+run actions reload the run the window still shows. Two operations deliberately
+clear only part of the selection, preserving existing behaviour: a staged
+database publication keeps the dataset until it commits or rolls back, and a
+replaced database's dataset is released with the run ID while the GUID remains
+until the replacement reload clears the selection. The module has no Qt
+dependency.
 
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:

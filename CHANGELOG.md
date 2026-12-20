@@ -19,6 +19,13 @@ a reference.
 - Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
   file, matching the limit already enforced by Preferences and when plotting.
 
+### Fixed
+
+- Keep the selected run selected when qPlot discards a cached copy of its data
+  because the database's SQLite sidecar files changed, for example when a
+  writer starts a transaction. **Plot** and **Export CSV…** no longer ask for a
+  Run ID while the run is still shown in the Run field and the run table.
+
 ## 1.7.0
 
 You can now explore a 3D measurement one slice at a time, compare a frozen
