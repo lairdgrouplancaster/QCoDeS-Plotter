@@ -51,7 +51,11 @@ import numpy as np
 
 from qplot.datahandling.complex_data import project_complex
 from qplot.tools.finite_means import FiniteBinMeans
-from qplot.tools.heatmap_geometry import bounded_grid_shape, spatial_axis_bins
+from qplot.tools.heatmap_geometry import (
+    MAX_AGGREGATED_HEATMAP_CELLS,
+    bounded_grid_shape,
+    spatial_axis_bins,
+)
 
 CancellationCheck = Callable[[], None]
 
@@ -296,6 +300,7 @@ def planned_axis_groupings(
     observations: int,
     cropped: bool = False,
     observed_counts: tuple[int, int] | None = None,
+    coordinates: tuple[np.ndarray, np.ndarray] | None = None,
     check_cancelled: CancellationCheck = _not_cancelled,
 ) -> tuple[PlannedAxisGrouping, PlannedAxisGrouping]:
     """Group both axes against a planned ``(x_count, y_count)``.
@@ -327,12 +332,74 @@ def planned_axis_groupings(
             return PlannedAxisGrouping(count, observed, reason=UNAVAILABLE_DISTINCT_REASON)
         return group_planned_axis(values, count, complete=complete, check_cancelled=check_cancelled)
 
-    return grouping(0), grouping(1)
+    proposals = (grouping(0), grouping(1))
+    if coordinates is None:
+        return proposals
+    check = PlannedGridCheck(proposals, unique)
+    check.add(*coordinates, check_cancelled)
+    return check.finish(observations)
 
 
 def without_groups(grouping: PlannedAxisGrouping, reason: str) -> PlannedAxisGrouping:
     """Keep an axis exact when a reader cannot express its accepted groups."""
     return PlannedAxisGrouping(grouping.planned_count, grouping.observed_count, reason=reason)
+
+
+def reject_planned_grid(groupings, reason):
+    """Reject the whole proposal. Either dimension could explain a collision."""
+    return tuple(without_groups(item, reason) if item.groups is not None else item for item in groupings)
+
+
+COLLISION_REASON = "multiple observations would occupy the same planned cell"
+
+
+class PlannedGridCheck:
+    """Check paired observations before committing to either inferred axis.
+
+    Mark at most one byte per candidate cell, independently of source length.
+    Counting the marks once also catches collisions across pages and chunks.
+    """
+
+    def __init__(self, groupings, unique):
+        self.groupings = groupings
+        self.unique = unique
+        self.occupied: np.ndarray | None = None
+        if not any(item.groups is not None for item in groupings):
+            return
+        shape = tuple(item.groups.count if item.groups is not None else item.observed_count
+                      for item in groupings)
+        if any(item.attempted and item.groups is None for item in groupings):
+            self.groupings = reject_planned_grid(groupings, "the other axis could not be resolved")
+        elif math.prod(shape) > MAX_AGGREGATED_HEATMAP_CELLS or any(axis is None for axis in unique):
+            self.groupings = reject_planned_grid(groupings, "too many cells to check the proposed grid")
+        else:
+            self.occupied = np.zeros(shape, dtype=bool)
+
+    @property
+    def required(self) -> bool:
+        return self.occupied is not None
+
+    def add_rows(self, rows, check_cancelled):
+        if rows:
+            x, y = np.asarray(rows, dtype=float).T
+            self.add(x, y, check_cancelled)
+
+    def add(self, x, y, check_cancelled):
+        if self.occupied is None:
+            return
+        for start in range(0, x.size, 32_768):
+            check_cancelled()
+            indices = []
+            for values, item, axis in zip((x, y), self.groupings, self.unique, strict=True):
+                chunk = values[start:start + 32_768]
+                indices.append(item.groups.indices(chunk) if item.groups is not None
+                               else exact_axis_indices(chunk, axis))
+            self.occupied[tuple(indices)] = True
+
+    def finish(self, observations) -> tuple[PlannedAxisGrouping, PlannedAxisGrouping]:
+        if self.occupied is not None and np.count_nonzero(self.occupied) != observations:
+            return reject_planned_grid(self.groupings, COLLISION_REASON)
+        return self.groupings
 
 
 def choose_bin_shape(

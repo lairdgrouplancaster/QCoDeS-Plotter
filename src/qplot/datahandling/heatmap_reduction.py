@@ -6,6 +6,7 @@ from fractions import Fraction
 import numpy as np
 
 from qplot.tools.heatmap_geometry import spatial_axis_bins
+from qplot.tools.heatmap_gridding import reject_planned_grid
 
 
 def spatial_group(column, lower, upper, count, bins):
@@ -52,6 +53,29 @@ def planned_group(column, thresholds):
     if len(expression.encode("utf-8")) > MAX_PLANNED_GROUP_SQL_BYTES:
         return None
     return expression, tuple(bindings)
+
+
+def planned_sql_axes(columns, groupings):
+    """Keep the two SQL readers on the same bounded assignment policy."""
+    expressions: list[tuple[str, tuple] | None] = []
+    for column, item in zip(columns, groupings, strict=True):
+        if item.groups is None:
+            expressions.append(None)
+            continue
+        expression = planned_group(column, item.groups.thresholds)
+        if expression is None:
+            return reject_planned_grid(groupings, PLANNED_GROUP_SQL_LIMIT_REASON), (None, None)
+        expressions.append(expression)
+    return groupings, tuple(expressions)
+
+
+def planned_coordinate_pages(table, columns, where, bindings, watermark):
+    """Check paired coordinates before aggregation discards evidence of collisions."""
+    page = 32_768
+    sql = (f"SELECT {columns[0]}, {columns[1]} FROM {table} "
+           f"WHERE id>? AND id<=? AND {where} LIMIT ?")
+    for start in range(0, watermark, page):
+        yield sql, (start, min(start + page, watermark), *bindings, page)
 
 
 def mean_needs_replay(total, count, minimum, maximum, integer, fractional):

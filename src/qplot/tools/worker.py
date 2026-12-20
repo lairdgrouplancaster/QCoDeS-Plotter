@@ -23,9 +23,9 @@ from qplot.datahandling.file_identity import (
     database_sidecar_identities,
 )
 from qplot.datahandling.heatmap_reduction import (
-    PLANNED_GROUP_SQL_LIMIT_REASON,
     grouped_means,
-    planned_group,
+    planned_coordinate_pages,
+    planned_sql_axes,
     spatial_group,
 )
 from qplot.datahandling.numeric_samples import (
@@ -52,7 +52,7 @@ from qplot.datahandling.trusted_heatmap import (
 from qplot.datahandling.trusted_live import TrustedLiveSourceChangedError
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_geometry import spatial_singleton_spans
-from qplot.tools.heatmap_gridding import without_groups
+from qplot.tools.heatmap_gridding import PlannedGridCheck
 from qplot.tools.operation_registry import OperationExecutionError
 from qplot.tools.plot_processing import (
     CANCELLATION_CHUNK_SIZE as CANCELLATION_CHUNK_SIZE,
@@ -1158,7 +1158,7 @@ class loader(QtCore.QRunnable):
                     conn,
                     where_sql,
                     parameters,
-                    range_summary,
+                    range_summary, rowid_max,
                     )
 
             self.sampled_heatmap_source = False
@@ -1192,7 +1192,7 @@ class loader(QtCore.QRunnable):
             conn,
             finite_where_sql,
             (),
-            summary,
+            summary, rowid_max,
             )
 
 
@@ -1385,11 +1385,21 @@ class loader(QtCore.QRunnable):
                        for values in unique)
         # Read-back coordinates may be grouped to the planned shape from the
         # retained distinct values; a saturated axis is binned as before.
+        distinct = tuple(None if values is None else np.array(sorted(values), dtype=float) for values in unique)
         groupings = self.processing.planned_axis_groupings(
-            tuple(None if values is None else np.array(sorted(values), dtype=float) for values in unique),
-            observations=matching_count, cropped=bool(self.processing.selected_heatmap_ranges()),
+            distinct, observations=matching_count, cropped=bool(self.processing.selected_heatmap_ranges()),
             observed_counts=counts,
         )
+        check = PlannedGridCheck(groupings, distinct)
+        if check.required:
+            self._complex_parts = []
+            self._complex_parts_bytes = 0
+            with closing(self._array_heatmap_chunks(conn)) as chunks:
+                for _size, arrays in chunks:
+                    x, y, _ = self.processing.visible_heatmap_values(arrays)
+                    check.add(x, y, self._check_cancelled)
+        groupings = check.finish(matching_count)
+        self.processing.record_planned_binning(groupings)
         groups = tuple(grouping.groups for grouping in groupings)
         self.processing.record_streamed_planned_groups(groups)
         bins = self.processing._bounded_grid_shape(
@@ -1500,6 +1510,7 @@ class loader(QtCore.QRunnable):
             where_sql,
             parameters,
             summary: _HeatmapSpatialSummary,
+            watermark,
             ):
         if (
                 summary.matching_rows <= 0
@@ -1520,21 +1531,17 @@ class loader(QtCore.QRunnable):
         z_column = _sqlite_identifier(self.param.name)
         columns = (x_column, y_column)
         counts = (summary.x_count, summary.y_count)
-        groupings = list(self._planned_sql_groupings(conn, where_sql, parameters, summary))
-        groups = [grouping.groups for grouping in groupings]
-        expressions: list = [None, None]
-        while True:
-            x_bins, y_bins = self.processing._bounded_grid_shape(*counts, planned=tuple(groups))
-            unexpressed = [(axis, axis_groups) for axis, axis_groups in enumerate(groups)
-                           if axis_groups is not None and (x_bins, y_bins)[axis] >= axis_groups.count
-                           and expressions[axis] is None]
-            if not unexpressed:
-                break
-            axis, axis_groups = unexpressed[0]
-            expressions[axis] = planned_group(columns[axis], axis_groups.thresholds)
-            if expressions[axis] is None:
-                groupings[axis] = without_groups(groupings[axis], PLANNED_GROUP_SQL_LIMIT_REASON)
-                groups[axis] = None
+        groupings, distinct = self._planned_sql_groupings(conn, where_sql, parameters, summary)
+        groupings, expressions = planned_sql_axes(columns, groupings)
+        check = PlannedGridCheck(groupings, distinct)
+        if check.required:
+            for sql, bindings in planned_coordinate_pages(table, columns, where_sql, parameters, watermark):
+                self._check_cancelled()
+                with closing(conn.execute(sql, bindings)) as cursor:
+                    check.add_rows(cursor.fetchall(), self._check_cancelled)
+        groupings = check.finish(summary.matching_rows)
+        groups = tuple(grouping.groups for grouping in groupings)
+        x_bins, y_bins = self.processing._bounded_grid_shape(*counts, planned=groups)
         self.processing.record_planned_binning(groupings)
         self.processing.record_streamed_planned_groups(groups)
 
@@ -1646,17 +1653,19 @@ class loader(QtCore.QRunnable):
     def _planned_sql_groupings(self, conn, where_sql, parameters, summary):
         """Group read-back axes to the planned shape with bounded DISTINCT reads.
 
-        Only an axis with more distinct coordinates than planned, and no more
-        than ``MAX_ARRAY_HEATMAP_AXIS_VALUES``, reads its distinct values.
+        Both axes supply indices for the cell check, only when one exceeds
+        its plan and both fit within the distinct-value budget.
         """
         planned = self.processing.planned_axis_counts()
         table = _sqlite_identifier(self.table_name)
         unique: list[np.ndarray | None] = [None, None]
         counts = (summary.x_count, summary.y_count)
+        needed = (planned is not None and max(counts) <= MAX_ARRAY_HEATMAP_AXIS_VALUES
+                  and any(counts[i] > planned[i] for i in (0, 1)))
         for axis, name in enumerate(("x", "y")):
-            if (planned is None or counts[axis] <= planned[axis]
-                    or counts[axis] > MAX_ARRAY_HEATMAP_AXIS_VALUES):
-                continue
+            if not needed:
+                break
+            self._check_cancelled()
             column = _sqlite_identifier(self.axes_dict[name])
             values = []
             with closing(conn.execute(
@@ -1667,11 +1676,12 @@ class loader(QtCore.QRunnable):
                         self._check_cancelled()
                     values.append(value)
             unique[axis] = np.array(sorted(values), dtype=float)
-        return self.processing.planned_axis_groupings(
+        groupings = self.processing.planned_axis_groupings(
             tuple(unique), observations=summary.matching_rows,
             cropped=bool(self.processing.selected_heatmap_ranges()),
             observed_counts=counts,
         )
+        return groupings, unique
 
 
     def _selected_parameter_row_count(self, conn):

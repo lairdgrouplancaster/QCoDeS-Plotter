@@ -11,16 +11,16 @@ import numpy as np
 
 from qplot.tools.heatmap_geometry import MAX_AGGREGATED_HEATMAP_CELLS
 from qplot.tools.heatmap_gridding import (
+    PlannedGridCheck,
     choose_bin_shape,
     planned_axis_groupings,
-    without_groups,
 )
 from qplot.tools.operation_registry import OperationExecutionError
 
 from .heatmap_reduction import (
-    PLANNED_GROUP_SQL_LIMIT_REASON,
     mean_needs_replay,
-    planned_group,
+    planned_coordinate_pages,
+    planned_sql_axes,
     spatial_group,
 )
 from .trusted_live import (
@@ -170,26 +170,21 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     # Use the same geometry as the existing SQL heatmap renderer. Read-back
     # coordinates may be grouped to the planned shape from the distinct
     # values already retained by the scan; a saturated axis stays as before.
-    groupings = list(planned_axis_groupings(
-        tuple(None if values is None else np.array(sorted(values), dtype=float) for values in unique),
-        plan.planned, observations=matching, cropped=any(limits is not None for limits in plan.ranges),
+    distinct = tuple(None if values is None else np.array(sorted(values), dtype=float) for values in unique)
+    groupings = planned_axis_groupings(
+        distinct, plan.planned, observations=matching, cropped=any(limits is not None for limits in plan.ranges),
         observed_counts=counts, check_cancelled=executor.check_cancelled,
-    ))
-    groups = [grouping.groups for grouping in groupings]
-    expressions: list = [None, None]
-    while True:
-        bins = choose_bin_shape(counts, max_cells=plan.max_cells, exact=exact, planned=tuple(groups))
-        unexpressed = [(axis, axis_groups) for axis, axis_groups in enumerate(groups)
-                       if axis_groups is not None and bins[axis] >= axis_groups.count
-                       and expressions[axis] is None]
-        if not unexpressed:
-            break
-        axis, axis_groups = unexpressed[0]
-        expressions[axis] = planned_group((x, y)[axis], axis_groups.thresholds)
-        if expressions[axis] is None:
-            # Too many groups for one bounded query: keep the axis as before.
-            groupings[axis] = without_groups(groupings[axis], PLANNED_GROUP_SQL_LIMIT_REASON)
-            groups[axis] = None
+    )
+    groupings, expressions = planned_sql_axes((x, y), groupings)
+    check = PlannedGridCheck(groupings, distinct)
+    if check.required:
+        for sql, bindings in planned_coordinate_pages(table, (x, y), valid, range_bindings, watermark):
+            executor.check_cancelled()
+            check.add_rows(executor.query(sql, bindings).rows, executor.check_cancelled)
+            yield
+    groupings = check.finish(matching)
+    groups = tuple(grouping.groups for grouping in groupings)
+    bins = choose_bin_shape(counts, max_cells=plan.max_cells, exact=exact, planned=groups)
     if bins[0] * bins[1] > MAX_NUMERIC_HEATMAP_CELLS:
         raise TrustedLiveResultLimitError(
             "The numeric heatmap exceeds its bounded aggregation memory budget. "
@@ -211,9 +206,8 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             groups_sql.append(expression)
             group_bindings.extend(bindings)
         elif exact[axis] and size >= counts[axis]:
-            values = unique[axis]
-            assert values is not None
-            centres = np.array(sorted(values), dtype=float)
+            centres = distinct[axis]
+            assert centres is not None
             axes.append(centres)
             groups_sql.append(name)
         else:

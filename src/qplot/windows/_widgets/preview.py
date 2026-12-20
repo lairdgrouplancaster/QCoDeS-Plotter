@@ -2559,7 +2559,8 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
         # setpoints as the plot does; anything else cannot be placed in
         # acquisition order, so leave it to the unique or binned grid.
         groupings = planned_axis_groupings(
-            (xs, ys), (shape[1], shape[0]), observations=int(x.size), check_cancelled=check_cancelled,
+            (xs, ys), (shape[1], shape[0]), observations=int(x.size), coordinates=(x, y),
+            check_cancelled=check_cancelled,
         )
         if any(grouping.attempted and grouping.groups is None for grouping in groupings):
             return None

@@ -691,7 +691,7 @@ class PlotProcessor:
         groups: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] = (None, None)
         if planned:
             groupings = self.planned_axis_groupings(
-                (unique_x, unique_y), observations=int(z_data.size),
+                (unique_x, unique_y), observations=int(z_data.size), coordinates=(x_data, y_data),
                 cropped=bool(self.selected_heatmap_ranges()),
             )
             groups = (groupings[0].groups, groupings[1].groups)
@@ -921,7 +921,7 @@ class PlotProcessor:
         return None if shape is None else (int(shape[1]), int(shape[0]))
 
     def planned_axis_groupings(
-        self, unique, *, observations, cropped=False, observed_counts=None,
+        self, unique, *, observations, cropped=False, observed_counts=None, coordinates=None,
     ) -> tuple[PlannedAxisGrouping, PlannedAxisGrouping]:
         """Group read-back coordinates to the planned shape and record the outcome.
 
@@ -930,7 +930,7 @@ class PlotProcessor:
         """
         groupings = planned_axis_groupings(
             unique, self.planned_axis_counts(), observations=observations,
-            cropped=cropped, observed_counts=observed_counts,
+            cropped=cropped, observed_counts=observed_counts, coordinates=coordinates,
             check_cancelled=self._check_cancelled,
         )
         self.record_planned_binning(groupings)
@@ -1382,7 +1382,7 @@ class PlotProcessor:
         # Read-back coordinates grouped to the planned shape allocate one
         # cell per group, so the cell-count threshold counts groups.
         groupings = self.planned_axis_groupings(
-            (unique_x, unique_y), observations=int(z_data.size),
+            (unique_x, unique_y), observations=int(z_data.size), coordinates=(x_data, y_data),
         )
         groups = (groupings[0].groups, groupings[1].groups)
         cells = 1
