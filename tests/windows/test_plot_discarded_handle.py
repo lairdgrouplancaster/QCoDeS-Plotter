@@ -58,6 +58,14 @@ def _loaded(window):
     return not window._database_load_active and not detail_channel(window).active
 
 
+def _settled(window, count):
+    """Every plot has drawn its completed run and stopped polling its source."""
+    return len(window.windows) == count and all(
+        not plot.worker.running and not plot.monitor.isActive()
+        for plot in window.windows
+    )
+
+
 @pytest.fixture
 def open_stale_plot(tmp_path, main, monkeypatch):
     """Keep run 2's plots open across a writer's new rollback journal."""
@@ -75,7 +83,9 @@ def open_stale_plot(tmp_path, main, monkeypatch):
                                                 show_status(message, *args)))
 
     window.openPlot(second)
-    wait_for(lambda: errors or len(window.windows) == 2)
+    # A plot still polling would itself see the journal below and reload the
+    # database before any action could look the run up.
+    wait_for(lambda: errors or _settled(window, 2))
     assert not errors
 
     # The test is QCoDeS's writer here: its open transaction creates the
