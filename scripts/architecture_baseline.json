@@ -566,9 +566,6 @@
     "test-private-default-lookup": 2,
     "test-private-write": 3
   },
-  "tests/support/plot_refresh.py": {
-    "test-private-write": 1
-  },
   "tests/support/widgets/preview_jobs.py": {
     "test-private-write": 1
   },

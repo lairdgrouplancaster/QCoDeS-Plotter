@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from PyQt6 import QtCore, QtWidgets, sip
 
 from qplot.windows._plot_refresh import PlotRefreshMixin
@@ -25,6 +26,22 @@ class _RefreshHarness(PlotRefreshMixin, QtWidgets.QMainWindow):
 
     def refreshWindow(self, force=False):
         self.refreshes.append(force)
+
+
+def test_fixture_replacement_cancels_previous_work_through_real_admission(qapplication):
+    window = _RefreshHarness()
+    calls = []
+    try:
+        set_plot_worker(window, SimpleNamespace(running=True, cancel=lambda: calls.append("cancel")))
+        successor = SimpleNamespace(running=False)
+        set_plot_worker(window, successor)
+        assert calls == ["cancel"]
+        assert window.worker is successor
+        set_plot_worker(window, None)
+        with pytest.raises(AttributeError):
+            _ = window.worker
+    finally:
+        window.deleteLater()
 
 
 def test_queued_refresh_waits_for_replacement_worker_without_busy_polling(qapplication):
