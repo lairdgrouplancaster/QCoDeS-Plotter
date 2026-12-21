@@ -543,8 +543,8 @@ be tested without constructing Qt widgets.
 `src/qplot/windows/_widgets/preview.py` creates and renders run preview
 thumbnails. It also handles preview selection and drag payloads. Trusted
 sessions receive decoded Stage 5C images from the bridge; retained compatibility
-paths may still use the bounded legacy preview queue. For heatmaps it keeps the
-SQL access and QImage assembly. `tools/preview_gridding.py` owns the sampled
+paths may still use the bounded legacy preview queue. The widget assembles
+the QImage. `tools/preview_gridding.py` owns the sampled
 grid, row and cell budgets and spatial grid dimensions. `tools/preview_raster.py`
 owns precision-preserving conversion and display policy (see
 [Heatmap preview semantics](#heatmap-preview-semantics)).
@@ -1535,8 +1535,13 @@ Paths:
   Setpoints that fit the preview retain their centres for rendering,
   including an exact companion axis. Where a grouped axis exceeds the pixel
   budget, SQL reduces whole group indices to pixels after assignment.
-  Both SQL and streaming means use the same assignments. Without an accepted
-  proposal the original spatial bins and framing apply.
+  `datahandling/snapshot_heatmap.py` prepares one plan containing the bound
+  query, offsets, shape and available centres. Both SQL and streamed means
+  reuse that plan. Streaming runs only when SQLite cannot start the grouped
+  query because the result has too many columns or temporary storage is full.
+  Planning errors, interruptions and failed exact replay propagate to the
+  worker. Without an accepted proposal the original spatial bins and framing
+  apply.
 
 Each attempted axis's outcome (planned count, observed count, and groups or
 the fallback reason) is kept in `heatmap_planned_binning`. The resolution

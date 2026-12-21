@@ -1,6 +1,7 @@
 """Numerical rules shared by paged SQL, snapshot plots and spatial previews."""
 
 import math
+import sqlite3
 from fractions import Fraction
 
 import numpy as np
@@ -160,19 +161,31 @@ def mean_needs_replay(total, count, minimum, maximum, integer, fractional):
     )
 
 
+class GroupedQueryUnavailable(sqlite3.OperationalError):
+    """SQLite cannot execute this grouped projection within its limits."""
+
+
 def grouped_means(cursor, source, parameters, check_cancelled):
     """Reduce one private snapshot. Retain at most one entry per occupied bin.
 
     The source selects x_group, y_group and z_value. Exact means stay rational
     until the caller selects physical plot units or relative preview colours.
     """
-    cursor.execute(
-        "SELECT x_group, y_group, AVG(z_value), COUNT(*), "
-        "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
-        "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
-        + source + ") GROUP BY x_group, y_group ORDER BY y_group, x_group",
-        parameters,
-    )
+    try:
+        cursor.execute(
+            "SELECT x_group, y_group, AVG(z_value), COUNT(*), "
+            "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
+            "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
+            + source + ") GROUP BY x_group, y_group ORDER BY y_group, x_group",
+            parameters,
+        )
+    except sqlite3.OperationalError as error:
+        # A GROUP BY can exhaust temporary storage or exceed the result
+        # column limit even when the three-column source still fits.
+        if (getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+                or str(error) == "too many columns in result set"):
+            raise GroupedQueryUnavailable(str(error)) from error
+        raise
     xs, ys, means = [], [], []
     replay = {}
     rows = 0

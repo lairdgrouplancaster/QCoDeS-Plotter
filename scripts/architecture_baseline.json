@@ -607,7 +607,6 @@
     "test-private-write": 2
   },
   "tests/widgets/test_run_details.py": {
-    "test-private-monkeypatch": 1,
     "test-private-write": 12
   },
   "tests/widgets/test_run_list.py": {

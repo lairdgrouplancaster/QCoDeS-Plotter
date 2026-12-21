@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from PyQt6 import QtGui
 
+from qplot.datahandling import snapshot_heatmap
 from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.datahandling.trusted_derived_rendering import render_trusted_derived_payload
 from qplot.datahandling.trusted_query_types import (
@@ -226,9 +227,9 @@ def test_large_path_without_an_id_column_does_not_reserve_future_rows(qapplicati
             patch.object(preview_gridding, "MAX_PREVIEW_ROWS", 100),
             patch.object(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4),
         ):
-            grid = preview_module._spatial_mean_preview_grid(
+            grid = snapshot_heatmap.spatial_preview(
                 cursor, "results", "signal", x_axis="fast_x", y_axis="slow_y", grid_shape=(10, 10), size=40,
-            )
+            ).values
     finally:
         connection.close()
     assert grid.shape == (3, 10)
@@ -404,11 +405,16 @@ def test_cancelled_direction_read_is_not_mistaken_for_an_unknown_direction():
     connection = sqlite3.connect(":memory:")
     try:
         cursor = connection.cursor()
-        cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, slow_y REAL)")
+        cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, slow_y REAL, fast_x REAL DEFAULT 0, signal REAL DEFAULT 1)")
         cursor.executemany("INSERT INTO results (slow_y) VALUES (?)", [(float(value),) for value in range(2000)])
-        connection.set_progress_handler(lambda: 1, 1)
+        queries = []
+        connection.set_trace_callback(queries.append)
+        connection.set_progress_handler(lambda: int(bool(queries) and "ORDER BY id" in queries[-1]), 1)
         with pytest.raises(sqlite3.OperationalError, match="interrupted"):
-            preview_module._sql_sweep_direction(cursor, '"results"', '"slow_y"', "1", 2000)
+            snapshot_heatmap.spatial_preview(
+                cursor, "results", "signal", x_axis="fast_x", y_axis="slow_y", grid_shape=(3000, 1), size=40,
+            )
+        assert "ORDER BY id" in queries[-1]
     finally:
         connection.close()
 

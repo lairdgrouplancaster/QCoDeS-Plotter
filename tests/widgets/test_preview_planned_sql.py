@@ -12,7 +12,7 @@ from qcodes.dataset import (
 )
 from qcodes.dataset.sqlite.database import connect
 
-from qplot.datahandling import heatmap_reduction
+from qplot.datahandling import heatmap_reduction, snapshot_heatmap
 from qplot.datahandling.readonly import load_by_id_read_only
 from qplot.datahandling.readSQL import get_runs_via_sql
 from qplot.tools import preview_gridding
@@ -128,17 +128,39 @@ def _small_scan(tmp_path, monkeypatch, records, shape, size=16, **kwargs):
 
 @pytest.mark.parametrize("streaming", [False, True])
 def test_descending_partial_readbacks_keep_missing_rows(tmp_path, monkeypatch, streaming):
-    if streaming:
-        def fail_group_by(*args):
-            raise sqlite3.OperationalError("GROUP BY unavailable")
-
-        monkeypatch.setattr(preview, "grouped_means", fail_group_by)
     # Each axis is jittered, including the row with no finite readings.
     records = [(y + x * 0.001, [x + y * 0.001], [np.inf if y == 2 else 10.0 * y + x])
                for y in (3, 2, 1) for x in (0, 1, 9)]
-    image = _small_scan(tmp_path, monkeypatch, records, (4, 3))
+    queries = []
+
+    def trace(connection):
+        if connection is not None:
+            if streaming:
+                # Seven planning columns and the raw source fit. Eight
+                # grouped fields exceed the connection's result width.
+                connection.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 7)
+            connection.set_trace_callback(queries.append)
+
+    image = _small_scan(tmp_path, monkeypatch, records, (4, 3), connection_callback=trace)
+    assert any("GROUP BY" in sql for sql in queries) == (not streaming)
+    assert sum("COUNT(DISTINCT" in sql for sql in queries) == 1
+    assert sum("id>" in sql and "id<=" in sql for sql in queries) == 1
     expected = np.array([[np.nan] * 3, [10, 11, 19], [np.nan] * 3, [30, 31, 39]])
     assert image == preview.render_heatmap_grid_preview(expected, size=16, x=[0.002, 1.002, 9.002])
+
+
+def test_plan_failure_is_not_retried_as_an_aggregation_failure(tmp_path, monkeypatch):
+    attempts = []
+
+    def fail(*args, **kwargs):
+        attempts.append(1)
+        raise sqlite3.OperationalError("planning failed")
+
+    monkeypatch.setattr(snapshot_heatmap, "snapshot_planned_axes", fail)
+    records = [(i, np.array([0., 1., 9.]) + i * 0.001, [1, 3, 9]) for i in range(4)]
+    with pytest.raises(sqlite3.OperationalError, match="planning failed"):
+        _small_scan(tmp_path, monkeypatch, records, (4, 3))
+    assert len(attempts) == 1
 
 
 @pytest.mark.parametrize("reason", ["collision", "distinct", "case"])

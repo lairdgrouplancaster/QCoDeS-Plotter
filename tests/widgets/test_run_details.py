@@ -17,6 +17,7 @@ import pytest
 from PyQt6 import QtCore, QtGui, QtTest
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling import snapshot_heatmap
 from qplot.datahandling._trusted_query_metadata import (
     bounded_parameter_presentation,
     bounded_setpoint_presentation,
@@ -2589,7 +2590,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             with patch.object(
                 preview_module,
                 "render_heatmap_grid_preview",
-                side_effect=lambda grid, size: np.array(grid, copy=True),
+                side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
             ):
                 for table_name, table_values in (
                     ("forward_results", values),
@@ -2651,7 +2652,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             with patch.object(
                 preview_module,
                 "render_heatmap_grid_preview",
-                side_effect=lambda grid, size: np.array(grid, copy=True),
+                side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
             ):
                 preview = preview_module._preview_2d(
                     cursor,
@@ -2691,7 +2692,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             with patch.object(
                 preview_module,
                 "render_heatmap_grid_preview",
-                side_effect=lambda grid, size: np.array(grid, copy=True),
+                side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
             ):
                 for table_name, table_values in (
                     ("forward_results", values),
@@ -2742,17 +2743,13 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 "sweep_parameters": ["slow_y", "fast_x"],
             }
             grids = []
+            conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 7)
             with (
-                patch.object(
-                    preview_module,
-                    "_spatial_mean_preview_grid",
-                    side_effect=sqlite3.OperationalError("unsupported"),
-                ),
-                patch.object(preview_module, "log_exception") as logged,
+                patch.object(snapshot_heatmap, "log_exception") as logged,
                 patch.object(
                     preview_module,
                     "render_heatmap_grid_preview",
-                    side_effect=lambda grid, size: np.array(grid, copy=True),
+                    side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
                 ),
             ):
                 for table_name, table_values in (

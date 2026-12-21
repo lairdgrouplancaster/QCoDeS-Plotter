@@ -2,7 +2,6 @@ import json
 import sqlite3
 import threading
 from collections import OrderedDict
-from fractions import Fraction
 from math import isfinite
 from time import monotonic
 from weakref import finalize
@@ -11,6 +10,7 @@ import numpy as np
 from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling import snapshot_heatmap
 from qplot.datahandling._sqlite_identifiers import (
     quote_identifier_text as _sqlite_identifier,
 )
@@ -26,12 +26,6 @@ from qplot.datahandling.file_identity import (
 from qplot.datahandling.file_identity import (
     database_instance as capture_database_instance,
 )
-from qplot.datahandling.heatmap_reduction import (
-    grouped_means,
-    planned_group,
-    snapshot_planned_axes,
-    spatial_group,
-)
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
@@ -42,10 +36,6 @@ from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
 from qplot.tools import preview_gridding
 from qplot.tools.preview_raster import (
-    ASCENDING,
-    MIN_DIRECTION_VALUES,
-    UNKNOWN_DIRECTION,
-    direction_from_ends,
     display_grid,
     normalised_position,
     preview_values,
@@ -1979,19 +1969,14 @@ def _preview_2d(
         check_cancelled=lambda: None,
         ):
     grid_shape = _preview_grid_shape(metadata, parameter)
-    aggregate = _aggregate_large_heatmap_preview(
-        cursor,
-        table_name,
-        metadata,
-        parameter,
-        grid_shape,
-        size,
-        axes=axes,
-        check_cancelled=check_cancelled,
+    aggregate = None
+    if _preview_requires_spatial_aggregation(cursor, table_name, metadata, grid_shape):
+        aggregate = snapshot_heatmap.spatial_preview(
+            cursor, table_name, parameter, x_axis=axes[1], y_axis=axes[0],
+            grid_shape=grid_shape, size=size, check_cancelled=check_cancelled,
         )
     if aggregate is not None:
-        grid, centres = aggregate
-        image = render_heatmap_grid_preview(grid, size=size, **centres)
+        image = render_heatmap_grid_preview(aggregate.values, size=size, x=aggregate.x, y=aggregate.y)
         return {
             "parameter": parameter,
             "axes": list(axes),
@@ -2204,49 +2189,6 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=N
         ).convertToFormat(QtGui.QImage.Format.Format_RGB32)
 
 
-def _aggregate_large_heatmap_preview(
-        cursor,
-        table_name,
-        metadata,
-        parameter,
-        grid_shape,
-        size,
-        *,
-        axes=None,
-        check_cancelled=lambda: None,
-        ):
-    shape = preview_gridding.normalise_grid_shape(grid_shape)
-    if not _preview_requires_spatial_aggregation(
-            cursor,
-            table_name,
-            metadata,
-            shape,
-            ):
-        return None
-
-    if axes is None:
-        axes = _dependencies_from_metadata(metadata).get(parameter, [])
-    if len(axes) < 2:
-        return None
-
-    centres: dict[str, np.ndarray] = {}
-    layout = dict(check_cancelled=check_cancelled, centres=centres, x_axis=axes[1],
-                  y_axis=axes[0], grid_shape=shape, size=size)
-    try:
-        grid = _spatial_mean_preview_grid(cursor, table_name, parameter, **layout)
-    except (InterruptedError, TimeoutError):
-        raise
-    except Exception as error:
-        check_cancelled()
-        log_exception(
-            "SQL preview aggregation failed; using streaming spatial means",
-            error,
-            __name__,
-            )
-        grid = _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, **layout)
-    return None if grid is None else (grid, centres)
-
-
 def _preview_requires_spatial_aggregation(
         cursor,
         table_name,
@@ -2261,7 +2203,7 @@ def _preview_requires_spatial_aggregation(
     if _metadata_result_count(metadata) > row_limit:
         return True
 
-    rowid_span = _rowid_span(cursor, table_name)
+    rowid_span = snapshot_heatmap.rowid_span(cursor, table_name)
     if rowid_span is not None:
         first_rowid, last_rowid = rowid_span
         return last_rowid - first_rowid + 1 > row_limit
@@ -2270,162 +2212,6 @@ def _preview_requires_spatial_aggregation(
     cursor.execute(f"SELECT COUNT(*) FROM {table}")
     row = cursor.fetchone()
     return bool(row and row[0] and int(row[0]) > row_limit)
-
-
-def _spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled=lambda: None, **layout):
-    setup = _spatial_preview_aggregation_setup(
-        cursor, table_name, parameter, check_cancelled=check_cancelled, **layout,
-    )
-    if setup is None:
-        return None
-    source, parameters, full_shape, (row_offset, column_offset) = setup
-    xs, ys, means, _ = grouped_means(cursor, source, parameters, check_cancelled)
-    if not means:
-        return None
-    grid = np.full(full_shape, np.nan)
-    grid[np.asarray(ys) + row_offset, np.asarray(xs) + column_offset] = preview_values(
-        np.asarray(means, dtype=object))
-    return grid
-
-
-def _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled=lambda: None, **layout):
-    """Fallback without GROUP BY. Store only one exact total per occupied bin."""
-    setup = _spatial_preview_aggregation_setup(
-        cursor, table_name, parameter, check_cancelled=check_cancelled, **layout,
-    )
-    if setup is None:
-        return None
-    source, parameters, full_shape, (row_offset, column_offset) = setup
-    totals: dict[tuple[int, int], Fraction] = {}
-    counts = np.zeros(full_shape, dtype=np.int64)
-    cursor.execute(source, parameters)
-    for number, (x, y, value) in enumerate(cursor):
-        if number % 1024 == 0:
-            check_cancelled()
-        key = (y + row_offset, x + column_offset)
-        totals[key] = totals.get(key, 0) + Fraction(value)
-        counts[key] += 1
-    if not totals:
-        return None
-    grid = np.full(full_shape, np.nan, dtype=object)
-    for number, (key, total) in enumerate(totals.items()):
-        if number % 1024 == 0:
-            check_cancelled()
-        grid[key] = total / int(counts[key])
-    return preview_values(grid)
-
-
-def _preview_axis_group(column, low, high, count, bins):
-    # Numeric QCoDeS counters can differ by one at a 60-bit offset. Subtract
-    # in SQLite integer arithmetic before the shared floating-point geometry.
-    # A thumbnail uses relative positions and never publishes physical labels.
-    if (isinstance(low, int) and isinstance(high, int)
-            and max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53
-            and low != high and bins > 1):
-        _, expression, bindings = spatial_group(f"({column} - ?)", 0., float(high - low), count, bins)
-        return expression, (low, *bindings)
-    _, expression, bindings = spatial_group(column, float(low), float(high), count, bins)
-    return expression, bindings
-
-
-def _spatial_preview_aggregation_setup(
-        cursor, table_name, parameter, *, x_axis, y_axis, grid_shape, size, check_cancelled, centres=None,
-        ):
-    table = _sqlite_identifier(table_name)
-    x, y, z = map(_sqlite_identifier, (x_axis, y_axis, parameter))
-    limit = float(np.finfo(float).max)
-    # Rows with finite setpoints define the axes and sweep direction, so a row
-    # whose readings are all missing keeps its place; means need a reading.
-    located = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y))
-    valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
-    cursor.execute(
-        f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
-        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}), COUNT(*) FROM {table} WHERE {located}"
-    )
-    x_min, x_max, x_count, y_min, y_max, y_count, observations = cursor.fetchone()
-    if not x_count or not y_count:
-        return None
-    shape = preview_gridding.normalise_grid_shape(grid_shape)
-
-    expressions = (None, None)
-    axes = (None, None)
-    if shape and (x_count > shape[1] or y_count > shape[0]):
-        check_cancelled()
-        span = _rowid_span(cursor, table_name)
-        check_cancelled()
-        if span is not None:
-            _, expressions, axes = snapshot_planned_axes(
-                cursor, table, (x, y), located, (), counts=(x_count, y_count),
-                planned=shape[::-1], observations=observations, watermark=span[1],
-                check_cancelled=check_cancelled,
-            )
-            if axes[0] is not None and axes[1] is not None:
-                x_count, y_count = len(axes[0]), len(axes[1])
-
-    def direction(column, expression, observed, planned):
-        # Only an incomplete axis needs its sweep direction, and fewer than
-        # three distinct values leave it unknown without reading the table.
-        if shape is None or observed >= planned:
-            return ASCENDING
-        if observed < MIN_DIRECTION_VALUES:
-            return UNKNOWN_DIRECTION
-        # Compare accepted positions before any reduction to pixel indices.
-        position, bindings = expression or (column, ())
-        return _sql_sweep_direction(cursor, table, position, located, observed, bindings)
-
-    directions = (
-        direction(y, expressions[1], y_count, shape[0] if shape else 0),
-        direction(x, expressions[0], x_count, shape[1] if shape else 0),
-    )
-    (full_shape, (rows, columns)), offsets = preview_gridding.spatial_grid_shapes(
-        shape, observed_rows=y_count, observed_columns=x_count, size=size, directions=directions,
-    )
-
-    def axis_sql(index, column, low, high, count, bins):
-        axis = axes[index]
-        expression = expressions[index]
-        if axis is not None and expression is None and count <= bins:
-            # An exact companion axis may also be non-uniform. Each value
-            # except the last is the inclusive upper bound of its own cell.
-            expression = planned_group(column, axis[:-1])
-        if expression is None:
-            return _preview_axis_group(column, low, high, count, bins)
-        if count > bins:
-            # Reduce whole setpoints to pixels, never split a jitter cluster.
-            sql, bindings = expression
-            return f"(({sql}) * ? / ?)", (*bindings, bins, count)
-        if centres is not None and count == full_shape[1 - index]:
-            centres[("x", "y")[index]] = axis
-        return expression
-
-    gx, x_bindings = axis_sql(0, x, x_min, x_max, x_count, columns)
-    gy, y_bindings = axis_sql(1, y, y_min, y_max, y_count, rows)
-    source = (f"SELECT {gx} AS x_group, {gy} AS y_group, {z} AS z_value "
-              f"FROM {table} WHERE {valid}")
-    return source, (*x_bindings, *y_bindings), full_shape, offsets
-
-
-def _sql_sweep_direction(cursor, table, position, valid, distinct_count, bindings=()):
-    """Compare the first and latest acquired positions of one axis.
-
-    Each read walks QCoDeS's ``id`` primary key from one end and stops at
-    the first eligible row. Without an ``id`` column the direction is unknown.
-    """
-    ends = []
-    try:
-        for order in ("", " DESC"):
-            cursor.execute(f"SELECT {position} FROM {table} WHERE {valid} ORDER BY id{order} LIMIT 1", bindings)
-            row = cursor.fetchone()
-            if row is None:
-                return UNKNOWN_DIRECTION
-            ends.append(row[0])
-    except sqlite3.OperationalError as error:
-        # A cancelled preview interrupts SQLite; only a missing id is unknown.
-        if "interrupted" in str(error).lower():
-            raise
-        return UNKNOWN_DIRECTION
-    first, latest = ends
-    return direction_from_ends(first, latest, distinct_count)
 
 
 def _preview_grid_shape(metadata, parameter):
@@ -2469,7 +2255,7 @@ def _select_arrays(
             )
         return _rows_to_float_arrays(rows, len(columns))
 
-    rowid_span = _rowid_span(cursor, table_name)
+    rowid_span = snapshot_heatmap.rowid_span(cursor, table_name)
     if rowid_span is None:
         cursor.execute(
             f"SELECT {selected_columns} FROM {table} LIMIT ?",
@@ -2599,23 +2385,6 @@ def _sample_rowids(first_rowid, last_rowid, max_rows):
     rowids[0] = first_rowid
     rowids[-1] = last_rowid
     return np.unique(rowids)
-
-
-def _rowid_span(cursor, table_name):
-    table = _sqlite_identifier(table_name)
-    try:
-        cursor.execute(f"SELECT MIN(id), MAX(id) FROM {table}")
-        first_rowid, last_rowid = cursor.fetchone()
-    except Exception:
-        return None
-
-    if first_rowid is None or last_rowid is None:
-        return None
-
-    try:
-        return int(first_rowid), int(last_rowid)
-    except (TypeError, ValueError):
-        return None
 
 
 def _metadata_result_count(metadata):
