@@ -22,6 +22,8 @@ from ._plot_refresh_controller import PlotRefreshRequest, PlotRefreshSession
 if TYPE_CHECKING:
     from ._plot_refresh import PlotRefreshMixin
 
+START_RETRY_HINT = "Refresh the plot to retry."
+
 
 class _WorkerCallbacks(QtCore.QObject):
     """Keep callbacks on the window's thread, including trusted-reader completion."""
@@ -30,21 +32,27 @@ class _WorkerCallbacks(QtCore.QObject):
         super().__init__(ui.window)
         self.ui = ui
         self.session = session
+        self.controller = ui.window._refresh_controller()
+
+    @QtCore.pyqtSlot(Exception)
+    def submission_failed(self, error: Exception) -> None:
+        with self.ui.worker_callback():
+            self.controller.submission_failed(self.session, error)
 
     @QtCore.pyqtSlot(bool)
     def finished(self, finished: bool) -> None:
         with self.ui.worker_callback():
-            self.ui.window._refresh_controller().finish(self.session, finished)
+            self.controller.finish(self.session, finished)
 
     @QtCore.pyqtSlot(Exception)
     def error(self, error: Exception) -> None:
         with self.ui.worker_callback():
-            self.ui.window._refresh_controller().error(self.session, error)
+            self.controller.error(self.session, error)
 
     @QtCore.pyqtSlot(str)
     def status(self, message: str) -> None:
         with self.ui.worker_callback():
-            self.ui.window._refresh_controller().status(self.session, message)
+            self.controller.status(self.session, message)
 
 
 class PlotRefreshUi:
@@ -102,6 +110,7 @@ class PlotRefreshUi:
         callbacks = _WorkerCallbacks(self, session)
         self._callbacks[id(worker)] = callbacks
         worker.emitter.finished.connect(callbacks.finished)
+        worker.emitter.submissionFailed.connect(callbacks.submission_failed)
         worker.emitter.errorOccurred.connect(callbacks.error)
         worker.emitter.printer.connect(callbacks.status)
         registry = getattr(getattr(self.window, "threadPool", None), "_qplot_workers", None)
@@ -174,9 +183,16 @@ class PlotRefreshUi:
         log_exception(message, error, __name__)
         window = self.window
         generation = window._refresh_controller().generation
-        window.show_status(f"{message}: {error}", 10_000)
+        detail = str(error)
+        if startup:
+            # Deferred pool submission can fail with the live timer already armed.
+            window.monitor.stop()
+            if detail and not detail.endswith((".", "!", "?")):
+                detail += "."
+            detail = f"{detail} {START_RETRY_HINT}".lstrip()
+        window.show_status(f"{message}: {detail}", 10_000)
         if generation == window._refresh_controller().generation:
-            window.show_plot_state(message, str(error), kind="error")
+            window.show_plot_state(message, detail, kind="error")
 
     def settled(self, session: PlotRefreshSession) -> None:
         window = self.window

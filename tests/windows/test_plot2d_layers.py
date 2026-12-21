@@ -46,6 +46,7 @@ class _SourceWindow(QtCore.QObject):
     monitorIntervalChanged = plotWidget.monitorIntervalChanged
     _can_process_refresh = plotWidget._can_process_refresh
     _refresh_monitor_required = plotWidget._refresh_monitor_required
+    _refresh_controller = plotWidget._refresh_controller
 
     def __init__(
             self,

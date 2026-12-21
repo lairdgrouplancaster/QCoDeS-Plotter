@@ -7,14 +7,41 @@ All operations run on the GUI thread.
 
 from typing import Any
 
+from PyQt6 import QtCore, QtWidgets
+
 from ._plot_lifetime import retire_closed_plot
 from ._refresh_interval import refresh_interval_value, set_refresh_interval
+
+
+class _SourceWarning(QtWidgets.QLabel):
+    """Keep a hidden source's failure visible through unrelated host loads."""
+
+    def __init__(self, source, parent):
+        super().__init__(parent)
+        self.source = source
+        self.setObjectName("plotSourceStartFailure")
+        self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.setMargin(5)
+        self.setText(
+            f"Plot could not start for {source.param.name}. "
+            "Use Refresh runs and live plots in the database window to retry."
+        )
+        source.end_wait.connect(self.sync)
+        source.closed.connect(self.sync)
+        parent.add_source_warning(self)
+        self.sync()
+
+    @QtCore.pyqtSlot()
+    def sync(self):
+        self.setVisible(not self.source.visible and self.source.plot_start_failed)
 
 
 class SourceConsumerRegistration:
     def __init__(self, source: Any) -> None:
         self.source = source
         self._registered = False
+        self._warning: _SourceWarning | None = None
         self._interval_signal: Any = None
         self._interval_slot: Any = None
 
@@ -29,6 +56,10 @@ class SourceConsumerRegistration:
         source = self.source
         source._merged_trace_users = max(int(getattr(source, "_merged_trace_users", 0)), 0) + 1
         self._registered = True
+        from ._plotWin import plotWidget
+
+        if isinstance(source, plotWidget) and isinstance(parent, plotWidget):
+            self._warning = _SourceWarning(source, parent)
         if not getattr(source, "visible", True):
             parent_spinbox = getattr(parent, "spinBox", None)
             source_spinbox = getattr(source, "spinBox", None)
@@ -53,6 +84,10 @@ class SourceConsumerRegistration:
         remaining = max(int(getattr(self.source, "_merged_trace_users", 1)) - 1, 0)
         self.source._merged_trace_users = remaining
         self._registered = False
+        if self._warning is not None:
+            self._warning.hide()
+            self._warning.deleteLater()
+            self._warning = None
         if self._interval_signal is not None:
             try:
                 self._interval_signal.disconnect(self._interval_slot)
