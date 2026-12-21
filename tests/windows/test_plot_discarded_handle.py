@@ -180,7 +180,7 @@ def test_recovery_closes_a_failed_plot_without_retrying_it(open_stale_plot, monk
 
     monkeypatch.setattr(PlotRefreshUi, "submit_worker", fail_target)
     target.refresh_plot_data()
-    assert target.plot_start_failed
+    assert target.plot_retry_required
     assert not target.monitor.isActive()
     target.monitor.timeout.emit()
     assert len(attempts) == 1
@@ -192,7 +192,7 @@ def test_recovery_closes_a_failed_plot_without_retrying_it(open_stale_plot, monk
     reopened = _plot_named(window, first, "signal")
     assert reopened is not target
     wait_for(lambda: reopened.worker.result is not None and not reopened.worker.running)
-    assert not reopened.plot_start_failed
+    assert not reopened.plot_retry_required
     assert len(attempts) == 1
     assert not errors
 

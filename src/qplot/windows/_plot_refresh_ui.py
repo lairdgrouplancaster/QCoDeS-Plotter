@@ -184,12 +184,11 @@ class PlotRefreshUi:
         window = self.window
         generation = window._refresh_controller().generation
         detail = str(error)
-        if startup:
-            # Deferred pool submission can fail with the live timer already armed.
-            window.monitor.stop()
-            if detail and not detail.endswith((".", "!", "?")):
-                detail += "."
-            detail = f"{detail} {START_RETRY_HINT}".lstrip()
+        # Deferred submission and rendering can fail with the timer already armed.
+        window.monitor.stop()
+        if detail and not detail.endswith((".", "!", "?")):
+            detail += "."
+        detail = f"{detail} {START_RETRY_HINT}".lstrip()
         window.show_status(f"{message}: {detail}", 10_000)
         if generation == window._refresh_controller().generation:
             window.show_plot_state(message, detail, kind="error")

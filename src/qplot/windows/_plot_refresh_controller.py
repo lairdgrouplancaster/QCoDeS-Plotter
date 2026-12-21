@@ -61,9 +61,8 @@ class PlotRefreshController:
         # None: no request; False: automatic; True: explicitly forced.
         self.pending: bool | None = None
         self._scheduled: object | None = None
-        # A failed start stays stopped: automatic refreshes and the monitor
-        # must not retry it. Only an explicit request starts the plot again.
-        self.start_failed = False
+        # Startup and display failures both wait for an explicit retry.
+        self.retry_required = False
 
     @property
     def generation(self) -> int:
@@ -118,6 +117,7 @@ class PlotRefreshController:
         self._release(session.worker)
 
     def _failed(self, error: Exception, *, startup: bool) -> None:
+        self.retry_required = True
         quietly(
             lambda: self.host.failed(error, startup=startup),
             "Plot failure feedback failed", __name__,
@@ -129,7 +129,6 @@ class PlotRefreshController:
     def _start_failure(self, session: PlotRefreshSession, error: Exception) -> None:
         if not self.owns(session):
             return
-        self.start_failed = True
         self._failed(error, startup=True)
         if self.owns(session):
             self._settled(session)
@@ -149,7 +148,7 @@ class PlotRefreshController:
         session = PlotRefreshSession(self._fence.advance(), request=request)
         self.session = session
         self._scheduled = None
-        self.start_failed = False
+        self.retry_required = False
         if previous is not None and previous.active:
             previous.active = False
             self._cancel(previous.worker)

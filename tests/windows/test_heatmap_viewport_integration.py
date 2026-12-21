@@ -69,7 +69,13 @@ def test_failed_viewport_render_does_not_advance_range_and_retry_succeeds(
         assert plot._viewport_state is before
         assert plot._heatmap_geometry() is None
         assert plot.plot_state_overlay.title_label.text() == "Plot display failed"
+        # A viewport reload must not retry a failed display on its own.
+        failed_worker = plot.worker
         reload()
+        idle(plot)
+        assert plot.worker is failed_worker
+        assert plot._viewport_state is before
+        plot.refresh_plot_data()
         idle(plot)
         assert plot._heatmap_geometry() is not None
         if return_to_full:

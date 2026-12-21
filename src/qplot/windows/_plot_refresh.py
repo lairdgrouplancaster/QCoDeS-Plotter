@@ -100,9 +100,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
         return controller
 
     @property
-    def plot_start_failed(self) -> bool:
-        """A retained source may have displayed data but no current worker."""
-        return self._refresh_controller().start_failed
+    def plot_retry_required(self) -> bool:
+        """Automatic updates are paused until the user retries the plot."""
+        return self._refresh_controller().retry_required
 
     @property
     def worker(self) -> Any:
@@ -335,8 +335,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _refresh_monitor_required(self, dataset: Any | None = None) -> bool:
         """Keep polling until this plot has committed its terminal display."""
 
-        # A failed start waits for an explicit retry, even for a running run.
-        if self._refresh_controller().start_failed:
+        # A running measurement must also wait for an explicit retry.
+        if self._refresh_controller().retry_required:
             return False
         if dataset is None:
             dataset = self.ds
@@ -521,7 +521,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not self._source_database_is_current():
             return
 
-        if not force and self.plot_start_failed:
+        if not force and self.plot_retry_required:
             return
 
         retry = False
@@ -855,7 +855,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
             if self._refresh_publication_for(worker) is not None:
                 if self._refresh_publication_source_is_current(worker):
                     self._rollback_refresh_publication(worker)
-            if worker is getattr(self, "worker", None):
+            if (worker is getattr(self, "worker", None)
+                    and not self._refresh_controller().publishing(worker)):
                 self.show_plot_state("Plot display failed", kind="error")
             raise
 

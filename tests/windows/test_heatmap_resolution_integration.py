@@ -95,7 +95,7 @@ def test_failed_render_hides_report_and_open_dialog_then_retry_publishes(tmp_pat
             assert plot.heatmap_downsample_button.isHidden()
             assert not dialog.isVisible()
 
-            plot._reload_visible_heatmap_data()
+            plot.refresh_plot_data()
             idle(plot)
             report = plot._heatmap_resolution_report
             assert report is not None

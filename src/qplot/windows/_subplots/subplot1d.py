@@ -128,7 +128,7 @@ class subplot1d(NativePlotDataItem):
         # Wait for data to finish
         # A loader creation failure leaves no worker. Keep the last displayed
         # trace until the source publishes a replacement.
-        if isinstance(from_win, PlotRefreshMixin) and from_win.plot_start_failed:
+        if isinstance(from_win, PlotRefreshMixin) and from_win.plot_retry_required:
             return
         if from_win.worker.running and not source_ready:
             if self._source_update_signal is None:

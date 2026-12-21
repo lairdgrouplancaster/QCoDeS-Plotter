@@ -142,14 +142,14 @@ def test_failed_start_stays_stopped_until_the_next_start(job, stage):
     # The window's monitor reads this state while the failure settles.
     observed = []
     job.host.hooks[stage] = fail
-    job.host.hooks["settled"] = lambda: observed.append(job.controller.start_failed)
-    assert not job.controller.start_failed
+    job.host.hooks["settled"] = lambda: observed.append(job.controller.retry_required)
+    assert not job.controller.retry_required
     assert not job.start()
-    assert job.controller.start_failed
+    assert job.controller.retry_required
     assert observed == [True]
     job.host.hooks.clear()
     assert job.start()
-    assert not job.controller.start_failed
+    assert not job.controller.retry_required
 
 
 @pytest.mark.parametrize("stage", ["create", "prepare", "connect", "loading"])
@@ -273,6 +273,7 @@ def test_publication_failure_releases_worker_and_preserves_retry(job):
     job.host.hooks["publish"] = fail
     job.controller.finish(job.controller.session, True)
     assert job.host.failures[0][1] is False
+    assert job.controller.retry_required
     assert not job.controller.busy
     assert not job.host.registered
     job.host.callbacks.pop()()

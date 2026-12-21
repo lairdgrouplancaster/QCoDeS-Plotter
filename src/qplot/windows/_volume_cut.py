@@ -391,7 +391,7 @@ class VolumeCut(plot1d):
         # Keep the latest inputs for a manual retry, without showing a marker
         # for data that the cut has not displayed.
         controller = self._refresh_controller()
-        if automatic and controller.start_failed:
+        if automatic and controller.retry_required:
             return
         self._sync_depth_marker()
         self._sync_marker()
