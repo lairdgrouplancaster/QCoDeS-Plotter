@@ -13,7 +13,6 @@ from qplot.datahandling.file_identity import (
 from qplot.windows import _database_actions as database_actions
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
-from tests.support.fences import advance_to
 from tests.support.windows.run_selection import run_selection, seed_run_selection
 
 __all__ = [
@@ -225,7 +224,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         seed_refresh(self, active=False)
         seed_refresh(self, pending=False)
         seed_refresh(self, worker=None)
-        advance_to(run_selection(self).fence, 2)
+        run_selection(self)
         self._trusted_read_service = service
         seed_load(self, pending_services={})
         self._retired_trusted_read_services = set()

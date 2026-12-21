@@ -654,25 +654,27 @@ class _DiscardableRunList:
 
 
 class _SelectionBridge:
-    def __init__(self):
+    def __init__(self, publish=None):
         self.selections = []
+        self.publish = publish
 
     def select_run(self, guid):
         self.selections.append(guid)
+        if self.publish is not None:
+            self.publish(guid)
 
     def request_priority_update(self):
         pass
 
 
 class _SelectionHarness(database_actions.DatabaseActionsMixin):
-    def __init__(self, instance: DatabaseInstance, service: _FakeService) -> None:
-        self._trusted_derived_bridge = _SelectionBridge()
+    def __init__(self, instance: DatabaseInstance, service: _FakeService, *, publish=None) -> None:
+        self._trusted_derived_bridge = _SelectionBridge(publish)
         self._loaded_database_instance = instance
         self._loaded_database_identity = instance.identity
         self._trusted_read_service = service
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-        selection = run_selection(self, close_dataset=self._count_released_dataset)
-        advance_to(selection.fence, 8)
+        run_selection(self, close_dataset=self._count_released_dataset)
         self._snapshot_setpoint_summary_cache = {"guid-7": object()}
         seed_run_selection(self, run_id=None, guid=None, dataset=object(), dataset_key=object())
 
@@ -685,10 +687,13 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
         self.prioritized = []
         self.released_datasets = 0
         self.reloads = []
+        self.on_release = None
 
     def _count_released_dataset(self, _dataset, *, context) -> bool:
         if context == SELECTED_DATASET_CLEANUP:
             self.released_datasets += 1
+            if _dataset is not None and self.on_release is not None:
+                self.on_release()
         return False
 
     def _prioritize_database_detail_runs(self, run_ids=None) -> None:
@@ -724,6 +729,25 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
         raise AssertionError("trusted selection must not load a QCoDeS DataSet")
 
 
+@pytest.mark.parametrize("trusted", [False, True])
+def test_nested_selection_during_release_preserves_the_newer_run_box(trusted):
+    instance = _instance("nested-selection.db", (1, 7))
+    harness = _SelectionHarness(instance, _FakeService(instance))
+
+    def replace_target():
+        harness.run_selection.enter_run_id(12)
+        harness.run_idBox.setText("12")
+
+    harness.on_release = replace_target
+    with patch.object(database_actions, "database_instance", return_value=instance):
+        update = harness._update_trusted_selected_run if trusted else harness._update_snapshot_selected_run
+        assert update("guid-7")
+    assert harness.run_idBox.text() == "12"
+    assert harness.run_selection.run_id == 12
+    assert not harness.prioritized
+    assert not harness._trusted_derived_bridge.selections
+
+
 @pytest.mark.parametrize("bridge_available", [False, True])
 def test_trusted_selection_uses_only_current_bridge(bridge_available):
     instance = _instance("selection-bridge.db", (1, 7))
@@ -750,19 +774,26 @@ def test_trusted_selection_uses_only_current_bridge(bridge_available):
     database_actions.TRUSTED_LIVE_MODE, database_actions.SNAPSHOT_FALLBACK_MODE,
 ])
 @pytest.mark.parametrize("signals_blocked", [False, True])
-def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, signals_blocked):
+@pytest.mark.parametrize("late_setter", [False, True])
+def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, signals_blocked, late_setter):
     instance = _instance("reentrant-selection-control.db", (4, 7))
-    harness = _SelectionHarness(instance, _FakeService(instance))
+    harness = _SelectionHarness(
+        instance, _FakeService(instance),
+        publish=lambda guid: harness.infoBox.set_trusted_run_detail({"guid": guid}),
+    )
     harness._database_access_mode = mode
     if mode == database_actions.SNAPSHOT_FALLBACK_MODE:
         harness._trusted_read_service = None
 
     class ReentrantField(_Field):
         def setText(self, value):
-            super().setText(value)
+            if not late_setter:
+                super().setText(value)
             if str(value) == "7":
                 harness.RunList = _SelectionRunList(8, "guid-8")
                 plot_actions.PlotActionsMixin.updateSelected(harness, "guid-8")
+            if late_setter:
+                super().setText(value)
 
     harness.run_idBox = ReentrantField()
     harness.run_idBox.blockSignals(signals_blocked)
@@ -774,6 +805,8 @@ def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, s
     assert harness.run_idBox.text() == "8"
     assert harness.run_idBox.signals_blocked is signals_blocked
     assert harness.infoBox.visible[1]["guid"] == "guid-8"
+    if mode == database_actions.TRUSTED_LIVE_MODE:
+        assert harness.infoBox.visible[0] == "detail"
     assert harness.released_datasets == 2
     assert harness._trusted_derived_bridge.selections == (
         ["guid-8"] if mode == database_actions.TRUSTED_LIVE_MODE else []
@@ -1277,7 +1310,6 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
                 dataset=object(),
                 dataset_key=object(),
             )
-            advance_to(run_selection(self).fence, 8)
             self.fileTextbox = _Field("typed.db")
             self.opened = []
             self.status_messages = []
@@ -1290,10 +1322,11 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
 
     harness = Harness()
 
+    original = harness.run_selection.generation
     harness.update_run_id("2")
     harness.open_selected_run_all()
 
-    assert harness.run_selection.fence.generation == 9
+    assert not harness.run_selection.is_current(original)
     assert harness.run_selection.guid is None
     assert harness.run_selection.run_id == 2
     assert harness.run_selection.dataset is None
@@ -3054,7 +3087,7 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
             self.infoBox = _RecordingInfoBox()
             self.run_idBox = _Field("7")
             self.databaseDetailThreadPool = _ThreadPool()
-            advance_to(run_selection(self).fence, 0)
+            run_selection(self)
             self._trusted_derived_bridge = _SelectionBridge()
 
     class NoPlottableDataset(_ActionDataset):

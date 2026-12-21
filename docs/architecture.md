@@ -206,6 +206,13 @@ replaced database's dataset is released with the run ID while the GUID remains
 until the replacement reload clears the selection. The module has no Qt
 dependency.
 
+Each target change returns its generation and installs its complete target
+before releasing the previous dataset. Callers use `is_current` to guard
+callbacks. Staging and shutdown can invalidate work before changing the target.
+Rollback restores the selected fields with a fresh generation. Trusted and
+snapshot selections share the source and row checks in
+`_prepare_selected_run_state` and retain their separate detail policies.
+
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
 

@@ -31,6 +31,7 @@ from ._refresh_interval import (
     set_refresh_interval,
 )
 from ._shared_refresh import apply_shared_refresh_interval, refresh_plot_sources
+from ._signal_blocking import blocked_signals
 from ._widgets import (
     RunList,
     moreInfo,
@@ -785,16 +786,21 @@ class RunControlsMixin:
         Updates the run ID target entered into the run text box.
 
         """
-        self.run_selection.fence.advance()
-        self.RunList.blockSignals(True)
-        self.RunList.clearSelection()
-        self.RunList.blockSignals(False)
         try:
             run_id = int(text)
         except ValueError:
             run_id = None
-        self.run_selection.enter_run_id(run_id)
+        selection = self.run_selection
+        generation = selection.enter_run_id(run_id)
+        if not selection.is_current(generation):
+            return
+        with blocked_signals(self.RunList):
+            self.RunList.clearSelection()
+        if not selection.is_current(generation):
+            return
         self.infoBox.clear()
+        if not selection.is_current(generation):
+            return
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.request_priority_update()

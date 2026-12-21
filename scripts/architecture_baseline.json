@@ -125,10 +125,10 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_database_actions.py": {
-    "explicit-class-dispatch": 82,
-    "foreign-private-access": 10,
-    "manual-signal-blocking": 4,
-    "self-getattr-default": 144,
+    "explicit-class-dispatch": 69,
+    "foreign-private-access": 7,
+    "manual-signal-blocking": 3,
+    "self-getattr-default": 141,
     "self-hasattr": 7
   },
   "src/qplot/windows/_database_detail_state.py": {
@@ -239,7 +239,6 @@
   "src/qplot/windows/_plot_actions.py": {
     "explicit-class-dispatch": 22,
     "foreign-private-access": 40,
-    "manual-signal-blocking": 2,
     "self-getattr-default": 55
   },
   "src/qplot/windows/_plot_annotation.py": {
@@ -309,7 +308,6 @@
   },
   "src/qplot/windows/_run_controls.py": {
     "explicit-class-dispatch": 16,
-    "manual-signal-blocking": 1,
     "self-getattr-default": 47,
     "self-hasattr": 2
   },

@@ -42,8 +42,7 @@ def seed_run_selection(
 ):
     """Set the named selection fields verbatim, keeping the others.
 
-    Seeding restores a snapshot, so it neither closes a dataset nor moves the
-    selection's fence.
+    Restoring a snapshot invalidates old publications without closing a dataset.
     """
     selection = run_selection(window, close_dataset=close_dataset)
     fields = {

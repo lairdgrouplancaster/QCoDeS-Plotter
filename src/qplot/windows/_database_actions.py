@@ -52,6 +52,7 @@ from ._database_refresh_controller import (
 )
 from ._database_refresh_ui import DatabaseRefreshUi
 from ._dataset_handle import canonical_database_path
+from ._signal_blocking import blocked_signals
 from ._small_dialogs import (
     close_default,
     copy_to_clipboard,
@@ -70,6 +71,7 @@ if TYPE_CHECKING:
 
 DEFAULT_LOAD_PATH_KEY = "file.default_load_path"
 RECENT_FILE_PATHS_KEY = "file.recent_file_paths"
+MAX_SELECTION_RESTORE_ATTEMPTS = 4
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,8 @@ class _SelectedRunState:
     """Generation and cached metadata captured before selection callbacks."""
 
     generation: int
+    run_id: int
+    instance: DatabaseInstance | None
     metadata: dict[str, object]
 
 
@@ -725,7 +729,7 @@ class DatabaseActionsMixin:
         if callable(cancel_detail_load):
             cancel_detail_load()
         DatabaseActionsMixin._cancel_database_refresh(self)
-        self.run_selection.fence.advance()
+        self.run_selection.invalidate_publication()
         DatabaseActionsMixin._cancel_database_info(self)
         self._release_database_view(status=status)
 
@@ -1956,7 +1960,7 @@ class DatabaseActionsMixin:
         self._loaded_database_instance = None
         DatabaseActionsMixin._cancel_database_refresh(self)
         self._cancel_database_detail_load()
-        self.run_selection.fence.advance()
+        self.run_selection.invalidate_publication()
         DatabaseActionsMixin._cancel_database_info(self)
         active_service = getattr(self, "_trusted_read_service", None)
         self._trusted_read_service = None
@@ -2663,7 +2667,7 @@ class DatabaseActionsMixin:
         publication boundary, not only at worker callback dispatch.
         """
         selection = self.run_selection
-        if not selection.fence.current(generation):
+        if not selection.is_current(generation):
             return None
         if str(guid) != selection.guid:
             return None
@@ -2707,18 +2711,16 @@ class DatabaseActionsMixin:
             return False
         self._restoring_selected_run_publication = True
         try:
-            for _attempt in range(4):
+            for _attempt in range(MAX_SELECTION_RESTORE_ATTEMPTS):
                 self._selected_run_restore_pending = False
-                generation = self.run_selection.fence.generation
+                generation = self.run_selection.generation
                 guid = self.run_selection.guid
                 run_id = self.run_selection.run_id
                 instance = getattr(self, "_loaded_database_instance", None)
                 if not guid or not isinstance(instance, DatabaseInstance):
                     break
 
-                item_for_guid = getattr(self.RunList, "_item_for_guid", None)
-                item = item_for_guid(guid) if callable(item_for_guid) else None
-                metadata = dict(getattr(item, "run_metadata", {}) or {})
+                metadata = self._run_metadata_for_guid(guid)
                 metadata.setdefault("guid", str(guid))
                 metadata.setdefault("run_id", run_id)
                 access_mode = getattr(self, "_database_access_mode", None)
@@ -2734,8 +2736,7 @@ class DatabaseActionsMixin:
                 setter(setter_value)
                 if (
                         not getattr(self, "_selected_run_restore_pending", False)
-                        and DatabaseActionsMixin._selected_run_publication_instance(
-                            self,
+                        and self._selected_run_publication_instance(
                             instance,
                             guid,
                             run_id,
@@ -2753,28 +2754,46 @@ class DatabaseActionsMixin:
             self._restoring_selected_run_publication = False
 
 
-    def _prepare_selected_run_state(self, guid, run_id, item) -> _SelectedRunState:
-        """Apply the common selection mutation after source and row validation.
+    def _prepare_selected_run_state(self, guid) -> _SelectedRunState | bool:
+        """Return a selection, True for superseded work or False for a missing row."""
+        selection = self.run_selection
+        before = selection.generation
+        instance = getattr(self, "_loaded_database_instance", None)
+        path = instance.logical_path if isinstance(instance, DatabaseInstance) else self.fileTextbox.text()
+        if path and self._reload_if_database_instance_changed(path):
+            return True
+        instance = getattr(self, "_loaded_database_instance", instance)
 
-        Keep the captured generation through dataset-release and widget
-        callbacks. Each caller still revalidates it at its publication fences.
-        """
-        self.run_selection.fence.advance()
-        generation = self.run_selection.fence.generation
-        metadata = dict(getattr(item, "run_metadata", {}) or {})
+        try:
+            run_id = int(self.RunList.run_id_for_guid(guid))
+        except (TypeError, ValueError, OverflowError):
+            return False
+        metadata = self._run_metadata_for_guid(guid)
         metadata.setdefault("run_id", run_id)
         metadata.setdefault("guid", str(guid))
+        if not selection.is_current(before):
+            return True
 
-        self.run_selection.select_run(run_id, guid)
-        blocked = self.run_idBox.blockSignals(True)
-        try:
-            self.run_idBox.setText(str(run_id))
-        finally:
-            self.run_idBox.blockSignals(blocked)
-        sync_controls = getattr(self, "_sync_database_generation_controls", None)
-        if callable(sync_controls):
-            sync_controls()
-        return _SelectedRunState(generation, metadata)
+        generation = selection.select_run(run_id, guid)
+        if not selection.is_current(generation):
+            return True
+        with blocked_signals(self.run_idBox):
+            target = str(run_id)
+            for _attempt in range(MAX_SELECTION_RESTORE_ATTEMPTS):
+                writing = selection.generation
+                self.run_idBox.setText(target)
+                if selection.is_current(writing) or self.run_idBox.text() != target:
+                    break
+                # A late setter overwrote a newer selection. Repair only this
+                # field. A nested publication may already have shown rich detail.
+                current = selection.run_id
+                target = "" if current is None else str(current)
+        if not selection.is_current(generation):
+            return True
+        self._sync_database_generation_controls()
+        if not selection.is_current(generation):
+            return True
+        return _SelectedRunState(generation, run_id, instance, metadata)
 
 
     def _update_snapshot_selected_run(self, guid):
@@ -2785,47 +2804,26 @@ class DatabaseActionsMixin:
         copy cost, even on a worker thread. Rich fallback detail therefore
         remains unavailable until an explicit action (or a later stage).
         """
-        instance = getattr(self, "_loaded_database_instance", None)
-        database_path = (
-            instance.logical_path
-            if isinstance(instance, DatabaseInstance)
-            else self.fileTextbox.text()
-        )
-        if (
-                database_path
-                and DatabaseActionsMixin._reload_if_database_instance_changed(
-                    self,
-                    database_path,
-                )
-                ):
-            return True
-        instance = getattr(self, "_loaded_database_instance", instance)
-
-        item = self.RunList._item_for_guid(guid)
-        if item is None:
-            return False
-        run_id = self.RunList.run_id_for_guid(guid)
-        try:
-            run_id = int(run_id)
-        except (TypeError, ValueError):
-            return False
-
-        selected = DatabaseActionsMixin._prepare_selected_run_state(self, guid, run_id, item)
+        selected = self._prepare_selected_run_state(guid)
+        if isinstance(selected, bool):
+            return selected
+        run_id, instance = selected.run_id, selected.instance
         generation, metadata = selected.generation, selected.metadata
         prioritize_previews = getattr(self, "_prioritize_preview_runs", None)
         if callable(prioritize_previews):
             prioritize_previews([run_id])
 
+        if not self.run_selection.is_current(generation):
+            return True
         if isinstance(instance, DatabaseInstance):
-            instance = DatabaseActionsMixin._selected_run_publication_instance(
-                self,
+            instance = self._selected_run_publication_instance(
                 instance,
                 guid,
                 run_id,
                 generation,
             )
             if instance is None:
-                DatabaseActionsMixin._restore_current_selected_run_view(self)
+                self._restore_current_selected_run_view()
                 return True
 
         if not isinstance(instance, DatabaseInstance):
@@ -2853,71 +2851,48 @@ class DatabaseActionsMixin:
                     "Open a plot or export raw CSV to inspect this run’s measurements.",
                     metadata,
                 )
-        instance = DatabaseActionsMixin._selected_run_publication_instance(
-            self,
+        instance = self._selected_run_publication_instance(
             instance,
             guid,
             run_id,
             generation,
         )
         if instance is None:
-            DatabaseActionsMixin._restore_current_selected_run_view(self)
+            self._restore_current_selected_run_view()
             return True
         self._show_selected_run_status(run_id, self._run_point_count(metadata))
-        if DatabaseActionsMixin._selected_run_publication_instance(
-                self,
+        if self._selected_run_publication_instance(
                 instance,
                 guid,
                 run_id,
                 generation,
                 ) is None:
-            DatabaseActionsMixin._restore_current_selected_run_view(self)
+            self._restore_current_selected_run_view()
         return True
 
 
     def _update_trusted_selected_run(self, guid):
         """Select and progressively render one run without opening a DataSet."""
-        instance = getattr(self, "_loaded_database_instance", None)
-        database_path = (
-            instance.logical_path
-            if isinstance(instance, DatabaseInstance)
-            else self.fileTextbox.text()
-        )
-        if (
-                database_path
-                and DatabaseActionsMixin._reload_if_database_instance_changed(
-                    self,
-                    database_path,
-                )
-                ):
-            return True
-        instance = getattr(self, "_loaded_database_instance", instance)
-
-        item = self.RunList._item_for_guid(guid)
-        if item is None:
-            return False
-        run_id = self.RunList.run_id_for_guid(guid)
-        try:
-            run_id = int(run_id)
-        except (TypeError, ValueError):
-            return False
-
-        selected = DatabaseActionsMixin._prepare_selected_run_state(self, guid, run_id, item)
+        selected = self._prepare_selected_run_state(guid)
+        if isinstance(selected, bool):
+            return selected
+        run_id, instance = selected.run_id, selected.instance
         generation, metadata = selected.generation, selected.metadata
         bridge = getattr(self, "_trusted_derived_bridge", None)
         if bridge is None:
             self._prioritize_database_detail_runs([run_id])
 
+        if not self.run_selection.is_current(generation):
+            return True
         if isinstance(instance, DatabaseInstance):
-            instance = DatabaseActionsMixin._selected_run_publication_instance(
-                self,
+            instance = self._selected_run_publication_instance(
                 instance,
                 guid,
                 run_id,
                 generation,
             )
             if instance is None:
-                DatabaseActionsMixin._restore_current_selected_run_view(self)
+                self._restore_current_selected_run_view()
                 return True
 
         service = DatabaseActionsMixin._active_trusted_service_for_instance(

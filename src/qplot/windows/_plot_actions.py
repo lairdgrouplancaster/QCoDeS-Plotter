@@ -53,6 +53,7 @@ from ._plot_tiling import place_plot_window
 from ._plotWin import plotWidget
 from ._refresh_interval import refresh_interval_value
 from ._run_selection import RunSelection
+from ._signal_blocking import blocked_signals
 from ._subplots.subplot1d import (
     _subplot_axis_order,
     _subplot_shared_parameter,
@@ -485,31 +486,33 @@ class PlotActionsMixin:
 
     def _clear_selected_run_state(self, *, clear_table_selection=True):
         """Clear run actions and UI after a selected dataset cannot be loaded."""
-        self.run_selection.fence.advance()
-        self.run_selection.clear()
+        selection = self.run_selection
+        generation = selection.clear()
+        if not selection.is_current(generation):
+            return
 
         run_id_box = getattr(self, "run_idBox", None)
         if run_id_box is not None:
-            signals_blocked = run_id_box.blockSignals(True)
-            try:
+            with blocked_signals(run_id_box):
                 run_id_box.setText("")
-            finally:
-                run_id_box.blockSignals(signals_blocked)
+            if not selection.is_current(generation):
+                return
 
         run_list = getattr(self, "RunList", None)
         if run_list is not None and clear_table_selection:
-            signals_blocked = run_list.blockSignals(True)
-            try:
+            with blocked_signals(run_list):
                 run_list.clearSelection()
                 set_current_item = getattr(run_list, "setCurrentItem", None)
-                if callable(set_current_item):
+                if selection.is_current(generation) and callable(set_current_item):
                     set_current_item(None)
-            finally:
-                run_list.blockSignals(signals_blocked)
+            if not selection.is_current(generation):
+                return
 
         info_box = getattr(self, "infoBox", None)
         if info_box is not None:
             info_box.clear()
+            if not selection.is_current(generation):
+                return
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.select_run(None)

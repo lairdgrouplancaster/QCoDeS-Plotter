@@ -234,7 +234,7 @@ def test_shutdown_fences_before_cancellation_and_reaches_all_owners(shutdown):
     calls = []
     pool = Pool()
     coordinator.resources.register_pool("generation", pool)
-    token = window.run_selection.fence.generation
+    token = window.run_selection.generation
 
     def interrupt():
         if not calls:
@@ -261,7 +261,7 @@ def test_shutdown_fences_before_cancellation_and_reaches_all_owners(shutdown):
     assert calls == [
         "preview", ("nested", True), "load", "generation", "plot", "plots closed", "database closed",
     ]
-    assert not window.run_selection.fence.current(token)
+    assert not window.run_selection.is_current(token)
     coordinator.poll()
     clock[0] = 114.75
     coordinator.poll()

@@ -14,7 +14,8 @@ Invariants kept by every operation:
   dataset, so a held dataset never belongs to an earlier selection.
 * A released dataset is detached before it is offered for closing, so the
   closing policy never sees it as still selected.
-* The fence only moves forward; restoring a snapshot does not move it.
+* A change of target invalidates earlier publications before any callback.
+  Restoring a snapshot never restores an old publication token.
 
 Losing the dataset is not losing the run. ``detach_dataset`` drops a dataset
 whose handle is discarded, for example when its SQLite sidecars changed, and
@@ -90,34 +91,41 @@ class RunSelection:
         return self._dataset_key
 
     @property
-    def fence(self) -> WorkFence:
-        """Advance to invalidate publications for the current selection."""
-        return self._fence
+    def generation(self) -> int:
+        return self._fence.generation
+
+    def is_current(self, generation: int) -> bool:
+        return self._fence.current(generation)
 
     def invalidate_publication(self) -> int:
         """Fence queued work without changing the selected run or its dataset."""
         return self._fence.advance()
 
-    def select_run(self, run_id: int | None, guid: object) -> None:
+    def _target(self, run_id: int | None, guid: str | None) -> int:
+        # Cleanup can synchronously select another row. Never write the old
+        # target afterwards or return a newer selection's generation.
+        generation = self.invalidate_publication()
+        self._run_id = run_id
+        self._guid = guid
+        self.release_dataset()
+        return generation
+
+    def select_run(self, run_id: int | None, guid: object) -> int:
         """Select one run row and release the previous run's dataset."""
-        self._guid = str(guid)
-        self._run_id = run_id
-        self.release_dataset()
+        return self._target(run_id, str(guid))
 
-    def enter_run_id(self, run_id: int | None) -> None:
+    def enter_run_id(self, run_id: int | None) -> int:
         """Target a typed run ID, whose GUID is not yet known."""
-        self._guid = None
-        self.release_dataset()
-        self._run_id = run_id
+        return self._target(run_id, None)
 
-    def clear(self) -> None:
+    def clear(self) -> int:
         """Select nothing and release the dataset."""
-        self._run_id = None
-        self._guid = None
-        self.release_dataset()
+        return self._target(None, None)
 
     def attach_dataset(self, dataset: object, dataset_key: DatasetKey) -> None:
         """Hold the selected run's opened dataset and adopt its key's GUID."""
+        if self._guid != dataset_key.guid:
+            self.invalidate_publication()
         previous = self._dataset
         self._dataset = dataset
         self._dataset_key = dataset_key
@@ -158,16 +166,16 @@ class RunSelection:
         Publication releases the dataset when it commits; rollback restores
         the captured selection.
         """
+        self.invalidate_publication()
         self._run_id = None
         self._guid = None
 
-    def release_replaced_dataset(self) -> None:
+    def release_replaced_dataset(self) -> int:
         """Release a dataset whose database was replaced, keeping the GUID.
 
         The replacement reload that follows clears the whole selection.
         """
-        self.release_dataset()
-        self._run_id = None
+        return self._target(None, self._guid)
 
     def snapshot(self) -> RunSelectionSnapshot:
         return RunSelectionSnapshot(self._run_id, self._guid, self._dataset, self._dataset_key)
@@ -178,6 +186,7 @@ class RunSelection:
         Only a snapshot taken by ``snapshot()`` is known to keep the invariants;
         nothing checks a snapshot built by hand.
         """
+        self.invalidate_publication()
         self._run_id = snapshot.run_id
         self._guid = snapshot.guid
         self._dataset = snapshot.dataset
