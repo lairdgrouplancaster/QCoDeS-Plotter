@@ -331,7 +331,16 @@ def test_malformed_or_empty_diff_never_reduces_coverage(monkeypatch, diff):
 
 def test_intermediate_allowlists_name_existing_files_and_do_not_overlap_routine():
     root = SCRIPT.parents[2]
-    for path in plan.INTERMEDIATE_MODULES | plan.INTERMEDIATE_FILES:
+    classified = plan.INTERMEDIATE_MODULES | plan.INTERMEDIATE_FILES
+    if (root / ".git").exists():
+        # A generated file in a developer checkout can conceal a stale entry.
+        # The Windows test account runs with an isolated home in a runner-owned checkout.
+        tracked = subprocess.check_output(
+            ["git", "-c", f"safe.directory={root.as_posix()}", "ls-files", "-z"], cwd=root,
+        )
+        untracked = classified.difference(os.fsdecode(tracked).split("\0"))
+        assert not untracked, f"Untracked paths in the CI classification: {sorted(untracked)}"
+    for path in classified:
         assert (root / path).is_file(), f"Remove or rename the stale CI classification: {path}"
         assert not plan.routine_path(path)
 

@@ -59,7 +59,7 @@ INTERMEDIATE_FILES = frozenset({
     ".github/pytest-subprocess-coverage.txt",
     ".github/workflows/documentation.yml", ".github/workflows/extended-checks.yml",
     ".gitattributes", ".gitignore", "MANIFEST.in",
-    ".readthedocs.yaml", "mkdocs.yml", "debug.log", "limits-mockup.html",
+    ".readthedocs.yaml", "mkdocs.yml", "limits-mockup.html",
     "requirements/analysis.txt", "requirements/docs.txt",
     "requirements/images.txt", "requirements/screenshots.txt",
     "scripts/README.md", "scripts/benchmark_metrics.py", "scripts/benchmark_plot_launch.py",
