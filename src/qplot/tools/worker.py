@@ -21,6 +21,7 @@ from qplot.datahandling.file_identity import (
     canonical_database_path,
     database_file_identity,
     database_sidecar_identities,
+    sidecar_identities_match,
 )
 from qplot.datahandling.heatmap_reduction import (
     grouped_means,
@@ -512,10 +513,10 @@ class loader(QtCore.QRunnable):
             raise DatabaseInstanceChangedError(
                 "The retained plot database was replaced."
             )
-        if database_sidecar_identities(
-                database_path,
-                expected_resolved_path,
-                ) != frozenset(expected_sidecars):
+        if not sidecar_identities_match(
+                frozenset(expected_sidecars),
+                database_sidecar_identities(database_path, expected_resolved_path),
+                ):
             raise DatabaseInstanceChangedError(
                 "A retained plot SQLite sidecar was replaced."
             )

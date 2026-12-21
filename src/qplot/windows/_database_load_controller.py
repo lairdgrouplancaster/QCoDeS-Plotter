@@ -13,7 +13,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
-from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.file_identity import (
+    DatabaseInstance,
+    database_observation_invalidated,
+)
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     UnverifiableDatabaseWalError,
@@ -25,7 +28,6 @@ from qplot.datahandling.trusted_live_service import (
 from qplot.diagnostics import log_exception
 
 from ._database_load_state import DatabaseLoadSession
-from ._database_observation import database_instances_or_sidecars_differ
 from ._fenced_work import WorkFence, cancel_quietly, run_startup
 
 if TYPE_CHECKING:
@@ -261,7 +263,7 @@ class DatabaseLoadController:
         error: object,
     ) -> bool:
         if (isinstance(error, DatabaseInstanceChangedError)
-                or database_instances_or_sidecars_differ(session.load_instance, instance)):
+                or database_observation_invalidated(session.load_instance, instance)):
             self._retire_pending(generation)
             self.queue_retry(session)
             return False
@@ -282,7 +284,7 @@ class DatabaseLoadController:
             )
         elif access_mode == TRUSTED_LIVE_MODE:
             if (service is None or not service.accepted
-                    or database_instances_or_sidecars_differ(service.database_instance, instance)):
+                    or database_observation_invalidated(service.database_instance, instance)):
                 failure = (
                     "Trusted Database Load Failed",
                     "The trusted reader did not remain bound to the accepted database instance.",

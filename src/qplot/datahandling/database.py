@@ -46,9 +46,9 @@ from qplot.datahandling.cloud_files import (
 from qplot.datahandling.file_identity import (
     DatabaseFileIdentity,
     DatabaseInstance,
+    advance_database_observation,
     database_file_identity,
     database_instance,
-    database_instances_differ,
 )
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
@@ -379,8 +379,12 @@ class _InterruptibleSqlWorker:
         self.logical_database_path = expected_database_instance.logical_path
         self.resolved_database_path = expected_database_instance.resolved_path
         self.database_identity = expected_database_instance.identity
-        self.sidecar_identities = expected_database_instance.sidecar_identities
         self.deadline = deadline
+
+
+    @property
+    def sidecar_identities(self) -> frozenset[DatabaseFileIdentity]:
+        return self.database_instance.sidecar_identities
 
 
     def _expected_database_identity_kwargs(self) -> _ReadControls:
@@ -403,22 +407,9 @@ class _InterruptibleSqlWorker:
         """Reject results if the worker's full logical source was replaced."""
         accepted_instance = self.database_instance
         current_instance = database_instance(accepted_instance.logical_path)
-        if (
-                not database_instances_differ(accepted_instance, current_instance)
-                and accepted_instance.sidecar_identities.issubset(
-                    current_instance.sidecar_identities
-                )
-                ):
-            # SQLite may create WAL/SHM after the controller first accepts the
-            # main file.  Permit that first directional appearance, but bind it
-            # immediately so a later removal, rotation, or ABA substitution is
-            # rejected by the worker's next pre-read/pre-publication guard.
-            if (
-                    accepted_instance.sidecar_identities
-                    != current_instance.sidecar_identities
-                    ):
-                self.database_instance = current_instance
-                self.sidecar_identities = current_instance.sidecar_identities
+        next_instance = advance_database_observation(accepted_instance, current_instance)
+        if next_instance is not None:
+            self.database_instance = next_instance
             return
 
         quarantine_wal_for_replaced_database(accepted_instance.logical_path)

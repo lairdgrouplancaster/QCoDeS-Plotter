@@ -46,7 +46,7 @@ INTERMEDIATE_MODULES = frozenset(f"src/qplot/{name}.py" for name in (
     "windows/_database_detail_state", "windows/_database_detail_ui",
     "windows/_database_load_controller", "windows/_database_load_publication",
     "windows/_database_load_state", "windows/_database_load_ui",
-    "windows/_database_observation", "windows/_database_refresh_controller",
+    "windows/_database_refresh_controller",
     "windows/_database_refresh_ui", "windows/_fenced_work", "windows/_run_selection",
     "windows/_snapshot_session", "windows/_trusted_derived_qt",
 ))

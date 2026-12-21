@@ -20,8 +20,10 @@ from qplot.datahandling.database import (
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
+    advance_database_observation,
     database_instance,
     database_instances_differ,
+    database_observation_invalidated,
     logical_database_path,
 )
 from qplot.datahandling.readonly import (
@@ -44,9 +46,6 @@ from ._database_load_controller import DatabaseLoadController
 from ._database_load_publication import DatabaseLoadPublication
 from ._database_load_state import DatabaseLoadSession, DatabaseViewSnapshot
 from ._database_load_ui import DatabaseLoadUi
-from ._database_observation import (
-    database_instances_or_sidecars_differ as _database_instances_or_sidecars_differ,
-)
 from ._database_refresh_controller import (
     DatabaseRefreshController,
     RefreshPublicationAborted,
@@ -445,14 +444,12 @@ class DatabaseActionsMixin:
                 DatabaseInstance,
                 ):
             return False
-        if _database_instances_or_sidecars_differ(
-                loaded_instance,
-                current_instance,
-                ):
+        next_instance = advance_database_observation(loaded_instance, current_instance)
+        if next_instance is None:
             return False
-        if loaded_instance.sidecar_identities != current_instance.sidecar_identities:
-            self._loaded_database_instance = current_instance
-            self._loaded_database_identity = current_instance.identity
+        if next_instance is not loaded_instance:
+            self._loaded_database_instance = next_instance
+            self._loaded_database_identity = next_instance.identity
         return True
 
 
@@ -985,11 +982,11 @@ class DatabaseActionsMixin:
                 return False
             current_instance = database_instance(database_path)
             if (
-                    _database_instances_or_sidecars_differ(
+                    database_observation_invalidated(
                         refresh_instance,
                         current_instance,
                     )
-                    or _database_instances_or_sidecars_differ(
+                    or database_observation_invalidated(
                         publication_baseline_instance,
                         current_instance,
                     )
@@ -1095,11 +1092,11 @@ class DatabaseActionsMixin:
         current_instance = database_instance(database_path)
         loaded_instance = getattr(self, "_loaded_database_instance", None)
         if (
-                _database_instances_or_sidecars_differ(
+                database_observation_invalidated(
                     refresh_instance,
                     current_instance,
                 )
-                or _database_instances_or_sidecars_differ(
+                or database_observation_invalidated(
                     loaded_instance,
                     current_instance,
                 )
@@ -1368,7 +1365,7 @@ class DatabaseActionsMixin:
 
         loaded_instance = getattr(self, "_loaded_database_instance", None)
         current_instance = database_instance(database_path)
-        changed = _database_instances_or_sidecars_differ(
+        changed = database_observation_invalidated(
             loaded_instance, current_instance,
         )
         if not changed:
@@ -1402,13 +1399,13 @@ class DatabaseActionsMixin:
         current_instance = database_instance(expected_instance.logical_path)
         loaded_instance = getattr(self, "_loaded_database_instance", None)
         if (
-                _database_instances_or_sidecars_differ(
+                database_observation_invalidated(
                     expected_instance,
                     current_instance,
                 )
                 or (
                     isinstance(loaded_instance, DatabaseInstance)
-                    and _database_instances_or_sidecars_differ(
+                    and database_observation_invalidated(
                         loaded_instance,
                         current_instance,
                     )
@@ -1777,7 +1774,7 @@ class DatabaseActionsMixin:
             replacement
             or (
                 same_loaded_database
-                and _database_instances_or_sidecars_differ(
+                and database_observation_invalidated(
                     loaded_instance,
                     current_instance,
                 )
@@ -2294,7 +2291,7 @@ class DatabaseActionsMixin:
         publication_snapshot = publication.snapshot
         derived_bridge = publication.derived_bridge
         final_instance = database_instance(abspath)
-        if _database_instances_or_sidecars_differ(publication.staged_instance, final_instance):
+        if database_observation_invalidated(publication.staged_instance, final_instance):
             self._reload_replaced_database(
                 abspath,
                 generation_recovery=bool(state.generation_recovery),
@@ -2429,7 +2426,7 @@ class DatabaseActionsMixin:
                 ):
             return
         current = database_instance(database_path)
-        if _database_instances_or_sidecars_differ(instance, current):
+        if database_observation_invalidated(instance, current):
             self._reload_replaced_database(database_path)
             return
         DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(

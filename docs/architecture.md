@@ -146,9 +146,23 @@ closes the view. The action mixin handles restoration feedback and restarting
 progressive work after the transaction has released its gates. Completion
 exceptions are reported through the normal error UI; a failure after commit does
 not retire the newly committed reader or reverse a completed ownership transfer.
-`_database_observation.py` shares the directional source check: newly created
-WAL/SHM files are allowed, but an already accepted sidecar cannot disappear or be
-replaced. These comparisons use `DatabaseInstance` throughout.
+
+`datahandling/file_identity.py` owns source comparisons. Each observation
+captures the logical path, resolved path, main identity and a set of sidecar
+identities. The comparison depends on what the caller has already accepted.
+
+| Consumer | Continuity required |
+| --- | --- |
+| Reader selection, service matching, raw CSV prefix acquisition and `DatabaseInstance` equality | `database_instances_differ` compares the two paths and main identity. SQLite may create sidecars after preflight. The native reader independently verifies its actual open handles. |
+| Metadata workers, snapshot previews and the loaded view | `advance_database_observation` permits additions and returns the new baseline. Losing or replacing an accepted identity invalidates the observation. Callers retain their own quarantine, retry and publication checks. |
+| Pending loads and rollback | `database_observation_invalidated` applies that directional rule when both samples exist. Optional samples cannot by themselves prove replacement. |
+| Trusted derived publication | The bridge checks the current source against its accepted baseline without changing the coordinator binding. |
+| Plot binding | A transient key may adopt additions while opening a dataset. A retained key and its worker require exact sidecar identities. An existing file with unknown main identity cannot back a plot. |
+
+`DatasetKey.database_instance` returns the frozen observation already held by
+the key. It never reopens or resolves the path. Equality and hashing of both
+keys and instances exclude sidecars. Use the explicit checks above for every
+decision that depends on them.
 
 `_database_detail_state.py` groups generation, worker, source instance, and
 activity for the basic and expensive snapshot-detail channels. Their callbacks

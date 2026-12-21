@@ -21,7 +21,7 @@ from qplot.datahandling.dimensions import (
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
-    database_instances_differ,
+    advance_database_observation,
 )
 from qplot.datahandling.file_identity import (
     database_instance as capture_database_instance,
@@ -1648,7 +1648,11 @@ class PreviewWorker(QtCore.QRunnable):
         self.database_path = database_instance.logical_path
         self.resolved_database_path = database_instance.resolved_path
         self.database_identity = database_instance.identity
-        self.sidecar_identities = database_instance.sidecar_identities
+
+
+    @property
+    def sidecar_identities(self):
+        return self.database_instance.sidecar_identities
 
 
     def require_current_database_instance(self):
@@ -1855,18 +1859,9 @@ def _preview_database_instance(database_source):
 def _require_current_preview_database_instance(expected_instance):
     """Reject a preview if its accepted logical source has been replaced."""
     current_instance = capture_database_instance(expected_instance.logical_path)
-    if (
-            not database_instances_differ(expected_instance, current_instance)
-            and expected_instance.sidecar_identities.issubset(
-                current_instance.sidecar_identities,
-            )
-            ):
-        if (
-                expected_instance.sidecar_identities
-                == current_instance.sidecar_identities
-                ):
-            return expected_instance
-        return current_instance
+    next_instance = advance_database_observation(expected_instance, current_instance)
+    if next_instance is not None:
+        return next_instance
     quarantine_wal_for_replaced_database(expected_instance.logical_path)
     raise DatabaseInstanceChangedError(
         "The database was replaced while qPlot was generating a preview."

@@ -22,6 +22,7 @@ from qplot.datahandling.dimensions import (
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
+    advance_database_observation,
     database_instance,
     database_instances_differ,
 )
@@ -1115,11 +1116,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if database_instances_differ(self._database_instance, loaded):
             return False
         current = database_instance(self._database_instance.logical_path)
-        if database_instances_differ(
-            self._database_instance, current
-        ) or not self._database_instance.sidecar_identities.issubset(
-            current.sidecar_identities
-        ):
+        if advance_database_observation(self._database_instance, current) is None:
             self._queue_replacement_reload()
             return False
         item = window.RunList._item_for_guid(publication.key.run_guid)

@@ -178,17 +178,59 @@ def database_instances_differ(
     first: DatabaseInstance | None,
     second: DatabaseInstance | None,
 ) -> bool:
-    """Return whether two observations prove that the file instance changed."""
-
+    """Compare main paths and identity only, including a missing observation."""
     if first is None or second is None:
         return first is not second
-    if first.logical_path != second.logical_path:
-        return True
-    if first.resolved_path != second.resolved_path:
-        return True
-    if first.identity is None or second.identity is None:
-        return first.identity != second.identity
-    return first.identity != second.identity
+    return (
+        first.logical_path != second.logical_path
+        or first.resolved_path != second.resolved_path
+        or first.identity != second.identity
+    )
+
+
+def sidecar_identities_match(
+    accepted: frozenset[DatabaseFileIdentity],
+    observed: frozenset[DatabaseFileIdentity],
+    *,
+    allow_new_sidecars: bool = False,
+) -> bool:
+    """Retained plots require exact identities. Transient reads can admit additions."""
+    return accepted.issubset(observed) if allow_new_sidecars else accepted == observed
+
+
+def advance_database_observation(
+    accepted: DatabaseInstance,
+    observed: DatabaseInstance,
+) -> DatabaseInstance | None:
+    """Keep the baseline, adopt new sidecars or reject a lost or replaced source.
+
+    A writer or SQLite may create WAL/SHM files between finite reads. Once
+    accepted, each new identity must survive all later checks. Preserve the
+    original object when unchanged because instance equality ignores sidecars.
+    """
+    if database_instances_differ(accepted, observed):
+        return None
+    if sidecar_identities_match(accepted.sidecar_identities, observed.sidecar_identities):
+        return accepted
+    if sidecar_identities_match(
+        accepted.sidecar_identities, observed.sidecar_identities, allow_new_sidecars=True,
+    ):
+        return observed
+    return None
+
+
+def database_observation_invalidated(
+    accepted: DatabaseInstance | None,
+    observed: DatabaseInstance | None,
+) -> bool:
+    """Check two optional load observations for loss of an accepted identity.
+
+    Without both observations there is no evidence of replacement. Callers
+    requiring a binding check its presence separately.
+    """
+    if accepted is None or observed is None:
+        return False
+    return advance_database_observation(accepted, observed) is None
 
 
 def database_file_identity(

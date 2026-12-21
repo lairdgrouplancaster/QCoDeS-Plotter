@@ -11,13 +11,15 @@ from collections.abc import Callable
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
-from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.file_identity import (
+    DatabaseInstance,
+    database_observation_invalidated,
+)
 from qplot.datahandling.readonly import DatabaseInstanceChangedError
 from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._auto_plot import cancel_auto_plot
 from ._database_load_controller import AcceptedDatabaseLoad
-from ._database_observation import database_instances_or_sidecars_differ
 
 if TYPE_CHECKING:
     from .main import MainWindow
@@ -164,7 +166,7 @@ class DatabaseLoadPublication:
                 "The database view was closed while B was staged."
             )
         self.staged_instance = self.observe_instance(self.session.abspath)
-        if database_instances_or_sidecars_differ(
+        if database_observation_invalidated(
             self.accepted_instance,
             self.staged_instance,
         ):
@@ -218,7 +220,7 @@ class DatabaseLoadPublication:
             rollback_current_instance = None
             if rollback_path and isinstance(rollback_instance, DatabaseInstance):
                 rollback_current_instance = self.observe_instance(rollback_path)
-                if database_instances_or_sidecars_differ(
+                if database_observation_invalidated(
                     rollback_instance,
                     rollback_current_instance,
                 ):
@@ -237,7 +239,7 @@ class DatabaseLoadPublication:
             else:
                 if rollback_current_instance is not None:
                     rollback_final_instance = self.observe_instance(rollback_path)
-                    if database_instances_or_sidecars_differ(
+                    if database_observation_invalidated(
                         rollback_current_instance,
                         rollback_final_instance,
                     ):

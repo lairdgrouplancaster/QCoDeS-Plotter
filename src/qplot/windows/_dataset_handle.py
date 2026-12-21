@@ -9,8 +9,10 @@ from qplot.datahandling.file_identity import (
     canonical_database_path,
     database_file_identity,
     database_instance,
+    database_instances_differ,
     database_sidecar_identities,
     logical_database_path,
+    sidecar_identities_match,
 )
 
 _CAPTURE_CURRENT_SIDECARS: frozenset[DatabaseFileIdentity] = frozenset()
@@ -80,6 +82,16 @@ class DatasetKey:
             )
 
 
+    @property
+    def database_instance(self) -> DatabaseInstance:
+        """Return the captured source, without observing the filesystem again."""
+        assert self.resolved_database_path is not None
+        return DatabaseInstance(
+            self.database_path, self.resolved_database_path, self.database_identity,
+            self.sidecar_identities,
+        )
+
+
 def dataset_key_matches_database_instance(
         dataset_key: DatasetKey,
         current_instance: DatabaseInstance,
@@ -93,24 +105,16 @@ def dataset_key_matches_database_instance(
     plot is final and therefore requires the exact observed sidecar set.
     """
 
-    if current_instance.logical_path != dataset_key.database_path:
+    accepted = dataset_key.database_instance
+    if database_instances_differ(accepted, current_instance):
         return False
-    if current_instance.resolved_path != dataset_key.resolved_database_path:
+    # An existing file with no verifiable identity cannot back a plot.
+    if accepted.identity is None and os.path.isfile(accepted.logical_path):
         return False
-
-    expected_identity = dataset_key.database_identity
-    if expected_identity is None:
-        if current_instance.identity is not None or os.path.isfile(
-                dataset_key.database_path
-                ):
-            return False
-    elif current_instance.identity != expected_identity:
-        return False
-
-    expected_sidecars = dataset_key.sidecar_identities
-    if allow_new_sidecars:
-        return expected_sidecars.issubset(current_instance.sidecar_identities)
-    return expected_sidecars == current_instance.sidecar_identities
+    return sidecar_identities_match(
+        accepted.sidecar_identities, current_instance.sidecar_identities,
+        allow_new_sidecars=allow_new_sidecars,
+    )
 
 
 def dataset_key_matches_current_source(

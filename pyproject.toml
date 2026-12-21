@@ -231,7 +231,6 @@ files = [
     "src/qplot/windows/_database_detail_controller.py",
     "src/qplot/windows/_database_detail_ui.py",
     "src/qplot/windows/_database_load_publication.py",
-    "src/qplot/windows/_database_observation.py",
     "src/qplot/windows/_trusted_derived_qt.py",
     "src/qplot/windows/_snapshot_session.py",
     "src/qplot/windows/main.py",

@@ -16,7 +16,9 @@ from qplot.datahandling.export_data import (
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
+    database_instances_differ,
     logical_database_path,
+    sidecar_identities_match,
 )
 from qplot.datahandling.parameter_data import (
     parameter_data_for_export,
@@ -302,11 +304,13 @@ class PlotActionsMixin:
             # A selected dataset can bypass the usual handle lookup. Only
             # transient keys may adopt a sidecar that appeared during a read.
             if (handle.in_use and held_sidecars is not None
-                    and held_sidecars != bound_key.sidecar_identities):
+                    and not sidecar_identities_match(held_sidecars, bound_key.sidecar_identities)):
                 self._discard_dataset_handle(held_key, handle)
             if (
                     held_sidecars is not None
-                    and not held_sidecars.issubset(bound_key.sidecar_identities)
+                    and not sidecar_identities_match(
+                        held_sidecars, bound_key.sidecar_identities, allow_new_sidecars=True,
+                    )
                     ):
                 # This handle came from a different exact sidecar lineage even
                 # though DatasetKey deliberately excludes sidecars from hash
@@ -434,8 +438,9 @@ class PlotActionsMixin:
                 )
                 or (
                     handle.sidecar_identities is not None
-                    and handle.sidecar_identities
-                    != dataset_key.sidecar_identities
+                    and not sidecar_identities_match(
+                        handle.sidecar_identities, dataset_key.sidecar_identities,
+                    )
                 )
                 ):
             self._discard_dataset_handle(dataset_key, handle)
@@ -732,12 +737,7 @@ class PlotActionsMixin:
                 return
         else:
             instance = getattr(preview, "database_instance", None)
-        if (
-            instance is None
-            or instance.logical_path != key.database_path
-            or instance.resolved_path != key.resolved_database_path
-            or instance.identity != key.database_identity
-        ):
+        if database_instances_differ(key.database_instance, instance):
             return
         preview_generation = preview.generation
 

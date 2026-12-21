@@ -12,13 +12,28 @@ from qplot.datahandling.file_identity import database_sidecar_identities
 from qplot.tools import worker as worker_module
 from qplot.tools.worker import loader
 from qplot.windows import _plot_refresh as plot_refresh_module
-from qplot.windows._dataset_handle import DatasetHandle, DatasetKey
+from qplot.windows._dataset_handle import (
+    DatasetHandle,
+    DatasetKey,
+    dataset_key_matches_database_instance,
+)
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._plotWin import plotWidget
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot2d import plot2d
 from tests._plot_results import capture_fake_plot_result
 from tests.support.plot_refresh import set_plot_worker
+
+
+def test_unknown_main_identity_is_compatible_only_while_absent(tmp_path):
+    path = tmp_path / "source.db"
+    key = DatasetKey(str(path), "run")
+    assert dataset_key_matches_database_instance(key, key.database_instance)
+    path.write_bytes(b"inert main")
+    assert key.database_instance.identity is None
+    assert not dataset_key_matches_database_instance(key, key.database_instance)
+    assert not dataset_key_matches_database_instance(key, key.database_instance, allow_new_sidecars=True)
+    assert path.read_bytes() == b"inert main"
 
 
 def _source_with_sidecars(tmp_path: Path, name: str) -> Path:
