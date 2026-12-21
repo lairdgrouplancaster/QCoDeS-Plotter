@@ -33,15 +33,11 @@ a reference.
   values fit in the preview grid.
 - Use the same viridis colours in every heatmap thumbnail and preview. Snapshot
   fallback and plot-derived thumbnails change colour slightly.
-- Bin heatmaps of read-back (jittered) setpoints to the run's planned shape.
-  When each planned setpoint's readings are clearly separated from their
-  neighbours, a 100 × 100 scan whose recorded coordinates all differ is now
-  plotted as a filled 100 × 100 grid instead of a sparse, striped one, and
-  large scans keep the planned aspect ratio when they are reduced. Log-spaced
-  sweeps and incomplete runs are supported. The resolution report and status
-  message say that the heatmap was binned; overlapping readings, and runs
-  without a planned shape, keep every recorded coordinate as before. Snapshot
-  fallback thumbnails of such runs use the same planned cells.
+- Bin clearly separated read-back coordinates using the run's planned heatmap
+  shape, including for log-spaced and incomplete sweeps. qPlot checks for
+  collisions before applying the usual display limits. The resolution report
+  identifies binning, and plot CSV export explains when it uses bin centres.
+  Small snapshot fallback previews use the same checks.
 
 ### Fixed
 

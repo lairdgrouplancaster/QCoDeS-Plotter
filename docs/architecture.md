@@ -1382,27 +1382,39 @@ planned count. The rule, with `PLANNED_GROUP_SEPARATION` = 2:
   twice the largest gap it leaves inside a group.
 - Every split gap must be more than twice the spread (largest minus smallest
   coordinate) of both groups beside it.
-- The clean split with the most groups, at most the planned count, wins, so a
-  finer clean split is never merged. Gaps are tried on a linear scale and, for
-  single-signed axes, a logarithmic one, where relative noise on a log-spaced
-  sweep is uniform. Equal-width bins are never used for grouping, because they
-  would merge closely spaced setpoints of a non-uniform sweep.
-- An incomplete run may form fewer groups than planned. A complete run (valid
-  samples at least the planned product, and no viewport crop) must form
-  exactly the planned count.
-- The groups must hold more than two distinct coordinates each on average;
-  a few differing positions are not evidence of read-back scatter.
-- Every coordinate must fall strictly inside its own cell's edges, the
-  midpoints between centres, so hover, cuts and complex readouts agree.
+- Compare linear gaps and, on a single-sign axis, logarithmic gaps. Reject
+  log candidates with multiple one-reading groups. A crop through zero can
+  otherwise magnify individual readings into apparent setpoints.
+- Prefer the most groups. A finer clean partition than the plan allows is
+  evidence against the plan if every group has at least three distinct
+  readings. A single planned point also rejects separate clusters.
+- A full grid requires exactly the planned number of groups. A partial or
+  cropped grid can have fewer. This test counts finite, paired observations,
+  not the run's completion flag. More observations than the planned product
+  rule out grouping. A missing or invalid reading can leave a completed run
+  with only a partial grid.
+- Require more than two distinct readings per group on average. Check the
+  actual display edges, including both outer edges and the width of a
+  singleton. Every reading must lie strictly inside its own cell.
 
-Otherwise the axis keeps its exact coordinates, as before, and the reason is
-recorded. A run with more samples than planned does not follow its plan and is
-not grouped. A group's cell centre is the mean of its distinct coordinates,
-summed with `math.fsum` so that every reader gets bit-identical centres. A
-coordinate's group is the number of `PlannedAxisGroups.thresholds` below it;
-each threshold is the midpoint of a split gap. Cell values are the existing
-exact means. Runs without a planned shape, and axes within their plan, are
-gridded exactly as before.
+The independent axis proposals are provisional. `PlannedGridCheck` indexes the
+original coordinate pairs and marks one byte per proposed cell, up to
+2,000,000 cells. If two observations would share a cell, an overflowing axis
+cannot be resolved, or the check exceeds its budget, both proposals are
+discarded. This prevents a false split on one setpoint masking a merge at
+another even when the overall dimensions look right. Shapes give counts, not
+the requested coordinates. Distinct targets visited on different rows can be
+indistinguishable from read-back scatter.
+
+An accepted centre is the mean of the distinct readings in its group.
+`math.fsum` sums offsets, scaling extreme inputs when their sum could overflow.
+A coordinate's index is the number of `PlannedAxisGroups.thresholds` strictly
+below it. A threshold is the midpoint of a split gap or its lower endpoint
+if rounding would put the threshold in the next group. qPlot reads scalar
+numeric expressions without the QCoDeS declared-type converter. No reader
+rounds coordinates to a fixed number of significant digits for grouping.
+Ordinary gridding, including the existing spatial display limit, applies
+when the plan is absent or the checks fail.
 
 `choose_bin_shape(..., planned=...)` counts a grouped axis's groups instead of
 its distinct coordinates, so the bounded path keeps the planned aspect ratio:
@@ -1418,13 +1430,17 @@ Paths:
   from the distinct values already computed. Operated grids are not grouped
   again, because operations can replace coordinates.
 - **Snapshot SQL (`worker`)**: up to 250,000 rows go through the in-memory
-  path. Larger reads already run `COUNT(DISTINCT)`; an axis that exceeds its
-  plan, with at most 262,144 distinct values, also reads them with one bounded
-  `SELECT DISTINCT … LIMIT`. Streamed array records use the distinct sets they
-  already retain.
-- **Trusted live (`trusted_heatmap.numeric_heatmap`)**: groups from the
-  distinct sets its paged scan already retains (`MAX_AXIS_VALUES`), with no
-  new query. An axis that saturates that set falls back.
+  path. Larger reads already run `COUNT(DISTINCT)`. When a coordinate
+  count exceeds its plan and both axes fit the distinct-value budget,
+  one bounded `SELECT DISTINCT ... LIMIT` per axis supplies the cell check.
+  Streamed arrays use the retained distinct sets and check pairs in chunks.
+- **Trusted live (`trusted_heatmap.numeric_heatmap`)** uses the distinct
+  sets retained by the paged scan. Both SQL readers verify a proposed
+  grid in read-only pages of at most 32,768 IDs with an explicit result
+  limit. Only the two coordinates are requested. The trusted reader yields
+  between pages and checks cancellation before each query.
+- Across readers, a proposal can have at most 1,024 groups per grouped axis
+  and needs at most 262,144 distinct coordinates per axis.
 - SQL readers assign groups with a bound binary `CASE` expression
   (`heatmap_reduction.planned_group`). It has at most 1,023 thresholds and
   96 KiB of SQL per axis, to stay within one trusted query's 4,096 bindings and
@@ -1437,7 +1453,7 @@ Each attempted axis's outcome (planned count, observed count, and groups or
 the fallback reason) is kept in `heatmap_planned_binning`. The resolution
 report says the coordinates were binned to the planned setpoints, the warning
 button's tooltip says the heatmap is binned, and the load status message
-names each binned axis or the reason it stayed exact.
+names each binned axis or gives the reason grouping was declined.
 
 `tools/plot_result.py` defines the successful `PlotLoadResult`, its source
 identity, and optional cache update. The worker snapshots output mappings once

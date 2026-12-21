@@ -23,21 +23,17 @@ accepts a split only when it is unambiguous:
 - every split gap is more than ``PLANNED_GROUP_SEPARATION`` times the spread
   (largest minus smallest coordinate) of both groups beside it.
 
-Among the clean splits into at most the planned count, the one with the most
-groups is chosen, so nothing is merged that a finer clean split would keep
-apart. The rule assumes no spacing, so it suits non-uniform setpoints. Axes
-whose coordinates share one sign are also tried on a logarithmic scale, where
-relative read-back noise on a log-spaced sweep is uniform; the clean split
-with more groups wins. An incomplete run can form fewer groups than planned; a
-complete one must form exactly the planned count. The groups must also hold
-more than two distinct coordinates each on average: a handful of differing
-positions is not evidence of read-back scatter. Otherwise the axis keeps its
-exact coordinates, as before, and the reason is reported. A group's cell
-centre is the mean of its distinct coordinates, which every reader can compute
-from the same distinct values. Every grouped coordinate must lie strictly
-inside its own cell's edges (midpoints between centres), so hover, cuts and
-complex readouts find it in that cell; on the linear scale the separation rule
-already implies this.
+Try linear spacings and, on single-sign axes, logarithmic spacings. Prefer
+the finest supported partition. A finer partition than planned can veto the
+proposal. Incomplete grids can have fewer groups, complete grids must match
+the plan. Require more than two distinct readings per group on average and
+check that every reading lies inside its displayed cell, including the outer
+edges. Each proposed centre is the mean of its distinct coordinates.
+
+Check the original pairs with PlannedGridCheck before accepting the proposal.
+A collision rejects both axes, even when a false split makes the overall
+counts look correct. A plan alone cannot distinguish a change in target
+between sweeps from read-back scatter.
 """
 
 from __future__ import annotations
@@ -193,13 +189,13 @@ def _finest_clean_split(scale, max_splits, check_cancelled, *, logarithmic=False
     """Return the clean split of sorted ``scale`` values with the most groups.
 
     Only splits at the largest gaps, with a clear break before the next gap,
-    are candidates; at most ``max_splits`` gaps are split.
+    are candidates. A well populated partition above ``max_splits`` vetoes
+    grouping even if a coarser partition would fit the plan.
     """
     with np.errstate(over="ignore", invalid="ignore"):
         gaps = np.diff(scale)
     if max_splits < 1 or not np.all(np.isfinite(gaps)):
         return None
-    # The max_splits + 1 largest gaps, in descending order.
     # Also look beyond the metadata for contradictory clusters. A stepped
     # change can create an extra cluster without causing a cell collision.
     count = max(max_splits + 1, scale.size // (MIN_READINGS_PER_GROUP + 1))
@@ -336,7 +332,8 @@ def planned_axis_groupings(
     planned does not follow its plan, so neither axis is grouped. A cropped
     viewport is never treated as complete. A bounded reader passes ``None``
     for an axis whose distinct values it did not retain, with its distinct
-    count (or lower bound) in ``observed_counts``; that axis is not grouped.
+    count (or lower bound) in ``observed_counts``. If ``coordinates`` is absent
+    the caller must verify the proposed grid with ``PlannedGridCheck``.
     """
     fallback_counts = observed_counts or (0, 0)
     counts = tuple(
