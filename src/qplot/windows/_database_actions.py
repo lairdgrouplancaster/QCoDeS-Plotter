@@ -390,15 +390,19 @@ class DatabaseActionsMixin:
         active = getattr(self, "_trusted_read_service", None)
         self._trusted_read_service = None
         pending = self._database_loader.take_pending_services()
-        for service in {active, *pending}:
-            if service is not None:
-                DatabaseActionsMixin._retire_trusted_read_service(
-                    self,
-                    service,
-                    force=True,
-                )
         self._database_access_mode = None
         self._database_fallback_reason = None
+        failures = []
+        for service in {active, *pending}:
+            if service is not None:
+                try:
+                    self._retire_trusted_read_service(service, force=True)
+                except BaseException as error:
+                    # Each reader enters the retired inventory before close_async.
+                    # Keep transferring the other pending readers even on failure.
+                    failures.append(error)
+        if failures:
+            raise BaseExceptionGroup("Database reader retirement failed", failures)
 
 
     def _active_trusted_service_for_instance(self, instance=None):
@@ -555,10 +559,14 @@ class DatabaseActionsMixin:
             )
 
 
-    def _clear_test_database_generation_transaction(self):
-        """Release the path gate after recovery or a newer view takes over."""
+    def _release_database_generation_path(self) -> None:
         self._test_database_replacement_state = None
         self._database_view_released_for_generation = False
+
+
+    def _clear_test_database_generation_transaction(self):
+        """Release the path gate after recovery or a newer view takes over."""
+        self._release_database_generation_path()
         DatabaseActionsMixin._sync_database_generation_controls(self)
 
 
@@ -722,8 +730,18 @@ class DatabaseActionsMixin:
         DatabaseActionsMixin._cancel_database_refresh(self)
         self.run_selection.fence.advance()
         DatabaseActionsMixin._cancel_database_info(self)
-        DatabaseActionsMixin._retire_all_trusted_read_services(self)
+        self._release_database_view(status=status)
 
+
+    def finish_database_shutdown(self) -> None:
+        """Release the view after the coordinator has cancelled and fenced every owner."""
+        if not self._shutdown_started:
+            raise RuntimeError("Database shutdown requires a confirmed close.")
+        self._release_database_view(status=False)
+
+
+    def _release_database_view(self, *, status: bool) -> None:
+        self._retire_all_trusted_read_services()
         self._loaded_database_identity = None
         self._loaded_database_instance = None
         if getattr(self, "_test_database_replacement_state", None) is None:
@@ -842,16 +860,18 @@ class DatabaseActionsMixin:
 
     def _cancel_database_info(self):
         dialog = getattr(self, "_database_info_dialog", None)
-        if dialog is not None:
-            dialog.close()
-            self._database_info_dialog = None
         worker = getattr(self, "_database_info_worker", None)
-        if worker is not None:
-            worker.cancel()
         self._database_info_generation = getattr(self, "_database_info_generation", 0) + 1
+        self._database_info_dialog = None
         self._database_info_worker = None
         self._database_info_instance = None
         self._database_info_active = False
+        try:
+            if dialog is not None:
+                dialog.close()
+        finally:
+            if worker is not None:
+                worker.cancel()
 
 
     @QtCore.pyqtSlot(int, str, object, object)

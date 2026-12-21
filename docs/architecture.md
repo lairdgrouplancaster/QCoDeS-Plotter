@@ -234,6 +234,14 @@ the phase, fixed deadlines, cleanup escalation, and diagnostic snapshots.
 properties for existing publication guards. The process fail-safe and launcher
 remain independent owners of termination at the process boundary.
 
+The coordinator enters the waiting phase before calling any owners, so a
+nested close or queued publication cannot restart shutdown or reset its deadline.
+Each cancellation and invalidation runs independently. The generation action
+releases its own worker and replacement gate, and run controls stop and fence
+the refresh timer. Cancellation diagnostics survive later liveness polls.
+Only the live inventory can establish quiescence. An incomplete inventory or
+failed export poll keeps the window pending under the original deadline.
+
 `_shutdown_resources.py` is the background-resource inventory. Pools register
 when created, and cancellation resolves the current worker for each registered
 binding. Liveness and escalation share that inventory. Reader membership is

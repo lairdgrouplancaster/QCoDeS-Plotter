@@ -94,6 +94,10 @@ class RunSelection:
         """Advance to invalidate publications for the current selection."""
         return self._fence
 
+    def invalidate_publication(self) -> int:
+        """Fence queued work without changing the selected run or its dataset."""
+        return self._fence.advance()
+
     def select_run(self, run_id: int | None, guid: object) -> None:
         """Select one run row and release the previous run's dataset."""
         self._guid = str(guid)

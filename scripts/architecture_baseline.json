@@ -128,7 +128,7 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_database_actions.py": {
-    "explicit-class-dispatch": 84,
+    "explicit-class-dispatch": 82,
     "foreign-private-access": 10,
     "manual-signal-blocking": 4,
     "self-getattr-default": 144,
@@ -323,7 +323,7 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_shutdown_coordinator.py": {
-    "foreign-private-access": 18
+    "foreign-private-access": 9
   },
   "src/qplot/windows/_shutdown_resources.py": {
     "foreign-private-access": 13
@@ -422,8 +422,7 @@
     "test-private-write": 2
   },
   "tests/_window_lifecycle.py": {
-    "test-private-default-lookup": 1,
-    "test-private-write": 1
+    "test-private-default-lookup": 1
   },
   "tests/configuration/test_config.py": {
     "test-private-monkeypatch": 1
@@ -843,7 +842,7 @@
     "test-private-default-lookup": 1
   },
   "tests/windows/test_refresh_lifecycle.py": {
-    "test-private-write": 12
+    "test-private-write": 11
   },
   "tests/windows/test_run_csv_batch.py": {
     "test-private-default-lookup": 2,
@@ -869,7 +868,7 @@
     "test-private-write": 3
   },
   "tests/windows/test_shutdown_coordinator.py": {
-    "test-private-write": 11
+    "test-private-write": 7
   },
   "tests/windows/test_small_dialog_consistency.py": {
     "test-private-monkeypatch": 1

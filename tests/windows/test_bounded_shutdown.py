@@ -156,7 +156,7 @@ _REAL_QTHREADPOOL_SHUTDOWN_PROBE = textwrap.dedent(
         def close_plot_windows(self, *, confirm, status):
             return True
 
-        def close_database(self, *, status):
+        def finish_database_shutdown(self):
             return None
 
     application = qtw.QApplication.instance() or qtw.QApplication([])
@@ -768,7 +768,7 @@ def test_qt_subprocess_exits_at_one_deadline_with_exact_diagnostics(
             def close_plot_windows(self, *, confirm, status):
                 return True
 
-            def close_database(self, *, status):
+            def finish_database_shutdown(self):
                 service = self._trusted_read_service
                 self._trusted_read_service = None
                 self._retired_trusted_read_services.add(service)

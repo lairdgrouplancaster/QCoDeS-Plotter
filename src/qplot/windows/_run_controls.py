@@ -648,6 +648,11 @@ class RunControlsMixin:
         )
         return not (callable(generation_gate) and generation_gate())
 
+    def shutdown_automatic_refresh(self) -> None:
+        """Prevent queued timeouts or database teardown from restarting the timer."""
+        self._automatic_refresh_shutdown = True
+        self._stop_automatic_refresh_timer()
+
     def _stop_automatic_refresh_timer(self):
         """Stop the timer and invalidate timeout events already queued."""
         self._automatic_refresh_epoch = (

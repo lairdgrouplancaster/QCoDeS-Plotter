@@ -228,8 +228,8 @@ class MainWindow(
         )
         self.testDatabaseGenerationThreadPool = resources.create_pool(
             "testDatabaseGenerationThreadPool", parent=self,
-            worker_attribute="_test_database_generation_worker",
         )
+        resources.watch_worker("test database generation", cancel=self.shutdown_test_database_generation)
         self._database_info_generation = 0
         self._database_info_worker = None
         self._database_info_instance = None

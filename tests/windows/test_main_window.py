@@ -2193,8 +2193,8 @@ class CloseAllPlotsTestCase(unittest.TestCase):
                 shutdown_order.append(("plots", confirm, status))
                 return True
 
-            def close_database(self, status=True):
-                shutdown_order.append(("database", status))
+            def finish_database_shutdown(self):
+                shutdown_order.append(("database", False))
 
         def fake_confirmation(window, title, message, config_key, *args):
             confirmations.append((title, message, config_key))
@@ -2708,8 +2708,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             def scrollToTop(self):
                 self.scrolled = True
 
-        class Harness:
-            close_database = main_window.MainWindow.close_database
+        class Harness(database_actions.DatabaseActionsMixin):
             _sync_empty_state = main_window.MainWindow._sync_empty_state
 
             def __init__(self):

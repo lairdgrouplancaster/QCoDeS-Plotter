@@ -30,8 +30,7 @@ def close_main_window(window, timeout_ms=12_000):
         and getattr(widget, "threadPool", None) is window.threadPool
     ]
     window.startupDatabaseTimer.stop()
-    window.monitor.stop()
-    window._automatic_refresh_shutdown = True
+    window.shutdown_automatic_refresh()
     window.infoBox.preview.shutdown()
     bridge = getattr(window, "_trusted_derived_bridge", None)
     if bridge is not None:
@@ -39,7 +38,7 @@ def close_main_window(window, timeout_ms=12_000):
     window.close_plot_windows(confirm=False, status=False)
 
     resources = window._shutdown.resources
-    resources.cancel_database_workers()
+    cancellation_errors = resources.cancel_database_workers()
     window._cancel_plot_work()
 
     for pool_name, pool in resources.pools:
@@ -72,6 +71,7 @@ def close_main_window(window, timeout_ms=12_000):
             plot.deleteLater()
     window.hide()
     window.deleteLater()
+    assert not cancellation_errors, cancellation_errors
     if app is not None:
         app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
