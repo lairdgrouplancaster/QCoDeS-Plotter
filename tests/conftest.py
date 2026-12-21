@@ -14,22 +14,21 @@ pytest.register_assert_rewrite("tests.support")
 
 pytest_plugins = ["tests._ci_scheduling"]
 
-_TEST_LOG_DIRECTORY = pytest.StashKey[tuple[Path, object]]()
+_TEST_LOG_DIRECTORY = pytest.StashKey[tuple[Path, object, pytest.MonkeyPatch]]()
 
 
 def pytest_configure(config):
-    """Keep this pytest process's diagnostics out of the user's qPlot log.
-
-    qPlot logs to ``~/.qplot/qplot.log`` by default. Test processes sharing
-    that file would also contend for its rotation, which fails on Windows
-    while another process holds the file open. This covers the pytest process
-    only: a child process that logs must be given its own log file.
-    """
+    """Keep pytest and its subprocesses out of the user's qPlot log."""
     from qplot import diagnostics
     from tests.support import log_directories
 
     directory = log_directories.create()
-    config.stash[_TEST_LOG_DIRECTORY] = (directory, diagnostics.default_log_file)
+    # Subprocesses resolve the default log from their home. Windows uses
+    # USERPROFILE and POSIX uses HOME, including when a child copies the environment.
+    profile = pytest.MonkeyPatch()
+    profile.setenv("HOME", str(directory))
+    profile.setenv("USERPROFILE", str(directory))
+    config.stash[_TEST_LOG_DIRECTORY] = (directory, diagnostics.default_log_file, profile)
     diagnostics.default_log_file = lambda: directory / diagnostics.LOG_FILE_NAME
 
 
@@ -40,9 +39,10 @@ def pytest_unconfigure(config):
 
     stashed = config.stash.get(_TEST_LOG_DIRECTORY, None)
     if stashed is not None:
-        directory, original_default_log_file = stashed
+        directory, original_default_log_file, profile = stashed
         diagnostics._reset_logging_for_tests()
         diagnostics.default_log_file = original_default_log_file
+        profile.undo()
         shutil.rmtree(directory, ignore_errors=True)
 
 

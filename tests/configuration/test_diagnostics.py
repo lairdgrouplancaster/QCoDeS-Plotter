@@ -344,6 +344,16 @@ def test_test_processes_never_log_to_the_user_qplot_directory():
         diagnostics._reset_logging_for_tests()
 
 
+def test_subprocess_default_log_stays_in_the_test_log_directory():
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from qplot.diagnostics import default_log_file; print(default_log_file())"],
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    directory = diagnostics.default_log_file().parent
+    assert Path(result.stdout.strip()) == directory / ".qplot" / diagnostics.LOG_FILE_NAME
+
+
 def test_abandoned_test_log_directories_are_pruned_but_live_ones_kept(tmp_path):
     # Timed-out or killed pytest processes cannot remove their own directory.
     exited = subprocess.Popen([sys.executable, "-c", "pass"])

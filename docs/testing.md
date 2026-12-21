@@ -425,12 +425,12 @@ On macOS/Linux:
 default database location and audits snapshot-connection cleanup. Integration
 isolation is the default. Only audited `pure` tests bypass it; neither those
 tests nor their fixtures may need Qt initialisation or database fixtures.
-Each pytest process also writes qPlot's default log to its own directory
-under `qplot-test-logs` in the system temporary directory, never to
-`~/.qplot`. A later pytest process removes directories whose owner has exited,
-for example after a timeout or a killed worker. This covers the pytest process
-only: a child process that a test starts must be given its own log file if it
-logs.
+Each pytest process writes qPlot's default log to its own directory under
+`qplot-test-logs` in the system temporary directory. Pytest also sets `HOME` and
+`USERPROFILE` to that directory, so subprocesses that inherit the environment
+write their default qPlot log in its `.qplot` subdirectory. A later pytest
+process removes directories whose owner has exited, for example after a timeout
+or a killed worker.
 
 Nobody can answer a modal window on the offscreen platform, so an unexpected
 one would block its pytest worker indefinitely. Integration tests therefore run
