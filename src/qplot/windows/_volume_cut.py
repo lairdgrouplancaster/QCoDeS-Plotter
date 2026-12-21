@@ -368,7 +368,7 @@ class VolumeCut(plot1d):
         if self.selection.kind in ("h", "v"):
             self.pin_slice.setChecked(True)
 
-    def source_updated(self):
+    def source_updated(self, *, automatic=False):
         plane = self.source._planes.accepted
         if self._closed or plane is None:
             return
@@ -388,11 +388,15 @@ class VolumeCut(plot1d):
             self.slice_operation_state = plane.operation_state
             if self.selection.kind in ("h", "v") and not self.pin_slice.isChecked():
                 self.selection = replace(self.selection, depth_value=plane.frame.depth)
+        # Keep the latest inputs for a manual retry, without showing a marker
+        # for data that the cut has not displayed.
+        controller = self._refresh_controller()
+        if automatic and controller.start_failed:
+            return
         self._sync_depth_marker()
         self._sync_marker()
         # Coalesce a matching in-flight cut, but only reuse a settled request
         # if its publication succeeded. A failed request must remain retryable.
-        controller = self._refresh_controller()
         worker = controller.worker
         if (worker is None or worker.source_signature != self._requested_source_signature()
                 or not controller.busy and self._displayed_cut_generation != controller.generation):

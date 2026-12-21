@@ -13,6 +13,28 @@ from tests.support.windows.sql_heatmap import (
 )
 
 
+@pytest.mark.parametrize("stage", ["create_worker", "submit_worker"])
+def test_pending_zoom_cannot_retry_a_failed_start(tmp_path, monkeypatch, stage):
+    with sql_heatmap(tmp_path, monkeypatch) as (_window, plot):
+        view(plot, subset(plot._viewport_state.full, .2, .8))
+        plot._schedule_visible_heatmap_reload()
+        assert plot._viewport_controller().pending
+
+        def fail(_):
+            raise RuntimeError("injected start failure")
+
+        host = plot._refresh_controller().host
+        with monkeypatch.context() as fault:
+            fault.setattr(host, stage, fail)
+            plot.refresh_plot_data()
+        idle(plot)
+        assert plot.plot_state_overlay.title_label.text() == "Plot could not start"
+        plot.refresh_plot_data()
+        idle(plot)
+        assert plot._viewport_state.displayed is not None
+        assert_source_values(plot)
+
+
 @pytest.mark.parametrize("stage", ["_render_heatmap", "_complete_plot_publication"])
 @pytest.mark.parametrize("return_to_full", [False, True], ids=["zoom", "full"])
 def test_failed_viewport_render_does_not_advance_range_and_retry_succeeds(

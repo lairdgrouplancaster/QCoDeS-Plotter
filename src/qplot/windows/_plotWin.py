@@ -390,6 +390,9 @@ class plotWidget(
         self._publication_owner()
 
     @final
+    def add_source_warning(self, warning: qtw.QLabel) -> None:
+        self._window_layout.insertWidget(0, warning)
+
     def initialize_plot_window(self) -> None:
         """Build controls and start reading after every constructor has returned.
 

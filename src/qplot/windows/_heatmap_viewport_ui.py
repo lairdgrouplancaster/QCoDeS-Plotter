@@ -20,7 +20,7 @@ class HeatmapViewportUi:
         self.timer.setSingleShot(True)
 
     def available(self) -> bool:
-        return self.window._can_process_refresh()
+        return self.window.can_reload_viewport()
 
     def busy(self) -> bool:
         return self.window._refresh_controller().busy

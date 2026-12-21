@@ -268,7 +268,17 @@ is implemented by `_plot_refresh_ui.py`, which constructs workers, binds Qt
 signals to GUI-thread receivers and manages status feedback. Worker and pending
 request observations on the window are read-only. Construction, configuration,
 signal connection, loading feedback and submission failures retire the failed
-job and allow retry without replacing the displayed data.
+job and allow retry without replacing the displayed data. The controller then
+records `start_failed` until the next start. This includes a rejected trusted
+read request and a pool rejection after the trusted read finishes. Both use
+the same failure feedback as loader construction. Errors raised while a worker
+is running and errors while rendering remain separate.
+
+The plot's refresh monitor stops even for a running measurement. A queued
+heatmap zoom cannot restart it. Automatic volume publications update a failed
+cut's inputs without restarting the cut. A manual refresh of the volume can
+retry its cuts, so the database refresh action visits the volume once and
+leaves its cuts to that publication.
 
 The controller retains ownership through the entire concrete rendering callback,
 including volume and cut publication. Duplicate, cancelled and superseded

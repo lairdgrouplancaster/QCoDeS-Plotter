@@ -1,5 +1,6 @@
 """A coordinate-preserving 3D slice viewer built on the normal heatmap UI."""
 
+from collections.abc import Callable
 from contextlib import nullcontext
 from functools import partial
 from typing import Any
@@ -540,13 +541,19 @@ class plot3d(plot2d):
             return
         # Never launch work for a plane that a dependent view rejected. A
         # callback can synchronously start a newer refresh or close this plot.
-        if not self._refresh_controller().current_worker(worker):
+        controller = self._refresh_controller()
+        if not controller.current_worker(worker):
             return
+        session = controller.session
+        assert session is not None and session.request is not None
+        automatic = session.request.automatic
         self._requested_depth = None
         self._sync_depth_controls()
         self._selected_coordinates[plane.depth_parameter.name] = plane.frame.depth
-        updates = (self._start_volume_range, self._prefetch_neighbours,
-                   *(cut.source_updated for cut in self._cuts))
+        updates: tuple[Callable[[], None], ...] = (
+            self._start_volume_range, self._prefetch_neighbours,
+            *(partial(cut.source_updated, automatic=automatic) for cut in self._cuts),
+        )
         for update in updates:
             if not self._publication_step(worker, update):
                 return

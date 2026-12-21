@@ -49,6 +49,9 @@ a reference.
   change. This can happen when a writer starts a transaction. As with
   **Refresh**, qPlot closes all plots from that database and reloads it.
   You can plot the run again once the reload finishes.
+- If a plot cannot start, qPlot shows **Plot could not start** once and waits
+  for you to retry. Use **Refresh plot** or **Refresh runs and live plots**.
+  A plot also warns you if a hidden source stops updating.
 
 ## 1.7.0
 

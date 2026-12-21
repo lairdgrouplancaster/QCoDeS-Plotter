@@ -15,6 +15,9 @@ from qcodes.dataset import (
 )
 
 from qplot.configuration.config import config
+from qplot.datahandling.trusted_live_service import TrustedReadQueueFullError
+from qplot.datahandling.trusted_plot import TrustedPlotDataset
+from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.heatmap_layer_integration import (
@@ -137,6 +140,77 @@ def _live_mixed_plot(tmp_path, monkeypatch, host_heatmap, source_heatmap, *, vis
         if window is not None:
             close_main_window(window)
         experiment.conn.close()
+
+
+@pytest.mark.parametrize("stage", ["broker", "pool"])
+def test_trusted_submission_failure_waits_for_database_refresh(tmp_path, monkeypatch, stage):
+    with _live_mixed_plot(tmp_path, monkeypatch, False, False) as (window, plot, layer, append):
+        assert isinstance(plot.ds, TrustedPlotDataset)
+        dialogs = []
+        attempts = []
+        monkeypatch.setattr(ErrorDialog, "exec", lambda dialog: dialogs.append(dialog.windowTitle()) or 0)
+
+        def reject(*args, **kwargs):
+            attempts.append(True)
+            raise TrustedReadQueueFullError("queue full")
+
+        window.monitorIntervalChanged(60.)
+        with monkeypatch.context() as fault:
+            if stage == "broker":
+                fault.setattr(plot.ds.service, "submit_plot_prefix", reject)
+            else:
+                fault.setattr(plot.threadPool, "start", reject)
+            plot.refreshWindow(force=True)
+            _wait_for(lambda: attempts)
+            assert not plot.monitor.isActive()
+            assert not plot.worker.running
+            assert plot.worker not in window._plot_workers
+            assert plot.plot_state_overlay.title_label.text() == "Plot could not start"
+            assert plot.plot_state_overlay.detail_label.text().endswith("Refresh the plot to retry.")
+            assert not dialogs
+            append(2, 4)
+            window.monitorIntervalChanged(30.)
+            window.apply_current_settings()
+            plot.monitor.timeout.emit()
+            assert not plot.monitor.isActive()
+            assert len(attempts) == 1
+
+        window.refreshDatabaseButton.click()
+        _wait_for(lambda: _idle(plot) and _idle(layer.from_win))
+        np.testing.assert_array_equal(_values(plot), [1, 2, 3, 4])
+        assert plot.monitor.isActive()
+        assert not dialogs
+
+
+@pytest.mark.parametrize("stage", ["create_worker", "submit_worker"])
+def test_failed_hidden_source_warns_its_host_until_refresh(tmp_path, monkeypatch, stage):
+    with _live_mixed_plot(tmp_path, monkeypatch, False, False) as (window, plot, layer, append):
+        source = layer.from_win
+        host = source._refresh_controller().host
+        window.monitorIntervalChanged(60.)
+        append(2, 4)
+
+        def reject(_):
+            raise RuntimeError("source unavailable")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(host, stage, reject)
+            source.monitor.timeout.emit()
+        assert source.plot_state_overlay.title_label.text() == "Plot could not start"
+        assert not source.monitor.isActive()
+        plot.monitor.timeout.emit()
+        _wait_for(lambda: _idle(plot))
+        warning = plot.findChild(qtw.QLabel, "plotSourceStartFailure")
+        assert warning is not None and warning.isVisible()
+        assert not plot.plot_state_overlay.frame.isVisible()
+        np.testing.assert_array_equal(_values(plot), [1., 2., 3., 4.])
+        assert "for b." in warning.text() and "Refresh" in warning.text()
+        np.testing.assert_array_equal(_layer_values(layer, False), [11., 12.])
+        _manual_refresh(plot)
+        _wait_for(lambda: _idle(plot) and _idle(source))
+        assert not warning.isVisible()
+        assert source.monitor.isActive()
+        np.testing.assert_array_equal(_layer_values(layer, False), [11., 12., 13., 14.])
 
 
 def _record_loads(monkeypatch, *plots):

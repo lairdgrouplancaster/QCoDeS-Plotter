@@ -6,7 +6,7 @@ from PyQt6.QtGui import QColor
 
 from .._native_transforms import NativePlotDataItem
 from .._plot_drop_axes import DroppedAxisMapping
-from .._plot_refresh import plot_refresh_required
+from .._plot_refresh import PlotRefreshMixin, plot_refresh_required
 from .._refresh_interval import refresh_interval_value
 from .._source_consumer import SourceConsumerRegistration
 
@@ -126,6 +126,10 @@ class subplot1d(NativePlotDataItem):
             return
 
         # Wait for data to finish
+        # A loader creation failure leaves no worker. Keep the last displayed
+        # trace until the source publishes a replacement.
+        if isinstance(from_win, PlotRefreshMixin) and from_win.plot_start_failed:
+            return
         if from_win.worker.running and not source_ready:
             if self._source_update_signal is None:
                 from_win.end_wait.connect(self.call_update)

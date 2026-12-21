@@ -20,6 +20,7 @@ class PlotRefreshRequest:
     heatmap_full_axis_ranges: dict[str, tuple[float, float]] | None = None
     status_message: str | None = None
     heatmap_overview: HeatmapOverview | None = None
+    automatic: bool = False
 
 
 @dataclass(eq=False)
@@ -60,6 +61,9 @@ class PlotRefreshController:
         # None: no request; False: automatic; True: explicitly forced.
         self.pending: bool | None = None
         self._scheduled: object | None = None
+        # A failed start stays stopped: automatic refreshes and the monitor
+        # must not retry it. Only an explicit request starts the plot again.
+        self.start_failed = False
 
     @property
     def generation(self) -> int:
@@ -122,11 +126,30 @@ class PlotRefreshController:
     def _settled(self, session: PlotRefreshSession) -> None:
         quietly(lambda: self.host.settled(session), "Plot completion feedback failed", __name__)
 
+    def _start_failure(self, session: PlotRefreshSession, error: Exception) -> None:
+        if not self.owns(session):
+            return
+        self.start_failed = True
+        self._failed(error, startup=True)
+        if self.owns(session):
+            self._settled(session)
+            if self.owns(session):
+                self.schedule_pending()
+
+    def submission_failed(self, session: PlotRefreshSession, error: Exception) -> None:
+        """Retire a trusted worker rejected by its pool after broker capture."""
+        if not self.accepts(session):
+            self._release(session.worker)
+            return
+        self._abandon(session)
+        self._start_failure(session, error)
+
     def start(self, request: PlotRefreshRequest) -> bool:
         previous = self.session
         session = PlotRefreshSession(self._fence.advance(), request=request)
         self.session = session
         self._scheduled = None
+        self.start_failed = False
         if previous is not None and previous.active:
             previous.active = False
             self._cancel(previous.worker)
@@ -135,14 +158,6 @@ class PlotRefreshController:
 
         def create() -> None:
             session.worker = self.host.create_worker(request)
-
-        def failed(error: Exception) -> None:
-            if self.owns(session):
-                self._failed(error, startup=True)
-                if self.owns(session):
-                    self._settled(session)
-                    if self.owns(session):
-                        self.schedule_pending()
 
         if not run_startup(
             (
@@ -154,7 +169,7 @@ class PlotRefreshController:
             ),
             current=lambda: self.accepts(session),
             abandon=lambda: self._abandon(session),
-            failed=failed,
+            failed=lambda error: self._start_failure(session, error),
         ):
             return False
         session.starting = False

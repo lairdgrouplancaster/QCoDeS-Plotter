@@ -47,7 +47,9 @@ def apply_shared_refresh_interval(owner: Any, interval: float) -> None:
 def refresh_plot_sources(owner: Any) -> None:
     """Request one manual refresh per live source, preserving frozen data."""
     for plot in iter_plot_sources(owner):
-        if "_frozen_result" in plot.__dict__:
+        # Volume cuts follow their retained parent's publication. Starting a
+        # cut here too would try a failed start twice for one button click.
+        if "_frozen_result" in plot.__dict__ or "source" in plot.__dict__:
             continue
         refresh = getattr(plot, "refreshWindow", None)
         if callable(refresh):

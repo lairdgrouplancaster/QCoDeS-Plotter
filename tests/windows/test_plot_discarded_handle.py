@@ -21,6 +21,7 @@ from qcodes.dataset import (
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_ui import DatabaseLoadUi
 from qplot.windows._error_dialog import ErrorDialog
+from qplot.windows._plot_refresh_ui import PlotRefreshUi
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     database_artifact_state,
@@ -162,6 +163,38 @@ def test_adding_a_trace_retires_the_plot_whose_handle_is_stale(open_stale_plot):
 
     _assert_retired_once(window, errors, first, second)
     assert added is False
+
+
+def test_recovery_closes_a_failed_plot_without_retrying_it(open_stale_plot, monkeypatch):
+    window, errors, _statuses, first, second = open_stale_plot
+    wait_for(lambda: _settled(window, 4))
+    target = _plot_named(window, first, "signal")
+    submit = PlotRefreshUi.submit_worker
+    attempts = []
+
+    def fail_target(ui, worker):
+        if ui.window is target:
+            attempts.append(worker)
+            raise RuntimeError("Injected plot start failure")
+        submit(ui, worker)
+
+    monkeypatch.setattr(PlotRefreshUi, "submit_worker", fail_target)
+    target.refresh_plot_data()
+    assert target.plot_start_failed
+    assert not target.monitor.isActive()
+    target.monitor.timeout.emit()
+    assert len(attempts) == 1
+
+    # Adding run 2 triggers recovery for the whole database, including the
+    # stopped run 1 plot. Only an explicit reopen should start a fresh plot.
+    assert window.add_trace_to_plot(target, second, "reference") is False
+    _assert_retired_once(window, errors, first, second)
+    reopened = _plot_named(window, first, "signal")
+    assert reopened is not target
+    wait_for(lambda: reopened.worker.result is not None and not reopened.worker.running)
+    assert not reopened.plot_start_failed
+    assert len(attempts) == 1
+    assert not errors
 
 
 @pytest.mark.parametrize("shared_selection", [False, True])
