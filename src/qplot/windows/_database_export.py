@@ -5,7 +5,6 @@ import os
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.database_export import export_database_copy, require_source
-from qplot.datahandling.file_identity import SQLITE_SIDECAR_SUFFIXES
 from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._export_paths import (
@@ -15,11 +14,6 @@ from ._export_paths import (
 )
 from ._export_tasks import start_export_task
 from ._small_dialogs import confirm_action
-
-
-def _require_new_destination(filename):
-    if any(os.path.lexists(filename + suffix) for suffix in ("", *SQLITE_SIDECAR_SUFFIXES)):
-        raise ValueError("Choose a new filename without an existing database or SQLite sidecars.")
 
 
 def _choose_database_destination(window, title, suggested):
@@ -32,8 +26,7 @@ def _choose_database_destination(window, title, suggested):
             return None
         suggested = normalize_export_path(filename, ".db")
         try:
-            _require_new_destination(suggested)
-            return prepare_export_destination(window, suggested, existing_target_validator=_require_new_destination)
+            return prepare_export_destination(window, suggested, standalone_database=True)
         except (ValueError, OSError, UnsafeExportDestinationError) as error:
             if not confirm_action(window, "Choose a new database filename",
                                   f"{suggested}\n\n{error}", affirmative="Choose another name…"):
@@ -61,14 +54,13 @@ def export_database(window, *, selected=False):
         if destination is None:
             return
 
-        def validate():
+        def validate_source():
             if (generation != window._database_load_generation
                     or instance != getattr(window, "_loaded_database_instance", None)):
                 raise InterruptedError("The selected database changed during export.")
             require_source(instance)
-            _require_new_destination(destination.filename)
 
-        validate()
+        validate_source()
 
         def write(filename, cancelled, progress):
             return export_database_copy(
@@ -80,7 +72,7 @@ def export_database(window, *, selected=False):
         start_export_task(
             window, title=(f"{len(run_ids)} selected runs" if selected else "Database copy")
             + f" · {os.path.basename(instance.logical_path)}",
-            destination=destination, writer=write, before_publish=validate,
+            destination=destination, writer=write, before_publish=validate_source,
             on_success=lambda _result: window.show_status(
                 f"Exported standalone database copy: {destination.filename}", 8000,
             ),

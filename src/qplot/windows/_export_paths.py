@@ -74,6 +74,7 @@ class ExportDestinationTransaction:
         compare=False,
         repr=False,
     )
+    standalone_database: bool = False
 
     @property
     def target_existed(self) -> bool:
@@ -90,6 +91,13 @@ class ExportDestinationTransaction:
 
     def __str__(self) -> str:
         return self.filename
+
+    def check_database_destination(self, *, parent_fd: int | None = None) -> None:
+        """A database copy needs a new main and all its sidecar names free."""
+        if self.standalone_database:
+            if self.target_existed:
+                raise UnsafeExportDestinationError("Choose a new database filename.")
+            _require_no_sqlite_sidecars(self.filename, parent_fd=parent_fd)
 
     def validate(self, *, parent_fd: int | None = None) -> None:
         """Revalidate the exact approval without changing filesystem state."""
@@ -115,6 +123,7 @@ class ExportDestinationTransaction:
                 "Replacement of the existing export file was not confirmed."
             )
         _run_existing_target_validator(self, current_signature)
+        self.check_database_destination(parent_fd=parent_fd)
 
 
 def choose_export_path(
@@ -221,6 +230,7 @@ def prepare_export_destination(
     replacement_confirmed: bool = False,
     required_suffix: str | None = None,
     existing_target_validator: Callable[[str], Any] | None = None,
+    standalone_database: bool = False,
 ) -> ExportDestinationTransaction:
     """Approve a caller-supplied path without supplying implicit consent."""
     if required_suffix is not None:
@@ -231,6 +241,7 @@ def prepare_export_destination(
         owner,
         filename,
         existing_target_validator=existing_target_validator,
+        standalone_database=standalone_database,
     )
     if destination.target_existed and not replacement_confirmed:
         raise UnsafeExportDestinationError(
@@ -328,8 +339,10 @@ class StagedExport:
             self.stage_identity, parent_fd=self.parent_fd,
         )
         self.stage_path = ""
-        self.published = True
         _sync_parent_directory(self.parent_fd)
+        if self.destination.standalone_database:
+            _verify_published_database(self.destination, self.stage_identity, parent_fd=self.parent_fd)
+        self.published = True
         return True
 
     def _clear_hidden_flag(self) -> None:
@@ -639,6 +652,7 @@ def inspect_export_destination(
     filename: str,
     *,
     existing_target_validator: Callable[[str], Any] | None = None,
+    standalone_database: bool = False,
 ) -> ExportDestinationTransaction:
     """Inspect an exact candidate without granting replacement consent."""
     filename = os.path.abspath(filename)
@@ -661,11 +675,6 @@ def inspect_export_destination(
 
     target_signature = _target_signature(filename)
     protected_files = collect_protected_database_files(owner)
-    _ensure_target_is_not_protected(filename, protected_files)
-    if _target_signature(filename) != target_signature:
-        raise UnsafeExportDestinationError(
-            "The selected export file changed while it was being inspected."
-        )
     destination = ExportDestinationTransaction(
         filename=filename,
         parent_path=parent_path,
@@ -675,7 +684,14 @@ def inspect_export_destination(
         protected_database_files=protected_files,
         owner=owner,
         existing_target_validator=existing_target_validator,
+        standalone_database=standalone_database,
     )
+    destination.check_database_destination()
+    _ensure_target_is_not_protected(filename, protected_files)
+    if _target_signature(filename) != target_signature:
+        raise UnsafeExportDestinationError(
+            "The selected export file changed while it was being inspected."
+        )
     _run_existing_target_validator(destination, target_signature)
     return destination
 
@@ -830,21 +846,16 @@ def _directory_identity_is_stable(file_stat: os.stat_result) -> bool:
     )
 
 
-def _target_signature(
+def _entry_stat(
     filename: str,
     *,
-    parent_fd: int | None = None,
-) -> tuple[object, ...] | None:
-    """Capture an existing ordinary target without following its final link."""
+    parent_fd: int | None,
+) -> os.stat_result | None:
+    """Inspect a name without following its final link. Only absence is safe."""
     try:
         if parent_fd is None:
-            file_stat = os.lstat(filename)
-        else:
-            file_stat = os.stat(
-                os.path.basename(filename),
-                dir_fd=parent_fd,
-                follow_symlinks=False,
-            )
+            return os.lstat(filename)
+        return os.stat(os.path.basename(filename), dir_fd=parent_fd, follow_symlinks=False)
     except FileNotFoundError:
         return None
     except OSError as err:
@@ -852,6 +863,22 @@ def _target_signature(
             "The selected export file could not be inspected safely."
         ) from err
 
+
+def _require_no_sqlite_sidecars(filename: str, *, parent_fd: int | None) -> None:
+    for suffix in SQLITE_SIDECAR_SUFFIXES:
+        if _entry_stat(filename + suffix, parent_fd=parent_fd) is not None:
+            raise UnsafeExportDestinationError("Choose a new filename without existing SQLite sidecars.")
+
+
+def _target_signature(
+    filename: str,
+    *,
+    parent_fd: int | None = None,
+) -> tuple[object, ...] | None:
+    """Capture an existing ordinary target without following its final link."""
+    file_stat = _entry_stat(filename, parent_fd=parent_fd)
+    if file_stat is None:
+        return None
     if stat.S_ISLNK(file_stat.st_mode):
         raise UnsafeExportDestinationError(
             "Symbolic-link export destinations are not supported."
@@ -1146,6 +1173,9 @@ def _publish_new_target(
         stage_identity,
         parent_fd=parent_fd,
     )
+    # Stage verification consults active owners. Recheck siblings after
+    # those callbacks, immediately before the no-clobber operation.
+    destination.check_database_destination(parent_fd=parent_fd)
     try:
         if os.name == "nt":
             # Win32 rename is atomic and refuses an existing destination. It
@@ -1178,6 +1208,30 @@ def _publish_new_target(
         stage_identity,
         parent_fd=parent_fd,
     )
+
+
+def _verify_published_database(
+    destination: ExportDestinationTransaction,
+    stage_identity: tuple[int, ...] | None,
+    *,
+    parent_fd: int | None,
+) -> None:
+    """Fail closed if the new main or its siblings changed during publication."""
+    try:
+        _ensure_parent_is_unchanged(destination, parent_fd=parent_fd)
+        main = _entry_stat(destination.filename, parent_fd=parent_fd)
+        if (main is None or stage_identity is None or _stage_identity(main) != stage_identity
+                or not stat.S_ISREG(main.st_mode) or main.st_nlink != 1):
+            raise UnsafeExportDestinationError("The new database file changed during publication.")
+        _require_no_sqlite_sidecars(destination.filename, parent_fd=parent_fd)
+    except UnsafeExportDestinationError as error:
+        # A public main may already be in use or have changed again.
+        # A pathname unlink cannot be conditional on the identity we saw.
+        raise UnsafeExportDestinationError(
+            "Could not verify the standalone database after publication. "
+            "Do not open or share this copy. Leave the files in place and "
+            "export again under a different name."
+        ) from error
 
 
 def _unlink_owned_stage(

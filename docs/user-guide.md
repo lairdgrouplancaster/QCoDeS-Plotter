@@ -1023,6 +1023,12 @@ The export compacts a private copy, so temporary space for the whole database
 is needed. Database exports offer only the entire database or selected runs;
 measurement selection applies only to CSV.
 
+For either database export, keep the destination filename free until the
+**Exports** window reports success. If another process creates files during
+the final step, qPlot may report that it could not verify the standalone
+database even though a file is visible. Leave those files in place, avoid
+opening or sharing the unverified copy and export again under a different name.
+
 Acquisition can continue during export. The result is a consistent database
 snapshot taken during the export, which may contain an unfinished run. Data
 still buffered in QCoDeS is not included. Continued writes can cause SQLite to

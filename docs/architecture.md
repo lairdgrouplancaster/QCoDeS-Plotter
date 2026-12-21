@@ -594,11 +594,29 @@ including measurements sharing the optional QCoDeS run-based filename format.
 `windows/_export_tasks.py` owns one bounded serialisation pool and a nonmodal
 progress window. Writers receive only frozen inputs, cancellation, progress,
 and the owned stage path. `StagedExport` in `_export_paths.py` separates worker
-serialisation from GUI-thread publication: source, destination, and active
-database protections are revalidated before the atomic replace. Cancellation
+serialisation from GUI-thread publication. It revalidates the source, destination
+and active database protections before publishing the file. Cancellation
 discards the stage and retains an existing destination. Shutdown counts tasks
 until GUI cleanup finishes, including cancelled queued tasks; completed history
 releases callbacks and Qt/data owners.
+
+Both database-copy commands in `windows/_database_export.py` request a
+`standalone_database` destination. The command checks the selected source and
+load generation. `ExportDestinationTransaction` requires a new main file and
+absent SQLite sidecars at approval, before staging and before publication,
+including after the final stage verification consults active owners. Checks
+use directory-relative metadata where available and treat inspection errors
+as failures. Existing-file format validators still run only for replacements.
+
+The Windows rename or POSIX hard link atomically refuses an occupied main
+filename. It cannot reserve the three sibling names in the same operation.
+After private stage cleanup, `StagedExport` checks the folder, the main file's
+identity against the stage and the absence of sidecars before reporting success.
+These observations cannot prevent another process changing the files later.
+If verification fails, the export history records a failure and offers no
+action to open the file. qPlot leaves all public entries in place. Another
+process may already be using the new main, and a pathname unlink could remove
+a different file even after an identity check.
 
 Plot CSV captures copies of loaded arrays and operation flags on the GUI thread.
 `tools/plot_csv.py` transforms and serialises those detached values in the worker.

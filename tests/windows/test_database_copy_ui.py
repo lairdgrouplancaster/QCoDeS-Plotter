@@ -1,5 +1,6 @@
 """Database export menu, approval and asynchronous publication."""
 
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -17,6 +18,8 @@ from qcodes.dataset.sqlite.database import connect
 
 from qplot.datahandling.file_identity import database_instance
 from qplot.windows import _database_export
+from qplot.windows._export_paths import UnsafeExportDestinationError
+from qplot.windows._export_tasks import export_task_manager
 from tests.support.windows.export_tasks import export_window as export_window
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
@@ -172,6 +175,97 @@ def record_export_runs(source, storage):
                 dataset.export("netcdf", path=source.parent)
                 assert Path(dataset.export_info.export_paths["nc"]).is_file()
     return guids
+
+
+@pytest.fixture
+def copy_request(export_window, tmp_path, monkeypatch):
+    """Exercise real approval and task ownership with an inert stage."""
+    window, errors = export_window
+    source = tmp_path / "measurements.db"
+    record_export_runs(source, ("embedded",))
+    before = trusted_database_artifact_state(source)
+    assert window.load_file(str(source))
+    wait_for(lambda: window.exportDatabaseAction.isEnabled())
+    target = tmp_path / "copy.db"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    writes = []
+
+    def write(filename, **kwargs):
+        writes.append(filename)
+        Path(filename).write_bytes(b"inert copy")
+
+    monkeypatch.setattr(_database_export, "export_database_copy", write)
+    yield window, target, writes
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(source, before)
+    assert not list(tmp_path.glob(".copy.db.*"))
+
+
+def failed_copy(window):
+    manager = export_task_manager(window)
+    window.exportDatabaseAction.trigger()
+    task = manager.history[-1]
+    wait_for(lambda: task.done)
+    assert isinstance(task.error, UnsafeExportDestinationError)
+    assert not task.cancelled and not task.stage.published
+    assert task.row.text(1) == "Failed"
+    assert not manager.open_file_button.isEnabled()
+    return str(task.error)
+
+
+@pytest.mark.parametrize("suffix", ["", "-wal", "-shm", "-journal"])
+@pytest.mark.parametrize("when", ["queued", "after-source-check"])
+def test_copy_rechecks_destination_before_staging_and_publication(copy_request, monkeypatch, suffix, when):
+    window, target, writes = copy_request
+    marker = Path(f"{target}{suffix}")
+    submit = _database_export.start_export_task
+
+    def race(owner, *, before_publish, **kwargs):
+        if when == "queued":
+            marker.write_bytes(b"competitor")
+
+        def check_source():
+            before_publish()
+            if when == "after-source-check":
+                marker.write_bytes(b"competitor")
+
+        return submit(owner, before_publish=check_source, **kwargs)
+
+    monkeypatch.setattr(_database_export, "start_export_task", race)
+    failed_copy(window)
+    assert len(writes) == (0 if when == "queued" else 1)
+    assert marker.read_bytes() == b"competitor"
+    if suffix:
+        assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", ["", "-wal", "-shm", "-journal"])
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_copy_detects_competition_at_no_clobber_operation(copy_request, monkeypatch, suffix, when):
+    window, target, writes = copy_request
+    marker = Path(f"{target}{suffix}")
+    competitor = target.with_name("incoming")
+    competitor.write_bytes(b"competitor")
+    primitive = "rename" if os.name == "nt" else "link"
+    publish = getattr(os, primitive)
+
+    def race(source, destination, **kwargs):
+        if os.path.basename(destination) != target.name:
+            return publish(source, destination, **kwargs)
+        if when == "before":
+            competitor.replace(marker)
+        publish(source, destination, **kwargs)
+        if when == "after":
+            competitor.replace(marker)
+
+    monkeypatch.setattr(f"qplot.windows._export_paths.os.{primitive}", race)
+    error = failed_copy(window)
+    assert len(writes) == 1
+    assert marker.read_bytes() == b"competitor"
+    if suffix:
+        assert target.read_bytes() == b"inert copy"
+    if suffix or when == "after":
+        assert "Do not open" in error
 
 
 @pytest.mark.parametrize(("storage", "selected", "refused_run"), [
