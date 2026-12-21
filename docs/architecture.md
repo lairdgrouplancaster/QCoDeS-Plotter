@@ -354,9 +354,11 @@ retryable. The Qt adapter clears the incomplete renderer and presents the error.
 A nested newer publication replaces the record; older callbacks cannot commit,
 restore or discard it. Window observations of this state are read-only.
 
-The concrete renderers share a publication scope with separate successful and
-exceptional exits. Lines publish their data before updating overlays; heatmaps
-rotate cut markers before installing geometry and restoring interactions.
+Loading feedback runs before candidate samples and units replace the previous
+display. Concrete renderers share a publication scope with separate successful
+and exceptional exits. Lines and heatmaps notify overlay consumers only after
+the current publication commits, including empty or unsupported-data results.
+Heatmaps rotate cut markers before installing geometry and restoring interactions.
 Volume annotations, navigation feedback and cut coverage metadata finish
 inside that scope. `StagedDisplay` in `windows/_plot_publication.py` makes
 the candidate available to the renderer and promotes it only on commit.

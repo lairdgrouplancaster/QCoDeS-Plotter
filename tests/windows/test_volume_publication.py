@@ -35,9 +35,10 @@ def test_export_stays_with_accepted_plane_until_commit(tmp_path, main, monkeypat
     rendering = volume.plot_state_overlay.rendering
 
     def inspect_plane(worker):
-        # The refresh mixin has installed the candidate buffers for rendering.
-        # The image, cursor, depth label and export must still refer to A.
-        observed.append((volume.dataGrid[0, 0], volume.heatmap_sample_at(-2., 0.)[-1],
+        # The candidate exists but feedback must see the previous image,
+        # cursor, depth label, sample buffers and export together.
+        observed.append((worker.result.dataGrid[0, 0], volume.dataGrid[0, 0],
+                         volume.heatmap_sample_at(-2., 0.)[-1],
                          volume.pos_labels["depth"].text(), volume._capture_heatmap_csv()))
         rendering(worker)
 
@@ -60,8 +61,8 @@ def test_export_stays_with_accepted_plane_until_commit(tmp_path, main, monkeypat
         controller.finish(old, True)
         assert volume._planes.accepted is accepted
         assert not controller.busy
-    (candidate, cursor, depth_text, original), = observed
-    assert (candidate, cursor, float(depth_text)) == (254., 104., 1.)
+    (candidate, displayed, cursor, depth_text, original), = observed
+    assert (candidate, displayed, cursor, float(depth_text)) == (254., 104., 104., 1.)
     assert original.grid[0, 0] == 104.
     assert dict(original.constants)["field (V)"] == 1.
     assert volume.heatmap_sample_at(-2., 0.)[-1] == 254.

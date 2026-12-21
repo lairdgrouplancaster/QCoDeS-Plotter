@@ -27,6 +27,7 @@ from ._plot_publication import (
     DisplaySamples,
     PlotPublicationOwner,
     PlotSnapshot,
+    PublicationOutcome,
     RefreshPublication,
     RefreshSkipped,
 )
@@ -314,18 +315,27 @@ class PlotRefreshMixin(_PlotRefreshBase):
         """Renderer-specific dependent views finish before the publication commits."""
 
     @contextmanager
-    def _render_publication(self, worker: Any, clear_display: Callable[[], None]) -> Iterator[None]:
+    def _render_publication(
+            self, worker: Any, clear_display: Callable[[], None], notify: Callable[[], None],
+            ) -> Iterator[None]:
         """Separate accepted display outcomes from interrupted rendering.
 
         A normal early return may display an empty or unsupported-data message.
         An exception must not commit that partial renderer. Source rejection
         keeps its stronger cache rollback and replacement-recovery behaviour.
         """
+        publication = self._refresh_publication_for(worker)
         try:
             yield
             if self._refresh_publication_for(worker) is not None:
                 if self._refresh_publication_source_is_current(worker, clear_display=clear_display):
                     self._commit_refresh_publication(worker, clear_display=clear_display)
+            # Overlays can synchronously export a cut or start another refresh.
+            # Only announce a fully committed, still current display.
+            if (publication is not None and publication.outcome is PublicationOutcome.COMMITTED
+                    and self._qplot_publication_generation == publication.generation
+                    and self._refresh_publication_source_is_current(worker)):
+                notify()
         except Exception:
             if self._refresh_publication_source_is_current(worker, clear_display=clear_display):
                 if self._publication_owner().render_failed(worker, getattr(self, "worker", None), self.__dict__):
@@ -675,11 +685,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 self._queue_pending_refresh(force=True)
                 return False
             self._begin_refresh_publication(worker)
-            prepare_publication = getattr(self, "_prepare_plot_publication", None)
-            if callable(prepare_publication):
-                prepare_publication(worker, result)
-                if not self._refresh_publication_source_is_current(worker):
-                    return False
             # Update qcodes dataset variables if db read happened
             cache_update = result.cache_update
             if cache_update is not None:
@@ -717,22 +722,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     True,
                     )
 
-            DisplaySamples.from_result(result, self.param).install(self.__dict__)
-            self._set_param_axis_labels()
-            if not self._refresh_publication_source_is_current(worker):
-                return False
-            update_coordinate_context = getattr(
-                self,
-                "_update_coordinate_context",
-                None,
-                )
-            if callable(update_coordinate_context):
-                update_coordinate_context()
-                if not self._refresh_publication_source_is_current(worker):
-                    return False
-            sync_complex_axes(self)
-            if not self._refresh_publication_source_is_current(worker):
-                return False
             elapsed = perf_counter() - worker.started_at
 
             binning_status = planned_binning_status(
@@ -787,6 +776,30 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 overlay.rendering(worker)
             else:
                 self.hide_plot_state()
+            if not self._refresh_publication_source_is_current(worker):
+                return False
+            # Loading feedback can export the displayed plot or decline a
+            # candidate. Keep the previous samples and units together until
+            # those callbacks have returned.
+            prepare_publication = getattr(self, "_prepare_plot_publication", None)
+            if callable(prepare_publication):
+                prepare_publication(worker, result)
+                if not self._refresh_publication_source_is_current(worker):
+                    return False
+            DisplaySamples.from_result(result, self.param).install(self.__dict__)
+            self._set_param_axis_labels()
+            if not self._refresh_publication_source_is_current(worker):
+                return False
+            update_coordinate_context = getattr(
+                self,
+                "_update_coordinate_context",
+                None,
+                )
+            if callable(update_coordinate_context):
+                update_coordinate_context()
+                if not self._refresh_publication_source_is_current(worker):
+                    return False
+            sync_complex_axes(self)
             if not self._refresh_publication_source_is_current(worker):
                 return False
             if (

@@ -217,7 +217,7 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
             return
 
         clear_display = lambda: self.line.setData([], [])
-        with self._render_publication(plot_worker, clear_display):
+        with self._render_publication(plot_worker, clear_display, self.trace_updated.emit):
             if not self._refresh_publication_source_is_current(
                     plot_worker,
                     clear_display=clear_display,
@@ -239,7 +239,6 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
                     f"{self.param.name} has no finite line data yet.",
                     kind="empty",
                 )
-                self.trace_updated.emit()
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
                         clear_display=clear_display,
@@ -272,19 +271,15 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
             if self.marquee is not None:
                 self.set_marquee_rect(self.marquee)
 
-            self.trace_updated.emit()
             if not self._refresh_publication_source_is_current(
                     plot_worker,
                     clear_display=clear_display,
                     ):
                 return
-            self.refresh_secondary_lines()
-            self.refresh_secondary_heatmaps()
-            if not self._refresh_publication_source_is_current(
-                    plot_worker,
-                    clear_display=clear_display,
-                    ):
-                return
+            for refresh in (self.refresh_secondary_lines, self.refresh_secondary_heatmaps):
+                refresh()
+                if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
+                    return
             self._mark_display_synchronized(plot_worker)
             if getattr(plot_worker, "_qplot_source_rejected", False):
                 clear_display()

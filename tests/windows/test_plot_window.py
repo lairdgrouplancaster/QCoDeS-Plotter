@@ -996,7 +996,8 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
             plot1d.refreshPlot(window, True, worker=worker)
 
         self.assertFalse(worker.running)
-        self.assertEqual(trace_updates, [True])
+        # The failing renderer never published a replacement for overlays.
+        self.assertEqual(trace_updates, [])
 
     def test_closing_retained_live_source_keeps_its_monitor_running(self):
         class Dataset:

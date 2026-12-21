@@ -685,7 +685,8 @@ def test_line_render_swap_clears_display_and_rolls_back_axis_state(tmp_path, plo
     assert plot.line.calls[-1] == (([], []), {})
     assert plot.axis_data == {"x": [0.0], "y": [1.0]}
     assert plot.axis_param == {"x": "old-x", "y": "old-y"}
-    assert plot.trace_updated.values == ([()] if boundary == "complete" else [])
+    # Dependent views must never receive values rejected during completion.
+    assert plot.trace_updated.values == []
     assert _normalized_paths(
         path for (path,) in plot.database_replaced.values
     ) == _normalized_paths([database_path])

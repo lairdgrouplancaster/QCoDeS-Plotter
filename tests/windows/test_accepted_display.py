@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 from pyqtgraph.exporters import CSVExporter
 
+from qplot.windows import _plot_refresh
 from qplot.windows._plot_publication import RefreshSkipped
+from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from tests.support.windows.plot3d import build_volume, loaded
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
@@ -12,6 +14,7 @@ from tests.support.windows.plot_integration import (
     trusted_database_artifact_state,
     wait_for,
 )
+from tests.support.windows.refresh_interval_precision import live_view
 
 
 @pytest.fixture
@@ -62,10 +65,10 @@ def test_cut_export_keeps_accepted_samples_and_provenance_until_drawing(volume, 
     assert "field=4.0 V" in dict(current.constants)["cut"]
 
 
-def apply_derivative(plot):
+def apply_operation(plot, key="derivative_x"):
     options = plot.oper_widget.list_options
     option = next(options.item(i) for i in range(options.count())
-                  if options.item(i).operation_row.spec.key == "derivative_x")
+                  if options.item(i).operation_row.spec.key == key)
     option.input.click()
     previous = plot.worker
     plot.oper_widget.apply_but.click()
@@ -78,12 +81,14 @@ def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):
     assert plot.color_mode.currentData() == "locked"
     prior_grid = plot.dataGrid
 
-    def interrupt(worker):
+    def interrupt(host):
+        assert host.display_param.unit == "A/V"
         raise RefreshSkipped("deferred unit change")
 
     with monkeypatch.context() as fault:
-        fault.setattr(plot.plot_state_overlay, "rendering", interrupt)
-        apply_derivative(plot)
+        fault.setattr(_plot_refresh, "sync_complex_axes", interrupt)
+        apply_operation(plot)
+    assert plot.plot_state_overlay.title_label.text() == "Refresh skipped"
     assert plot.dataGrid is prior_grid
     assert plot.color_mode.currentData() == "locked"
     assert tuple(plot.bar.levels()) == (-50., 700.)
@@ -98,18 +103,135 @@ def test_nested_skip_restores_accepted_buffers_not_superseded_candidate(volume, 
     axes, grid = plot.axis_data, plot.dataGrid
     callbacks = []
 
-    def replace_then_defer(worker):
-        callbacks.append(worker)
+    def replace_then_defer(host):
+        callbacks.append(host.dataGrid)
         if len(callbacks) == 1:
             plot.load_data(wait_on_thread=True)
         else:
             raise RefreshSkipped("deferred nested candidate")
 
     with monkeypatch.context() as fault:
-        fault.setattr(plot.plot_state_overlay, "rendering", replace_then_defer)
+        fault.setattr(_plot_refresh, "sync_complex_axes", replace_then_defer)
         plot.select_slice(2)
         wait_for(lambda: len(callbacks) == 2 and loaded(plot))
+    assert all(candidate is not grid for candidate in callbacks)
     assert plot.axis_data is axes
     assert plot.dataGrid is grid
     np.testing.assert_array_equal(plot._capture_heatmap_csv().grid, grid)
     np.testing.assert_array_equal(plot.heatmap_mesh.z, grid)
+
+
+@pytest.mark.parametrize("line", [False, True], ids=["plane", "profile"])
+def test_frozen_csv_before_drawing_and_at_publication(volume, monkeypatch, line):
+    window, plot = volume
+    plot.freeze_slice()
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+    if line:
+        window.windows[-1].openSweep("h")
+        wait_for(lambda: len(window.windows) == 3 and loaded(window.windows[-1]))
+    frozen = window.windows[-1]
+
+    def export():
+        if line:
+            data = frozen._capture_line_csv(CSVExporter(frozen.plot))
+            return data.columns[1], data.constants
+        data = frozen._capture_heatmap_csv()
+        return data.grid, data.constants
+
+    previous, metadata = export()
+    before, after = [], []
+    rendering = frozen.plot_state_overlay.rendering
+
+    def observe(worker):
+        before.append(export())
+        rendering(worker)
+
+    frozen.trace_updated.connect(lambda: after.append(export()))
+    monkeypatch.setattr(frozen.plot_state_overlay, "rendering", observe)
+    apply_operation(frozen, "line_derivative" if line else "derivative_x")
+    (prior, constants), = before
+    np.testing.assert_array_equal(prior, previous)
+    assert constants == metadata
+    (result, constants), = after
+    assert dict(constants)["value_unit"] == "A/V"
+    np.testing.assert_array_equal(result, frozen.axis_data["y"] if line else frozen.dataGrid)
+    assert not np.array_equal(previous, result)
+
+
+def test_cut_notifies_observers_only_after_provenance_commits(volume):
+    window, plot = volume
+    plot.show_hover_pixel_outline(1, 1)
+    plot.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+    cut = window.windows[-1]
+    updates = []
+    cut.trace_updated.connect(lambda: updates.append(cut._capture_line_csv(CSVExporter(cut.plot))))
+    plot.select_slice(2)
+    wait_for(lambda: loaded(plot) and loaded(cut) and updates)
+    published, = updates
+    np.testing.assert_array_equal(published.columns[1], [434, 430, 455])
+    assert "field=4.0 V" in dict(published.constants)["cut"]
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_hidden_source_renderer_failure_does_not_replace_overlay(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        assert window.add_trace_to_plot(host, source._dataset_key, source.param.name, param=source.param)
+        assert source not in window.windows
+        layers = host.heatmaps if heatmap else host.lines
+        overlay = next(layer for layer in layers.values() if getattr(layer, "from_win", None) is source)
+
+        def displayed():
+            return overlay.data_grid if heatmap else overlay.getOriginalDataset()[1]
+
+        def fail():
+            raise RuntimeError("interrupted display")
+
+        previous = displayed().copy()
+        with monkeypatch.context() as fault:
+            if heatmap:
+                fault.setattr(source.bar, "show", fail)
+            else:
+                fault.setattr(source, "refresh_secondary_lines", fail)
+            operation = OperationEntry("row_mean", None) if heatmap else OperationEntry("limit_maximum", "12")
+            source.oper_widget.restore_state(OperationsState((operation,), 1))
+            source.refresh_plot_data()
+            wait_for(lambda: loaded(source))
+        assert source.plot_retry_required
+        np.testing.assert_array_equal(displayed(), previous)
+        host.refresh_plot_data()
+        wait_for(lambda: loaded(host) and loaded(source))
+        assert not source.plot_retry_required
+        np.testing.assert_array_equal(displayed(), source.dataGrid if heatmap else source.axis_data["y"])
+        assert not np.array_equal(displayed(), previous)
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_nested_refresh_updates_each_dependent_view_once(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (_, open_plot):
+        plot = open_plot("signal_a")
+        first, second = "refresh_secondary_lines", "refresh_secondary_heatmaps"
+        if heatmap:
+            first, second = second, first
+        originals = getattr(plot, first), getattr(plot, second)
+        calls, completed, updates = [], [], []
+
+        def replace():
+            calls.append(plot.worker)
+            originals[0]()
+            if len(calls) == 1:
+                plot.load_data(wait_on_thread=True)
+
+        def observe():
+            completed.append(plot.worker)
+            originals[1]()
+
+        monkeypatch.setattr(plot, first, replace)
+        monkeypatch.setattr(plot, second, observe)
+        plot.trace_updated.connect(lambda: updates.append(plot.worker))
+        plot.refresh_plot_data()
+        wait_for(lambda: len(calls) == 2 and loaded(plot))
+        assert calls[0] is not calls[1]
+        assert updates == completed == [calls[1]]

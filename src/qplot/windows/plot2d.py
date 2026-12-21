@@ -425,7 +425,7 @@ class plot2d(
                 hide()
 
         try:
-            with self._render_publication(plot_worker, clear_display):
+            with self._render_publication(plot_worker, clear_display, self._emit_heatmap_trace_updated):
                 self._stage_heatmap_resolution(plot_worker.result)
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
@@ -439,21 +439,17 @@ class plot2d(
                         plot_worker, clear_display=clear_display):
                     return
                 self._update_large_heatmap_state(plot_worker.result)
-                self.refresh_secondary_heatmaps()
-                self.refresh_secondary_lines()
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
                         clear_display=clear_display,
                         ):
                     return
+                for refresh in (self.refresh_secondary_heatmaps, self.refresh_secondary_lines):
+                    refresh()
+                    if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
+                        return
                 if not self._has_plottable_heatmap_data():
                     self._invalidate_heatmap_geometry()
-                    if not self._refresh_publication_source_is_current(
-                            plot_worker,
-                            clear_display=clear_display,
-                            ):
-                        return
-                    self._emit_heatmap_trace_updated()
                     if not self._refresh_publication_source_is_current(
                             plot_worker,
                             clear_display=clear_display,
@@ -486,7 +482,6 @@ class plot2d(
                     geometry = self._update_heatmap_geometry(plot_worker.result.heatmap_singleton_spans)
                 except (TypeError, ValueError) as error:
                     self._invalidate_heatmap_geometry()
-                    self._emit_heatmap_trace_updated()
                     if not self._refresh_publication_source_is_current(
                             plot_worker,
                             clear_display=clear_display,
@@ -507,7 +502,6 @@ class plot2d(
                         message=HEATMAP_DISPLAY_RANGE_MESSAGE,
                         title="Unsupported heatmap coordinate range",
                     )
-                    self._emit_heatmap_trace_updated()
                     if self._refresh_publication_source_is_current(
                             plot_worker, clear_display=clear_display):
                         self._mark_display_synchronized(plot_worker)
@@ -518,7 +512,6 @@ class plot2d(
                         message=DISPLAY_PRECISION_MESSAGE,
                         title="Unsupported heatmap display precision",
                     )
-                    self._emit_heatmap_trace_updated()
                     if self._refresh_publication_source_is_current(
                             plot_worker, clear_display=clear_display):
                         self._mark_display_synchronized(plot_worker)
@@ -529,7 +522,6 @@ class plot2d(
                     color_levels = self._data_colorbar_levels()
                 if color_levels is not None and not np.isfinite(float(color_levels[1]) - float(color_levels[0])):
                     self._reject_heatmap_color_range()
-                    self._emit_heatmap_trace_updated()
                     if not self._refresh_publication_source_is_current(
                             plot_worker,
                             clear_display=clear_display,
@@ -579,12 +571,6 @@ class plot2d(
                     self._sync_colorbar_axis_scaling()
 
                 self._restore_heatmap_interactions()
-                if not self._refresh_publication_source_is_current(
-                        plot_worker,
-                        clear_display=clear_display,
-                        ):
-                    return
-                self._emit_heatmap_trace_updated()
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
                         clear_display=clear_display,
