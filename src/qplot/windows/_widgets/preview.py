@@ -2458,18 +2458,20 @@ def _spatial_preview_aggregation_setup(
             if axes[0] is not None and axes[1] is not None:
                 x_count, y_count = len(axes[0]), len(axes[1])
 
-    def direction(column, observed, planned):
+    def direction(column, expression, observed, planned):
         # Only an incomplete axis needs its sweep direction, and fewer than
         # three distinct values leave it unknown without reading the table.
         if shape is None or observed >= planned:
             return ASCENDING
         if observed < MIN_DIRECTION_VALUES:
             return UNKNOWN_DIRECTION
-        return _sql_sweep_direction(cursor, table, column, located, observed)
+        # Compare accepted positions before any reduction to pixel indices.
+        position, bindings = expression or (column, ())
+        return _sql_sweep_direction(cursor, table, position, located, observed, bindings)
 
     directions = (
-        direction(y, y_count, shape[0] if shape else 0),
-        direction(x, x_count, shape[1] if shape else 0),
+        direction(y, expressions[1], y_count, shape[0] if shape else 0),
+        direction(x, expressions[0], x_count, shape[1] if shape else 0),
     )
     (full_shape, (rows, columns)), offsets = _spatial_preview_grid_shapes(
         shape, observed_rows=y_count, observed_columns=x_count, size=size, directions=directions,
@@ -2499,8 +2501,8 @@ def _spatial_preview_aggregation_setup(
     return source, (*x_bindings, *y_bindings), full_shape, offsets
 
 
-def _sql_sweep_direction(cursor, table, column, valid, distinct_count):
-    """Compare the first and latest acquired values of one axis.
+def _sql_sweep_direction(cursor, table, position, valid, distinct_count, bindings=()):
+    """Compare the first and latest acquired positions of one axis.
 
     Each read walks QCoDeS's ``id`` primary key from one end and stops at
     the first eligible row. Without an ``id`` column the direction is unknown.
@@ -2508,7 +2510,7 @@ def _sql_sweep_direction(cursor, table, column, valid, distinct_count):
     ends = []
     try:
         for order in ("", " DESC"):
-            cursor.execute(f"SELECT {column} FROM {table} WHERE {valid} ORDER BY id{order} LIMIT 1")
+            cursor.execute(f"SELECT {position} FROM {table} WHERE {valid} ORDER BY id{order} LIMIT 1", bindings)
             row = cursor.fetchone()
             if row is None:
                 return UNKNOWN_DIRECTION
@@ -2603,8 +2605,8 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     (x_centres, column_index), (y_centres, row_index) = x_cells, y_cells
     # Unmeasured planned cells are reserved at the end each sweep has not
     # reached yet; with an unknown direction, only the acquired extent shows.
-    rows = planned_axis_frame(y_centres.size, shape[0], sweep_direction(y))
-    columns = planned_axis_frame(x_centres.size, shape[1], sweep_direction(x))
+    rows = planned_axis_frame(y_centres.size, shape[0], sweep_direction(row_index))
+    columns = planned_axis_frame(x_centres.size, shape[1], sweep_direction(column_index))
     grid = _measured_mean_grid(
         (rows.length, columns.length),
         row_index + rows.offset,

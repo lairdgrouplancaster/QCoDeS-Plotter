@@ -74,6 +74,47 @@ def test_large_thumbnail_agrees_with_sql_plot(tmp_path, monkeypatch):
     assert thumbnail["image"] == render(expected, size=64, x=worker.axis_data["x"])
 
 
+@pytest.mark.parametrize(("targets", "return_to_first", "missing_pixels"), [
+    ((0,), False, set()),
+    ((0, 1), False, set()),
+    ((1, 0), False, set()),
+    ((0, 1, 2), False, {*range(10), *range(20, 30)}),
+    ((2, 1, 0), False, {*range(10, 20), *range(30, 40)}),
+    ((0, 1, 2), True, set()),
+])
+def test_snapshot_framing_counts_sweep_positions(tmp_path, targets, return_to_first, missing_pixels):
+    # One acquired row is exact. Jitter in two or three rows exceeds the
+    # four-row plan, so use the accepted groups for both count and endpoints.
+    records = [(y + (x * 0.001 if len(targets) > 1 else 0), [x],
+                [np.inf if len(targets) == 3 and not return_to_first and y == 1 else 10.0 * y + x])
+               for y in targets for x in range(5)]
+    if return_to_first:
+        records.append(records.pop(4))  # Different reading, same first position.
+    with heatmap_dataset(tmp_path, arrays=False, planned_shape=(4, 5), records=records) as dataset:
+        path = tmp_path / "array_heatmap.db"
+        metadata = get_runs_via_sql(path)[dataset.run_id]
+        small, = preview.generate_run_previews(path, metadata, size=40)
+        queries = []
+
+        def trace(connection):
+            if connection is not None:
+                connection.set_trace_callback(queries.append)
+
+        large, = preview.generate_run_previews(
+            path, dict(metadata, result_count=300_000), size=40, connection_callback=trace,
+        )
+    assert "downsample_strategy" not in small
+    assert large["downsample_strategy"] == "spatial mean"
+    endpoints = [sql for sql in queries if "ORDER BY id" in sql and "LIMIT 1" in sql]
+    assert len(endpoints) == (2 if len(targets) == 3 else 0)
+    for result in (small, large):
+        image = result["image"]
+        for x in range(40):
+            missing = {y for y in range(40) if image.pixelColor(x, y).getRgb()[:3] == (230, 230, 230)}
+            assert missing == missing_pixels
+    assert small["image"] == large["image"]
+
+
 def _small_scan(tmp_path, monkeypatch, records, shape, size=16, **kwargs):
     monkeypatch.setattr(preview, "MAX_PREVIEW_GRID_CELLS", 1)
     with heatmap_dataset(tmp_path, arrays=False, planned_shape=shape, records=records) as dataset:

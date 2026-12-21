@@ -1576,14 +1576,15 @@ They share these rules:
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.
-  The snapshot preview takes each axis's direction from the sign of its latest
-  acquired value minus its first, so one noisy early step (read-back flicker)
-  cannot reverse it and a sweep that turns back mid-run keeps its overall
-  direction. With fewer than three distinct values, or when the latest value
-  equals the first, the direction is unknown: no future space is reserved on
-  that axis and only the acquired extent is shown. On the SQL path the
-  existing distinct count decides first; only an incomplete axis with at least
-  three values reads its first and latest rows, with `ORDER BY id` and
+  Both snapshot routes use `preview_raster.direction_from_ends` to compare
+  each axis's first and latest acquired positions before reducing to pixels.
+  An accepted group counts as one position, even when its first and last
+  read-backs differ. Ungrouped axes use exact coordinates. One noisy early step
+  cannot reverse the framing and a sweep that turns back mid-run keeps its overall
+  direction. With fewer than three positions, or when the latest position
+  equals the first, the direction is unknown and only the acquired extent is
+  shown. Only an incomplete SQL axis with at least three positions reads
+  its first and latest rows, with `ORDER BY id` and
   `ORDER BY id DESC` reads that each stop at the first eligible row.
   Unmeasured cells have no coordinates, so a reserved axis is drawn in index
   order. Axes, framing and direction come from every row with finite
