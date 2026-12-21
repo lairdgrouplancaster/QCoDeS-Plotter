@@ -2167,6 +2167,228 @@
    }
   }
  },
+ "jitter_too_large_planned/binned/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 60 x 6 = 360 cells.\nThe full-resolution heatmap limit is 359 points.\nThe plotted grid is 30 x 3 = 90 cells.\n\nSource rows:\nSpatial averaging used 60 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 30 x 3 display grid.\nThe source x/y positions would form up to 60 x 6 cells.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "6edbb66ddbb6d8bf000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede33f000000000000b4bf509224499224b13f922449922449e4bf000000000000f87f000000000000f87f000000000000f87fffffffffffffd73f000000000000f87f4c9224499224c7bf000000000000f87f244992244992de3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f922449922449e4bf000000000000f87f000000000000f87f000000000000f87f509224499224993f000000000000f87fb76ddbb66ddbe53f000000000000f87f000000000080e43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f68dbb66ddbb6b53f000000000000f87f9224499224c9e73f000000000000f87f000000000000c83f000000000000f87f000000000000f87f000000000000f87fa0244992244992bf000000000000e7bfb76ddbb66d5be2bf6edbb66ddb76f23f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5bee3f000000000000f87f499224499224d93f000000000000f87fb86ddbb66ddbc4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6df3f000000000000f87f000000000000dd3f000000000000f87f000000000000ddbf000000000000f87f6cdbb66ddbb6cf3f000000000000f87f9224499224c9e13f000000000000f87fdcb66ddbb66df33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912e53f000000000000f87f902449922449ba3f000000000000f87fb76ddbb66d5be83f000000000000f87f000000000000f87f000000000000f87f244992244952fc3fb76ddbb66d1bf13fdbb66ddbb66df33fdbb66ddbb66de03f000000000000f87f000000000000f87f000000000000f87f6ddbb66ddbb6d33f",
+    "shape": [
+     3,
+     30
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:60",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:60",
+     "exact_cell_count": "int:360",
+     "full_resolution_point_limit": "int:359",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:90",
+     "grid_cell_limit": "int:90",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:30",
+     "grid_rows": "int:3",
+     "loaded_point_count": "int:60",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:360",
+     "source_grid_columns": "int:60",
+     "source_grid_rows": "int:6",
+     "source_row_count": "int:60",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:60",
+     "unique_y_count": "int:6"
+    }
+   },
+   "loaded_point_count": "int:60",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "observed": "int:60",
+       "planned": "int:10",
+       "reason": "str:the coordinates do not separate cleanly into at most 10 groups"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:9a9999999999d9bf",
+       "float:bae8a28b2eba2240"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001440"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:6",
+     "int:60"
+    ]
+   },
+   "summary": "str:Source grid: 60 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 30 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 90 cells.\n\nSource rows were combined using spatial means.",
+   "x": {
+    "array": "<f8",
+    "bytes": "524154a4f14dd4bf40f92318c6158c3fe880d6054e0fd63f03f175edf69ee53fc850006c231bf03f10a94561cb66f53f58018b5673b2fa3f9e59d04b1bfeff3ff3d88aa0e1a4024017852d9bb54a05403b31d09589f007405edd72905d960a408189158b313c0d40a535b88505e20f40e4702dc0ec431140f5c67ebdd6961240071dd0bac0e91340197321b8aa3c15402bc972b5948f16403d1fc4b27ee217404f7515b06835194061cb66ad52881a407321b8aa3cdb1b40857709a8262e1d4096cd5aa510811e40a823aca2fad31f40ddbcfe4f72932040e667a74ee73c2140ef12504d5ce62140f8bdf84bd18f2240",
+    "shape": [
+     30
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "000000000000e03f00000000000004400000000000001240",
+    "shape": [
+     3
+    ]
+   }
+  }
+ },
+ "jitter_too_large_planned/exact/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": null,
+   "full_resolution": "bool:True",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f509224499224b13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449dfbf000000000000f87f6edbb66ddbb6f0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080ea3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dd13f000000000000f87f000000000000f87f000000000000f87f4a9224499224d2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbeabf000000000000f87f922449922489f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992de3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449e4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f2449922449d2f33f000000000000f87fb66ddbb66ddbe53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449c03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66ddbbf000000000000f87f000000000000f87f000000000000f87f000000000080efbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dec3f000000000000f87f942449922449d53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992ccbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede8bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080f13f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb36e13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fa0244992244992bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9f43f000000000000f87f000000000000f87f000000000000f87f9224499224c9e73f000000000000f87f000000000000f87f000000000000f87f000000000000c83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912f83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66d5bee3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224d93f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbc4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb76f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224e33f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6a53f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66de0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f0000000000c0f53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6e93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6cdbb66ddbb6cf3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d3bf000000000000f87f000000000000f87f000000000000f87f922449922409f93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499224f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000dd3f000000000000f87f902449922449babf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244952fc3f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66df33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912e53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449ba3f000000000000ddbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6f63f000000000000f87f000000000000f87f000000000000f87f4a92244992a4eb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6cfbf000000000000f87f000000000000fa3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d1bf13f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66de03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6a5bf",
+    "shape": [
+     6,
+     60
+    ]
+   },
+   "info": null,
+   "loaded_point_count": "int:60",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "observed": "int:60",
+       "planned": "int:10",
+       "reason": "str:the coordinates do not separate cleanly into at most 10 groups"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": null,
+   "x": {
+    "array": "<f8",
+    "bytes": "9a9999999999d9bff394204f09f2d4bf4b90a704794ad0bf46175d74d145c7bfed1bd6be61edbbbf9f12e429419ea2bf5d74d145175de43fbf61ed1bd6bef13fe9a28b2ebae8f23f13e429419e12f43f3d25c853823cf53f666666666666f63f823c25c85382fc3fac7dc3da37acfd3fd6be61ed1bd6fe3f000000000000004095204f09f29400402a419e12e4290140cdcccccccccc044062ed1bd6be610540f70d6bdfb0f605408c2ebae8a28b064054823c25c8530a40e9a28b2ebae80a40b66f58fb86b50f4025c853823c2510407058fb86b56f1040bae8a28b2eba104005794a90a70411404f09f294204f11408c2ebae8a28b1240d6be61ed1bd61240214f09f2942013406bdfb0f60d6b1340b66f58fb86b5134000000000000014406666666666661640b1f60d6bdfb0164095204f09f2941840dfb0f60d6bdf18402a419e12e429194074d145175d74194046175d74d1451b4090a704794a901b40db37ac7dc3da1b4025c853823c251c407058fb86b56f1c40bae8a28b2eba1c408c2ebae8a28b1e40d6be61ed1bd61e40214f09f294201f406bdfb0f60d6b1f40a804794a90a72040cdcccccccccc2040000000000000224025c853823c2522404a90a704794a22407058fb86b56f224095204f09f2942240bae8a28b2eba2240",
+    "shape": [
+     60
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f0000000000000040000000000000084000000000000010400000000000001440",
+    "shape": [
+     6
+    ]
+   }
+  }
+ },
+ "jitter_too_large_planned/viewport/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": null,
+   "full_resolution": "bool:True",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f509224499224b13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449dfbf000000000000f87f6edbb66ddbb6f0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080ea3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dd13f000000000000f87f000000000000f87f000000000000f87f4a9224499224d2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbeabf000000000000f87f922449922489f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992de3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449e4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f2449922449d2f33f000000000000f87fb66ddbb66ddbe53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449c03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66ddbbf000000000000f87f000000000000f87f000000000000f87f000000000080efbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dec3f000000000000f87f942449922449d53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992ccbf000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede8bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080f13f000000000000f87f000000000000f87f6edbb66ddb36e13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fa0244992244992bf000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9f43f000000000000f87f000000000000f87f000000000000f87f9224499224c9e73f000000000000f87f000000000000f87f000000000000c83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912f83f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66d5bee3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224d93f000000000000f87f000000000000f87fb86ddbb66ddbc4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb76f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224e33f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6a53f000000000000f87f000000000000f87fdcb66ddbb66de0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f0000000000c0f53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6e93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6cdbb66ddbb6cf3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d3bf000000000000f87f000000000000f87f922449922409f93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499224f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000dd3f902449922449babf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244952fc3f000000000000f87f000000000000f87fdbb66ddbb66df33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912e53f",
+    "shape": [
+     5,
+     50
+    ]
+   },
+   "info": null,
+   "loaded_point_count": "int:50",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "observed": "int:50",
+       "planned": "int:10",
+       "reason": "str:the coordinates do not separate cleanly into at most 10 groups"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:9a9999999999d9bf",
+       "float:bae8a28b2eba2240"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001440"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:6",
+     "int:60"
+    ]
+   },
+   "summary": null,
+   "x": {
+    "array": "<f8",
+    "bytes": "9a9999999999d9bff394204f09f2d4bf4b90a704794ad0bf46175d74d145c7bfed1bd6be61edbbbfbf61ed1bd6bef13fe9a28b2ebae8f23f13e429419e12f43f3d25c853823cf53f666666666666f63f823c25c85382fc3fac7dc3da37acfd3fd6be61ed1bd6fe3f000000000000004095204f09f2940040cdcccccccccc044062ed1bd6be610540f70d6bdfb0f6054054823c25c8530a40e9a28b2ebae80a40b66f58fb86b50f4025c853823c2510407058fb86b56f1040bae8a28b2eba104005794a90a70411408c2ebae8a28b1240d6be61ed1bd61240214f09f2942013406bdfb0f60d6b1340b66f58fb86b51340666666666666164095204f09f2941840dfb0f60d6bdf18402a419e12e429194074d145175d74194046175d74d1451b4090a704794a901b40db37ac7dc3da1b4025c853823c251c407058fb86b56f1c408c2ebae8a28b1e40d6be61ed1bd61e40214f09f294201f40a804794a90a72040cdcccccccccc2040000000000000224025c853823c2522404a90a704794a22407058fb86b56f224095204f09f2942240",
+    "shape": [
+     50
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f000000000000004000000000000008400000000000001040",
+    "shape": [
+     5
+    ]
+   }
+  }
+ },
  "jittered/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
@@ -2345,6 +2567,1441 @@
     "bytes": "2d431cebe2360abf0000000000000000f168e388b5f8e43ef168e388b5f8f43e6a1d554d1075ff3ef168e388b5f8043f2d431cebe2360a3f789ca223b9fcbf3f93e34ee960fdbf3fae2afbae08febf3fc971a774b0febf3fe5b8533a58ffbf3f378e588b4f01c03fc4b12e6ea301c03f57957d5704ffcf3fe5b8533a58ffcf3f72dc291dacffcf3f000000000000d03fc7116bf12900d03f8e23d6e25300d03f543541d47d00d03f1ea7e8482effd73fe5b8533a58ffd73fc7116bf12900d83f8e23d6e25300d83f543541d47d00d83f1b47acc5a700d83fe25817b7d100d83f1ea7e8482effdf3fe5b8533a58ffdf3faccabe2b82ffdf3f72dc291dacffdf3f39ee940ed6ffdf3f000000000000e03f71ac8bdb6800e03f39ee940ed6ffe33f1d774a07ebffe33f000000000000e43fe388b5f81400e43fc7116bf12900e43faa9a20ea3e00e43f8e23d6e25300e43f8f53742497ffe73f72dc291dacffe73f5665df15c1ffe73fc7116bf12900e83faa9a20ea3e00e83f8e23d6e25300e83f71ac8bdb6800e83f8f53742497ffeb3f72dc291dacffeb3f5665df15c1ffeb3f39ee940ed6ffeb3f1d774a07ebffeb3f000000000000ec3fe388b5f81400ec3f",
     "shape": [
      56
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f00000000000000400000000000000840000000000000104000000000000014400000000000001840",
+    "shape": [
+     7
+    ]
+   }
+  }
+ },
+ "jittered_incomplete_planned/binned/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 6 x 2 = 12 cells.\n\nSource rows:\nSpatial averaging used 53 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 2 display grid.\nThe source x/y positions would form up to 53 x 53 cells.\nRead-back coordinates were binned using the planned shape (12 x setpoints and 5 y setpoints). The displayed grid has different cell centres.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "3ba8833aa883bebf8aaff88aaff8cc3f254992244992d9bf0feaa00eeaa0db3fb86ddbb66ddbc8bf2cbee22bbe62e43f165ff1155ff1df3f8aaff88aaff8d63f499224499244e53f3ccff33ccf73ed3f9224499224c9e33fcff33ccff33cd43f",
+    "shape": [
+     2,
+     6
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:53",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:53",
+     "exact_cell_count": "int:2809",
+     "full_resolution_point_limit": "int:59",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:12",
+     "grid_cell_limit": "int:15",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:6",
+     "grid_rows": "int:2",
+     "loaded_point_count": "int:53",
+     "planned_group_columns": "int:12",
+     "planned_group_rows": "int:5",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:2809",
+     "source_grid_columns": "int:53",
+     "source_grid_rows": "int:53",
+     "source_row_count": "int:53",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:53",
+     "unique_y_count": "int:53"
+    }
+   },
+   "loaded_point_count": "int:53",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:12",
+       "observed": "int:53",
+       "planned": "int:12"
+      }
+     },
+     "y": {
+      "dict": {
+       "groups": "int:5",
+       "observed": "int:53",
+       "planned": "int:9"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:2d431cebe2362abf",
+       "float:672839535f00f03f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:613255302aa933bf",
+       "float:2f4978557a000040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:53",
+     "int:53"
+    ]
+   },
+   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 15 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints and 5 y setpoints). The displayed grid has different cell centres.",
+   "x": {
+    "array": "<f8",
+    "bytes": "3f715b43562da73fd1691db7e212cd3fa9fbb1ee372dda3f35a1ea407fe8e23f95447c8a62bae83ff6e70dd4458cee3f",
+    "shape": [
+     6
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "799ca223b9fcd73feee564cf8b00fa3f",
+    "shape": [
+     2
+    ]
+   }
+  }
+ },
+ "jittered_incomplete_planned/exact/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 12 x 5 = 60 cells.\n\nSource rows:\nLoaded 53 finite source rows from 53 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 12 x 5 display grid.\nThe source x/y positions would form up to 53 x 53 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 5 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bfdcb66ddbb6ede33f509224499224b13f922449922449dfbf6edbb66ddbb6f0bf000000000080ea3fdcb66ddbb66dd13f4a9224499224d2bfb76ddbb66ddbeabf922449922489f03f244992244992de3f000000000000b4bf922449922449e4bf2449922449d2f33fb66ddbb66ddbe53f902449922449c03fdcb66ddbb66ddbbf000000000080efbfdcb66ddbb66dec3f942449922449d53f244992244992ccbfdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f244992244992d7bf244992244912f83fb66ddbb66d5bee3f489224499224d93fb86ddbb66ddbc4bf000000000000e7bf6edbb66ddb76f23f4a9224499224e33f70dbb66ddbb6a53fdcb66ddbb66de0bf0000000000c0f53f6edbb66ddbb6e93f6cdbb66ddbb6cf3f6edbb66ddbb6d3bf922449922409f93f499224499224f03f000000000000dd3f902449922449babf244992244952fc3fdbb66ddbb66df33f244992244912e53f902449922449ba3f000000000000ddbf6edbb66ddbb6f63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f",
+    "shape": [
+     5,
+     12
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": null,
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:53",
+     "exact_cell_count": "int:2809",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:60",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:12",
+     "grid_rows": "int:5",
+     "loaded_point_count": "int:53",
+     "planned_group_columns": "int:12",
+     "planned_group_rows": "int:5",
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:2809",
+     "source_grid_columns": "int:53",
+     "source_grid_rows": "int:53",
+     "source_row_count": "int:53",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:53",
+     "unique_y_count": "int:53"
+    }
+   },
+   "loaded_point_count": "int:53",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:12",
+       "observed": "int:53",
+       "planned": "int:12"
+      }
+     },
+     "y": {
+      "dict": {
+       "groups": "int:5",
+       "observed": "int:53",
+       "planned": "int:9"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 5 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 5 y setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "e8afed0c0881febefcb45e95a149b73fb4c92c6e1a45c73f22b1b1d41074d13f6bfd4c729445d73f406dbef26b17dd3fef01247bcf74e13f52f07ebd0d5de43fa2bb433f2746e73f06aa9e81652eea3f6898f9c3a316ed3fb863be45bdffef3f",
+    "shape": [
+     12
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "28431cebe2360abf85c6260cddffdf3f7b39d9f32200f03ffa35cef5dffff73f98b023fb0d000040",
+    "shape": [
+     5
+    ]
+   }
+  }
+ },
+ "jittered_incomplete_planned/viewport/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -2.90909e-05 to 0.999968\nY: -5e-05 to 1.49997\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 12 x 4 = 48 cells.\n\nSource rows:\nSpatial averaging used 33 matching source rows.\nEstimated rows in the visible range: 33.\n\nDisplay grid:\nAggregated values were displayed on a 12 x 4 display grid.\nThe source x/y positions would form up to 33 x 33 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 4 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f87fdcb66ddbb6ede33f000000000000f87f922449922449dfbf000000000000f87f000000000080ea3f000000000000f87f4a9224499224d2bf000000000000f87f922449922489f03f000000000000f87f000000000000f87f000000000000f87f2449922449d2f33fb66ddbb66ddbe53f902449922449c03fdcb66ddbb66ddbbf000000000080efbfdcb66ddbb66dec3f942449922449d53f244992244992ccbfdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f244992244992d7bf244992244912f83fb66ddbb66d5bee3f489224499224d93fb86ddbb66ddbc4bf000000000000e7bf6edbb66ddb76f23f000000000000f87f000000000000f87fdcb66ddbb66de0bf000000000000f87f6edbb66ddbb6e93f000000000000f87f6edbb66ddbb6d3bf000000000000f87f499224499224f03f000000000000f87f902449922449babf000000000000f87f",
+    "shape": [
+     4,
+     12
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:33",
+     "axis_ranges": {
+      "dict": {
+       "x": {
+        "tuple": [
+         "float:e8afed0c0881febe",
+         "float:b863be45bdffef3f"
+        ]
+       },
+       "y": {
+        "tuple": [
+         "float:28431cebe2360abf",
+         "float:fa35cef5dffff73f"
+        ]
+       }
+      }
+     },
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:33",
+     "exact_cell_count": "int:1089",
+     "full_resolution_point_limit": "int:59",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:48",
+     "grid_cell_limit": "int:59",
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:12",
+     "grid_rows": "int:4",
+     "loaded_point_count": "int:33",
+     "planned_group_columns": "int:12",
+     "planned_group_rows": "int:4",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:2809",
+     "source_grid_columns": "int:53",
+     "source_grid_rows": "int:53",
+     "source_row_count": "int:53",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:33",
+     "unique_y_count": "int:33"
+    }
+   },
+   "loaded_point_count": "int:33",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:12",
+       "observed": "int:33",
+       "planned": "int:12"
+      }
+     },
+     "y": {
+      "dict": {
+       "groups": "int:4",
+       "observed": "int:33",
+       "planned": "int:9"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:2d431cebe2362abf",
+       "float:672839535f00f03f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:613255302aa933bf",
+       "float:2f4978557a000040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:53",
+     "int:53"
+    ]
+   },
+   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 4 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 4 y setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "ebd41e8cf7980c3f9bef18379948b73f27826a4b0446c73f031cbfab4374d13f3121ae831f45d73f20fcb7096116dd3f37a760c5c274e13faf946588635de43f46175d74d145e73fbe046237722eea3f54875923e016ed3fcc865406e2feef3f",
+    "shape": [
+     12
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "2c431cebe2361a3f000000000000e03f7b39d9f32200f03fa36d0f550bfff73f",
+    "shape": [
+     4
+    ]
+   }
+  }
+ },
+ "jittered_log_planned/binned/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 4 x 3 = 12 cells.\n\nSource rows:\nSpatial averaging used 70 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 4 x 3 display grid.\nThe source x/y positions would form up to 70 x 70 cells.\nRead-back coordinates were binned using the planned shape (10 x setpoints and 7 y setpoints). The displayed grid has different cell centres.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "020000000000acbf509224499224993f000000000000f87fb76ddbb66ddbe53f244992244912de3f3ccff33ccff3d23f000000000000f87f866118866198e13f6edbb66ddbf6ea3fb66ddbb66ddbc43f000000000000f87f922449922449ea3f",
+    "shape": [
+     3,
+     4
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:70",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:70",
+     "exact_cell_count": "int:4900",
+     "full_resolution_point_limit": "int:69",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:12",
+     "grid_cell_limit": "int:17",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:4",
+     "grid_rows": "int:3",
+     "loaded_point_count": "int:70",
+     "planned_group_columns": "int:10",
+     "planned_group_rows": "int:7",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:4900",
+     "source_grid_columns": "int:70",
+     "source_grid_rows": "int:70",
+     "source_row_count": "int:70",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:70",
+     "unique_y_count": "int:70"
+    }
+   },
+   "loaded_point_count": "int:70",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:10",
+       "observed": "int:70",
+       "planned": "int:10"
+      }
+     },
+     "y": {
+      "dict": {
+       "groups": "int:7",
+       "observed": "int:70",
+       "planned": "int:7"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:560e2db29defef3f",
+       "float:2ebae8a28b4e8f40"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:fca9f1d24d6250bf",
+       "float:671f3ec3ae001840"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:70",
+     "int:70"
+    ]
+   },
+   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 17 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints and 7 y setpoints). The displayed grid has different cell centres.",
+   "x": {
+    "array": "<f8",
+    "bytes": "64790c6394195540be8d240f7ca6764092fec2824903844046b6f3fd54b38c40",
+    "shape": [
+     4
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "66e9f58aa84ee53f4df0609ea8ff07402033028dd3551540",
+    "shape": [
+     3
+    ]
+   }
+  }
+ },
+ "jittered_log_planned/exact/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 10 x 7 = 70 cells.\n\nSource rows:\nLoaded 70 finite source rows from 70 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 10 x 7 display grid.\nThe source x/y positions would form up to 70 x 70 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 7 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bfdcb66ddbb6ede33f509224499224b13f922449922449dfbf6edbb66ddbb6f0bf000000000080ea3fdcb66ddbb66dd13f4a9224499224d2bfb76ddbb66ddbeabf922449922489f03f244992244992de3f000000000000b4bf922449922449e4bf2449922449d2f33fb66ddbb66ddbe53f902449922449c03fdcb66ddbb66ddbbf000000000080efbfdcb66ddbb66dec3f942449922449d53f244992244992ccbfdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f244992244992d7bf244992244912f83fb66ddbb66d5bee3f489224499224d93fb86ddbb66ddbc4bf000000000000e7bf6edbb66ddb76f23f4a9224499224e33f70dbb66ddbb6a53fdcb66ddbb66de0bf0000000000c0f53f6edbb66ddbb6e93f6cdbb66ddbb6cf3f6edbb66ddbb6d3bf922449922409f93f499224499224f03f000000000000dd3f902449922449babf244992244952fc3fdbb66ddbb66df33f244992244912e53f902449922449ba3f000000000000ddbf6edbb66ddbb6f63f4a92244992a4eb3f6edbb66ddbb6d33f70dbb66ddbb6cfbf000000000000fa3fb76ddbb66d1bf13fdbb66ddbb66de03f70dbb66ddbb6a5bf922449922449fd3f499224499264f43f000000000000e73fb86ddbb66ddbc43f9224499224490040dbb66ddbb6adf73f244992244992ed3f244992244992d73f000000000000c8bf6edbb66ddbf6fa3f",
+    "shape": [
+     7,
+     10
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": null,
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:70",
+     "exact_cell_count": "int:4900",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:70",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:10",
+     "grid_rows": "int:7",
+     "loaded_point_count": "int:70",
+     "planned_group_columns": "int:10",
+     "planned_group_rows": "int:7",
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:4900",
+     "source_grid_columns": "int:70",
+     "source_grid_rows": "int:70",
+     "source_row_count": "int:70",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:70",
+     "unique_y_count": "int:70"
+    }
+   },
+   "loaded_point_count": "int:70",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:10",
+       "observed": "int:70",
+       "planned": "int:10"
+      }
+     },
+     "y": {
+      "dict": {
+       "groups": "int:7",
+       "observed": "int:70",
+       "planned": "int:7"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 7 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 7 y setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "f9d7887f8df8ef3f610df101cf010040000000000000144047af923dbdfd234005794a90a7043440fb86b56f58fb484077cd4b8e2a005940429e12e429016940b0774c0dec3d7f40ca4f88b3f2438f40",
+    "shape": [
+     10
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "342e915a8a202dbf1828c7288000f03f99e0c13c51ffff3f9deeed345d000840de4aebbec5ff0f40eade4ed305001440b7d2ba6ff1ff1740",
+    "shape": [
+     7
+    ]
+   }
+  }
+ },
+ "jittered_log_planned/viewport/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0.999091 to 1000.49\nY: -0.000222222 to 5.00002\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 10 x 6 = 60 cells.\n\nSource rows:\nSpatial averaging used 45 matching source rows.\nEstimated rows in the visible range: 45.\n\nDisplay grid:\nAggregated values were displayed on a 10 x 6 display grid.\nThe source x/y positions would form up to 45 x 45 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 6 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f87fdcb66ddbb6ede33f000000000000f87f922449922449dfbf000000000000f87f000000000080ea3f000000000000f87f4a9224499224d2bf000000000000f87f922449922489f03f000000000000f87f000000000000b4bf922449922449e4bf2449922449d2f33fb66ddbb66ddbe53f902449922449c03fdcb66ddbb66ddbbf000000000080efbfdcb66ddbb66dec3f942449922449d53f000000000000f87fdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f000000000000f87f244992244912f83fb66ddbb66d5bee3f489224499224d93fb86ddbb66ddbc4bf000000000000e7bf6edbb66ddb76f23f4a9224499224e33f70dbb66ddbb6a53fdcb66ddbb66de0bf000000000000f87f6edbb66ddbb6e93f6cdbb66ddbb6cf3f6edbb66ddbb6d3bf922449922409f93f499224499224f03f000000000000dd3f902449922449babf244992244952fc3fdbb66ddbb66df33f000000000000f87f902449922449ba3f000000000000f87f6edbb66ddbb6f63f000000000000f87f6edbb66ddbb6d33f000000000000f87f000000000000fa3fb76ddbb66d1bf13f000000000000f87f000000000000f87f",
+    "shape": [
+     6,
+     10
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:45",
+     "axis_ranges": {
+      "dict": {
+       "x": {
+        "tuple": [
+         "float:f9d7887f8df8ef3f",
+         "float:ca4f88b3f2438f40"
+        ]
+       },
+       "y": {
+        "tuple": [
+         "float:342e915a8a202dbf",
+         "float:eade4ed305001440"
+        ]
+       }
+      }
+     },
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:45",
+     "exact_cell_count": "int:2025",
+     "full_resolution_point_limit": "int:69",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:60",
+     "grid_cell_limit": "int:69",
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:10",
+     "grid_rows": "int:6",
+     "loaded_point_count": "int:45",
+     "planned_group_columns": "int:10",
+     "planned_group_rows": "int:6",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:4900",
+     "source_grid_columns": "int:70",
+     "source_grid_rows": "int:70",
+     "source_row_count": "int:70",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:45",
+     "unique_y_count": "int:45"
+    }
+   },
+   "loaded_point_count": "int:45",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:10",
+       "observed": "int:45",
+       "planned": "int:10"
+      }
+     },
+     "y": {
+      "dict": {
+       "groups": "int:6",
+       "observed": "int:45",
+       "planned": "int:7"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:560e2db29defef3f",
+       "float:2ebae8a28b4e8f40"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:fca9f1d24d6250bf",
+       "float:671f3ec3ae001840"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:70",
+     "int:70"
+    ]
+   },
+   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 6 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 6 y setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "2f1b521988fbef3f9f35208d36050040000000000000144031ca7e0953fe234005794a90a7043440794a90a704f9484001e50e50ee0059400000000000006940175d74d1453b7f40d245175d74418f40",
+    "shape": [
+     10
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "a5e2ecc367d8353f7206452ec200f03f99e0c13c51ffff3f3983221761000840c32fdb6f98ff0f404cf0609ea8ff1340",
+    "shape": [
+     6
+    ]
+   }
+  }
+ },
+ "jittered_planned/binned/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 6 x 4 = 24 cells.\n\nSource rows:\nSpatial averaging used 108 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.\nRead-back coordinates were binned using the planned shape (12 x setpoints). The displayed grid has different cell centres.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "c06ddbb66ddb76bfb66ddbb66ddbb83f254992244912dabfb86ddbb66d5bd33fb86ddbb66ddbc9bf000000000040e03f509224499224893fb66ddbb66d1be73fb76ddbb66ddbcb3fdbb66ddbb6aded3f244992244912db3f2449922449d2e03fcff33ccff35cf23f6edbb66ddb36dc3f6118866118a6f53fdbb66ddbb6ade43f555555555575f23f000000000040eb3f000000000040e53f2549922449b2ff3f2449922449d2eb3f4a9224499244f93f254992244932f13fdcb66ddbb68dfc3f",
+    "shape": [
+     4,
+     6
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:108",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:108",
+     "exact_cell_count": "int:972",
+     "full_resolution_point_limit": "int:107",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:24",
+     "grid_cell_limit": "int:27",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:6",
+     "grid_rows": "int:4",
+     "loaded_point_count": "int:108",
+     "planned_group_columns": "int:12",
+     "planned_group_rows": null,
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:972",
+     "source_grid_columns": "int:108",
+     "source_grid_rows": "int:9",
+     "source_row_count": "int:108",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:108",
+     "unique_y_count": "int:9"
+    }
+   },
+   "loaded_point_count": "int:108",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:12",
+       "observed": "int:108",
+       "planned": "int:12"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:2d431cebe2362abf",
+       "float:ce5072a6be00f03f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:9",
+     "int:108"
+    ]
+   },
+   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 27 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints). The displayed grid has different cell centres.",
+   "x": {
+    "array": "<f8",
+    "bytes": "3166f4eae02da73f009c9c089013cd3f3b0f3eebd32dda3f3ae816e9efe8e23fd7c88edcf5bae83f74a906d0fb8cee3f",
+    "shape": [
+     6
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "000000000000d43f000000000000f73f00000000008004400000000000800d40",
+    "shape": [
+     4
+    ]
+   }
+  }
+ },
+ "jittered_planned/exact/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 12 x 9 = 108 cells.\n\nSource rows:\nLoaded 108 finite source rows from 108 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 12 x 9 display grid.\nThe source x/y positions would form up to 108 x 9 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bfdcb66ddbb6ede33f509224499224b13f922449922449dfbf6edbb66ddbb6f0bf000000000080ea3fdcb66ddbb66dd13f4a9224499224d2bfb76ddbb66ddbeabf922449922489f03f244992244992de3f000000000000b4bf922449922449e4bf2449922449d2f33fb66ddbb66ddbe53f902449922449c03fdcb66ddbb66ddbbf000000000080efbfdcb66ddbb66dec3f942449922449d53f244992244992ccbfdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f244992244992d7bf244992244912f83fb66ddbb66d5bee3f489224499224d93fb86ddbb66ddbc4bf000000000000e7bf6edbb66ddb76f23f4a9224499224e33f70dbb66ddbb6a53fdcb66ddbb66de0bf0000000000c0f53f6edbb66ddbb6e93f6cdbb66ddbb6cf3f6edbb66ddbb6d3bf922449922409f93f499224499224f03f000000000000dd3f902449922449babf244992244952fc3fdbb66ddbb66df33f244992244912e53f902449922449ba3f000000000000ddbf6edbb66ddbb6f63f4a92244992a4eb3f6edbb66ddbb6d33f70dbb66ddbb6cfbf000000000000fa3fb76ddbb66d1bf13fdbb66ddbb66de03f70dbb66ddbb6a5bf922449922449fd3f499224499264f43f000000000000e73fb86ddbb66ddbc43f9224499224490040dbb66ddbb6adf73f244992244992ed3f244992244992d73f000000000000c8bf6edbb66ddbf6fa3f254992244912f23fb76ddbb66d5be23f802449922449923f000000000040fe3fb76ddbb66d5bf53fdbb66ddbb6ede83f244992244992cc3f4992244992c400404992244992a4f83f000000000080ef3fdcb66ddbb66ddb3f9224499224690240dbb66ddbb6edfb3f922449922409f33f922449922449e43f000000000000b43f6edbb66ddb36ff3f254992244952f63fb76ddbb66ddbea3f489224499224d23f0000000000400140b76ddbb66d9bf93f6edbb66ddbb6f03f922449922449df3f4992244992e402404992244992e4fc3f000000000000f43f6edbb66ddb36e63f92244992248904406edbb66ddb160040922449922449f73f9224499224c9ec3f000000000000d63fb76ddbb66dbb0140254992244992fa3fdcb66ddbb6adf13f244992244992e13f0000000000600340",
+    "shape": [
+     9,
+     12
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": null,
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:108",
+     "exact_cell_count": "int:972",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:108",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:12",
+     "grid_rows": "int:9",
+     "loaded_point_count": "int:108",
+     "planned_group_columns": "int:12",
+     "planned_group_rows": null,
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:972",
+     "source_grid_columns": "int:108",
+     "source_grid_rows": "int:9",
+     "source_row_count": "int:108",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:108",
+     "unique_y_count": "int:9"
+    }
+   },
+   "loaded_point_count": "int:108",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:12",
+       "observed": "int:108",
+       "planned": "int:12"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 9 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "d0284bce59f2f0be09ed77223746b73fa2d634ef3845c73fbf9f9f096e74d13f2ed4a49b3f46d73f3c44a14a4e17dd3f553c53ee8f74e13f5d74d145175de43f65ac4f9d9e45e73f9c465266872eea3fa37ed0bd0e17ed3fdb18d386f7ffef3f",
+    "shape": [
+     12
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000e03f000000000000f03f000000000000f83f0000000000000040000000000000044000000000000008400000000000000c400000000000001040",
+    "shape": [
+     9
+    ]
+   }
+  }
+ },
+ "jittered_planned/viewport/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -1.61616e-05 to 0.999996\nY: 0 to 3.5\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 12 x 8 = 96 cells.\n\nSource rows:\nSpatial averaging used 87 matching source rows.\nEstimated rows in the visible range: 87.\n\nDisplay grid:\nAggregated values were displayed on a 12 x 8 display grid.\nThe source x/y positions would form up to 87 x 8 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f87fdcb66ddbb6ede33f509224499224b13f922449922449dfbf6edbb66ddbb6f0bf000000000080ea3fdcb66ddbb66dd13f4a9224499224d2bfb76ddbb66ddbeabf922449922489f03f244992244992de3f000000000000f87f000000000000f87f2449922449d2f33fb66ddbb66ddbe53f902449922449c03fdcb66ddbb66ddbbf000000000080efbfdcb66ddbb66dec3f942449922449d53f244992244992ccbfdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f244992244992d7bf244992244912f83fb66ddbb66d5bee3f489224499224d93fb86ddbb66ddbc4bf000000000000e7bf6edbb66ddb76f23f4a9224499224e33f70dbb66ddbb6a53fdcb66ddbb66de0bf0000000000c0f53f6edbb66ddbb6e93f6cdbb66ddbb6cf3f6edbb66ddbb6d3bf922449922409f93f499224499224f03f000000000000dd3f902449922449babf000000000000f87f000000000000f87f244992244912e53f902449922449ba3f000000000000ddbf6edbb66ddbb6f63f4a92244992a4eb3f6edbb66ddbb6d33f70dbb66ddbb6cfbf000000000000fa3fb76ddbb66d1bf13fdbb66ddbb66de03f000000000000f87f922449922449fd3f499224499264f43f000000000000e73fb86ddbb66ddbc43f9224499224490040dbb66ddbb6adf73f244992244992ed3f244992244992d73f000000000000c8bf6edbb66ddbf6fa3f254992244912f23fb76ddbb66d5be23f802449922449923f000000000040fe3fb76ddbb66d5bf53fdbb66ddbb6ede83f244992244992cc3f4992244992c400404992244992a4f83f000000000080ef3fdcb66ddbb66ddb3f9224499224690240dbb66ddbb6edfb3f000000000000f87f000000000000f87f000000000000b43f6edbb66ddb36ff3f254992244952f63fb76ddbb66ddbea3f489224499224d23f0000000000400140b76ddbb66d9bf93f6edbb66ddbb6f03f922449922449df3f4992244992e40240000000000000f87f",
+    "shape": [
+     8,
+     12
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:87",
+     "axis_ranges": {
+      "dict": {
+       "x": {
+        "tuple": [
+         "float:d0284bce59f2f0be",
+         "float:db18d386f7ffef3f"
+        ]
+       },
+       "y": {
+        "tuple": [
+         "float:0000000000000000",
+         "float:0000000000000c40"
+        ]
+       }
+      }
+     },
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:87",
+     "exact_cell_count": "int:696",
+     "full_resolution_point_limit": "int:107",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:96",
+     "grid_cell_limit": "int:107",
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:12",
+     "grid_rows": "int:8",
+     "loaded_point_count": "int:87",
+     "planned_group_columns": "int:12",
+     "planned_group_rows": null,
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:972",
+     "source_grid_columns": "int:108",
+     "source_grid_rows": "int:9",
+     "source_row_count": "int:108",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:87",
+     "unique_y_count": "int:8"
+    }
+   },
+   "loaded_point_count": "int:87",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:12",
+       "observed": "int:87",
+       "planned": "int:12"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:2d431cebe2362abf",
+       "float:ce5072a6be00f03f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:9",
+     "int:108"
+    ]
+   },
+   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 8 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "2e431cebe2361a3f5ce91f25c147b73f3baefb9bd944c73fbc6d87d19f74d13f6f27a795f745d73f21e1c6594f17dd3fe03ba82ec174e13f432a0371ff5ce43f1d071353ab45e73ff7e32235572eea3fcfc032170317ed3fe08ef916f5feef3f",
+    "shape": [
+     12
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000e03f000000000000f03f000000000000f83f0000000000000040000000000000044000000000000008400000000000000c40",
+    "shape": [
+     8
+    ]
+   }
+  }
+ },
+ "jittered_planned_unplanned/binned/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 971 points.\nThe plotted grid is 54 x 4 = 216 cells.\n\nSource rows:\nSpatial averaging used 108 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 54 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "499224499224eebf000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9ed3f000000000000f87f000000000000f87f000000000000f87f000000000000d83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224c7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992e7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992e23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f509224499224993f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e1bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449c03f000000000000f87f000000000000f87f000000000000f87f499224499224e93f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dcd3f254992244992d23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000d1bf000000000000f87f000000000000f87f000000000000f87f489224499224d93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f2449922449d2f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6df3f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbaebf000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224e33f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66d1bf43f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66de63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992c23f000000000000f87f000000000000f87f000000000000f87f922449922449dabf000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499264f73f555555555555f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499264f43f000000000000f87f000000000000f87f000000000000f87f000000000000e73f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbc43f000000000000f87f000000000000f87f000000000000f87f000000000000f87fe7799ee7799ef33f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6adf73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992ed3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f7a9ee7799ee7e33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6ddbb66ddbf6fa3f000000000000f87f000000000000f87f000000000000f87f244992244912f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be23f499224499224ee3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d83f000000000000f87f000000000000f87f000000000000f87f2449922449120240000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000040fb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5bf23f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6ede23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922489fe3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a92244992a4f53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080e93f000000000000f87f000000000000f87f000000000000f87f922449922449f73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224e90040",
+    "shape": [
+     4,
+     54
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:108",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:108",
+     "exact_cell_count": "int:972",
+     "full_resolution_point_limit": "int:971",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:216",
+     "grid_cell_limit": "int:243",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:54",
+     "grid_rows": "int:4",
+     "loaded_point_count": "int:108",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:972",
+     "source_grid_columns": "int:108",
+     "source_grid_rows": "int:9",
+     "source_row_count": "int:108",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:108",
+     "unique_y_count": "int:9"
+    }
+   },
+   "loaded_point_count": "int:108",
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:2d431cebe2362abf",
+       "float:ce5072a6be00f03f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:9",
+     "int:108"
+    ]
+   },
+   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 54 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 243 cells.\n\nSource rows were combined using spatial means.",
+   "x": {
+    "array": "<f8",
+    "bytes": "42b4e9230b54723f6c033d04c5ba973fe3ccbf9f4370a53f101861bd2403af3f9f3181ed024bb43f35d7517c7314b93fcd7c220be4ddbd3f3291f94caa53c13ffde3619462b8c33fc836cadb1a1dc63f93893223d381c83f5fdc9a6a8be6ca3f2a2f03b2434bcd3ff6816bf9fbafcf3f61ea69205a0ad13fc7131e44b63cd23f2c3dd267126fd33f9266868b6ea1d43ff88f3aafcad3d53f5eb9eed22606d73fc3e2a2f68238d83f290c571adf6ad93f8f350b3e3b9dda3ff55ebf6197cfdb3f59887385f301dd3fbfb127a94f34de3f25dbdbccab66df3f460248f8834ce03ff916220ab2e5e03fab2bfc1be07ee13f5e40d62d0e18e23f1155b03f3cb1e23fc4698a516a4ae33f767e646398e3e33f29933e75c67ce43fdca71887f415e53f8fbcf29822afe53f42d1ccaa5048e63ff4e5a6bc7ee1e63fa8fa80ceac7ae73f5a0f5be0da13e83f0d2435f208ade83fc0380f043746e93f734de91565dfe93f2662c3279378ea3fd9769d39c111eb3f8b8b774befaaeb3f3fa0515d1d44ec3ff1b42b6f4bddec3fa3c905817976ed3f57dedf92a70fee3f09f3b9a4d5a8ee3fbd0794b60342ef3f6f1c6ec831dbef3f",
+    "shape": [
+     54
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "000000000000d43f000000000000f73f00000000008004400000000000800d40",
+    "shape": [
+     4
+    ]
+   }
+  }
+ },
+ "jittered_planned_unplanned/exact/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": null,
+   "full_resolution": "bool:True",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f509224499224b13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449dfbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6f0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080ea3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dd13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224d2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbeabf000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922489f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992de3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449e4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f2449922449d2f33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66ddbe53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449c03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66ddbbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080efbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dec3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f942449922449d53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992ccbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede8bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080f13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb36e13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fa0244992244992bf000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9f43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9e73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000c83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912f83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66d5bee3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224d93f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbc4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb76f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224e33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6a53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66de0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f0000000000c0f53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6e93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6cdbb66ddbb6cf3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d3bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922409f93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499224f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000dd3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449babf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244952fc3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66df33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912e53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449ba3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000ddbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6f63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a92244992a4eb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6cfbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000fa3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d1bf13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66de03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6a5bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449fd3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499264f43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e73f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbc43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224490040000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6adf73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992ed3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000c8bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbf6fa3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244912f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f802449922449923f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000040fe3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5bf53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6ede83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992cc3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4992244992c40040000000000000f87f000000000000f87f000000000000f87f000000000000f87f4992244992a4f83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080ef3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66ddb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224690240000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6edfb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922409f33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449e43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb36ff3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244952f63f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbea3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224d23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f0000000000400140000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d9bf93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449df3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4992244992e40240000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4992244992e4fc3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb36e63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224890440000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb160040000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449f73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9ec3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000d63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66dbb0140000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992fa3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6adf13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992e13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f0000000000600340000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f",
+    "shape": [
+     9,
+     108
+    ]
+   },
+   "info": null,
+   "loaded_point_count": "int:108",
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": null,
+   "x": {
+    "array": "<f8",
+    "bytes": "2d431cebe2362abff28d1408a51023bfebd41e8cf7981cbff28d1408a51013bff28d1408a510f3bef28d1408a510f33eebd41e8cf7980c3ff28d1408a510233f6fb1194aced4273f6d0a380de739b73fff0cd921493cb73f910f7a36ab3eb73ffd950c6aa044b73f8f98ad7e0247b73f219b4e936449b73ffb1e40b2f74cb73f8d21e1c6594fb73f1f2482dbbb51b73fda90ca40dc3fc73f23121b4b0d41c73f6b936b553e42c73f5955e4e40744c73fa2d634ef3845c73fea5785f96946c73fd819fe883348c73f219b4e936449c73f691c9f9d954ac73f3e8e7c7d6271d13fe2cea402fb71d13fd92f61cadf72d13f7d70894f7873d13f22b1b1d41074d13fbd5296218e75d13f6193bea62676d13f06d4e62bbf76d13ffc34a3f3a377d13f10d493dad642d73fab7578275444d73f4fb6a0acec44d73ff4f6c8318545d73fea5785f96946d73f8f98ad7e0247d73f33d9d5039b47d73f2a3a92cb7f48d73fce7aba501849d73fe119ab374b14dd3fd77a67ff2f15dd3f7cbb8f84c815dd3f20fcb7096116dd3f175d74d14517dd3fbb9d9c56de17dd3f60dec4db7618dd3ffb7fa928f419dd3f9fc0d1ad8c1add3f0240abeb0573e13f54603f2e5273e13fa680d3709e73e13f74d145175d74e13fc6f1d959a974e13f18126e9cf574e13f94424c006875e13fe662e042b475e13f388374850076e13febe2361ac05be43f3d03cb5c0c5ce43f8f235f9f585ce43f0b543d03cb5ce43f5d74d145175de43faf946588635de43f2bc543ecd55de43f7de5d72e225ee43fcf056c716e5ee43f82652e062e44e73fd485c2487a44e73f26a6568bc644e73fa2d634ef3845e73ff4f6c8318545e73f46175d74d145e73f1468cf1a9046e73f6688635ddc46e73fb8a8f79f2847e73f6b08ba34e82cea3fbd284e77342dea3f8b79c01df32dea3fdd9954603f2eea3f2fbae8a28b2eea3faaeac606fe2eea3ffd0a5b494a2fea3f4f2bef8b962fea3fca5bcdef0830ea3f53ab4563a215ed3fa5cbd9a5ee15ed3f20fcb7096116ed3f731c4c4cad16ed3fc53ce08ef916ed3f406dbef26b17ed3f928d5235b817ed3fe5ade6770418ed3fb2fe581ec318ed3f3c4ed1915cfeef3fb77eaff5cefeef3f099f43381bffef3f5cbfd77a67ffef3f1508a5101300f03f3e18ef313900f03f672839535f00f03fa44028859800f03fce5072a6be00f03f",
+    "shape": [
+     108
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000e03f000000000000f03f000000000000f83f0000000000000040000000000000044000000000000008400000000000000c400000000000001040",
+    "shape": [
+     9
+    ]
+   }
+  }
+ },
+ "jittered_planned_unplanned/viewport/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": null,
+   "full_resolution": "bool:True",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f509224499224b13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449dfbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6f0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080ea3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dd13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224d2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbeabf000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922489f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992de3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449e4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f2449922449d2f33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66ddbe53f000000000000f87f000000000000f87f000000000000f87f902449922449c03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66ddbbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080efbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dec3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f942449922449d53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992ccbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb6ede8bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080f13f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb36e13f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fa0244992244992bf000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be2bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9f43f000000000000f87f000000000000f87f000000000000f87f9224499224c9e73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000c83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d7bf000000000000f87f000000000000f87f000000000000f87f244992244912f83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66d5bee3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224d93f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbc4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e7bf000000000000f87f000000000000f87f000000000000f87f6edbb66ddb76f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224e33f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6a53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66de0bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f0000000000c0f53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6e93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6cdbb66ddbb6cf3f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d3bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922409f93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499224f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000dd3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449babf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244952fc3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66df33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244912e53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449ba3f000000000000f87f000000000000f87f000000000000f87f000000000000ddbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6f63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a92244992a4eb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6cfbf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000fa3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d1bf13f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66de03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f70dbb66ddbb6a5bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449fd3f000000000000f87f000000000000f87f000000000000f87f499224499264f43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e73f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbc43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224490040000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6adf73f000000000000f87f000000000000f87f000000000000f87f244992244992ed3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000c8bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbf6fa3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244912f23f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f802449922449923f000000000000f87f000000000000f87f000000000000f87f000000000040fe3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5bf53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6ede83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992cc3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4992244992c40040000000000000f87f000000000000f87f000000000000f87f4992244992a4f83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080ef3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66ddb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224690240000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6edfb3f000000000000f87f000000000000f87f000000000000f87f922449922409f33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449e43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddb36ff3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244952f63f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbea3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224d23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f0000000000400140000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d9bf93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922449df3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4992244992e40240000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4992244992e4fc3f000000000000f87f",
+    "shape": [
+     8,
+     96
+    ]
+   },
+   "info": null,
+   "loaded_point_count": "int:96",
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:2d431cebe2362abf",
+       "float:ce5072a6be00f03f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001040"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:9",
+     "int:108"
+    ]
+   },
+   "summary": null,
+   "x": {
+    "array": "<f8",
+    "bytes": "2d431cebe2362abff28d1408a51023bfebd41e8cf7981cbff28d1408a51013bff28d1408a510f33eebd41e8cf7980c3ff28d1408a510233f6fb1194aced4273fff0cd921493cb73f910f7a36ab3eb73ffd950c6aa044b73f8f98ad7e0247b73f219b4e936449b73ffb1e40b2f74cb73f8d21e1c6594fb73f1f2482dbbb51b73fda90ca40dc3fc73f23121b4b0d41c73f6b936b553e42c73f5955e4e40744c73fa2d634ef3845c73fea5785f96946c73f219b4e936449c73f691c9f9d954ac73f3e8e7c7d6271d13fe2cea402fb71d13f7d70894f7873d13f22b1b1d41074d13fbd5296218e75d13f6193bea62676d13f06d4e62bbf76d13ffc34a3f3a377d13f10d493dad642d73fab7578275444d73f4fb6a0acec44d73ff4f6c8318545d73fea5785f96946d73f8f98ad7e0247d73f33d9d5039b47d73fce7aba501849d73fe119ab374b14dd3fd77a67ff2f15dd3f7cbb8f84c815dd3f20fcb7096116dd3fbb9d9c56de17dd3f60dec4db7618dd3ffb7fa928f419dd3f9fc0d1ad8c1add3f54603f2e5273e13fa680d3709e73e13f74d145175d74e13fc6f1d959a974e13f18126e9cf574e13f94424c006875e13fe662e042b475e13f388374850076e13febe2361ac05be43f3d03cb5c0c5ce43f8f235f9f585ce43f0b543d03cb5ce43f5d74d145175de43faf946588635de43f7de5d72e225ee43fcf056c716e5ee43f82652e062e44e73fd485c2487a44e73f26a6568bc644e73ff4f6c8318545e73f46175d74d145e73f1468cf1a9046e73f6688635ddc46e73fb8a8f79f2847e73f6b08ba34e82cea3fbd284e77342dea3f8b79c01df32dea3fdd9954603f2eea3f2fbae8a28b2eea3faaeac606fe2eea3ffd0a5b494a2fea3f4f2bef8b962fea3f53ab4563a215ed3fa5cbd9a5ee15ed3f20fcb7096116ed3f731c4c4cad16ed3fc53ce08ef916ed3f928d5235b817ed3fe5ade6770418ed3fb2fe581ec318ed3f3c4ed1915cfeef3f099f43381bffef3f5cbfd77a67ffef3f1508a5101300f03f3e18ef313900f03f672839535f00f03fa44028859800f03fce5072a6be00f03f",
+    "shape": [
+     96
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000e03f000000000000f03f000000000000f83f0000000000000040000000000000044000000000000008400000000000000c40",
+    "shape": [
+     8
+    ]
+   }
+  }
+ },
+ "jittered_serpentine_planned/binned/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 5 x 4 = 20 cells.\n\nSource rows:\nSpatial averaging used 80 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 5 x 4 display grid.\nThe source x/y positions would form up to 74 x 8 cells.\nRead-back coordinates were binned using the planned shape (10 x setpoints). The displayed grid has different cell centres.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "020000000000c33fb66ddbb66d5bddbffeffffffffffc23fffffffffffffc23fffffffffffffc23f040000000000a4bfdcb66ddbb62de23f000000000000a4bfdbb66ddbb62de23fdbb66ddbb62de23fb66ddbb66d5bd83fb76ddbb66d9bef3fb66ddbb66d5bd83fb76ddbb66d9bef3fb66ddbb66d5bd83f499224499284f63fb76ddbb66d9be93f499224499284f63fb66ddbb66d9be93fb76ddbb66d9be93f",
+    "shape": [
+     4,
+     5
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:80",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:80",
+     "exact_cell_count": "int:592",
+     "full_resolution_point_limit": "int:79",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:20",
+     "grid_cell_limit": "int:20",
+     "grid_cell_limit_reached": "bool:True",
+     "grid_columns": "int:5",
+     "grid_rows": "int:4",
+     "loaded_point_count": "int:80",
+     "planned_group_columns": "int:10",
+     "planned_group_rows": null,
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:592",
+     "source_grid_columns": "int:74",
+     "source_grid_rows": "int:8",
+     "source_row_count": "int:80",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:74",
+     "unique_y_count": "int:8"
+    }
+   },
+   "loaded_point_count": "int:80",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:10",
+       "observed": "int:74",
+       "planned": "int:10"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:fca9f1d24d6240bf",
+       "float:686eb1194acefc3f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001c40"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:8",
+     "int:74"
+    ]
+   },
+   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 20 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints). The displayed grid has different cell centres.",
+   "x": {
+    "array": "<f8",
+    "bytes": "377d9df5f97bb93fd9bfaa0ebdfbdf3f3210f7cf3dccec3f3c604c8c4ecdf43f5f389d307e34fb3f",
+    "shape": [
+     5
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "000000000000e03f000000000000044000000000000012400000000000001a40",
+    "shape": [
+     4
+    ]
+   }
+  }
+ },
+ "jittered_serpentine_planned/exact/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 10 x 8 = 80 cells.\n\nSource rows:\nLoaded 80 finite source rows from 80 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 10 x 8 display grid.\nThe source x/y positions would form up to 74 x 8 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f4bfdcb66ddbb6ede33f509224499224b13f922449922449dfbf6edbb66ddbb6f0bf000000000080ea3fdcb66ddbb66dd13f4a9224499224d2bfb76ddbb66ddbeabf922449922489f03f942449922449d53fdcb66ddbb66dec3f000000000080efbfdcb66ddbb66ddbbf902449922449c03fb66ddbb66ddbe53f2449922449d2f33f922449922449e4bf000000000000b4bf244992244992de3f244992244992ccbfdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f244992244992d7bf0000000000c0f53fdcb66ddbb66de0bf70dbb66ddbb6a53f4a9224499224e33f6edbb66ddb76f23f000000000000e7bfb86ddbb66ddbc4bf489224499224d93fb66ddbb66d5bee3f244992244912f83f6edbb66ddbb6e93f6cdbb66ddbb6cf3f6edbb66ddbb6d3bf922449922409f93f499224499224f03f000000000000dd3f902449922449babf244992244952fc3fdbb66ddbb66df33f244992244912e53f70dbb66ddbb6a5bfdbb66ddbb66de03fb76ddbb66d1bf13f000000000000fa3f70dbb66ddbb6cfbf6edbb66ddbb6d33f4a92244992a4eb3f6edbb66ddbb6f63f000000000000ddbf902449922449ba3f922449922449fd3f499224499264f43f000000000000e73fb86ddbb66ddbc43f9224499224490040dbb66ddbb6adf73f244992244992ed3f244992244992d73f000000000000c8bf6edbb66ddbf6fa3f000000000080ef3f4992244992a4f83f4992244992c40040244992244992cc3fdbb66ddbb6ede83fb76ddbb66d5bf53f000000000040fe3f802449922449923fb76ddbb66d5be23f254992244912f23f",
+    "shape": [
+     8,
+     10
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": null,
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:80",
+     "exact_cell_count": "int:592",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:80",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:10",
+     "grid_rows": "int:8",
+     "loaded_point_count": "int:80",
+     "planned_group_columns": "int:10",
+     "planned_group_rows": null,
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:592",
+     "source_grid_columns": "int:74",
+     "source_grid_rows": "int:8",
+     "source_row_count": "int:80",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:74",
+     "unique_y_count": "int:8"
+    }
+   },
+   "loaded_point_count": "int:80",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:10",
+       "observed": "int:74",
+       "planned": "int:10"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": null,
+   "source_grid_shape": null,
+   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 8 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "fca9f1d24d6210bf038cf08cd59bc93fce124593b79ad93fa79bc420b032e33f34566f96289ae93f5f43d361f2ffef3f6ee7fba9f132f33fb444d1e4ad66f63f71894f787399f93f068195438bccfc3f",
+    "shape": [
+     10
+    ]
+   },
+   "y": {
+    "array": "<f8",
+    "bytes": "0000000000000000000000000000f03f000000000000004000000000000008400000000000001040000000000000144000000000000018400000000000001c40",
+    "shape": [
+     8
+    ]
+   }
+  }
+ },
+ "jittered_serpentine_planned/viewport/magnitude": {
+  "dict": {
+   "aggregated": "bool:False",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -6.25e-05 to 1.79994\nY: 0 to 6\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 10 x 7 = 70 cells.\n\nSource rows:\nSpatial averaging used 63 matching source rows.\nEstimated rows in the visible range: 63.\n\nDisplay grid:\nAggregated values were displayed on a 10 x 7 display grid.\nThe source x/y positions would form up to 59 x 7 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "full_resolution": "bool:False",
+   "grid": {
+    "array": "<f8",
+    "bytes": "000000000000f87fdcb66ddbb6ede33f509224499224b13f922449922449dfbf6edbb66ddbb6f0bf000000000080ea3fdcb66ddbb66dd13f4a9224499224d2bfb76ddbb66ddbeabf000000000000f87f942449922449d53fdcb66ddbb66dec3f000000000080efbfdcb66ddbb66ddbbf902449922449c03fb66ddbb66ddbe53f2449922449d2f33f922449922449e4bf000000000000b4bf244992244992de3f000000000000f87fdcb66ddbb6ede8bf000000000080f13f6edbb66ddb36e13fa0244992244992bfb76ddbb66d5be2bf9224499224c9f43f9224499224c9e73f000000000000c83f000000000000f87f0000000000c0f53fdcb66ddbb66de0bf70dbb66ddbb6a53f4a9224499224e33f6edbb66ddb76f23f000000000000e7bfb86ddbb66ddbc4bf489224499224d93fb66ddbb66d5bee3f244992244912f83f000000000000f87f6cdbb66ddbb6cf3f6edbb66ddbb6d3bf922449922409f93f499224499224f03f000000000000dd3f902449922449babf244992244952fc3fdbb66ddbb66df33f000000000000f87f70dbb66ddbb6a5bfdbb66ddbb66de03fb76ddbb66d1bf13f000000000000fa3f70dbb66ddbb6cfbf6edbb66ddbb6d33f4a92244992a4eb3f6edbb66ddbb6f63f000000000000ddbf000000000000f87f922449922449fd3f499224499264f43f000000000000e73fb86ddbb66ddbc43f9224499224490040dbb66ddbb6adf73f244992244992ed3f244992244992d73f000000000000c8bf6edbb66ddbf6fa3f",
+    "shape": [
+     7,
+     10
+    ]
+   },
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:63",
+     "axis_ranges": {
+      "dict": {
+       "x": {
+        "tuple": [
+         "float:fca9f1d24d6210bf",
+         "float:068195438bccfc3f"
+        ]
+       },
+       "y": {
+        "tuple": [
+         "float:0000000000000000",
+         "float:0000000000001840"
+        ]
+       }
+      }
+     },
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:63",
+     "exact_cell_count": "int:413",
+     "full_resolution_point_limit": "int:79",
+     "grid_binned": "bool:True",
+     "grid_cell_count": "int:70",
+     "grid_cell_limit": "int:79",
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:10",
+     "grid_rows": "int:7",
+     "loaded_point_count": "int:63",
+     "planned_group_columns": "int:10",
+     "planned_group_rows": null,
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:spatial mean",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:592",
+     "source_grid_columns": "int:74",
+     "source_grid_rows": "int:8",
+     "source_row_count": "int:80",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "unique_x_count": "int:59",
+     "unique_y_count": "int:7"
+    }
+   },
+   "loaded_point_count": "int:63",
+   "planned_binning": {
+    "dict": {
+     "x": {
+      "dict": {
+       "groups": "int:10",
+       "observed": "int:59",
+       "planned": "int:10"
+      }
+     }
+    }
+   },
+   "singleton_spans": {
+    "tuple": [
+     "float:000000000000f03f",
+     "float:000000000000f03f"
+    ]
+   },
+   "source_axis_ranges": {
+    "dict": {
+     "x": {
+      "tuple": [
+       "float:fca9f1d24d6240bf",
+       "float:686eb1194acefc3f"
+      ]
+     },
+     "y": {
+      "tuple": [
+       "float:0000000000000000",
+       "float:0000000000001c40"
+      ]
+     }
+    }
+   },
+   "source_grid_shape": {
+    "tuple": [
+     "int:8",
+     "int:74"
+    ]
+   },
+   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 7 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).",
+   "x": {
+    "array": "<f8",
+    "bytes": "b382fef7b44c2c3f7ebccef0479cc93f6005a64eeb99d93f6ec7267ee132e33fa27eff8a069ae93f5f43d361f2ffef3f0f84531cef32f33fa9dfbfa28166f63f71894f787399f93fccf9b39c3fcbfc3f",
+    "shape": [
+     10
     ]
    },
    "y": {

@@ -33,7 +33,11 @@ from tests.support.tools.golden_grids import (
     load_golden,
     write_golden,
 )
-from tests.support.tools.heatmap_gridding_cases import COMPLEX_CASES, REAL_CASES
+from tests.support.tools.heatmap_gridding_cases import (
+    COMPLEX_CASES,
+    PLANNED_JITTER_CASES,
+    REAL_CASES,
+)
 
 pytestmark = pytest.mark.pure
 
@@ -42,6 +46,9 @@ COMPLEX_MODES = ("magnitude", "phase", "real", "imag")
 OPERATED = ("regular", "gaps", "nonuniform", "integer_counters", "repeated")
 ROUTES = [
     *((case, route, "magnitude") for case in REAL_CASES for route in ("exact", "binned", "viewport")),
+    # Planned-shape binning of read-back coordinates (recorded when introduced).
+    *((case, route, "magnitude") for case in PLANNED_JITTER_CASES
+      for route in ("exact", "binned", "viewport")),
     *((case, "operated", "magnitude") for case in OPERATED),
     *((case, route, mode) for case in COMPLEX_CASES
       for route in ("exact", "binned", "viewport") for mode in COMPLEX_MODES),
@@ -91,7 +98,11 @@ def _double_extent(data):
 
 def _outcome(result):
     report = resolution_report(result)
+    # Older records predate planned binning; add its outcome only when present.
+    planned = {} if result.heatmap_planned_binning is None else {
+        "planned_binning": result.heatmap_planned_binning}
     return encode({
+        **planned,
         "x": result.axis_data["x"],
         "y": result.axis_data["y"],
         "grid": result.dataGrid,
@@ -108,7 +119,7 @@ def _outcome(result):
 
 
 def plot_record(case_name, route, mode):
-    factory = REAL_CASES.get(case_name) or COMPLEX_CASES[case_name]
+    factory = REAL_CASES.get(case_name) or PLANNED_JITTER_CASES.get(case_name) or COMPLEX_CASES[case_name]
     case = factory()
     exact = _run(case, complex_mode=mode)
     if route == "exact":

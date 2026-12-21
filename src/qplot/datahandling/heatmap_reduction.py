@@ -6,6 +6,11 @@ from fractions import Fraction
 import numpy as np
 
 from qplot.tools.heatmap_geometry import spatial_axis_bins
+from qplot.tools.heatmap_gridding import (
+    MAX_PLANNED_GROUPS,
+    PLANNED_GROUP_SQL_LIMIT_REASON,
+    reject_planned_grid,
+)
 
 
 def spatial_group(column, lower, upper, count, bins):
@@ -17,6 +22,69 @@ def spatial_group(column, lower, upper, count, bins):
     expression = f"MIN(CAST((({column} / ? - ?) * ? + ?) * ? / ? AS INTEGER), ?)"
     bindings = (axis.scale, axis.origin, 2 * axis.intervals, axis.span, bins, axis.denominator, bins - 1)
     return axis.centres, expression, bindings
+
+
+# A planned grouping is a binary CASE tree with one bound edge per split.
+# These bounds keep two grouped axes within one trusted query's limits on
+# bindings (4,096) and SQL text (256 KiB).
+MAX_PLANNED_GROUP_EDGES = MAX_PLANNED_GROUPS - 1
+MAX_PLANNED_GROUP_SQL_BYTES = 96 * 1024
+
+
+def planned_group(column, thresholds):
+    """Return a bound SQLite expression for each row's planned group index.
+
+    ``thresholds`` are ``PlannedAxisGroups.thresholds``: a coordinate's group
+    is the number of thresholds below it, as in ``PlannedAxisGroups.indices``.
+    Returns ``None`` if the expression would exceed its bounds.
+    """
+    edges = [float(value) for value in thresholds]
+    if len(edges) > MAX_PLANNED_GROUP_EDGES:
+        return None
+
+    # A long instrument name repeated at every branch can fill the query
+    # budget by itself. Bind it once in a one-row projection in that case.
+    alias = len(edges) * (len(column.encode("utf-8")) + 40) + 4 > MAX_PLANNED_GROUP_SQL_BYTES
+    coordinate = "qplot_coordinate" if alias else column
+
+    def tree(first, last):
+        if first == last:
+            return str(first), []
+        middle = (first + last + 1) // 2
+        above, above_bindings = tree(middle, last)
+        below, below_bindings = tree(first, middle - 1)
+        return (f"CASE WHEN {coordinate} > ? THEN {above} ELSE {below} END",
+                [edges[middle - 1], *above_bindings, *below_bindings])
+
+    expression, bindings = tree(0, len(edges))
+    if alias:
+        expression = f"(SELECT {expression} FROM (SELECT {column} AS qplot_coordinate))"
+    if len(expression.encode("utf-8")) > MAX_PLANNED_GROUP_SQL_BYTES:
+        return None
+    return expression, tuple(bindings)
+
+
+def planned_sql_axes(columns, groupings):
+    """Keep the two SQL readers on the same bounded assignment policy."""
+    expressions: list[tuple[str, tuple] | None] = []
+    for column, item in zip(columns, groupings, strict=True):
+        if item.groups is None:
+            expressions.append(None)
+            continue
+        expression = planned_group(column, item.groups.thresholds)
+        if expression is None:
+            return reject_planned_grid(groupings, PLANNED_GROUP_SQL_LIMIT_REASON), (None, None)
+        expressions.append(expression)
+    return groupings, tuple(expressions)
+
+
+def planned_coordinate_pages(table, columns, where, bindings, watermark):
+    """Check paired coordinates before aggregation discards evidence of collisions."""
+    page = 32_768
+    sql = (f"SELECT {columns[0]}, {columns[1]} FROM {table} "
+           f"WHERE id>? AND id<=? AND {where} LIMIT ?")
+    for start in range(0, watermark, page):
+        yield sql, (start, min(start + page, watermark), *bindings, page)
 
 
 def mean_needs_replay(total, count, minimum, maximum, integer, fractional):

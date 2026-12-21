@@ -33,6 +33,11 @@ a reference.
   values fit in the preview grid.
 - Use the same viridis colours in every heatmap thumbnail and preview. Snapshot
   fallback and plot-derived thumbnails change colour slightly.
+- Bin clearly separated read-back coordinates using the run's planned heatmap
+  shape, including for log-spaced and incomplete sweeps. qPlot checks for
+  collisions before applying the usual display limits. The resolution report
+  identifies binning, and plot CSV export explains when it uses bin centres.
+  Small snapshot fallback previews use the same checks.
 
 ### Fixed
 

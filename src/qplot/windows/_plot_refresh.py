@@ -16,6 +16,7 @@ from qplot.datahandling.qcodes_cache import (
 )
 from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
 from qplot.diagnostics import log_exception
+from qplot.tools.heatmap_resolution import planned_binning_status
 from qplot.tools.operation_registry import OperationValidationError
 from qplot.tools.plot_result import PlotLoadResult
 
@@ -749,6 +750,10 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 return False
             elapsed = perf_counter() - worker.started_at
 
+            binning_status = planned_binning_status(
+                getattr(result, "heatmap_planned_binning", None),
+                getattr(result, "heatmap_downsample_info", None),
+            )
             if result.loaded_from_sql_heatmap:
                 loaded_points = result.loaded_point_count
                 if result.aggregated_heatmap_source:
@@ -768,7 +773,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
                         else point_kind
                         )
                 self.show_status(
-                    f"Loaded {point_text} in {elapsed:.2f} s",
+                    f"Loaded {point_text} in {elapsed:.2f} s"
+                    + binning_status,
                     5000,
                     )
             else:
@@ -778,7 +784,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 if loaded_points is None:
                     loaded_points = self.ds.number_of_results
                 self.show_status(
-                    f"Loaded {loaded_points:,} points in {elapsed:.2f} s",
+                    f"Loaded {loaded_points:,} points in {elapsed:.2f} s"
+                    + binning_status,
                     5000,
                     )
             if not self._refresh_publication_source_is_current(worker):

@@ -109,6 +109,12 @@ def spatial_axis_bins(lower, upper, source_count, bin_count) -> SpatialBins:
     return SpatialBins((origin + relative) * scale, scale, origin, span, intervals)
 
 
+def spatial_singleton_width(lower, upper, count):
+    """Extend the interval by half a nominal source step at each end."""
+    span = float(upper) - float(lower)
+    return span + span / (count - 1)
+
+
 def spatial_singleton_spans(axes, source_counts, bounds) -> tuple[float, float]:
     """Retain the physical widths that cannot be inferred from one centre."""
     def width(index):
@@ -116,9 +122,7 @@ def spatial_singleton_spans(axes, source_counts, bounds) -> tuple[float, float]:
         if axes[index].size != 1 or count <= 1:
             return _DEFAULT_SINGLETON_SPAN
         lower, upper = bounds[index]
-        span = float(upper) - float(lower)
-        # Extend the interval by half a nominal source step at each end.
-        return span + span / (count - 1)
+        return spatial_singleton_width(lower, upper, count)
 
     return width(0), width(1)
 

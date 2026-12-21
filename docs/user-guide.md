@@ -748,6 +748,25 @@ proportionally. If one dimension reaches one bin, the other can use the
 remaining budget. For example, 2,000 by 100 fits unchanged, while 1,000 by
 1,000 becomes 500 by 500. Window resizing does not change this budget.
 
+Some instruments record a slightly different value each time they return to
+a setpoint. A 100 ? 100 scan can then look like sparse stripes. If the run
+has a planned shape, qPlot looks for separate clusters of these read-back
+coordinates, including on log-spaced sweeps. It checks that each proposed cell
+contains at most one observation before applying the usual display limits.
+A partial scan may switch from exact coordinates to bins as readings arrive.
+The status message and resolution report identify binned plots.
+
+The plan records the number of positions, not their values. A change of
+target between sweeps can look like read-back scatter. If the checks fail,
+qPlot uses its usual grid and resolution limits. A planned bin is centred on
+the mean of its distinct coordinates. Further spatial averaging can change
+both the centres and the values.
+
+Hover, line cuts, operations and plot CSV export use the displayed grid or
+the grid supplied to the operation. Marquee statistics count finite displayed
+cells. To inspect the original coordinates, export the raw measurements
+from the database window.
+
 There is no separate per-axis preference. `Full-resolution
 heatmap limit` remains a separate control for full-resolution loading and
 operations. Streaming coordinate discovery has its own bounded memory: after
