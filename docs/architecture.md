@@ -241,6 +241,9 @@ releases its own worker and replacement gate, and run controls stop and fence
 the refresh timer. Cancellation diagnostics survive later liveness polls.
 Only the live inventory can establish quiescence. An incomplete inventory or
 failed export poll keeps the window pending under the original deadline.
+The trusted derived bridge transfers each coordinator to its retirement list
+before calling the UI or requesting closure. Failed cleanup therefore remains
+visible to the zero-wait reaper and escalation.
 
 `_shutdown_resources.py` is the background-resource inventory. Pools register
 when created, and cancellation resolves the current worker for each registered

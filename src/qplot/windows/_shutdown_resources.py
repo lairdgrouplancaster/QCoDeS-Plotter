@@ -306,7 +306,7 @@ class ShutdownResources:
         with shutdown_step(escalation_diagnostics, "trusted derived cleanup"):
             derived_bridge = getattr(self.window, "_trusted_derived_bridge", None)
             if derived_bridge is not None:
-                derived_bridge.escalate_cleanup()
+                escalation_diagnostics.extend(derived_bridge.escalate_cleanup())
 
         with shutdown_step(escalation_diagnostics, "service inventory"):
             for service in self.read_services():
