@@ -543,8 +543,15 @@ be tested without constructing Qt widgets.
 `src/qplot/windows/_widgets/preview.py` creates and renders run preview
 thumbnails. It also handles preview selection and drag payloads. Trusted
 sessions receive decoded Stage 5C images from the bridge; retained compatibility
-paths may still use the bounded legacy preview queue. The widget assembles
-the QImage. `tools/preview_gridding.py` owns the sampled
+paths may still use the bounded legacy preview queue. The widget checks its
+source binding before and after the read and assembles each QImage.
+`datahandling/snapshot_preview.py` opens a protected snapshot, resolves each
+measurement's axes and column types, and delivers one bounded result at a time.
+Its cancellation signal and deadline cover snapshot acquisition and queries.
+`datahandling/snapshot_heatmap.py` builds one spatial plan. If SQLite cannot
+execute the grouped query within its limits, the streamed reduction uses the
+same plan. Interruptions and other failures propagate.
+`tools/preview_gridding.py` owns the sampled
 grid, row and cell budgets and spatial grid dimensions. `tools/preview_raster.py`
 owns precision-preserving conversion and display policy (see
 [Heatmap preview semantics](#heatmap-preview-semantics)).
@@ -1433,7 +1440,7 @@ projecting them. Results are a frozen `HeatmapGrid` of centres, values and
 source counts. Empty cells stay NaN; the module never interpolates. Plot processing adds its cell budget,
 memory guard and resolution metadata. The legacy snapshot preview uses the same
 assignment and means, including the exact-axis rule for its density bins, but
-keeps its own policy: bin counts from sample density in `preview.py`, and
+keeps its own policy: bin counts from sample density in `tools/preview_gridding.py`, and
 planned-shape framing and display in `tools/preview_raster.py`. The trusted
 thumbnail renderer does not use it. The trusted live heatmap reader in
 `datahandling` takes its bin shape and planned-setpoint groups from it, but

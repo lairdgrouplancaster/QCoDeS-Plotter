@@ -17,7 +17,7 @@ import pytest
 from PyQt6 import QtCore, QtGui, QtTest
 from PyQt6 import QtWidgets as qtw
 
-from qplot.datahandling import snapshot_heatmap
+from qplot.datahandling import snapshot_heatmap, snapshot_preview
 from qplot.datahandling._trusted_query_metadata import (
     bounded_parameter_presentation,
     bounded_setpoint_presentation,
@@ -2460,7 +2460,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             columns = ["RowID", "qplot_preview_row_number"]
             for options in ({}, {"sampling": "stratified"}, {"eligible_columns": columns}):
                 with self.subTest(options=options):
-                    x, y = preview_module._select_arrays(
+                    x, y = snapshot_preview.sample_columns(
                         cursor, "results", columns, {}, max_rows=2, **options,
                     )
                     self.assertEqual(x.tolist(), [3, 2])
@@ -2481,7 +2481,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 [(float(index), float(index * 10)) for index in range(10)],
             )
 
-            x, signal = preview_module._select_arrays(
+            x, signal = snapshot_preview.sample_columns(
                 cursor,
                 "results",
                 ["x", "signal"],
@@ -2489,6 +2489,12 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             )
 
             self.assertLessEqual(x.size, 3)
+            self.assertEqual(x.tolist(), [0.0, 4.0, 8.0])
+            self.assertEqual(signal.tolist(), [0.0, 40.0, 80.0])
+            # A stale count from the run list cannot lift the hard bound.
+            x, signal = snapshot_preview.sample_columns(
+                cursor, "results", ["x", "signal"], {"result_count": 2},
+            )
             self.assertEqual(x.tolist(), [0.0, 4.0, 8.0])
             self.assertEqual(signal.tolist(), [0.0, 40.0, 80.0])
         finally:
@@ -2512,21 +2518,12 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 )
             cursor.executemany("INSERT INTO results (x, signal, other) VALUES (?, ?, ?)", values)
 
-            with patch.object(
-                preview_module,
-                "render_sparkline_preview",
-                side_effect=lambda x, y, size: (x, y),
-            ):
-                preview = preview_module._preview_1d(
-                    cursor,
-                    "results",
-                    {"result_count": len(values)},
-                    "signal",
-                    "x",
-                    size=100,
-                )
-
-            x, signal = preview["image"]
+            preview = snapshot_preview.read_parameter(
+                cursor, "results", {"result_count": len(values)}, "signal", ["x"], size=100,
+                types=snapshot_preview.column_types(cursor, "results"),
+            )
+            self.assertIsInstance(preview, snapshot_preview.Line)
+            x, signal = preview.x, preview.y
             self.assertEqual(x.tolist(), [0.0, 2.0, 4.0])
             self.assertEqual(signal.tolist(), [0.0, 20.0, 40.0])
             self.assertTrue(np.isfinite(signal).all())
@@ -2552,7 +2549,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 ],
             )
 
-            x, y, signal = preview_module._select_arrays(
+            x, y, signal = snapshot_preview.sample_columns(
                 cursor,
                 "results",
                 ["x", "y", "signal"],
@@ -2587,32 +2584,24 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 "sweep_parameters": ["slow_y", "fast_x"],
             }
             grids = []
-            with patch.object(
-                preview_module,
-                "render_heatmap_grid_preview",
-                side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
+            for table_name, table_values in (
+                ("forward_results", values),
+                ("reverse_results", list(reversed(values))),
             ):
-                for table_name, table_values in (
-                    ("forward_results", values),
-                    ("reverse_results", list(reversed(values))),
-                ):
-                    cursor.execute(
-                        f"CREATE TABLE {table_name} "
-                        "(slow_y REAL, fast_x REAL, signal REAL)"
-                    )
-                    cursor.executemany(
-                        f"INSERT INTO {table_name} VALUES (?, ?, ?)",
-                        table_values,
-                    )
-                    preview = preview_module._preview_2d(
-                        cursor,
-                        table_name,
-                        metadata,
-                        "signal",
-                        ["slow_y", "fast_x"],
-                        size=4,
-                    )
-                    grids.append(preview["image"])
+                cursor.execute(
+                    f"CREATE TABLE {table_name} "
+                    "(slow_y REAL, fast_x REAL, signal REAL)"
+                )
+                cursor.executemany(
+                    f"INSERT INTO {table_name} VALUES (?, ?, ?)",
+                    table_values,
+                )
+                preview = snapshot_preview.read_parameter(
+                    cursor, table_name, metadata, "signal", ["slow_y", "fast_x"], size=4,
+                    types=snapshot_preview.column_types(cursor, table_name),
+                )
+                self.assertTrue(preview.spatial_mean)
+                grids.append(preview.cells.values)
         finally:
             conn.close()
 
@@ -2649,23 +2638,15 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 "measure_parameters": ["signal"],
                 "sweep_parameters": ["slow_y", "fast_x"],
             }
-            with patch.object(
-                preview_module,
-                "render_heatmap_grid_preview",
-                side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
-            ):
-                preview = preview_module._preview_2d(
-                    cursor,
-                    "results",
-                    metadata,
-                    "signal",
-                    ["slow_y", "fast_x"],
-                    size=4,
-                )
+            preview = snapshot_preview.read_parameter(
+                cursor, "results", metadata, "signal", ["slow_y", "fast_x"], size=4,
+                types=snapshot_preview.column_types(cursor, "results"),
+            )
+            self.assertTrue(preview.spatial_mean)
         finally:
             conn.close()
 
-        grid = preview["image"]
+        grid = preview.cells.values
         self.assertEqual(grid.shape, (4, 4))
         np.testing.assert_allclose(grid[:3], np.full((3, 4), 0.5))
         self.assertTrue(np.isnan(grid[3:]).all())
@@ -2689,32 +2670,24 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 "sweep_parameters": ["slow_y", "fast_x"],
             }
             grids = []
-            with patch.object(
-                preview_module,
-                "render_heatmap_grid_preview",
-                side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
+            for table_name, table_values in (
+                ("forward_results", values),
+                ("reverse_results", list(reversed(values))),
             ):
-                for table_name, table_values in (
-                    ("forward_results", values),
-                    ("reverse_results", list(reversed(values))),
-                ):
-                    cursor.execute(
-                        f"CREATE TABLE {table_name} "
-                        "(slow_y REAL, fast_x REAL, signal REAL)"
-                    )
-                    cursor.executemany(
-                        f"INSERT INTO {table_name} VALUES (?, ?, ?)",
-                        table_values,
-                    )
-                    preview = preview_module._preview_2d(
-                        cursor,
-                        table_name,
-                        metadata,
-                        "signal",
-                        ["slow_y", "fast_x"],
-                        size=4,
-                    )
-                    grids.append(preview["image"])
+                cursor.execute(
+                    f"CREATE TABLE {table_name} "
+                    "(slow_y REAL, fast_x REAL, signal REAL)"
+                )
+                cursor.executemany(
+                    f"INSERT INTO {table_name} VALUES (?, ?, ?)",
+                    table_values,
+                )
+                preview = snapshot_preview.read_parameter(
+                    cursor, table_name, metadata, "signal", ["slow_y", "fast_x"], size=4,
+                    types=snapshot_preview.column_types(cursor, table_name),
+                )
+                self.assertTrue(preview.spatial_mean)
+                grids.append(preview.cells.values)
         finally:
             conn.close()
 
@@ -2744,14 +2717,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             }
             grids = []
             conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 7)
-            with (
-                patch.object(snapshot_heatmap, "log_exception") as logged,
-                patch.object(
-                    preview_module,
-                    "render_heatmap_grid_preview",
-                    side_effect=lambda grid, size, **kwargs: np.array(grid, copy=True),
-                ),
-            ):
+            with patch.object(snapshot_heatmap, "log_exception") as logged:
                 for table_name, table_values in (
                     ("forward_results", values),
                     ("reverse_results", list(reversed(values))),
@@ -2764,15 +2730,12 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                         f"INSERT INTO {table_name} VALUES (?, ?, ?)",
                         table_values,
                     )
-                    preview = preview_module._preview_2d(
-                        cursor,
-                        table_name,
-                        metadata,
-                        "signal",
-                        ["slow_y", "fast_x"],
-                        size=4,
+                    preview = snapshot_preview.read_parameter(
+                        cursor, table_name, metadata, "signal", ["slow_y", "fast_x"], size=4,
+                        types=snapshot_preview.column_types(cursor, table_name),
                     )
-                    grids.append(preview["image"])
+                    self.assertTrue(preview.spatial_mean)
+                    grids.append(preview.cells.values)
         finally:
             conn.close()
 

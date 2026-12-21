@@ -366,7 +366,6 @@
     "foreign-private-access": 7
   },
   "src/qplot/windows/_widgets/preview.py": {
-    "cross-package-private-import": 2,
     "foreign-private-access": 3
   },
   "src/qplot/windows/_widgets/run_list_items.py": {
@@ -456,7 +455,7 @@
     "test-private-default-lookup": 1
   },
   "tests/datahandling/test_multidimensional_measurements.py": {
-    "test-private-monkeypatch": 4,
+    "test-private-monkeypatch": 3,
     "test-private-write": 1
   },
   "tests/datahandling/test_qcodes_cache.py": {
@@ -597,7 +596,7 @@
     "test-private-write": 7
   },
   "tests/widgets/test_preview_database_instance.py": {
-    "test-private-monkeypatch": 6,
+    "test-private-monkeypatch": 5,
     "test-private-write": 1
   },
   "tests/widgets/test_preview_dragdrop.py": {

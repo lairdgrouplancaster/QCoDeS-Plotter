@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from PyQt6 import QtGui
 
-from qplot.datahandling import snapshot_heatmap
+from qplot.datahandling import snapshot_heatmap, snapshot_preview
 from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.datahandling.trusted_derived_rendering import render_trusted_derived_payload
 from qplot.datahandling.trusted_query_types import (
@@ -76,23 +76,17 @@ def _sql_preview(rows, *, planned_shape, size=40, max_rows=100):
             "measure_parameters": ["signal"],
             "sweep_parameters": ["slow_y", "fast_x"],
         }
-        captured = []
-        render = preview_module.render_heatmap_grid_preview
-
-        def capture(grid, *args, **options):
-            captured.append(np.array(grid, copy=True))
-            return render(grid, *args, **options)
-
         with (
             patch.object(preview_gridding, "MAX_PREVIEW_ROWS", max_rows),
             patch.object(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4),
-            patch.object(preview_module, "render_heatmap_grid_preview", side_effect=capture),
         ):
-            result = preview_module._preview_2d(
+            result = snapshot_preview.read_parameter(
                 cursor, "results", metadata, "signal", ["slow_y", "fast_x"], size=size,
+                types=snapshot_preview.column_types(cursor, "results"),
             )
-        assert result["downsample_strategy"] == "spatial mean"
-        return captured[0], result["image"]
+        assert result.spatial_mean
+        cells = result.cells
+        return cells.values, preview_module.render_heatmap_grid_preview(cells.values, size=size, x=cells.x, y=cells.y)
     finally:
         connection.close()
 

@@ -1,11 +1,39 @@
 """Observe snapshot preview reads independently of the Qt adapter."""
 
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 
 import pytest
 
 from qplot.datahandling.snapshot_heatmap import spatial_preview
+
+
+def test_snapshot_reduction_runs_without_importing_qt():
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import sqlite3
+import sys
+from contextlib import closing
+from qplot.datahandling.snapshot_preview import column_types, read_parameter
+
+with closing(sqlite3.connect(":memory:")) as connection:
+    cursor = connection.cursor()
+    cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, x REAL, y REAL, signal REAL)")
+    cursor.executemany("INSERT INTO results (x, y, signal) VALUES (0, 0, ?)", [(1,), (3,)])
+    for hint in (2, 300_000):
+        result = read_parameter(
+            cursor, 'results', {'result_count': hint}, 'signal', ['y', 'x'], size=4,
+            types=column_types(cursor, 'results'),
+        )
+        assert result.spatial_mean == (hint > 2)
+        assert result.cells.values.size == 1
+assert not {'PyQt6', 'pyqtgraph', 'qplot.windows'}.intersection(sys.modules)
+"""],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("phase", ["grouping", "replay", "streaming"])
