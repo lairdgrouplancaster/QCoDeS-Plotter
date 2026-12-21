@@ -27,6 +27,13 @@ def _scan(points, offsets, *, relative=False, snake=False):
     return scan
 
 
+def _gap_scan(gap):
+    # The largest internal gap is one unit in the distant third group.
+    # Vary the first split independently of its neighbouring spreads.
+    near = np.array([0., 0.01, 0.02])
+    return np.column_stack([near, near + 0.02 + gap, [50., 50.125, 51.125]])
+
+
 OFFSETS = [-0.01, 0.0, 0.01, 0.02]
 CLOSE = _scan([0, 1, 1.001, 4], OFFSETS)
 # A stepped change in the first read-back hides the lost split at 1.001.
@@ -59,6 +66,8 @@ DRIFT[3:, 0] += 0.3
     pytest.param(_scan([0, 10, 50], [-1, 0, 1]), (3, 3), True, id="integers"),
     pytest.param(_scan([2**60, 2**60 + 2**20], [-256, 0, 256]), (3, 2), True, id="large-integers"),
     pytest.param(_scan([0], OFFSETS), (4, 1), True, id="singleton"),
+    pytest.param(_gap_scan(1.9999), (3, 3), False, id="below-twice-gap"),
+    pytest.param(_gap_scan(2.0001), (3, 3), True, id="above-twice-gap"),
     pytest.param(_scan([0, 5.9999], [-1, 0, 1]), (3, 2), False, id="below-twice-spread"),
     pytest.param(_scan([0, 6.0001], [-1, 0, 1]), (3, 2), True, id="above-twice-spread"),
     pytest.param(_scan([1., 2., 1000.], OFFSETS, relative=True), (4, 3), True, id="relative-log"),
@@ -124,3 +133,75 @@ def test_distinct_budget_is_independent_of_reader():
         x = np.r_[np.arange(n // 2), 1_000_000 + np.arange(count - n // 2)]
         grouping, _ = planned_axis_groupings((x, np.arange(n)), (2, n), observations=count)
         assert (grouping.groups is not None) == (count == n)
+
+
+def test_long_parameter_name_does_not_change_grouping_at_the_sql_byte_limit():
+    from qplot.datahandling.heatmap_reduction import (
+        MAX_PLANNED_GROUP_SQL_BYTES,
+        planned_group,
+    )
+
+    name = '"' + "instrument_channel_readback_" * 5 + '"'
+    result = planned_group(name, np.arange(1023) + 0.5)
+    assert result is not None
+    expression, bindings = result
+    assert len(expression.encode()) <= MAX_PLANNED_GROUP_SQL_BYTES
+    assert len(bindings) == 1023
+    with closing(sqlite3.connect(":memory:")) as db:
+        rows = db.execute(f"SELECT {expression} FROM (SELECT 0 AS {name} UNION ALL SELECT 1023)",
+                          bindings).fetchall()
+    assert rows == [(0,), (1023,)]
+
+
+def test_trusted_pair_check_is_paged_cancellable_and_checks_cross_page_collisions():
+    from types import SimpleNamespace
+
+    class Executor(_SqlExecutor):
+        cancelled = False
+
+        def check_cancelled(self):
+            if self.cancelled:
+                raise InterruptedError
+
+        def query(self, sql, bindings=()):
+            assert sql.startswith("SELECT ")
+            if sql.startswith('SELECT "fast", "slow"'):
+                assert "id>? AND id<=?" in sql and sql.endswith("LIMIT ?")
+                assert bindings[1] - bindings[0] <= bindings[-1] <= 32_768
+                pages.append(bindings[:2])
+            return super().query(sql, bindings)
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE readings (id INTEGER PRIMARY KEY, fast, slow, signal)")
+        db.executemany("INSERT INTO readings VALUES (?, ?, ?, ?)", [
+            (1, 0., 0, 1), (2, 1., 0, 2), (3, 0.001, 1, 3),
+            (4, 1.001, 1, 4), (5, 1.002, 2, 5), (32769, 0.002, 0, 6)])
+        db.execute("PRAGMA query_only=ON")
+        executor = Executor(db)
+        plan = NumericHeatmapPlan("fast", "slow", "signal", 1, 100, (None, None), False, (2, 3))
+        dataset = SimpleNamespace(table_name="readings")
+        pages = []
+        work = numeric_heatmap(executor, dataset, plan, 32769, False)
+        while not pages:
+            next(work)
+        executor.cancelled = True
+        with pytest.raises(InterruptedError):
+            next(work)
+        assert pages == [(0, 32768)]
+        executor.cancelled = False
+        pages.clear()
+        result = finish_steps(numeric_heatmap(executor, dataset, plan, 32769, False))
+        assert pages == [(0, 32768), (32768, 32769)]
+        assert result.planned_groups == (None, None)
+        assert np.isfinite(result.grid).sum() == 6
+
+
+def test_streamed_array_rejects_collision_before_reducing_for_display(tmp_path, monkeypatch):
+    records = [(i, values, np.arange(3) + 3 * i) for i, values in enumerate(CHANGED)]
+    with heatmap_dataset(tmp_path, arrays=True, records=records, planned_shape=(6, 3)) as dataset:
+        monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 1)
+        worker = make_worker(dataset, force_sql_heatmap=True, max_full_heatmap_points=1,
+                             max_heatmap_grid_cells=6)
+        run_worker(worker)
+        assert "same planned cell" in worker.result.heatmap_planned_binning["x"]["reason"]
+        assert worker.dataGrid.size <= 6

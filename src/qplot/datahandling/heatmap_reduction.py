@@ -42,16 +42,23 @@ def planned_group(column, thresholds):
     if len(edges) > MAX_PLANNED_GROUP_EDGES:
         return None
 
+    # A long instrument name repeated at every branch can fill the query
+    # budget by itself. Bind it once in a one-row projection in that case.
+    alias = len(edges) * (len(column.encode("utf-8")) + 40) + 4 > MAX_PLANNED_GROUP_SQL_BYTES
+    coordinate = "qplot_coordinate" if alias else column
+
     def tree(first, last):
         if first == last:
             return str(first), []
         middle = (first + last + 1) // 2
         above, above_bindings = tree(middle, last)
         below, below_bindings = tree(first, middle - 1)
-        return (f"CASE WHEN {column} > ? THEN {above} ELSE {below} END",
+        return (f"CASE WHEN {coordinate} > ? THEN {above} ELSE {below} END",
                 [edges[middle - 1], *above_bindings, *below_bindings])
 
     expression, bindings = tree(0, len(edges))
+    if alias:
+        expression = f"(SELECT {expression} FROM (SELECT {column} AS qplot_coordinate))"
     if len(expression.encode("utf-8")) > MAX_PLANNED_GROUP_SQL_BYTES:
         return None
     return expression, tuple(bindings)
