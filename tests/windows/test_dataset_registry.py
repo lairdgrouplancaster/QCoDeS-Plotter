@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from qplot.windows._dataset_handle import DatasetHandle, DatasetKey
 from qplot.windows._dataset_registry import DatasetRegistry
 
@@ -48,13 +50,27 @@ def test_retain_cancels_delayed_eviction(tmp_path, qapplication):
 def test_stale_discard_closes_even_selected_dataset(tmp_path):
     first, closed = dataset()
     key = DatasetKey(str(tmp_path / "source.db"), "run")
-    handle = DatasetHandle(first)
+    handle = DatasetHandle(first, users=0)
     registry = DatasetRegistry({key: handle}, lambda: first)
 
     registry.discard(key, handle)
 
     assert not registry.handles
     assert closed == [True]
+
+
+def test_stale_discard_never_removes_a_dataset_a_plot_still_uses(tmp_path):
+    first, closed = dataset()
+    key = DatasetKey(str(tmp_path / "source.db"), "run")
+    handle = DatasetHandle(first)
+    registry = DatasetRegistry({key: handle}, lambda: None)
+
+    with pytest.raises(RuntimeError, match="retire the plot"):
+        registry.discard(key, handle)
+
+    assert registry.handles == {key: handle}
+    assert not handle.closed
+    assert not closed
 
 
 def test_temporary_action_cannot_close_retained_plot_dataset(tmp_path):

@@ -200,6 +200,13 @@ class DatasetHandle:
         return self.users
 
 
+    @property
+    def in_use(self) -> bool:
+        """Whether a plot window, or a trace merged from one, still uses it."""
+
+        return self.users > 0
+
+
     def cancel_delete_timer(self):
         """
         Stops any pending delayed deletion timer.

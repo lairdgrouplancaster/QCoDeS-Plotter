@@ -746,8 +746,10 @@ class DatasetHandleTestCase(unittest.TestCase):
             replacement_path.write_bytes(b"replacement")
             old_key = DatasetKey(database_path, "shared-guid")
             dataset = type("Dataset", (), {"conn": Connection()})()
+            # Its plot has closed; the handle waits out its grace period.
             old_handle = DatasetHandle(
                 dataset,
+                users=0,
                 database_identity=old_key.database_identity,
             )
             harness = type("Harness", (PlotActionsMixin,), {})()
@@ -764,6 +766,29 @@ class DatasetHandleTestCase(unittest.TestCase):
             self.assertTrue(dataset.conn.closed)
             self.assertEqual(harness.dataset_holder, {})
 
+    def test_failed_plot_close_preserves_handle_until_release(self):
+        key = DatasetKey("database-a.db", "guid-a")
+        handle = DatasetHandle(object())
+        harness = type("Harness", (PlotActionsMixin,), {})()
+        run_selection(harness)
+        harness.dataset_holder = {key: handle}
+
+        class Window:
+            def __init__(self):
+                self._dataset_key = key
+
+            def close(self):
+                raise RuntimeError("Plot close failed")
+
+        harness.windows = [Window()]
+        harness._invalidate_database_runtime_state(key)
+
+        self.assertIs(harness.dataset_holder[key], handle)
+        self.assertFalse(handle.closed)
+        handle.release()
+        self.assertTrue(harness._evict_dataset_handle(key))
+        self.assertTrue(handle.closed)
+
     def test_replaced_database_invalidation_closes_only_matching_state(self):
         class Connection:
             def __init__(self):
@@ -779,6 +804,8 @@ class DatasetHandleTestCase(unittest.TestCase):
 
             def close(self):
                 self.closed = True
+                # A real plot emits closed, releasing its registry user.
+                harness.dataset_holder[self._dataset_key].release()
 
         key_a = DatasetKey("database-a.db", "guid-a")
         key_b = DatasetKey("database-b.db", "guid-b")
