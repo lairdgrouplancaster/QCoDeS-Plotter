@@ -82,7 +82,7 @@ def minimum_pyqt6_version(project_file: Path = PROJECT_FILE) -> str:
 
 def routine_path(path: str) -> bool:
     """Allow ordinary UI, analysis, test and documentation changes only."""
-    if path in {"README.md", "CHANGELOG.md", "CONTRIBUTING.md"}:
+    if path in {"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "scripts/architecture_baseline.json"}:
         return True
     if path.startswith((
         "tests/infrastructure/", "tests/ci_timings.json", "tests/_ci_", "tests/conftest.py",
@@ -171,7 +171,7 @@ def diff_tier(base_sha: str) -> str:
 
 
 DIFF_REASONS = {
-    "routine": "Only routine application, test or documentation files changed.",
+    "routine": "Only routine files changed.",
     "intermediate": "Substantial changes outside the routine and comprehensive-only areas.",
     "comprehensive": "Sensitive or unrecognised changes, or no reliable comparison.",
 }

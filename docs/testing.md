@@ -153,6 +153,9 @@ The compatibility tests include the protected reader, concurrent writers,
 shutdown, desktop integration and real Qt windows. The Windows suite runs
 under a standard user account. Every run also builds the application and Linux
 native wheel, checks Ruff and runs mypy against the installed artefacts.
+The Ubuntu lint job runs the architecture ratchet in every tier. A baseline
+change alone selects routine validation. When other files change alongside
+the baseline, those files determine the tier.
 
 **Intermediate validation** covers substantial changes outside that list:
 bounded query plans, decoding, rendering, loading workers, database window
@@ -180,10 +183,12 @@ them, and a smaller run cannot exercise every job they define.
 | Example change | Tier |
 | --- | --- |
 | `windows/plot3d.py`, `configuration/`, `docs/`, `tests/windows/` | Routine |
+| `scripts/architecture_baseline.json` | Routine |
 | `tools/worker.py`, `datahandling/trusted_live_queries.py`, `windows/_database_actions.py` | Intermediate |
 | `tests/datahandling/`, `tests/conftest.py`, `MANIFEST.in`, `validate_distribution.py` | Intermediate |
 | `pyproject.toml`, when only its mypy and deferred-typing lists change | Intermediate |
 | `pyproject.toml`, any other change | Comprehensive |
+| `scripts/check_architecture_ratchet.py` | Comprehensive |
 | `native/`, `datahandling/trusted_live.py`, `datahandling/readonly.py`, `windows/_export_paths.py` | Comprehensive |
 | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/release.py` | Comprehensive |
 | A new module in `datahandling/`, or any other unlisted path | Comprehensive |
@@ -328,8 +333,10 @@ another object's private members, explicit `Class.method(self, ...)` dispatch,
 manual `blockSignals(True)`, hand-built SQLite URIs and private imports across
 packages. A count above its baseline fails. So does a count below it, until
 `--update` records the improvement. `--update` only lowers counts and removes
-cleared files. It refuses to raise a count or add a file, so a renamed module's
-entry must be moved by hand. The check also rejects any import of
+cleared files. On pull requests, lint also compares the proposed baseline with
+the baseline at the PR base commit. Any increase for a file and metric fails,
+even if the code matches the proposed count. Missing entries count as zero,
+so clear counted patterns before renaming a file. The check also rejects any import of
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
 `qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
 

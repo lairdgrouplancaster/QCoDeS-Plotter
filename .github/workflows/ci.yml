@@ -73,6 +73,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -81,7 +83,16 @@ jobs:
       - name: Run Ruff
         run: python -m ruff check .
       - name: Check architecture ratchet
-        run: python scripts/check_architecture_ratchet.py
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git show "${BASE_SHA:?}:scripts/architecture_baseline.json" > "$RUNNER_TEMP/base.json"
+            args=(--compare-with "$RUNNER_TEMP/base.json")
+          fi
+          python scripts/check_architecture_ratchet.py "${args[@]}"
 
   application-artifacts:
     name: Pure-Python application artifacts (build once)
