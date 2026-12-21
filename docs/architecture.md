@@ -268,11 +268,15 @@ is implemented by `_plot_refresh_ui.py`, which constructs workers, binds Qt
 signals to GUI-thread receivers and manages status feedback. Worker and pending
 request observations on the window are read-only. Construction, configuration,
 signal connection, loading feedback and submission failures retire the failed
-job and allow retry without replacing the displayed data. The controller then
-records `start_failed` until the next start. This includes a rejected trusted
-read request and a pool rejection after the trusted read finishes. Both use
-the same failure feedback as loader construction. Errors raised while a worker
-is running and errors while rendering remain separate.
+job without replacing the displayed data. This includes a rejected trusted
+read request and a pool rejection after the trusted read finishes.
+
+The controller sets `retry_required` before reporting either a startup failure
+or an exception while displaying the result. The UI stops the timer and shows
+the error with a retry hint. Every new start clears the flag. Users can retry
+by refreshing the plot or all plots, reapplying settings or operations, or
+reopening the plot. Errors reported by a running worker follow the separate
+**Plot load failed** path.
 
 The plot's refresh monitor stops even for a running measurement. A queued
 heatmap zoom cannot restart it. Automatic volume publications update a failed

@@ -1,4 +1,4 @@
-"""A plot whose start fails waits for an explicit retry instead of polling."""
+"""A plot whose start or display fails waits for an explicit retry instead of polling."""
 
 import time
 
@@ -15,6 +15,7 @@ from qplot.windows._refresh_interval import (
     refresh_interval_value,
     set_refresh_interval,
 )
+from qplot.windows.plot1d import plot1d
 from tests.support.windows.complex_plots import complex_window as complex_window
 from tests.support.windows.complex_plots import open_plot
 from tests.support.windows.plot_integration import wait_for
@@ -23,16 +24,18 @@ from tests.support.windows.refresh_interval_precision import (
     wait_for_plot_load,
 )
 
-STAGES = ["create_worker", "submit_worker"]
+STAGES = ["create_worker", "submit_worker", "display"]
 INTERVAL = 0.1
 RETRY_HINT = "Refresh the plot to retry."
 
 
-class StartFault:
-    """A persistent startup fault at one real stage, counting each attempt."""
+class PlotFault:
+    """A persistent fault at one real stage, counting each attempt."""
 
     def __init__(self, monkeypatch, stage):
         self.stage = stage
+        self.startup = stage != "display"
+        self.title = "Plot could not start" if self.startup else "Plot display failed"
         self.active = True
         self.attempts = 0
         self.failures = []
@@ -57,6 +60,13 @@ class StartFault:
                 return self.attempt(lambda: factory(*args, **kwargs))
 
             monkeypatch.setattr(_plot_refresh_ui, "loader", create)
+        elif stage == "display":
+            draw = plot1d.refresh_secondary_lines
+
+            monkeypatch.setattr(
+                plot1d, "refresh_secondary_lines",
+                lambda plot: self.attempt(lambda: draw(plot)),
+            )
         else:
             submit = PlotRefreshUi.submit_worker
             monkeypatch.setattr(
@@ -84,8 +94,11 @@ def run_refresh_intervals(plot, count=6):
 
 
 def assert_stopped(plot, fault):
+    if not fault.startup:
+        assert plot.worker.result is not None
+        assert not plot._qplot_display_synchronized
     overlay = plot.plot_state_overlay
-    assert overlay.title_label.text() == "Plot could not start"
+    assert overlay.title_label.text() == fault.title
     assert f"injected {fault.stage} failure" in overlay.detail_label.text()
     assert RETRY_HINT in overlay.detail_label.text()
     assert overlay.frame.isVisible() or not plot.isVisible()
@@ -102,21 +115,23 @@ def fail_existing_plot(window, guid, params, monkeypatch, stage):
     plot = open_plot(window, guid, params["S11"])
     plot.monitorIntervalChanged(INTERVAL)
     assert refresh_interval_value(plot.spinBox) == INTERVAL
-    fault = StartFault(monkeypatch, stage)
+    fault = PlotFault(monkeypatch, stage)
     plot.refresh_plot_data()
+    wait_for(lambda: fault.failures)
     return plot, fault
 
 
 @pytest.mark.parametrize("stage", STAGES)
 @pytest.mark.parametrize("when", ["opening", "reloading"])
-def test_failed_start_is_reported_once_and_not_retried(complex_window, monkeypatch, stage, when):
+def test_plot_failure_is_reported_once_and_not_retried(complex_window, monkeypatch, stage, when):
     window, guid, params, values = complex_window
     use_positive_interval(window)
     if when == "opening":
-        fault = StartFault(monkeypatch, stage)
+        fault = PlotFault(monkeypatch, stage)
         window.openPlot(guid, params=[params["S11"]], show=True)
         wait_for(lambda: window.windows and window.windows[-1]._plot_setup_complete)
         plot = window.windows[-1]
+        wait_for(lambda: fault.failures)
     else:
         plot, fault = fail_existing_plot(window, guid, params, monkeypatch, stage)
     assert refresh_interval_value(plot.spinBox) == INTERVAL
@@ -124,7 +139,7 @@ def test_failed_start_is_reported_once_and_not_retried(complex_window, monkeypat
     run_refresh_intervals(plot)
 
     assert fault.attempts == 1
-    assert fault.failures == [(plot, True)]
+    assert fault.failures == [(plot, fault.startup)]
     assert fault.dialogs == []
     assert_stopped(plot, fault)
 
@@ -132,7 +147,7 @@ def test_failed_start_is_reported_once_and_not_retried(complex_window, monkeypat
     plot.refresh_plot_data()
     wait_for(lambda: plot._qplot_display_synchronized and not plot._refresh_controller().busy)
     np.testing.assert_allclose(plot.axis_data["y"], values.imag)
-    assert plot.plot_state_overlay.title_label.text() != "Plot could not start"
+    assert plot.plot_state_overlay.title_label.text() != fault.title
     assert fault.dialogs == []
 
 
@@ -184,7 +199,7 @@ def test_explicit_retry_restarts_a_stopped_plot(complex_window, monkeypatch, sta
     assert retried.worker.result is not None
     expected = values.real if route is retry_with_complex_setting else values.imag
     np.testing.assert_allclose(retried.axis_data["y"], expected)
-    assert retried.plot_state_overlay.title_label.text() != "Plot could not start"
+    assert retried.plot_state_overlay.title_label.text() != fault.title
     # A completed run needs no further polling once its display is current.
     run_refresh_intervals(retried)
     assert not retried.monitor.isActive()
@@ -193,17 +208,18 @@ def test_explicit_retry_restarts_a_stopped_plot(complex_window, monkeypatch, sta
 
 
 @pytest.mark.parametrize("stage", STAGES)
-def test_failed_start_of_a_live_plot_waits_for_explicit_refresh(tmp_path, monkeypatch, stage):
+def test_failed_live_plot_waits_for_explicit_refresh(tmp_path, monkeypatch, stage):
     with live_view(tmp_path, monkeypatch, INTERVAL) as (window, open_plot_live):
         plot = open_plot_live("signal_a")
         assert plot.ds.running and plot.monitor.isActive()
-        fault = StartFault(monkeypatch, stage)
+        fault = PlotFault(monkeypatch, stage)
         plot.refresh_plot_data()
+        wait_for(lambda: fault.failures)
 
         run_refresh_intervals(plot)
 
         assert fault.attempts == 1
-        assert fault.failures == [(plot, True)]
+        assert fault.failures == [(plot, fault.startup)]
         assert fault.dialogs == []
         assert_stopped(plot, fault)
 
@@ -211,6 +227,6 @@ def test_failed_start_of_a_live_plot_waits_for_explicit_refresh(tmp_path, monkey
         plot.refresh_plot_data()
         wait_for_plot_load(window, plot)
         assert plot.worker.result is not None
-        assert plot.plot_state_overlay.title_label.text() != "Plot could not start"
+        assert plot.plot_state_overlay.title_label.text() != fault.title
         # A successful explicit retry resumes live polling.
         assert plot.monitor.isActive()

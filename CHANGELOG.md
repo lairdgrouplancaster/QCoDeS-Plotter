@@ -60,6 +60,9 @@ a reference.
 - If a plot cannot start, qPlot shows **Plot could not start** once and waits
   for you to retry. Use **Refresh plot** or **Refresh runs and live plots**.
   A plot also warns you if a hidden source stops updating.
+- If qPlot cannot draw a plot, it shows **Plot display failed** once and
+  stops reloading, even while the measurement is running. Use **Refresh plot**
+  to retry.
 
 ## 1.7.0
 

@@ -141,8 +141,8 @@ class plot2d(
         self._init_heatmap_layers()
 
     def can_reload_viewport(self) -> bool:
-        """A deferred zoom must not restart a plot after a failed start."""
-        return self._can_process_refresh() and not self.plot_start_failed
+        """A deferred zoom must not restart a plot while it awaits a retry."""
+        return self._can_process_refresh() and not self.plot_retry_required
 
     def _viewport_controller(self) -> HeatmapViewportController:
         controller = self.__dict__.get("_heatmap_viewport_controller")

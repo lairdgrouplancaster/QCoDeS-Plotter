@@ -24,7 +24,7 @@ class _SourceWarning(QtWidgets.QLabel):
         self.setWordWrap(True)
         self.setMargin(5)
         self.setText(
-            f"Plot could not start for {source.param.name}. "
+            f"Plot update failed for {source.param.name}. "
             "Use Refresh runs and live plots in the database window to retry."
         )
         source.end_wait.connect(self.sync)
@@ -34,7 +34,7 @@ class _SourceWarning(QtWidgets.QLabel):
 
     @QtCore.pyqtSlot()
     def sync(self):
-        self.setVisible(not self.source.visible and self.source.plot_start_failed)
+        self.setVisible(not self.source.visible and self.source.plot_retry_required)
 
 
 class SourceConsumerRegistration:
