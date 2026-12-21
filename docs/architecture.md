@@ -338,8 +338,15 @@ source are still current. Numerical processing remains in
 `tools/plot_processing.py` and database acquisition stays in the worker.
 
 `windows/_plot_publication.py` owns the current `RefreshPublication`, its
-generation and explicit terminal outcome. Its `PlotSnapshot` retains exact
-array references and distinguishes absent fields from fields containing `None`.
+generation and explicit terminal outcome. The `DisplaySamples` record installs
+the worker's axes, grid, parameters and complex samples. Its `PlotSnapshot`
+subclass also captures progress fields whose updates occur at separate points
+during publication. The same typed fields drive capture and installation,
+retaining exact array references and distinguishing absence from `None`.
+An interrupted outer candidate never becomes a nested job's rollback target.
+Volume and frozen snapshots extend the record with colour state and frozen
+operation metadata respectively. Volume mode controls and the replacement
+range scan follow a committed change of units.
 Source rejection restores the plot fields and conditionally restores shared
 cache slots, preserving any newer cache publication. Rendering failure instead
 retains valid shared cache data, restores plot fields and leaves the display

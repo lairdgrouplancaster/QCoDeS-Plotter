@@ -10,10 +10,22 @@ from qplot.tools.heatmap_geometry import HeatmapGeometry
 from qplot.tools.plot_csv import HeatmapCsv, frozen_array
 from qplot.tools.plot_result import PlotLoadResult
 
-from ._plot_publication import RefreshPublication, StagedDisplay
+from ._plot_publication import Absent, PlotSnapshot, RefreshPublication, StagedDisplay
 
 if TYPE_CHECKING:
     from ._widgets.operations import OperationsState
+
+
+@dataclass(frozen=True, eq=False)
+class VolumeSnapshot(PlotSnapshot):
+    """Preserve volume colour decisions along with the buffers they describe."""
+
+    _shared_levels: tuple[float, float] | None
+    _range_complete: bool
+    _range_key: tuple[Any, ...] | None
+    _color_mode: str
+    _last_auto_mode: str
+    _colorbar_manual_levels: tuple[float, float] | None | Absent
 
 
 @dataclass(frozen=True, slots=True, eq=False)

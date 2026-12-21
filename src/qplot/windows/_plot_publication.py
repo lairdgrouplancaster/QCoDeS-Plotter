@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
-from dataclasses import dataclass
+from collections.abc import Mapping, MutableMapping
+from dataclasses import dataclass, fields
 from enum import Enum, auto
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from qplot.datahandling.complex_data import ComplexSamples
+    from qplot.tools.plot_result import PlotLoadResult
 
 from qplot.datahandling.qcodes_cache import (
     CacheParameterPublicationState,
@@ -26,34 +32,52 @@ class PublicationOutcome(Enum):
     DISCARDED = auto()
 
 
-@dataclass(frozen=True)
-class SavedPlotField:
-    name: str
-    present: bool
-    value: Any
+class Absent(Enum):
+    FIELD = auto()
 
 
-@dataclass(frozen=True)
-class PlotSnapshot:
-    """Shallow references preserve exact arrays and distinguish absent fields."""
+@dataclass(frozen=True, eq=False)
+class DisplaySamples:
+    """Use one schema to install a candidate and restore the last accepted buffers."""
 
-    fields: tuple[SavedPlotField, ...]
+    axis_data: dict[str, np.ndarray] | Absent
+    axis_param: dict[str, Any] | Absent
+    display_param: Any
+    complex_samples: ComplexSamples | None | Absent
+    dataGrid: np.ndarray | None | Absent
 
     @classmethod
-    def capture(cls, state: MutableMapping[str, Any], extra: tuple[str, ...]) -> PlotSnapshot:
-        names = (
-            "_live", "_qplot_display_synchronized", "_qplot_display_uses_direct_sql",
-            "axis_data", "axis_param", "dataGrid",
-            "display_param", "complex_samples", "last_ds_len",
-        ) + extra
-        return cls(tuple(SavedPlotField(name, name in state, state.get(name)) for name in names))
+    def capture(cls, state: Mapping[str, Any]) -> Self:
+        return cls(**{field.name: state.get(field.name, Absent.FIELD) for field in fields(cls)})
 
-    def restore(self, state: MutableMapping[str, Any]) -> None:
-        for field in self.fields:
-            if field.present:
-                state[field.name] = field.value
-            else:
+    @staticmethod
+    def from_result(result: PlotLoadResult, parameter: Any) -> DisplaySamples:
+        return DisplaySamples(
+            axis_data={axis: result.axis_data[axis] for axis in ("x", "y")},
+            axis_param={axis: result.axis_param[axis] for axis in ("x", "y")},
+            display_param=result.display_param if result.display_param is not None else parameter,
+            complex_samples=result.complex_samples,
+            dataGrid=result.dataGrid if result.dataGrid is not None else Absent.FIELD,
+        )
+
+    def install(self, state: MutableMapping[str, Any]) -> None:
+        # dataclasses.asdict would recursively copy the measurement arrays.
+        for field in fields(self):
+            value = vars(self)[field.name]
+            if value is Absent.FIELD:
                 state.pop(field.name, None)
+            else:
+                state[field.name] = value
+
+
+@dataclass(frozen=True, eq=False)
+class PlotSnapshot(DisplaySamples):
+    """The accepted display and the progress observations made at separate fences."""
+
+    last_ds_len: int | Absent
+    _live: bool | Absent
+    _qplot_display_synchronized: bool | Absent
+    _qplot_display_uses_direct_sql: bool | Absent
 
 
 @dataclass(eq=False)
@@ -125,9 +149,11 @@ class PlotPublicationOwner:
 
     def begin(
         self, worker: Any, state: MutableMapping[str, Any], *,
-        cache: Any, parameter_name: str, extra_fields: tuple[str, ...] = (),
+        cache: Any, parameter_name: str, snapshot: type[PlotSnapshot] = PlotSnapshot,
     ) -> RefreshPublication:
-        plot = PlotSnapshot.capture(state, extra_fields)
+        # A superseded outer callback may already have installed candidate
+        # buffers. Only the previously accepted display is a rollback target.
+        plot = self.current.plot if self.current is not None else snapshot.capture(state)
         try:
             prior_cache = (snapshot_cache_parameter_publication_state(cache, parameter_name)
                            if cache is not None else None)
@@ -186,7 +212,7 @@ class PlotPublicationOwner:
                 publication.cache, publication.parameter_name,
                 publication.prior_cache, publication.published_cache,
             )
-        publication.plot.restore(state)
+        publication.plot.install(state)
         publication.outcome = PublicationOutcome.ROLLED_BACK
         self.current = None
         return True
@@ -195,7 +221,7 @@ class PlotPublicationOwner:
         publication = self.for_worker(worker)
         if publication is None or not self.owns(publication, current_worker):
             return False
-        publication.plot.restore(state)
+        publication.plot.install(state)
         state["_qplot_display_synchronized"] = False
         publication.outcome = PublicationOutcome.RENDER_FAILED
         self.current = None

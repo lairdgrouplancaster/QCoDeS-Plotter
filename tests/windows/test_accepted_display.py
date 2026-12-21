@@ -60,3 +60,56 @@ def test_cut_export_keeps_accepted_samples_and_provenance_until_drawing(volume, 
     current = export()
     np.testing.assert_array_equal(current.columns[1], [434, 430, 455])
     assert "field=4.0 V" in dict(current.constants)["cut"]
+
+
+def apply_derivative(plot):
+    options = plot.oper_widget.list_options
+    option = next(options.item(i) for i in range(options.count())
+                  if options.item(i).operation_row.spec.key == "derivative_x")
+    option.input.click()
+    previous = plot.worker
+    plot.oper_widget.apply_but.click()
+    wait_for(lambda: plot.worker is not previous and loaded(plot))
+
+
+def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):
+    _, plot = volume
+    plot.setColorbarManualRange(-50., 700.)
+    assert plot.color_mode.currentData() == "locked"
+    prior_grid = plot.dataGrid
+
+    def interrupt(worker):
+        raise RefreshSkipped("deferred unit change")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(plot.plot_state_overlay, "rendering", interrupt)
+        apply_derivative(plot)
+    assert plot.dataGrid is prior_grid
+    assert plot.color_mode.currentData() == "locked"
+    assert tuple(plot.bar.levels()) == (-50., 700.)
+    plot.refresh_plot_data()
+    wait_for(lambda: loaded(plot))
+    assert plot.color_mode.currentData() == "volume"
+    assert plot.display_param.unit != "A"
+
+
+def test_nested_skip_restores_accepted_buffers_not_superseded_candidate(volume, monkeypatch):
+    _, plot = volume
+    axes, grid = plot.axis_data, plot.dataGrid
+    callbacks = []
+
+    def replace_then_defer(worker):
+        callbacks.append(worker)
+        if len(callbacks) == 1:
+            plot.load_data(wait_on_thread=True)
+        else:
+            raise RefreshSkipped("deferred nested candidate")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(plot.plot_state_overlay, "rendering", replace_then_defer)
+        plot.select_slice(2)
+        wait_for(lambda: len(callbacks) == 2 and loaded(plot))
+    assert plot.axis_data is axes
+    assert plot.dataGrid is grid
+    np.testing.assert_array_equal(plot._capture_heatmap_csv().grid, grid)
+    np.testing.assert_array_equal(plot.heatmap_mesh.z, grid)

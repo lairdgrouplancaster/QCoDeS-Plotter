@@ -1,12 +1,22 @@
 """Publication ownership, exact snapshots and conditional shared-cache rollback."""
 
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from qplot.windows._plot_publication import PlotPublicationOwner, PublicationOutcome
+from qplot.windows._plot_publication import (
+    PlotPublicationOwner,
+    PlotSnapshot,
+    PublicationOutcome,
+)
 from qplot.windows._volume_publication import VolumePublication
+
+
+@dataclass(frozen=True, eq=False)
+class SampleSnapshot(PlotSnapshot):
+    cut_metadata: tuple[str, ...]
 
 
 @pytest.fixture
@@ -20,7 +30,7 @@ def publication():
              "_qplot_display_synchronized": True, "cut_metadata": ("accepted",)}
     owner = PlotPublicationOwner()
     worker = object()
-    record = owner.begin(worker, state, cache=cache, parameter_name="signal", extra_fields=("cut_metadata",))
+    record = owner.begin(worker, state, cache=cache, parameter_name="signal", snapshot=SampleSnapshot)
     return owner, worker, record, state, cache
 
 
@@ -55,6 +65,17 @@ def test_source_rollback_restores_exact_fields_and_only_owned_cache_slots(public
     assert record.outcome is PublicationOutcome.ROLLED_BACK
     assert owner.current is None
     assert not owner.rollback(worker, worker, state)
+
+
+def test_snapshot_distinguishes_none_from_absence_without_copying_buffers():
+    grid = np.array([[2**63 + 1]], dtype=np.uint64)
+    state = {"dataGrid": grid, "complex_samples": None}
+    accepted = PlotSnapshot.capture(state)
+    candidate = {"dataGrid": np.zeros((1, 1)), "axis_data": {}, "complex_samples": object()}
+    accepted.install(candidate)
+    assert candidate["dataGrid"] is grid
+    assert candidate["complex_samples"] is None
+    assert "axis_data" not in candidate
 
 
 def test_rollback_preserves_a_newer_shared_cache_write(publication):

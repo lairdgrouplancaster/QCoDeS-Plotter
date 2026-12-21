@@ -21,7 +21,7 @@ from qplot.tools.worker import loader
 
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_host import PlotHost
-from ._plot_publication import StagedDisplay
+from ._plot_publication import Absent, PlotSnapshot, StagedDisplay
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
 from ._widgets import CopyableTableWidget
@@ -656,10 +656,15 @@ class FrozenLoader(loader):
             self._emit_finished(False)
 
 
+@dataclass(frozen=True, eq=False)
+class FrozenSnapshot(PlotSnapshot):
+    _displayed_frozen_metadata: tuple[tuple[str, object], ...] | Absent
+
+
 class _FrozenPlotMixin(PlotHost):
     """Publish post-freeze operations with the values they produced."""
 
-    _extra_publication_fields = ("_displayed_frozen_metadata",)
+    _display_snapshot: type[PlotSnapshot] = FrozenSnapshot
     _operation_column: str
     _frozen_result: PlotLoadResult
     _frozen_description: str

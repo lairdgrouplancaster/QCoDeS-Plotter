@@ -102,8 +102,7 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     target = window.windows[-1]
     wait_for(lambda: loaded(target))
     previous_axes = target.axis_data
-    prior_metadata = ({} if profile else
-                      {name: target.__dict__.get(name) for name in target._extra_publication_fields})
+    prior_mode = None if profile else target.color_mode.currentData()
     records = []
     owner = target._publication_owner()
     begin = owner.begin
@@ -129,8 +128,6 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     assert records[-1].outcome is PublicationOutcome.RENDER_FAILED
     assert owner.current is None
     assert target.axis_data is previous_axes
-    for name, value in prior_metadata.items():
-        assert target.__dict__.get(name) is value
     assert not target._qplot_display_synchronized
     assert not target._refresh_controller().busy
     assert target.worker not in window._plot_workers
@@ -140,6 +137,7 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
         with pytest.raises(ValueError, match="No cut is ready"):
             target._capture_line_csv(CSVExporter(target.plot))
     else:
+        assert target.color_mode.currentData() == prior_mode
         # A failed renderer has removed the old image. The previous buffers
         # remain available for recovery but must not masquerade as a display.
         assert target._heatmap_geometry() is None

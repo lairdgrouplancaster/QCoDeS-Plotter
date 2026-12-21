@@ -18,7 +18,8 @@ from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 from ._commands import command_spec, create_action
 from ._complex_plots import set_cursor_value
 from ._plot_transform_labels import statistics_row
-from ._volume_publication import DisplayedPlane, VolumePublication
+from ._signal_blocking import blocked_signals
+from ._volume_publication import DisplayedPlane, VolumePublication, VolumeSnapshot
 from ._widgets.operations import OperationsState
 from .plot2d import plot2d
 
@@ -32,7 +33,7 @@ class plot3d(plot2d):
     _uses_heatmap_viewport = False
     plane_changed = QtCore.pyqtSignal()
     _initial_load_message = "3D viewer ready; indexing recorded coordinates..."
-    _extra_publication_fields = ("_shared_levels", "_range_complete", "_range_key")
+    _display_snapshot = VolumeSnapshot
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -494,15 +495,19 @@ class plot3d(plot2d):
         if result.slice_volume is not None:
             previous = self._planes.accepted
             old_unit = previous.result.display_param.unit if previous is not None else None
-            if previous is None or previous.operation_state.entries != worker.operation_state.entries:
-                self._invalidate_volume_range()
-            elif previous.volume is not result.slice_volume:
+            changed_operations = previous is None or previous.operation_state.entries != worker.operation_state.entries
+            changed_volume = previous is None or previous.volume is not result.slice_volume
+            if changed_operations:
+                self._shared_levels = None
+            if changed_operations or changed_volume:
                 self._range_key = None
                 self._range_complete = False
             if old_unit is not None and old_unit != result.display_param.unit:
                 self._colorbar_manual_levels = None
                 if self._color_mode == "locked":
-                    self.color_mode.setCurrentIndex(0)
+                    # Keep controls and the previous range scan untouched until
+                    # the new units actually belong to the committed plane.
+                    self._color_mode = self._last_auto_mode = "volume"
             if self._color_mode != "locked":
                 self._colorbar_manual_levels = None
 
@@ -551,12 +556,18 @@ class plot3d(plot2d):
         self._sync_depth_controls()
         self._selected_coordinates[plane.depth_parameter.name] = plane.frame.depth
         updates: tuple[Callable[[], None], ...] = (
-            self._start_volume_range, self._prefetch_neighbours,
+            self._commit_colour_mode, self._start_volume_range, self._prefetch_neighbours,
             *(partial(cut.source_updated, automatic=automatic) for cut in self._cuts),
         )
         for update in updates:
             if not self._publication_step(worker, update):
                 return
+
+    def _commit_colour_mode(self) -> None:
+        if self.color_mode.currentData() != self._color_mode:
+            with blocked_signals(self.color_mode):
+                self.color_mode.setCurrentIndex(self.color_mode.findData(self._color_mode))
+            self._sync_color_mode_controls()
 
     def _update_navigator(self):
         plane = self._planes.rendering

@@ -23,17 +23,26 @@ from qplot.tools.plot_result import PlotLoadResult
 from ._complex_plots import configured_complex_mode, sync_complex_axes
 from ._dataset_handle import DatasetKey, dataset_key_matches_current_source
 from ._plot_host import PlotHost
-from ._plot_publication import PlotPublicationOwner, RefreshPublication, RefreshSkipped
+from ._plot_publication import (
+    DisplaySamples,
+    PlotPublicationOwner,
+    PlotSnapshot,
+    RefreshPublication,
+    RefreshSkipped,
+)
 from ._plot_refresh_controller import PlotRefreshController, PlotRefreshRequest
 from ._refresh_interval import refresh_interval_value
 
 if TYPE_CHECKING:
+    from qplot.datahandling.complex_data import ComplexSamples
+
     class _PlotRefreshBase(PlotHost, qtw.QMainWindow):
         _last_error_text: str | None
         _requested_complex_mode: Any
         _live: bool
         axis_data: dict[str, Any]
         axis_param: dict[str, Any]
+        complex_samples: ComplexSamples | None
         config: Any
         dataGrid: Any
         display_param: Any
@@ -74,6 +83,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
     Worker-backed plot refresh orchestration shared by plot windows.
 
     """
+
+    _display_snapshot: type[PlotSnapshot] = PlotSnapshot
 
     def _publication_owner(self) -> PlotPublicationOwner:
         owner = self.__dict__.get("_plot_publication_owner")
@@ -204,7 +215,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
         self._publication_owner().begin(
             worker, self.__dict__, cache=getattr(self.ds, "cache", None),
             parameter_name=self.param.name,
-            extra_fields=tuple(getattr(self, "_extra_publication_fields", ())),
+            snapshot=self._display_snapshot,
         )
         worker._qplot_source_rejected = False
 
@@ -706,25 +717,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     True,
                     )
 
-            # set data to be called by plot<1/2>d.refreshPlot()
-            self.axis_data = {
-                "x": result.axis_data["x"],
-                "y": result.axis_data["y"],
-                }
-            self.axis_param = {
-                "x": result.axis_param["x"],
-                "y": result.axis_param["y"],
-                }
-            self.display_param = result.display_param if result.display_param is not None else self.param
-            self.complex_samples = result.complex_samples
-
-            # For 2d plots
-            if result.dataGrid is not None:
-                self.dataGrid = result.dataGrid
-
-            # I didnt want to make this a dedicated callback for the few times
-            # it is used, as the performace hit is neglible
-            # Update text
+            DisplaySamples.from_result(result, self.param).install(self.__dict__)
             self._set_param_axis_labels()
             if not self._refresh_publication_source_is_current(worker):
                 return False
