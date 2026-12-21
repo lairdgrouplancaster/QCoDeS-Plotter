@@ -33,9 +33,6 @@
   "src/qplot/datahandling/database.py": {
     "foreign-private-access": 1
   },
-  "src/qplot/datahandling/database_export.py": {
-    "raw-sqlite-uri": 1
-  },
   "src/qplot/datahandling/parameter_data.py": {
     "foreign-private-access": 1
   },

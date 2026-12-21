@@ -157,6 +157,7 @@ identities. The comparison depends on what the caller has already accepted.
 | Metadata workers, snapshot previews and the loaded view | `advance_database_observation` permits additions and returns the new baseline. Losing or replacing an accepted identity invalidates the observation. Callers retain their own quarantine, retry and publication checks. |
 | Pending loads and rollback | `database_observation_invalidated` applies that directional rule when both samples exist. Optional samples cannot by themselves prove replacement. |
 | Trusted derived publication | The bridge checks the current source against its accepted baseline without changing the coordinator binding. |
+| Database copies | Both commands check the selection and current view against one filesystem observation. The worker and backup process bind additions before opening the reader and recheck their own baselines after copying. |
 | Plot binding | A transient key may adopt additions while opening a dataset. A retained key and its worker require exact sidecar identities. An existing file with unknown main identity cannot back a plot. |
 
 `DatasetKey.database_instance` returns the frozen observation already held by
@@ -641,6 +642,13 @@ If verification fails, the export history records a failure and offers no
 action to open the file. qPlot leaves all public entries in place. Another
 process may already be using the new main, and a pathname unlink could remove
 a different file even after an identity check.
+
+For the [database-copy source checks](trusted-live-reader.md#explicit-database-copy-export),
+the backup process compares its pre-open baseline with the trusted reader's
+observation. This rejects a different set of already accepted sidecars even
+when the main file still matches. Native proof of SQLite's open handles and
+the separate snapshot reader's consistency and WAL provenance checks remain
+mandatory on their respective paths.
 
 Plot CSV captures copies of loaded arrays and operation flags on the GUI thread.
 `tools/plot_csv.py` transforms and serialises those detached values in the worker.

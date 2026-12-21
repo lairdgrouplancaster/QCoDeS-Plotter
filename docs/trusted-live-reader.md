@@ -36,6 +36,20 @@ checks after every step. Snapshot sources use the existing protected snapshot
 reader. The export never falls back from an accepted trusted source to an
 unprotected SQLite connection.
 
+The command checks the loaded main and accepted sidecars before and after
+choosing the filename. Each worker binds any additions before passing the
+source to the next reader. The trusted branch also compares the reader's
+preflight observation with this baseline before copying any pages. A replaced
+WAL already present at preflight could otherwise pass a check of the current
+handles alone. The snapshot branch retains its private copy and provenance
+checks. Both branches recheck the pre-open baseline after closing the source,
+so a sidecar created only for the reader need not outlive it. The parent checks
+its own baseline after the child exits and after writing the private stage.
+Before publication, the GUI checks both its approved selection and the current
+view against one observation, as well as the load generation. These checks
+permit commits and new sidecars. Losing or replacing an accepted sidecar
+requires reopening the database, even after an ordinary writer restart.
+
 Only parent-owned scratch databases are writable. Their journal mode is
 normalised to DELETE before a standalone integrity check, then the completed
 file is copied into the shared export framework's private stage. GUI-owned

@@ -1033,6 +1033,8 @@ Acquisition can continue during export. The result is a consistent database
 snapshot taken during the export, which may contain an unfinished run. Data
 still buffered in QCoDeS is not included. Continued writes can cause SQLite to
 restart copying pages; pause acquisition and retry if export cannot finish.
+If a writer restart removes or replaces a sidecar that qPlot has already
+accepted, reopen the source database and request a new copy.
 The copy preserves run IDs, GUIDs, metadata and measurement values, but is not
 promised to be byte-for-byte identical to the original file.
 

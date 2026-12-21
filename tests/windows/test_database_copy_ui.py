@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from qcodes.dataset import (
 )
 from qcodes.dataset.sqlite.database import connect
 
+from qplot.datahandling import database_export
 from qplot.datahandling.file_identity import database_instance
 from qplot.windows import _database_export
 from qplot.windows._export_paths import UnsafeExportDestinationError
@@ -199,6 +201,37 @@ def copy_request(export_window, tmp_path, monkeypatch):
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(source, before)
     assert not list(tmp_path.glob(".copy.db.*"))
+
+
+def test_copy_rejects_sidecar_swap_after_the_destination_dialogue(copy_request, monkeypatch):
+    window, target, writes = copy_request
+    sidecars = frozenset()
+
+    def observe(path):
+        return replace(database_instance(path), sidecar_identities=sidecars)
+
+    def choose(*args, **kwargs):
+        nonlocal sidecars
+        sidecars = frozenset({(2, 31)})
+        return str(target), ""
+
+    def write(path, **kwargs):
+        nonlocal sidecars
+        writes.append(path)
+        Path(path).write_bytes(b"inert copy")
+        sidecars = frozenset({(2, 32)})
+
+    monkeypatch.setattr(database_export, "database_instance", observe)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose)
+    monkeypatch.setattr(_database_export, "export_database_copy", write)
+    manager = export_task_manager(window)
+    window.exportDatabaseAction.trigger()
+    task = manager.history[-1]
+    wait_for(lambda: task.done)
+    assert len(writes) == 1
+    assert not target.exists()
+    assert not task.stage.published
+    assert "sidecar" in str(task.error)
 
 
 def failed_copy(window):

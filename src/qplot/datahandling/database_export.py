@@ -11,16 +11,28 @@ import threading
 import time
 from contextlib import closing
 from multiprocessing.connection import wait
-from pathlib import Path
 
-from .file_identity import database_instance, database_instances_differ
+from .file_identity import (
+    DatabaseInstance,
+    advance_database_observation,
+    database_instance,
+)
+from .readonly import sqlite_read_only_connection, sqlite_read_only_uri
 
 
-def require_source(instance):
-    if instance.identity is None or database_instances_differ(
-        instance, database_instance(instance.logical_path),
-    ):
-        raise RuntimeError("The source database was replaced or is no longer available.")
+def require_source(
+    instance: DatabaseInstance, *, observed: DatabaseInstance | None = None,
+) -> DatabaseInstance:
+    """Accept additions while retaining every main and sidecar identity already bound."""
+    if observed is None:
+        observed = database_instance(instance.logical_path)
+    accepted = advance_database_observation(instance, observed)
+    if instance.identity is None or accepted is None:
+        raise RuntimeError(
+            "The source database or a SQLite sidecar was replaced or is no longer available. "
+            "Reopen the database and try again."
+        )
+    return accepted
 
 
 def _retain_selected_runs(output, run_ids, progress):
@@ -100,7 +112,7 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
 
     threading.Thread(target=watchdog, name="database-export-watchdog", daemon=True).start()
     try:
-        require_source(instance)
+        instance = require_source(instance)
 
         def progress(completed, total):
             operation_deadline[0] = time.monotonic() + 10
@@ -114,13 +126,14 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
             with TrustedLiveReader.open(
                 instance.logical_path, expected_database_instance=instance,
             ) as source:
+                # Bind the native preflight observation to the selected
+                # family. The VFS independently proves SQLite's open handles.
+                require_source(instance, observed=source.source_identity.database_instance)
                 with closing(apsw.Connection(output)) as target:
                     progress(0, 0)
                     source.export_backup(target, progress=progress)
                     target.execute("PRAGMA journal_mode=DELETE").fetchall()
         else:
-            from .readonly import sqlite_read_only_connection
-
             with closing(sqlite_read_only_connection(
                 instance.logical_path, expected_database_identity=instance.identity,
                 deadline=time.monotonic() + 60,
@@ -128,6 +141,8 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
                 source.backup(target, pages=256, progress=lambda _status, left, total:
                               progress(total - left, total))
                 target.execute("PRAGMA journal_mode=DELETE").fetchall()
+        # Recheck the pre-open baseline. A sidecar first seen inside a
+        # transient reader need not survive closure of that reader.
         require_source(instance)
         # Verify that the published file can be read alone, without sidecars.
         if run_ids is not None:
@@ -135,7 +150,7 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
         operation_deadline[0] = time.monotonic() + 60
         channel.send(("validating",))
         with closing(sqlite3.connect(
-            Path(output).as_uri() + "?mode=ro&immutable=1", uri=True,
+            sqlite_read_only_uri(output, immutable=True), uri=True,
         )) as check:
             _require_embedded_results(check)
             if check.execute("PRAGMA quick_check").fetchone() != ("ok",):
@@ -168,7 +183,7 @@ def export_database_copy(filename, *, instance, live, cancelled, progress,
             raise ValueError("Select at least one valid run to export.")
     deadline = time.monotonic() + timeout
     check()
-    require_source(instance)
+    instance = require_source(instance)
     context = multiprocessing.get_context("spawn")
     with tempfile.TemporaryDirectory(prefix="qplot-database-export-") as folder:
         output = os.path.join(folder, "copy.db")

@@ -5,6 +5,7 @@ import os
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.database_export import export_database_copy, require_source
+from qplot.datahandling.file_identity import database_instances_differ
 from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._export_paths import (
@@ -48,19 +49,23 @@ def export_database(window, *, selected=False):
     generation = window._database_load_generation
     live = getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE
     try:
-        require_source(instance)
+        instance = require_source(instance)
         stem = os.path.splitext(instance.logical_path)[0]
         destination = _choose_database_destination(window, title, stem + ("-selected.db" if selected else "-copy.db"))
         if destination is None:
             return
 
         def validate_source():
+            loaded = getattr(window, "_loaded_database_instance", None)
             if (generation != window._database_load_generation
-                    or instance != getattr(window, "_loaded_database_instance", None)):
+                    or database_instances_differ(instance, loaded)):
                 raise InterruptedError("The selected database changed during export.")
-            require_source(instance)
+            # Compare both baselines against the same observation. The view
+            # may have accepted new sidecars since this export was requested.
+            observed = require_source(instance)
+            return require_source(loaded, observed=observed)
 
-        validate_source()
+        instance = validate_source()
 
         def write(filename, cancelled, progress):
             return export_database_copy(
@@ -73,6 +78,7 @@ def export_database(window, *, selected=False):
             window, title=(f"{len(run_ids)} selected runs" if selected else "Database copy")
             + f" · {os.path.basename(instance.logical_path)}",
             destination=destination, writer=write, before_publish=validate_source,
+            source_keys=(instance,),
             on_success=lambda _result: window.show_status(
                 f"Exported standalone database copy: {destination.filename}", 8000,
             ),
