@@ -1643,7 +1643,13 @@ sample counts.
 `src/qplot/tools/general.py` and `plot_tools.py` contain small data helpers and
 plot operation functions. `src/qplot/tools/operation_registry.py` maps those
 operation functions to the plot-window surfaces and input controls that expose
-them.
+them. Its `execute_operations` runs an ordered sequence on private arrays and
+checks cancellation before consuming each returned mapping. Lines pass
+`z=None`. Heatmaps and projected volume planes pass a grid. After success,
+`operated_parameter` derives the label and unit of a copied display parameter.
+`PlotProcessor.apply_operations` installs samples and metadata together for
+plots, frozen planes and cut lines. The volume worker owns complex projection
+and the cut loader owns the mapping from physical inputs to displayed axes.
 
 `datahandling/numeric_samples.py` shares precision-preserving dtype selection,
 concatenation, and missing-value classification without importing QCoDeS.

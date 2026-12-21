@@ -85,7 +85,7 @@
   },
   "src/qplot/tools/plot_processing.py": {
     "self-getattr-default": 21,
-    "self-hasattr": 4
+    "self-hasattr": 3
   },
   "src/qplot/tools/plot_result.py": {
     "foreign-private-access": 5
@@ -351,7 +351,7 @@
     "foreign-private-access": 4
   },
   "src/qplot/windows/_volume_cut.py": {
-    "foreign-private-access": 22,
+    "foreign-private-access": 20,
     "self-dict-get": 4
   },
   "src/qplot/windows/_widgets/_preview_selection.py": {

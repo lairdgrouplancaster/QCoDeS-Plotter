@@ -5,9 +5,13 @@ The functions live in ``plot_tools``; this module records which operations are
 available for each plot surface and what kind of user input they need.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from copy import copy
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
+
+import numpy as np
 
 from qplot.tools.plot_tools import (
     differentiate,
@@ -56,6 +60,41 @@ class OperationExecutionError(RuntimeError):
     """Raised when an operation pipeline cannot be completed atomically."""
 
 
+def execute_operations(
+    operations: Iterable[Callable], data: dict[str, np.ndarray | None], *,
+    check: Callable[[], None], cancelled: Callable[[], bool],
+) -> None:
+    """Apply ordered replacements to private working arrays.
+
+    Lines supply x and y with z=None. Grids supply x and y coordinates and
+    a z matrix. Each operation returns a mapping of the arrays it replaces.
+    Ordinary callables take exactly one dictionary argument.
+    Only cooperative OperationCalls receive the cancellation predicate.
+    """
+    for operation in operations:
+        check()
+        try:
+            result = (operation.execute(data, cancelled)
+                      if isinstance(operation, OperationCall) else operation(data))
+        except Exception as error:
+            check()
+            raise _operation_failure(operation, error) from error
+        check()
+        try:
+            for key in result.keys():
+                data[key] = result[key]
+        except Exception as error:
+            check()
+            raise _operation_failure(operation, error) from error
+    check()
+
+
+def _operation_failure(operation: Callable, error: Exception) -> OperationExecutionError:
+    name = getattr(operation, "name", None)
+    description = f' "{name}"' if name else ""
+    return OperationExecutionError(f"Operation{description} failed: {error}")
+
+
 def _unit_operand(unit: str) -> str:
     return f"({unit})" if any(char in unit for char in "/ *·×") else unit
 
@@ -65,6 +104,23 @@ def quotient_unit(numerator: str, denominator: str) -> str:
     if not denominator:
         return numerator
     return f"{_unit_operand(numerator) if numerator else '1'}/{_unit_operand(denominator)}"
+
+
+def operated_parameter(
+    parameter: Any, axes: Mapping[str, Any], operations: Iterable[Callable],
+) -> Any:
+    """Derive a display parameter from completed operations in execution order."""
+    displayed = copy(parameter)
+    for operation in operations:
+        axis = getattr(operation, "derivative_axis", None)
+        if axis not in ("x", "y") or axis not in axes:
+            continue
+        coordinate = axes[axis]
+        value_label = getattr(displayed, "label", "") or getattr(displayed, "name", "")
+        axis_label = getattr(coordinate, "label", "") or getattr(coordinate, "name", axis)
+        displayed.label = f"d({value_label})/d({axis_label})"
+        displayed.unit = quotient_unit(getattr(displayed, "unit", ""), getattr(coordinate, "unit", ""))
+    return displayed
 
 
 COMMON_OPERATION_SPECS = (

@@ -883,7 +883,8 @@ class ToolFunctionTestCase(unittest.TestCase):
             OperationCall("dy/dx", lambda data: data, derivative_axis="x"),
             ]
 
-        worker.processing._apply_operation_metadata()
+        worker.axis_data = {"x": np.arange(2), "y": np.arange(2)}
+        worker.processing.apply_operations()
 
         self.assertEqual(worker.display_param.label, "d(Current)/d(Gate voltage)")
         self.assertEqual(worker.display_param.unit, "A/V")

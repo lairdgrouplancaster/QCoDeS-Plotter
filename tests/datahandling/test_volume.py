@@ -7,11 +7,113 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from qplot.datahandling.volume import VolumeStore
-from qplot.tools.operation_registry import OperationCall
+from qplot.datahandling.volume import SliceFrame, VolumeStore
+from qplot.tools.operation_registry import OperationCall, OperationExecutionError
+from qplot.tools.plot_processing import (
+    PlotProcessingInput,
+    PlotProcessingSpec,
+    PlotProcessor,
+    PlotWorkCancelled,
+)
 from qplot.tools.plot_tools import differentiate, subtract_mean
 from qplot.tools.volume_cuts import CutSelection, extract_cut
 from qplot.tools.volume_worker import processed_plane
+
+
+@pytest.fixture(params=["heatmap", "slice"])
+def operate_grid(request):
+    x = np.arange(3)
+    y = np.arange(3)
+    xx, yy = np.meshgrid(x, y)
+    original = 2**60 + 2 * xx * yy + 3 * xx + 4 * yy
+    z = original.copy()
+    axes = {
+        "x": SimpleNamespace(name="gate", label="Gate", unit="V/s", type="numeric"),
+        "y": SimpleNamespace(name="bias", label="", unit="V", type="numeric"),
+    }
+    signal = SimpleNamespace(name="signal", label="Current", unit="nA", type="numeric",
+                             depends_on_=("bias", "gate"))
+
+    def run(operations, cancelled=lambda: False):
+        if request.param == "heatmap":
+            processor = PlotProcessor(
+                PlotProcessingSpec(signal, {param.name: param for param in (*axes.values(), signal)},
+                                   {key: param.name for key, param in axes.items()}, operations),
+                cancelled=cancelled,
+            )
+            result = processor.process(PlotProcessingInput(
+                {"gate": xx, "bias": yy, "signal": z}, {"signal": z.size}, z.shape,
+            ))
+            return result.dataGrid, result.display_param
+
+        def check():
+            if cancelled():
+                raise PlotWorkCancelled()
+
+        frame = SliceFrame(x, y, z, np.ones_like(z), 0., 0, z.size)
+        result, parameter = processed_plane(frame, operations, signal, axes, check=check, cancelled=cancelled)
+        return result.values, parameter
+
+    yield run
+    np.testing.assert_array_equal(z, original)
+    assert (signal.label, signal.unit) == ("Current", "nA")
+
+
+def test_grid_operations_preserve_precision_order_and_compound_units(operate_grid):
+    calls = []
+
+    def derivative(axis):
+        def apply(data, *, cancelled_callback):
+            assert not cancelled_callback()
+            calls.append(axis)
+            return differentiate(axis, data, cancelled_callback=cancelled_callback)
+
+        return OperationCall(axis, apply, derivative_axis=axis, cooperative=True)
+
+    def double(data):
+        calls.append("double")
+        data["z"] *= 2
+        return {}
+
+    values, parameter = operate_grid([double, derivative("x"), derivative("y")])
+    np.testing.assert_array_equal(values, np.full((3, 3), 4.))
+    assert calls == ["double", "x", "y"]
+    assert parameter.label == "d(d(Current)/d(Gate))/d(bias)"
+    assert parameter.unit == "(nA/(V/s))/V"
+
+
+def test_grid_cancellation_precedes_consuming_an_operation_result(operate_grid):
+    cancelled = False
+    accessed = []
+
+    class DeferredResult:
+        def keys(self):
+            accessed.append(True)
+            return ()
+
+    def cancel(data):
+        nonlocal cancelled
+        cancelled = True
+        return DeferredResult()
+
+    with pytest.raises(PlotWorkCancelled):
+        operate_grid([cancel, lambda data: pytest.fail("ran after cancellation")], lambda: cancelled)
+    assert not accessed
+
+
+def test_grid_failure_keeps_the_operation_and_original_error(operate_grid):
+    def fail(data):
+        data["z"][:] = 0
+        raise ValueError("sample error")
+
+    with pytest.raises(OperationExecutionError, match='Operation "test" failed: sample error') as error:
+        operate_grid([OperationCall("test", fail), lambda data: pytest.fail("ran after failure")])
+    assert isinstance(error.value.__cause__, ValueError)
+
+
+def test_grid_operation_must_return_a_replacement_mapping(operate_grid):
+    with pytest.raises(OperationExecutionError, match='Operation "invalid" failed'):
+        operate_grid([OperationCall("invalid", lambda data: [])])
 
 
 @pytest.fixture

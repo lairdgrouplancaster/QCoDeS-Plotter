@@ -1,18 +1,7 @@
-"""
-FUNCTIONS TO BE PASSED TO THE WORKER VIA OPERATIONS
-PLEASE IMPORT INTO qplot.windows._widget.operations AND ADD TO RESPECTIVE CLASS
-AT BOTTOM OF FILE. 
-The code should handle the rest.
+"""Numerical operations for plots and slices.
 
-Function .plot_processing.PlotProcessor.do_operations() will give each operation
-data_dict{x : np.array, y : np.array, z : np.array | None} as only arguemnt.
-The operations tab can pass 1 user defined input of type: int, float, str or a
-list of options.
-To pass other arguments, please use lambda functions, i.e.:
-    "func" : lambda data_dict: subtract_mean("x", data_dict)
-
-.plot_processing.PlotProcessor.do_operations() expects a dictionary to be returned which is
-used to find which properties to update the keyed value.
+Declare new operations in ``operation_registry``, which also defines the
+array mapping and cancellation contract in ``execute_operations``.
 """
 import math
 from decimal import Decimal

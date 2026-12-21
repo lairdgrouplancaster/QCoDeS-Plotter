@@ -44,9 +44,9 @@ from qplot.tools.heatmap_gridding import (
     unique_coordinate_grid,
 )
 from qplot.tools.operation_registry import (
-    OperationCall,
     OperationExecutionError,
-    quotient_unit,
+    execute_operations,
+    operated_parameter,
 )
 
 MAX_FULL_HEATMAP_POINTS = 2_000_000
@@ -198,12 +198,7 @@ class PlotProcessor:
         if self.operations:
             self._canonicalize_heatmap()
             self._check_cancelled()
-        results = self.do_operations()
-        if results is not None:
-            (self.axis_data["x"], self.axis_data["y"]) = results[:2]
-            if hasattr(self, "dataGrid"):
-                self.dataGrid = results[2]
-            self._apply_operation_metadata()
+            self.apply_operations()
 
         self._check_cancelled()
         if len(self.param.depends_on_) == 1:
@@ -1514,7 +1509,7 @@ class PlotProcessor:
             return None
 
         self._check_cancelled()
-        data_dict = {
+        data_dict: dict[str, np.ndarray | None] = {
             "x": self.axis_data["x"].copy(),
             "y": None,
             "z": None,
@@ -1524,59 +1519,25 @@ class PlotProcessor:
         self._check_cancelled()
         if hasattr(self, "dataGrid"):
             data_dict["z"] = self.dataGrid.copy()
-        self._check_cancelled()
-
-        for operation in operations:
-            self._check_cancelled()
-            try:
-                if isinstance(operation, OperationCall):
-                    results = operation.execute(data_dict, self.is_cancelled)
-                else:
-                    # Backwards compatibility: arbitrary operations continue
-                    # to receive exactly one data dictionary argument. Such a
-                    # call can only be cancelled after it returns.
-                    results = operation(data_dict)
-                self._check_cancelled()
-                for key in results.keys():
-                    data_dict[key] = results[key]
-            except Exception as err:
-                if self.is_cancelled():
-                    raise PlotWorkCancelled("Plot load cancelled.") from err
-                name = getattr(operation, "name", None)
-                description = f' "{name}"' if name else ""
-                raise OperationExecutionError(
-                    f"Operation{description} failed: {err}"
-                ) from err
+        execute_operations(operations, data_dict, check=self._check_cancelled, cancelled=self.is_cancelled)
 
         return data_dict["x"], data_dict["y"], data_dict["z"]
 
-    def _apply_operation_metadata(self):
-        """Update the dependent-variable label and unit after derivatives."""
-
-        is_line_plot = len(getattr(self.param, "depends_on_", ())) == 1
-        if is_line_plot:
-            self.display_param = copy(self.axis_param["y"])
-
-        for operation in self.operations:
-            axis_name = getattr(operation, "derivative_axis", None)
-            if axis_name not in ("x", "y"):
-                continue
-
-            axis_param = self.axis_param[axis_name]
-            value_label = getattr(self.display_param, "label", "") or getattr(
-                self.display_param, "name", ""
-            )
-            axis_label = getattr(axis_param, "label", "") or getattr(
-                axis_param, "name", axis_name
-            )
-            self.display_param.label = f"d({value_label})/d({axis_label})"
-
-            value_unit = getattr(self.display_param, "unit", "")
-            axis_unit = getattr(axis_param, "unit", "")
-            self.display_param.unit = quotient_unit(value_unit, axis_unit)
-
-        if is_line_plot:
-            self.axis_param["y"] = self.display_param
+    def apply_operations(self) -> None:
+        """Install the operated samples and labels together on the prepared axes."""
+        results = self.do_operations()
+        if results is None:
+            return
+        is_line = len(self.param.depends_on_) == 1
+        parameter = self.axis_param["y"] if is_line else self.display_param
+        displayed = operated_parameter(parameter, self.axis_param, self.operations)
+        self._check_cancelled()
+        self.axis_data["x"], self.axis_data["y"] = results[:2]
+        self.display_param = displayed
+        if is_line:
+            self.axis_param["y"] = displayed
+        else:
+            self.dataGrid = results[2]
 
     def _aggregate_operated_heatmap_if_needed(self):
         """Reduce an operated raw heatmap to the configured display limit."""

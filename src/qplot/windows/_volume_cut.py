@@ -38,10 +38,7 @@ def _process_cut_line(worker, coordinate, values, coordinate_param, value_param,
     worker.axis_data = {"x": coordinate, "y": values}
     worker.axis_param = {"x": coordinate_param, "y": copy(value_param)}
     worker.display_param = worker.axis_param["y"]
-    operated = worker.processing.do_operations()
-    if operated is not None:
-        worker.axis_data = {"x": operated[0], "y": operated[1]}
-        worker.processing._apply_operation_metadata()
+    worker.processing.apply_operations()
     if worker.axes_dict["x"] != coordinate_param.name:
         for mapping in (worker.axis_data, worker.axis_param):
             mapping["x"], mapping["y"] = mapping["y"], mapping["x"]
@@ -621,11 +618,7 @@ class FrozenLoader(loader):
                 parameters=self.complex_samples.parameters[::-1],
             )
         self.dataGrid = (original.dataGrid.T if transposed else original.dataGrid).copy()
-        operated = self.processing.do_operations()
-        if operated is not None:
-            self.axis_data = {"x": operated[0], "y": operated[1]}
-            self.dataGrid = operated[2]
-            self.processing._apply_operation_metadata()
+        self.processing.apply_operations()
         if self.complex_samples is not None:
             self.complex_samples = self.complex_samples.bind_grid(
                 self.axis_data["x"], self.axis_data["y"], check=self._check_cancelled,
