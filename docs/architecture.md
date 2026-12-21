@@ -280,8 +280,11 @@ job without replacing the displayed data. This includes a rejected trusted
 read request and a pool rejection after the trusted read finishes.
 
 The controller sets `retry_required` before reporting either a startup failure
-or an exception while displaying the result. The UI stops the timer and shows
-the error with a retry hint. Every new start clears the flag. Users can retry
+or an exception while displaying the result. Its `allows_refresh` policy gates
+automatic starts before the generation advances, including queued refreshes,
+viewport reloads and updates from a volume to its cuts. A queued explicit
+refresh survives a failure. The UI stops the timer and shows the error with a
+retry hint. Only an explicit start clears the flag. Users can retry
 by refreshing the plot or all plots, reapplying settings or operations, or
 reopening the plot. Errors reported by a running worker follow the separate
 **Plot load failed** path.
@@ -301,9 +304,13 @@ refresh usable while overlays retain it; final consumer release and shutdown
 cancel through the controller. Pool-registration cleanup also survives window
 destruction.
 
-`windows/_plot_refresh.py` retains refresh admission, source identity checks and
-Qt presentation. Numerical processing remains in `tools/plot_processing.py` and
-database acquisition stays in the worker.
+`windows/_plot_refresh.py` retains window lifetime and source identity checks
+and Qt presentation. A pre-render `RefreshSkipped` restores the previous display
+and owned cache entries without pausing updates. A competing cache publication
+uses this outcome and queues a fresh read. Unexpected exceptions, including
+`AttributeError`, take the controller's display failure path if the worker and
+source are still current. Numerical processing remains in
+`tools/plot_processing.py` and database acquisition stays in the worker.
 
 `windows/_plot_publication.py` owns the current `RefreshPublication`, its
 generation and explicit terminal outcome. Its `PlotSnapshot` retains exact

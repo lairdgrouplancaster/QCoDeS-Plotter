@@ -15,6 +15,7 @@ from qcodes.dataset import (
 )
 
 from qplot.datahandling.volume import VolumeStore
+from qplot.windows._plot_publication import RefreshSkipped
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from qplot.windows.plot3d import plot3d
 from tests.support.windows.color_scale_locale import enter_colour_value
@@ -53,12 +54,13 @@ def test_skipped_refresh_keeps_export_on_the_rendered_plane(tmp_path, main, monk
     shown = plot.image.image.copy()
 
     def interrupt(_worker):
-        raise AttributeError("interrupted immediately before display")
+        raise RefreshSkipped("interrupted immediately before display")
 
     with monkeypatch.context() as patch:
         patch.setattr(plot.plot_state_overlay, "rendering", interrupt)
         plot.select_slice(2)
         wait_for(lambda: plot.plot_state_overlay.title_label.text() == "Refresh skipped")
+    assert not plot.plot_retry_required
     captured = plot._capture_heatmap_csv()
     np.testing.assert_array_equal(plot.image.image, shown)
     np.testing.assert_array_equal(captured.grid, shown)

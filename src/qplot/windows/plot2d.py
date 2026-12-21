@@ -142,7 +142,7 @@ class plot2d(
 
     def can_reload_viewport(self) -> bool:
         """A deferred zoom must not restart a plot while it awaits a retry."""
-        return self._can_process_refresh() and not self.plot_retry_required
+        return self._can_process_refresh() and self._refresh_controller().allows_refresh(automatic=True)
 
     def _viewport_controller(self) -> HeatmapViewportController:
         controller = self.__dict__.get("_heatmap_viewport_controller")
@@ -629,7 +629,7 @@ class plot2d(
             # The final append may land between the two reads. Recheck the
             # completed extent before this plot stops polling permanently.
             if result.dataset_completed and not overview.completed:
-                controller.start(PlotRefreshRequest(request.operations))
+                controller.start(PlotRefreshRequest(request.operations, automatic=request.automatic))
                 return True
             return False
         if request.force_sql_heatmap or result.heatmap_axis_ranges is not None:

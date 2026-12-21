@@ -280,6 +280,31 @@ def test_publication_failure_releases_worker_and_preserves_retry(job):
     assert job.host.refreshes == [True]
 
 
+@pytest.mark.parametrize("stage", ["create", "publish"])
+@pytest.mark.parametrize("force", [False, True])
+def test_automatic_retry_cannot_displace_failed_job_or_pending_force(job, stage, force):
+    controller = job.controller
+    controller.queue(force=force)
+    controller.queue()
+    job.host.hooks[stage] = fail
+    if job.start():
+        controller.finish(controller.session, True)
+    assert controller.retry_required
+    failed = controller.session
+    job.host.hooks.clear()
+    workers = list(job.host.workers)
+    assert not controller.start(PlotRefreshRequest((), automatic=True))
+    assert controller.session is failed and controller.generation == failed.generation
+    assert job.host.workers == workers
+    for callback in job.host.callbacks:
+        callback()
+    assert job.host.refreshes == ([True] if force else [])
+    assert controller.pending is None
+    assert controller.retry_required
+    assert job.start()
+    assert not controller.retry_required
+
+
 def test_cancel_fences_callbacks_before_worker_cancellation(job):
     assert job.start()
     session = job.controller.session

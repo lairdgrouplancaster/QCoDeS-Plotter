@@ -225,8 +225,9 @@ def test_failed_plane_change_keeps_cuts_and_frozen_data_on_visible_axes(tmp_path
             fault.setattr(volume.plot_state_overlay, "rendering", fail)
         volume.axis_dropdown["x"].setCurrentText("field")
         wait_for(lambda: not volume._refresh_controller().busy)
-    expected_title = "Plot could not start" if stage == "submit" else "Refresh skipped"
+    expected_title = "Plot could not start" if stage == "submit" else "Plot display failed"
     assert volume.plot_state_overlay.title_label.text() == expected_title
+    assert volume.plot_retry_required
     assert volume.depth_label.text().strip() == "field:"
     assert (volume.plot.getAxis("bottom").labelText, volume.trace_label.text()) == previous_labels
     # The selected axes now request gate as depth. Keyboard actions and

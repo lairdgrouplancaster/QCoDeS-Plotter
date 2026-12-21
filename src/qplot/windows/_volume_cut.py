@@ -391,7 +391,7 @@ class VolumeCut(plot1d):
         # Keep the latest inputs for a manual retry, without showing a marker
         # for data that the cut has not displayed.
         controller = self._refresh_controller()
-        if automatic and controller.retry_required:
+        if not controller.allows_refresh(automatic=automatic):
             return
         self._sync_depth_marker()
         self._sync_marker()
@@ -400,7 +400,7 @@ class VolumeCut(plot1d):
         worker = controller.worker
         if (worker is None or worker.source_signature != self._requested_source_signature()
                 or not controller.busy and self._displayed_cut_generation != controller.generation):
-            self._reload_cut()
+            self._reload_cut(automatic=automatic)
 
     def _requested_source_signature(self):
         return (self.volume, self.selection, self.slice_operation_state.entries,
@@ -415,10 +415,10 @@ class VolumeCut(plot1d):
         elif not self.marker.isVisible():
             self._sync_marker()
 
-    def _reload_cut(self):
+    def _reload_cut(self, *, automatic=False):
         if not self._plot_setup_complete or self._closed:
             return
-        self.load_data()
+        self.load_data(automatic=automatic)
 
     def _create_plot_loader(self, *args, **kwargs):
         state = self.oper_widget.capture_state()

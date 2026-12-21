@@ -14,6 +14,10 @@ from qplot.datahandling.qcodes_cache import (
 )
 
 
+class RefreshSkipped(Exception):
+    """Decline a candidate before drawing, keeping the last display and polling."""
+
+
 class PublicationOutcome(Enum):
     PENDING = auto()
     COMMITTED = auto()
