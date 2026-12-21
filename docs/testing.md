@@ -340,6 +340,24 @@ so clear counted patterns before renaming a file. The check also rejects any imp
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
 `qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
 
+The import rule covers literal `__import__` and `importlib.import_module` calls,
+including aliases and relative imports with a literal package. Computed module
+names still require review. Fresh-process numerical tests block application
+dependencies, including `qplot_native`, and exercise the import guard itself.
+
+On pull requests, the lint job also runs `--base-commit <base SHA>`. This
+compares changed Python files and new untracked Python files against base
+blobs. It counts operations by enclosing class and function, action and target.
+Moving a line is harmless. Deleting one private write cannot pay for another
+in the same file. Direct test module replacements and mutations through simple
+local aliases are included. Use the same command locally before review.
+
+The comparison reports new database opens and likely destructive file calls
+for human review. Check the purpose, path, access mode, cancellation and
+cleanup of each. This syntactic approximation cannot prove path safety or
+resolve arbitrary aliases, control flow and dynamic calls. Keep native access
+audits and behavioural tests independent of it.
+
 The same check counts, per file under `tests/` and in the same baseline, three
 patterns that let tests bypass production owners or pass without checking
 anything:

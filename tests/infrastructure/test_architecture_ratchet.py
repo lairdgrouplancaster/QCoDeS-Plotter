@@ -2,12 +2,18 @@
 
 import json
 import re
+import subprocess
 import textwrap
 from pathlib import Path
 
 import pytest
 
-from scripts.check_architecture_ratchet import analyse_source, analyse_test_source, main
+from scripts.check_architecture_ratchet import (
+    analyse_source,
+    analyse_test_source,
+    main,
+    new_ownership_sites,
+)
 
 pytestmark = pytest.mark.pure
 
@@ -216,6 +222,74 @@ def test_new_file_with_violations_fails(tmp_path, capsys):
     )
 
 
+@pytest.mark.parametrize(("path", "before", "after", "expected"), [
+    (WINDOW, "other._old = 1", "other._new = 2", "_new"),
+    (WINDOW, "other._old = 1", "other._old = 1\nother._old = 1", "_old"),
+    (WINDOW, "def a(): obj._cache.clear()", "def b(): obj._cache.clear()", "b"),
+    (WINDOW, "def a(): obj._cache.clear()", "def a(): obj._cache.pop(1)", "pop"),
+    ("tests/test_ui.py", "w._a = 0", "w._b = 0", "_b"),
+    ("tests/test_ui.py", "monkeypatch.setattr(w, '_a', 1)", "monkeypatch.setattr(w, '_b', 1)", "_b"),
+    ("tests/test_ui.py", "monkeypatch.setattr(a, '_x', 1)", "monkeypatch.setattr(b, '_x', 1)", "b._x"),
+    ("tests/test_ui.py", "setattr(a, '_x', 1)", "setattr(b, '_x', 2)", "b._x"),
+    ("tests/test_ui.py", "from unittest.mock import patch\npatch.object(a, '_x')",
+     "from unittest.mock import patch\npatch.object(target=b, attribute='_x')", "b._x"),
+    ("tests/test_ui.py", "", "import example as lib\nlib.method = fake", "method"),
+    ("tests/test_ui.py", "", "jobs = w._jobs\njobs.clear()", "_jobs"),
+])
+def test_new_mutations_identify_owner_and_target(path, before, after, expected):
+    errors, _review = new_ownership_sites(path, before, after, frozenset())
+    assert len(errors) == 1 and expected in errors[0] and path in errors[0]
+
+
+@pytest.mark.parametrize("source", [
+    "def f(): self._x = 1",
+    "obj._x",
+    "obj.public.clear()",
+    "jobs = obj._jobs\njobs = []\njobs.clear()",
+    "jobs = obj._jobs\ndef other(jobs): jobs.clear()",
+    "import module\nmonkeypatch.setattr(module, 'public', fake)",
+])
+def test_ownership_check_does_not_ban_observations_or_own_state(source):
+    assert new_ownership_sites("tests/test_ui.py", "", source, frozenset()) == ([], [])
+
+
+def test_ownership_check_ignores_line_movement_and_reports_sensitive_calls():
+    before = "def f(): w._old = 1"
+    after = "\n\n" + before + "\nimport sqlite3 as s\ns.connect(path)"
+    errors, review = new_ownership_sites(WINDOW, before, after, frozenset())
+    assert not errors
+    assert len(review) == 1 and "sqlite3.connect" in review[0]
+
+
+def test_ownership_comparison_preserves_receiver_when_only_value_changes():
+    before, after = "setattr(w, '_x', 1)", "setattr(w, '_x', 2)"
+    assert new_ownership_sites("tests/test_ui.py", before, after, frozenset()) == ([], [])
+
+
+def test_git_comparison_rejects_same_count_substitution_and_untracked_bypasses(tmp_path, capsys):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+
+    write_module(tmp_path, WINDOW, "def f(): other._old = 1")
+    write_baseline(tmp_path, {WINDOW: {"foreign-private-access": 1}})
+    git("init", "--quiet")
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Base")
+    write_module(tmp_path, WINDOW, "\n\ndef f(): other._old = 2")
+    assert run(tmp_path, "--base-commit", "HEAD") == 0
+    write_module(tmp_path, WINDOW, "def f(): other._new = 1")
+    write_module(tmp_path, "tests/test_new.py", "import lib\nlib.public = fake")
+    assert run(tmp_path, "--base-commit", "HEAD") == 1
+    error = capsys.readouterr().err
+    assert "other._new" in error and "lib.public" in error
+
+
+def test_new_file_operations_are_reported_for_review():
+    source = "from pathlib import Path\nfrom qcodes import load_by_id\nPath(p).unlink()\nload_by_id(4)"
+    errors, review = new_ownership_sites(WINDOW, "", source, frozenset())
+    assert not errors and len(review) == 2
+
+
 @pytest.mark.parametrize("previous", [0, 1, 2, 3])
 def test_pr_baseline_cannot_raise_even_when_code_matches(tmp_path, capsys, previous):
     root = project(tmp_path)
@@ -320,6 +394,20 @@ def test_layering_rejects_lazy_window_imports_without_baseline(
     assert run(root) == 1
     assert f"{path}:2: qplot." in capsys.readouterr().err
     assert run(root, "--update") == 1
+
+
+@pytest.mark.parametrize("statement", [
+    "import importlib as lib\nlib.import_module('qplot.windows.main')",
+    "from importlib import import_module as load\nload('qplot.windows')",
+    "__import__('qplot.windows._plot_actions')",
+    "import importlib\nimportlib.import_module('..windows', 'qplot.tools')",
+])
+def test_literal_dynamic_window_imports_cannot_bypass_layering(statement):
+    path = "src/qplot/tools/planner.py"
+    assert len(analyse_source(statement, path).layering) == 1
+    assert not analyse_source(statement, WINDOW).layering
+    assert not analyse_source(statement.replace("windows", "tools"), path).layering
+    assert not analyse_source("service.import_module('qplot.windows')", path).layering
 
 
 def test_layering_violation_blocks_initial_baseline(tmp_path):

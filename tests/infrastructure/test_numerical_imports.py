@@ -34,7 +34,7 @@ import importlib
 import importlib.abc
 import sys
 
-blocked = {'qcodes', 'PyQt6', 'pyqtgraph', 'pandas', 'matplotlib', 'sqlite3', 'apsw', 'qplotter_native'}
+blocked = {'qcodes', 'PyQt6', 'pyqtgraph', 'pandas', 'matplotlib', 'sqlite3', 'apsw', 'qplot_native'}
 
 class NoApplicationDependencies(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
@@ -42,6 +42,13 @@ class NoApplicationDependencies(importlib.abc.MetaPathFinder):
             raise AssertionError(f'Numerical import attempted {fullname}')
 
 sys.meta_path.insert(0, NoApplicationDependencies())
+for name in sorted(blocked):
+    try:
+        importlib.import_module(name)
+    except AssertionError as error:
+        assert str(error) == f'Numerical import attempted {name}'
+    else:
+        raise AssertionError(f'Import guard failed for {name}')
 importlib.import_module(sys.argv[1])
 if sys.argv[1] == 'qplot.tools.plot_processing':
     # Exercise the boundary as well as its imports: a real pipeline must not

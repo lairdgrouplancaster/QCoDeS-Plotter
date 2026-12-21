@@ -13,7 +13,9 @@ of other objects are only reported.
 
 import argparse
 import ast
+import importlib.util
 import json
+import subprocess
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -181,6 +183,7 @@ class ImportBindings:
 
     module_like: set[str] = field(default_factory=set)
     third_party: set[str] = field(default_factory=set)
+    targets: dict[str, str] = field(default_factory=dict)
 
 
 def _import_bindings(tree, current_module, is_package) -> ImportBindings:
@@ -194,6 +197,7 @@ def _import_bindings(tree, current_module, is_package) -> ImportBindings:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 bound = alias.asname or alias.name.split(".")[0]
+                bindings.targets[bound] = alias.name if alias.asname else bound
                 bindings.module_like.add(bound)
                 if alias.name.split(".")[0] != "qplot":
                     bindings.third_party.add(bound)
@@ -202,6 +206,7 @@ def _import_bindings(tree, current_module, is_package) -> ImportBindings:
             from_qplot = source.split(".")[0] == "qplot"
             for alias in node.names:
                 bound = alias.asname or alias.name
+                bindings.targets[bound] = f"{source}.{alias.name}"
                 if not (from_qplot and alias.name[:1].isupper()):
                     bindings.module_like.add(bound)
                 if not from_qplot:
@@ -238,6 +243,29 @@ def _is_class_dispatch(call: ast.Call, bindings: ImportBindings) -> bool:
     )
 
 
+def _call_target(call: ast.Call, imports: dict[str, str]) -> str:
+    parts = _dotted_name(call.func)
+    if not parts:
+        return ""
+    return ".".join([imports.get(parts[0], parts[0]), *parts[1:]])
+
+
+def _literal_import(call: ast.Call, bindings: ImportBindings) -> str | None:
+    target = _call_target(call, bindings.targets)
+    if target not in {"__import__", "builtins.__import__", "importlib.import_module"}:
+        return None
+    name = _constant_string(_argument(call, 0, "name"))
+    if name and name.startswith(".") and target == "importlib.import_module":
+        package = _constant_string(_argument(call, 1, "package"))
+        if not package:
+            return None
+        try:
+            return importlib.util.resolve_name(name, package)
+        except ImportError:
+            return None
+    return name
+
+
 def analyse_source(source: str, relative_path: str) -> FileReport:
     """Count every ratchet metric in one source file."""
     tree = ast.parse(source, filename=relative_path)
@@ -268,6 +296,8 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
                 counts["foreign-private-access"] += 1
         elif isinstance(node, ast.Call):
             _count_call(node, counts, imported, relative_path)
+            if target := _literal_import(node, bindings):
+                _count_import(target, node, source_package, report, relative_path)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             if id(node) not in excluded_strings and any(
                 mode in node.value for mode in SQLITE_MODES
@@ -939,6 +969,138 @@ def _report_increases(increases, located) -> None:
     print(GUIDANCE, file=sys.stderr)
 
 
+# Key each operation by its lexical owner, independently of line movement.
+# Reuse the frozen write and patch predicates. Reads remain advisory.
+REVIEW_CALLS = frozenset({
+    "sqlite3.connect", "apsw.Connection", "os.remove", "os.unlink",
+    "os.rename", "os.replace", "os.link", "shutil.move", "shutil.rmtree",
+})
+
+
+def _review_call(node: ast.Call, bindings: SuiteBindings) -> str | None:
+    target = _call_target(node, bindings.imported)
+    if target in REVIEW_CALLS or (
+        target.startswith("qcodes.")
+        and target.rpartition(".")[2].startswith(("connect", "initialise_or_create_database_at", "load_"))
+    ):
+        return target
+    func = node.func
+    if isinstance(func, ast.Attribute) and (
+        func.attr in {"unlink", "rename"}
+        or (func.attr == "replace" and len(node.args) == 1 and not node.keywords)
+    ):
+        return ast.unparse(func)
+    return None
+
+
+def _mutation_target(call: ast.Call, name: str) -> str:
+    """Distinguish owners of the same member without recording assigned values."""
+    func = call.func
+    if _builtin_name(func) in {"setattr", "delattr"} or (
+        isinstance(func, ast.Attribute)
+        and func.attr in MONKEYPATCH_ATTRIBUTE_METHODS | MONKEYPATCH_ITEM_METHODS | {"object", "dict"}
+    ):
+        receiver = _argument(call, 0, "target") or _argument(call, 0, "dic")
+        if receiver is not None and not isinstance(receiver, ast.Constant):
+            return f"{ast.unparse(receiver)}.{name}"
+    return name
+
+
+def _ownership_sites(path: str, source: str, modules: frozenset[str]):
+    tree = ast.parse(source, filename=path)
+    test = path.startswith(f"{TEST_ROOT}/")
+    bindings = _test_bindings(tree, modules)
+    if not test:
+        # An imported helper in production is not a test replacement target.
+        bindings.private_names.clear()
+
+    def walk(node, scope, aliases):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            scope = f"{scope}.{node.name}" if scope else node.name
+            aliases = {}
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                aliases.pop(target.id, None)
+                if isinstance(node.value, ast.Attribute) and _has_private_segment(node.value, bindings):
+                    aliases[target.id] = ast.unparse(node.value)
+
+        for kind, name in _test_node_findings(node, bindings):
+            if kind not in (PRIVATE_WRITE, PRIVATE_MONKEYPATCH):
+                continue
+            if isinstance(node, ast.Call):
+                operation = ast.unparse(node.func)
+                target = _mutation_target(node, name)
+            else:
+                operation = type(node.ctx).__name__
+                target = ast.unparse(node)
+            yield (scope, kind.removeprefix("test-"), operation, target), node.lineno
+
+        if isinstance(node, ast.Attribute | ast.Subscript) and _is_write(node, bindings):
+            receiver = node.value
+            if isinstance(receiver, ast.Name):
+                if receiver.id in aliases:
+                    yield (scope, "alias-write", type(node.ctx).__name__, aliases[receiver.id]), node.lineno
+                elif test and isinstance(node, ast.Attribute) and (
+                    receiver.id in bindings.module_imports
+                    or bindings.imported.get(receiver.id) in modules
+                ) and not _has_private_segment(node, bindings):
+                    yield (scope, "module-replacement", "assign", ast.unparse(node)), node.lineno
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (isinstance(func, ast.Attribute) and func.attr in MUTATORS
+                    and isinstance(func.value, ast.Name) and func.value.id in aliases):
+                yield (scope, "alias-mutation", func.attr, aliases[func.value.id]), node.lineno
+            if not test and (target := _review_call(node, bindings)):
+                yield (scope, "review", "file or database operation", target), node.lineno
+
+        for child in ast.iter_child_nodes(node):
+            yield from walk(child, scope, aliases)
+
+    yield from walk(tree, "", {})
+
+
+def new_ownership_sites(path: str, before: str, after: str, modules: frozenset[str]):
+    """Report new operations, even when deletions offset their per-file counts."""
+    previous = Counter(key for key, _ in _ownership_sites(path, before, modules))
+    errors, review = [], []
+    for key, line in _ownership_sites(path, after, modules):
+        if previous[key]:
+            previous[key] -= 1
+            continue
+        owner, kind, operation, target = key
+        message = f"{path}:{line}: {owner or '<module>'}: {kind} {operation} {target}"
+        (review if kind == "review" else errors).append(message)
+    return errors, review
+
+
+def compare_ownership(root: Path, base: str) -> list[str]:
+    """Read the base blobs directly from Git, without executing base code."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root).decode("utf-8")
+
+    commit = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+    directories = (SOURCE_ROOT, TEST_ROOT)
+    changed = git("diff", "--no-renames", "--name-only", "-z", "--diff-filter=AMT",
+                  commit, "--", *directories)
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", *directories)
+    previous = set(git("ls-tree", "-r", "--name-only", "-z", commit, "--", *directories).split("\0"))
+    modules = qplot_modules(root, list((root / SOURCE_ROOT).rglob("*.py")))
+    violations = []
+    for path in sorted(set((changed + untracked).split("\0"))):
+        if not path.endswith(".py"):
+            continue
+        before = git("show", f"{commit}:{path}") if path in previous else ""
+        after = (root / path).read_text(encoding="utf-8")
+        errors, review = new_ownership_sites(path, before, after, modules)
+        violations.extend(errors)
+        for item in review:
+            print(f"Review access and lifetime: {item}")
+    return violations
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -946,6 +1108,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--baseline", type=Path, help=f"default: <root>/{DEFAULT_BASELINE}"
+    )
+    parser.add_argument(
+        "--base-commit", help="compare ownership sites in changed files with this Git revision",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -967,7 +1132,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         survey = collect(args.root)
-    except (OSError, ValueError) as error:
+        if args.base_commit:
+            violations = compare_ownership(args.root, args.base_commit)
+            if violations:
+                print("New ownership violations relative to the base commit:", file=sys.stderr)
+                for violation in violations:
+                    print(f"  {violation}", file=sys.stderr)
+                return 1
+    except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
         print(f"Architecture ratchet failed: {error}", file=sys.stderr)
         return 1
     current, layering = survey.counts, survey.layering

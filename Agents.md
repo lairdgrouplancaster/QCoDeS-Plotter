@@ -76,6 +76,17 @@ one owner.** Fix a shared rule at its source even when a local patch is shorter.
    Avoid speculative abstractions and unrelated refactoring. Update the
    architecture guide when responsibilities move.
 
+For each changed rule, identify the owner and consumers and test an observable
+case that would expose disagreement. Explain intentional differences between
+similar paths. For numerical changes, compare equivalent routes against an
+independent small example. For database changes, name the continuity rule and
+writable paths and test changes between approval, staging and publication.
+
+For new background work, identify who admits, cancels, publishes and retires
+it. Test replacement during a callback and failure during cleanup. Keep checks
+on both sides of callbacks that can replace work. When removing tracked files,
+check CI, packaging and documentation inventories from a clean checkout.
+
 ## Architecture ratchet
 
 `qplot.datahandling`, `qplot.tools` and `qplot.configuration` must never import
@@ -94,6 +105,12 @@ own private fields but must respect inherited production state. Inject
 collaborators through a public constructor or factory. To replace a module
 name, use monkeypatch on the public name where it is looked up, even in a
 private module. Never assign the replacement directly.
+
+Aliases, inherited fields, returned containers and test helpers do not confer
+mutation rights. Never exchange one ratchet violation for another. When
+changing the checker or its baseline, also run the ratchet. Include
+`--base-commit <base SHA>` to check new mutations and review changes to file
+access before submitting a PR.
 
 After changes to `src/qplot/` or `tests/`, run
 `python scripts/check_architecture_ratchet.py`. On branches predating the

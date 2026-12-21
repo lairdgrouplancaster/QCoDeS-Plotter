@@ -90,7 +90,7 @@ jobs:
           args=()
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             git show "${BASE_SHA:?}:scripts/architecture_baseline.json" > "$RUNNER_TEMP/base.json"
-            args=(--compare-with "$RUNNER_TEMP/base.json")
+            args=(--compare-with "$RUNNER_TEMP/base.json" --base-commit "$BASE_SHA")
           fi
           python scripts/check_architecture_ratchet.py "${args[@]}"
 
