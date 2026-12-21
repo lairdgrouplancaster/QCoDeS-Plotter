@@ -257,6 +257,7 @@ def test_runner_allocations_stay_within_the_documented_budget():
 
 
 ROUTINE_PATHS = (
+    "scripts/architecture_baseline.json",
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/testing.md", "docs/assets/example.png",
     "src/qplot/windows/plot3d.py", "src/qplot/windows/_preferences.py",
     "src/qplot/tools/plot_processing.py", "src/qplot/configuration/config_schema.json",
@@ -277,6 +278,7 @@ INTERMEDIATE_PATHS = (
     "MANIFEST.in", "mkdocs.yml", "AGENTS.md",
 )
 COMPREHENSIVE_PATHS = (
+    "scripts/check_architecture_ratchet.py", "scripts/architecture_baseline.json.bak",
     # Native reader, database access and source protection.
     "native/src/qplot_native/reader.c", "native/README.md",
     "src/qplot/datahandling/trusted_live.py", "src/qplot/datahandling/_trusted_live_helper.py",

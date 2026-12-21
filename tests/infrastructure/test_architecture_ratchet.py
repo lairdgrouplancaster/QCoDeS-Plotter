@@ -216,6 +216,24 @@ def test_new_file_with_violations_fails(tmp_path, capsys):
     )
 
 
+@pytest.mark.parametrize("previous", [0, 1, 2, 3])
+def test_pr_baseline_cannot_raise_even_when_code_matches(tmp_path, capsys, previous):
+    root = project(tmp_path)
+    before = {"src/qplot/deleted.py": {"self-dict-get": 4}}
+    if previous:
+        before[WINDOW] = {"self-getattr-default": previous}
+    base = write_baseline(root / "base", before)
+    write_baseline(root, {WINDOW: {"self-getattr-default": 2}})
+    result = run(root, "--compare-with", str(base))
+    if previous < 2:
+        assert result == 1
+        error = capsys.readouterr().err
+        assert "PR base" in error
+        assert f"{WINDOW}: self-getattr-default: baseline {previous}, current 2" in error
+    else:
+        assert result == 0
+
+
 def test_decrease_demands_update(tmp_path, capsys):
     root = project(tmp_path)
     write_baseline(root, {WINDOW: {"self-getattr-default": 3}})

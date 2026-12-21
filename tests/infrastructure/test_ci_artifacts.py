@@ -140,6 +140,11 @@ def test_ruff_runs_before_artifact_builds_and_remains_required(workflow):
     lint = text.split('  lint:\n', 1)[1].split('\n  application-artifacts:', 1)[0]
     assert 'needs:' not in lint
     assert 'python -m ruff check .' in lint
+    assert 'fetch-depth: 2' in lint
+    assert 'github.event.pull_request.base.sha' in lint
+    assert 'git show "${BASE_SHA:?}:scripts/architecture_baseline.json"' in lint
+    assert '--compare-with "$RUNNER_TEMP/base.json"' in lint
+    assert 'python scripts/check_architecture_ratchet.py "${args[@]}"' in lint
     assert 'download-artifact' not in lint
     required = text.split('  required-checks:\n', 1)[1]
     assert 'needs: [lint,' in required

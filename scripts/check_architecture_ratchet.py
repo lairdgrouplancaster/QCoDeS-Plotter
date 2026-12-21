@@ -3,8 +3,8 @@
 Each source and test file's pattern counts are compared with a committed
 baseline. A count above its baseline fails, as does a count below it, so that
 improvements are recorded with ``--update``. ``--update`` only lowers counts or
-removes entries; raising one needs a deliberate, reviewed edit of the baseline
-file. Packages other than qplot.windows must never import qplot.windows.
+removes entries. CI also rejects increases relative to the PR base.
+Packages other than qplot.windows must never import qplot.windows.
 
 In tests, writes to other objects' private attributes, monkeypatching of
 private names and defaulted lookups of private names are frozen. Private reads
@@ -935,11 +935,7 @@ def _report_increases(increases, located) -> None:
         print("Findings in each rising test file and metric:", file=sys.stderr)
         for line in located:
             print(f"  {line}", file=sys.stderr)
-    print(
-        "A renamed file must have its baseline entry moved by hand in the same "
-        "change.",
-        file=sys.stderr,
-    )
+    print("A renamed file starts with a zero baseline. Clear counted patterns before the move.", file=sys.stderr)
     print(GUIDANCE, file=sys.stderr)
 
 
@@ -952,6 +948,10 @@ def main(argv: list[str] | None = None) -> int:
         "--baseline", type=Path, help=f"default: <root>/{DEFAULT_BASELINE}"
     )
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--compare-with", type=Path,
+        help="reject counts above the baseline from the pull request base",
+    )
     mode.add_argument(
         "--update",
         action="store_true",
@@ -994,6 +994,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         baseline = load_baseline(baseline_path)
+        if args.compare_with:
+            raised, _ = compare(load_baseline(args.compare_with), baseline)
+            if raised:
+                print("Architecture baseline counts rose above the PR base:", file=sys.stderr)
+                for line in raised:
+                    print(f"  {line}", file=sys.stderr)
+                return 1
     except (OSError, ValueError) as error:
         print(f"Invalid architecture baseline: {error}", file=sys.stderr)
         return 1
