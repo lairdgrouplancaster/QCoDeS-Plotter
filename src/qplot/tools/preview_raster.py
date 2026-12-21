@@ -25,6 +25,7 @@ from fractions import Fraction
 
 import numpy as np
 
+from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import AxisGeometry
 
 MISSING_CELL_RGB = (230, 230, 230)
@@ -292,3 +293,39 @@ def viridis_rgb_grid(values) -> np.ndarray:
     rgb = _VIRIDIS_TABLE[colour_indices(fractions)]
     rgb[missing] = _MISSING_CELL
     return rgb
+
+
+def preview_values(values) -> np.ndarray:
+    """Convert a bounded, autoscaled preview after preserving relative steps."""
+    values = np.asarray(values)
+    if values.dtype.kind in "iu" and values.size:
+        low, high = int(values.min()), int(values.max())
+        if max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53:
+            return (values - values.min()).astype(float)
+    if values.dtype.kind == "O":
+        finite = numeric_isfinite(values)
+        samples = values[finite].tolist()
+        if samples:
+            low, high = min(samples), max(samples)
+            # Even when both endpoints fit, an exact average halfway between
+            # adjacent floats can disappear if we round before normalisation.
+            magnitude = max(abs(low), abs(high))
+            if ((magnitude >= 2**53 and high - low <= 2**53)
+                    or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
+                result = np.full(values.shape, np.nan)
+                result[finite] = [normalised_position(value, low, high) for value in samples]
+                return result
+    return values.astype(float, copy=False)
+
+
+def relative_preview_signal(values: np.ndarray) -> np.ndarray:
+    """Remove a common offset before averaging adjacent representable samples.
+
+    A midpoint may be unrepresentable in physical units. For autoscaled
+    colours the relative value is sufficient. Subtraction is exact when
+    both endpoints have the same sign and differ by at most a factor of two.
+    """
+    low, high = float(np.nanmin(values)), float(np.nanmax(values))
+    if low < high and high - low <= max(abs(low), abs(high)) / 2:
+        return values - low
+    return values

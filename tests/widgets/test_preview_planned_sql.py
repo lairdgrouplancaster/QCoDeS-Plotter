@@ -15,6 +15,7 @@ from qcodes.dataset.sqlite.database import connect
 from qplot.datahandling import heatmap_reduction
 from qplot.datahandling.readonly import load_by_id_read_only
 from qplot.datahandling.readSQL import get_runs_via_sql
+from qplot.tools import preview_gridding
 from qplot.windows._widgets import preview
 from tests.support.workers.worker_array_heatmaps import (
     heatmap_dataset,
@@ -116,7 +117,7 @@ def test_snapshot_framing_counts_sweep_positions(tmp_path, targets, return_to_fi
 
 
 def _small_scan(tmp_path, monkeypatch, records, shape, size=16, **kwargs):
-    monkeypatch.setattr(preview, "MAX_PREVIEW_GRID_CELLS", 1)
+    monkeypatch.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 1)
     with heatmap_dataset(tmp_path, arrays=False, planned_shape=shape, records=records) as dataset:
         path = tmp_path / "array_heatmap.db"
         metadata = get_runs_via_sql(path)[dataset.run_id]

@@ -23,6 +23,7 @@ from qplot.datahandling.trusted_query_types import (
     TrustedParameterView,
 )
 from qplot.datahandling.trusted_work_scheduler import RenderingOptions, TrustedWorkKind
+from qplot.tools import preview_gridding
 from qplot.windows._widgets import preview as preview_module
 from qplot.windows._widgets.preview import (
     render_displayed_plot_preview,
@@ -82,8 +83,8 @@ def _sql_preview(rows, *, planned_shape, size=40, max_rows=100):
             return render(grid, *args, **options)
 
         with (
-            patch.object(preview_module, "MAX_PREVIEW_ROWS", max_rows),
-            patch.object(preview_module, "MAX_PREVIEW_GRID_CELLS", 4),
+            patch.object(preview_gridding, "MAX_PREVIEW_ROWS", max_rows),
+            patch.object(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4),
             patch.object(preview_module, "render_heatmap_grid_preview", side_effect=capture),
         ):
             result = preview_module._preview_2d(
@@ -222,8 +223,8 @@ def test_large_path_without_an_id_column_does_not_reserve_future_rows(qapplicati
         x, y, z = _descending_rows(3)
         cursor.executemany("INSERT INTO results VALUES (?, ?, ?)", list(zip(y, x, z, strict=True)))
         with (
-            patch.object(preview_module, "MAX_PREVIEW_ROWS", 100),
-            patch.object(preview_module, "MAX_PREVIEW_GRID_CELLS", 4),
+            patch.object(preview_gridding, "MAX_PREVIEW_ROWS", 100),
+            patch.object(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4),
         ):
             grid = preview_module._spatial_mean_preview_grid(
                 cursor, "results", "signal", x_axis="fast_x", y_axis="slow_y", grid_shape=(10, 10), size=40,

@@ -13,6 +13,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 from PyQt6 import QtCore, QtGui, QtTest
 from PyQt6 import QtWidgets as qtw
 
@@ -40,6 +41,7 @@ from qplot.datahandling.trusted_snapshot import (
     TRUSTED_SNAPSHOT_PAGE_MAX_CHILDREN,
     normalize_trusted_snapshot,
 )
+from qplot.tools import preview_gridding
 from qplot.windows._widgets import preview as preview_module
 from qplot.windows._widgets import treeWidgets
 from qplot.windows._widgets.details_tables import (
@@ -1501,18 +1503,16 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         self.assertEqual(acquired_row, measured)
 
     def test_heatmap_preview_does_not_allocate_oversized_grid_shape(self):
-        old_max_cells = preview_module.MAX_PREVIEW_GRID_CELLS
-        preview_module.MAX_PREVIEW_GRID_CELLS = 1
-        try:
-            heatmap = render_heatmap_preview(
-                np.array([0, 1, 0, 1], dtype=float),
-                np.array([0, 0, 1, 1], dtype=float),
-                np.array([0, 255, 0, 0], dtype=float),
-                size=20,
-                grid_shape=(1000, 1000),
-            )
-        finally:
-            preview_module.MAX_PREVIEW_GRID_CELLS = old_max_cells
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 1)
+        heatmap = render_heatmap_preview(
+            np.array([0, 1, 0, 1], dtype=float),
+            np.array([0, 0, 1, 1], dtype=float),
+            np.array([0, 255, 0, 0], dtype=float),
+            size=20,
+            grid_shape=(1000, 1000),
+        )
 
         self.assertEqual(heatmap.width(), 20)
         self.assertEqual(heatmap.height(), 20)
@@ -2468,8 +2468,9 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             conn.close()
 
     def test_preview_sampling_is_limited_without_result_count(self):
-        old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
-        preview_module.MAX_PREVIEW_ROWS = 3
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_ROWS", 3)
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
@@ -2491,11 +2492,11 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             self.assertEqual(signal.tolist(), [0.0, 40.0, 80.0])
         finally:
             conn.close()
-            preview_module.MAX_PREVIEW_ROWS = old_max_preview_rows
 
     def test_1d_preview_samples_only_rows_for_selected_measurement(self):
-        old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
-        preview_module.MAX_PREVIEW_ROWS = 3
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_ROWS", 3)
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
@@ -2530,13 +2531,12 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             self.assertTrue(np.isfinite(signal).all())
         finally:
             conn.close()
-            preview_module.MAX_PREVIEW_ROWS = old_max_preview_rows
 
     def test_2d_preview_reads_complete_modest_known_grid(self):
-        old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
-        old_max_grid_cells = preview_module.MAX_PREVIEW_GRID_CELLS
-        preview_module.MAX_PREVIEW_ROWS = 3
-        preview_module.MAX_PREVIEW_GRID_CELLS = 4
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_ROWS", 3)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4)
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
@@ -2556,7 +2556,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 "results",
                 ["x", "y", "signal"],
                 {"result_count": 4},
-                max_rows=preview_module._preview_2d_row_limit((2, 2)),
+                max_rows=preview_gridding.row_limit((2, 2)),
                 sampling="stratified",
             )
 
@@ -2565,14 +2565,12 @@ class RunDetailsTabsTestCase(unittest.TestCase):
             self.assertEqual(signal.size, 4)
         finally:
             conn.close()
-            preview_module.MAX_PREVIEW_ROWS = old_max_preview_rows
-            preview_module.MAX_PREVIEW_GRID_CELLS = old_max_grid_cells
 
     def test_large_known_grid_preview_uses_spatial_means_independent_of_row_order(self):
-        old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
-        old_max_grid_cells = preview_module.MAX_PREVIEW_GRID_CELLS
-        preview_module.MAX_PREVIEW_ROWS = 16
-        preview_module.MAX_PREVIEW_GRID_CELLS = 4
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_ROWS", 16)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4)
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
@@ -2616,8 +2614,6 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                     grids.append(preview["image"])
         finally:
             conn.close()
-            preview_module.MAX_PREVIEW_ROWS = old_max_preview_rows
-            preview_module.MAX_PREVIEW_GRID_CELLS = old_max_grid_cells
 
         for grid in grids:
             self.assertEqual(grid.shape, (4, 4))
@@ -2625,10 +2621,10 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         np.testing.assert_array_equal(grids[0], grids[1])
 
     def test_large_partial_preview_preserves_unmeasured_grid_area(self):
-        old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
-        old_max_grid_cells = preview_module.MAX_PREVIEW_GRID_CELLS
-        preview_module.MAX_PREVIEW_ROWS = 16
-        preview_module.MAX_PREVIEW_GRID_CELLS = 4
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_ROWS", 16)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4)
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
@@ -2667,8 +2663,6 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 )
         finally:
             conn.close()
-            preview_module.MAX_PREVIEW_ROWS = old_max_preview_rows
-            preview_module.MAX_PREVIEW_GRID_CELLS = old_max_grid_cells
 
         grid = preview["image"]
         self.assertEqual(grid.shape, (4, 4))
@@ -2676,10 +2670,10 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         self.assertTrue(np.isnan(grid[3:]).all())
 
     def test_large_preview_without_shape_uses_spatial_means(self):
-        old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
-        old_max_grid_cells = preview_module.MAX_PREVIEW_GRID_CELLS
-        preview_module.MAX_PREVIEW_ROWS = 16
-        preview_module.MAX_PREVIEW_GRID_CELLS = 4
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_ROWS", 16)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4)
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
@@ -2722,8 +2716,6 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                     grids.append(preview["image"])
         finally:
             conn.close()
-            preview_module.MAX_PREVIEW_ROWS = old_max_preview_rows
-            preview_module.MAX_PREVIEW_GRID_CELLS = old_max_grid_cells
 
         for grid in grids:
             self.assertEqual(grid.shape, (4, 4))
@@ -2731,10 +2723,10 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         np.testing.assert_array_equal(grids[0], grids[1])
 
     def test_large_preview_falls_back_to_streaming_spatial_means(self):
-        old_max_preview_rows = preview_module.MAX_PREVIEW_ROWS
-        old_max_grid_cells = preview_module.MAX_PREVIEW_GRID_CELLS
-        preview_module.MAX_PREVIEW_ROWS = 16
-        preview_module.MAX_PREVIEW_GRID_CELLS = 4
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_ROWS", 16)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4)
         conn = sqlite3.connect(":memory:")
         try:
             cursor = conn.cursor()
@@ -2786,8 +2778,6 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                     grids.append(preview["image"])
         finally:
             conn.close()
-            preview_module.MAX_PREVIEW_ROWS = old_max_preview_rows
-            preview_module.MAX_PREVIEW_GRID_CELLS = old_max_grid_cells
 
         self.assertEqual(logged.call_count, 2)
         for grid in grids:
@@ -2796,18 +2786,16 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         np.testing.assert_array_equal(grids[0], grids[1])
 
     def test_sampled_2d_preview_bins_to_avoid_sparse_grid_artifacts(self):
-        old_samples_per_cell = preview_module.PREVIEW_SAMPLES_PER_CELL
-        preview_module.PREVIEW_SAMPLES_PER_CELL = 4
-        try:
-            _, y_centres, grid = preview_module._binned_preview_grid(
-                np.arange(20, dtype=float),
-                np.zeros(20, dtype=float),
-                np.arange(20, dtype=float),
-                size=20,
-                grid_shape=(20, 20),
-            )
-        finally:
-            preview_module.PREVIEW_SAMPLES_PER_CELL = old_samples_per_cell
+        settings = pytest.MonkeyPatch()
+        self.addCleanup(settings.undo)
+        settings.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 1)
+        _, y_centres, grid = preview_gridding.sampled_grid(
+            np.arange(20, dtype=float),
+            np.zeros(20, dtype=float),
+            np.arange(20, dtype=float),
+            size=20,
+            grid_shape=(20, 20),
+        )
 
         self.assertLessEqual(grid.size, 5)
         # The single slow value keeps one exact row rather than an empty bin.

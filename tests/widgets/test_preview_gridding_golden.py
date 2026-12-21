@@ -20,6 +20,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+from qplot.tools import preview_gridding
 from qplot.windows._widgets import preview
 from tests.support.tools.golden_grids import (
     assert_golden,
@@ -93,10 +94,10 @@ def preview_record(case_name, route):
         stack.enter_context(patch.object(preview, "render_heatmap_grid_preview", capture))
         if route in {"binned", "binned_planned"}:
             # Reject the planned and unique grids so the binned path runs.
-            stack.enter_context(patch.object(preview, "MAX_PREVIEW_GRID_CELLS", 1))
+            stack.enter_context(patch.object(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 1))
         if route == "binned":
             # One sample per bin leaves empty bins, which must stay missing.
-            stack.enter_context(patch.object(preview, "PREVIEW_SAMPLES_PER_CELL", 1))
+            stack.enter_context(patch.object(preview_gridding, "PREVIEW_SAMPLES_PER_CELL", 1))
         if route in {"fixed", "binned_planned", "unbounded_planned"}:
             grid_shape = _planned_shape(case, x, y, z)
         preview.render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=grid_shape)

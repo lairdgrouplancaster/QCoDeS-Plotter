@@ -544,8 +544,10 @@ be tested without constructing Qt widgets.
 thumbnails. It also handles preview selection and drag payloads. Trusted
 sessions receive decoded Stage 5C images from the bridge; retained compatibility
 paths may still use the bounded legacy preview queue. For heatmaps it keeps the
-SQL access, cell formation and QImage assembly; the display policy is in
-`tools/preview_raster.py` (see [Heatmap preview semantics](#heatmap-preview-semantics)).
+SQL access and QImage assembly. `tools/preview_gridding.py` owns the sampled
+grid, row and cell budgets and spatial grid dimensions. `tools/preview_raster.py`
+owns precision-preserving conversion and display policy (see
+[Heatmap preview semantics](#heatmap-preview-semantics)).
 
 `_widgets/_preview_controller.py` owns that snapshot preview queue, priorities,
 worker sessions, generation changes and deferred starts. Widget observations of

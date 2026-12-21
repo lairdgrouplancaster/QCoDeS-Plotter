@@ -40,13 +40,7 @@ from qplot.datahandling.readonly import (
 )
 from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
-from qplot.tools.heatmap_gridding import (
-    axis_cell_indices,
-    exact_axis_indices,
-    mean_grid,
-    planned_axis_groupings,
-    unique_coordinate_grid,
-)
+from qplot.tools import preview_gridding
 from qplot.tools.preview_raster import (
     ASCENDING,
     MIN_DIRECTION_VALUES,
@@ -54,8 +48,8 @@ from qplot.tools.preview_raster import (
     direction_from_ends,
     display_grid,
     normalised_position,
-    planned_axis_frame,
-    sweep_direction,
+    preview_values,
+    relative_preview_signal,
     viridis_rgb_grid,
 )
 
@@ -90,10 +84,7 @@ UNLOADED_PREVIEW_STYLE = (
 )
 PREVIEW_HEIGHT_PADDING = 48
 COLLAPSE_MINIMUM_RATIO = 0.25
-MAX_PREVIEW_ROWS = 50_000
-MAX_PREVIEW_GRID_CELLS = 250_000
 MAX_PREVIEW_DEPENDENCIES = 8_192
-PREVIEW_SAMPLES_PER_CELL = 4
 PREVIEW_ROWID_CHUNK = 900
 PREVIEW_MAX_ACTIVE_WORKERS = 2
 PREVIEW_SQL_PROGRESS_OPCODES = 1_000
@@ -2014,7 +2005,7 @@ def _preview_2d(
         table_name,
         [axes[1], axes[0], parameter],
         metadata,
-        max_rows=_preview_2d_row_limit(grid_shape),
+        max_rows=preview_gridding.row_limit(grid_shape),
         sampling="stratified",
         )
     image = render_heatmap_preview(
@@ -2031,29 +2022,6 @@ def _preview_2d(
         "title": _preview_title(parameter, axes),
         "image": image,
         }
-
-
-def _preview_values(values):
-    """Convert a bounded, autoscaled preview after preserving relative steps."""
-    values = np.asarray(values)
-    if values.dtype.kind in "iu" and values.size:
-        low, high = int(values.min()), int(values.max())
-        if max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53:
-            return (values - values.min()).astype(float)
-    if values.dtype.kind == "O":
-        finite = numeric_isfinite(values)
-        samples = values[finite].tolist()
-        if samples:
-            low, high = min(samples), max(samples)
-            # Even when both endpoints fit, an exact average halfway between
-            # adjacent floats can disappear if we round before normalisation.
-            magnitude = max(abs(low), abs(high))
-            if ((magnitude >= 2**53 and high - low <= 2**53)
-                    or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
-                result = np.full(values.shape, np.nan)
-                result[finite] = [normalised_position(value, low, high) for value in samples]
-                return result
-    return values.astype(float, copy=False)
 
 
 def render_displayed_plot_preview(worker, parameter, size):
@@ -2134,25 +2102,12 @@ def _plot_cell_centres(axis_data, shape):
     return centres("x", shape[1]), centres("y", shape[0])
 
 
-def _preview_2d_row_limit(grid_shape):
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None:
-        return MAX_PREVIEW_ROWS
-
-    rows, columns = shape
-    grid_cells = rows * columns
-    if grid_cells <= MAX_PREVIEW_GRID_CELLS:
-        return max(MAX_PREVIEW_ROWS, grid_cells)
-
-    return MAX_PREVIEW_ROWS
-
-
 def render_sparkline_preview(x, y, size=PREVIEW_SIZE):
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
-    x = _preview_values(x)
-    y = _preview_values(y)
+    x = preview_values(x)
+    y = preview_values(y)
     valid = np.isfinite(x) & np.isfinite(y)
     x = x[valid]
     y = y[valid]
@@ -2202,61 +2157,15 @@ def render_sparkline_preview(x, y, size=PREVIEW_SIZE):
     return image
 
 
-def _relative_preview_signal(values):
-    """Remove a common offset before averaging adjacent representable samples.
-
-    A midpoint may be unrepresentable in physical units. For autoscaled
-    colours the relative value is sufficient. Subtraction is exact when
-    both endpoints have the same sign and differ by at most a factor of two.
-    """
-    low, high = float(np.nanmin(values)), float(np.nanmax(values))
-    if low < high and high - low <= max(abs(low), abs(high)) / 2:
-        return values - low
-    return values
-
-
 def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
-    image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
-    image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
-
-    x = _preview_values(x)
-    y = _preview_values(y)
-    z = _preview_values(z)
-    located = np.isfinite(x) & np.isfinite(y)
-    if not np.any(located & np.isfinite(z)):
+    cells = preview_gridding.sampled_grid(
+        x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled,
+    )
+    if cells is None:
+        image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
+        image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
         return image
-
-    # Every located row places its coordinates and sweep direction, so a row
-    # whose readings are all non-finite keeps its place and stays missing.
-    # Only the means need finite readings; the others become NaN.
-    x = x[located]
-    y = y[located]
-    z = z[located]
-    measured = np.isfinite(z)
-    z = np.where(measured, z, np.nan)
-    z[measured] = _relative_preview_signal(z[measured])
-
-    cells = _fixed_heatmap_grid(
-        x,
-        y,
-        z,
-        grid_shape,
-        max_cells=MAX_PREVIEW_GRID_CELLS,
-        check_cancelled=check_cancelled,
-        )
-    if cells is None:
-        cells = _unique_axis_heatmap_grid(
-            x,
-            y,
-            z,
-            max_cells=MAX_PREVIEW_GRID_CELLS,
-            check_cancelled=check_cancelled,
-            )
-    if cells is None:
-        cells = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
-
-    x_centres, y_centres, grid = cells
-    return render_heatmap_grid_preview(grid, size=size, x=x_centres, y=y_centres)
+    return render_heatmap_grid_preview(cells.values, size=size, x=cells.x, y=cells.y)
 
 
 def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=None, y=None):
@@ -2269,11 +2178,11 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=N
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
-    grid = _preview_values(grid)
+    grid = preview_values(grid)
     if grid.size == 0 or np.all(np.isnan(grid)):
         return image
 
-    grid = _relative_preview_signal(grid)
+    grid = relative_preview_signal(grid)
     if not projected:
         grid = display_grid(grid, size, x=x, y=y)
     rgb = viridis_rgb_grid(grid)
@@ -2306,7 +2215,7 @@ def _aggregate_large_heatmap_preview(
         axes=None,
         check_cancelled=lambda: None,
         ):
-    shape = _normalise_grid_shape(grid_shape)
+    shape = preview_gridding.normalise_grid_shape(grid_shape)
     if not _preview_requires_spatial_aggregation(
             cursor,
             table_name,
@@ -2344,11 +2253,11 @@ def _preview_requires_spatial_aggregation(
         metadata,
         grid_shape,
         ):
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is not None and shape[0] * shape[1] > MAX_PREVIEW_GRID_CELLS:
+    shape = preview_gridding.normalise_grid_shape(grid_shape)
+    if shape is not None and shape[0] * shape[1] > preview_gridding.MAX_PREVIEW_GRID_CELLS:
         return True
 
-    row_limit = _preview_2d_row_limit(shape)
+    row_limit = preview_gridding.row_limit(shape)
     if _metadata_result_count(metadata) > row_limit:
         return True
 
@@ -2374,7 +2283,7 @@ def _spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled
     if not means:
         return None
     grid = np.full(full_shape, np.nan)
-    grid[np.asarray(ys) + row_offset, np.asarray(xs) + column_offset] = _preview_values(
+    grid[np.asarray(ys) + row_offset, np.asarray(xs) + column_offset] = preview_values(
         np.asarray(means, dtype=object))
     return grid
 
@@ -2403,7 +2312,7 @@ def _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, *, check
         if number % 1024 == 0:
             check_cancelled()
         grid[key] = total / int(counts[key])
-    return _preview_values(grid)
+    return preview_values(grid)
 
 
 def _preview_axis_group(column, low, high, count, bins):
@@ -2436,7 +2345,7 @@ def _spatial_preview_aggregation_setup(
     x_min, x_max, x_count, y_min, y_max, y_count, observations = cursor.fetchone()
     if not x_count or not y_count:
         return None
-    shape = _normalise_grid_shape(grid_shape)
+    shape = preview_gridding.normalise_grid_shape(grid_shape)
 
     expressions = (None, None)
     axes = (None, None)
@@ -2468,7 +2377,7 @@ def _spatial_preview_aggregation_setup(
         direction(y, expressions[1], y_count, shape[0] if shape else 0),
         direction(x, expressions[0], x_count, shape[1] if shape else 0),
     )
-    (full_shape, (rows, columns)), offsets = _spatial_preview_grid_shapes(
+    (full_shape, (rows, columns)), offsets = preview_gridding.spatial_grid_shapes(
         shape, observed_rows=y_count, observed_columns=x_count, size=size, directions=directions,
     )
 
@@ -2519,196 +2428,17 @@ def _sql_sweep_direction(cursor, table, position, valid, distinct_count, binding
     return direction_from_ends(first, latest, distinct_count)
 
 
-def _spatial_preview_grid_shapes(
-        grid_shape,
-        *,
-        observed_rows,
-        observed_columns,
-        size,
-        directions=(ASCENDING, ASCENDING),
-        ):
-    """Return the displayed and aggregated shapes and the aggregate's offset.
-
-    ``directions`` are the (row, column) sweep directions; they only matter
-    for an axis that has not yet covered its planned extent.
-    """
-    max_cells = min(MAX_PREVIEW_ROWS, max(1, int(size) * int(size)))
-    observed_shape = (int(observed_rows), int(observed_columns))
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None:
-        target_shape = _preview_bin_shape(
-            observed_shape,
-            size,
-            max_cells=max_cells,
-            )
-        return (target_shape, target_shape), (0, 0)
-
-    full_shape = _preview_bin_shape(shape, size, max_cells=max_cells)
-    aggregate_shape = (
-        _covered_preview_bin_count(observed_rows, shape[0], full_shape[0]),
-        _covered_preview_bin_count(observed_columns, shape[1], full_shape[1]),
-        )
-    frames = [
-        planned_axis_frame(covered, target, direction)
-        for covered, target, direction in zip(aggregate_shape, full_shape, directions, strict=True)
-    ]
-    displayed = tuple(frame.length for frame in frames)
-    offsets = tuple(frame.offset for frame in frames)
-    return (displayed, aggregate_shape), offsets
-
-
-def _covered_preview_bin_count(observed_count, planned_count, target_count):
-    observed_count = max(1, int(observed_count))
-    planned_count = max(1, int(planned_count))
-    target_count = max(1, int(target_count))
-    covered = (
-        observed_count * target_count + planned_count - 1
-        ) // planned_count
-    return min(target_count, max(1, covered))
-
-
-def _measured_mean_grid(shape, rows, columns, z, check_cancelled):
-    """Average the finite readings per cell; cells with none stay NaN."""
-    measured = np.isfinite(z)
-    return mean_grid(
-        shape, rows[measured], columns[measured], z[measured],
-        check_cancelled=check_cancelled, occupied_only=True,
-    )
-
-
-def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=lambda: None):
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None or (max_cells is not None and shape[0] * shape[1] > max_cells):
-        return None
-    xs, ys = np.unique(x), np.unique(y)
-    x_cells, y_cells = (xs, exact_axis_indices(x, xs)), (ys, exact_axis_indices(y, ys))
-    if xs.size > shape[1] or ys.size > shape[0]:
-        # Read-back coordinates can exceed the plan. Group them to the planned
-        # setpoints as the plot does; anything else cannot be placed in
-        # acquisition order, so leave it to the unique or binned grid.
-        groupings = planned_axis_groupings(
-            (xs, ys), (shape[1], shape[0]), observations=int(x.size), coordinates=(x, y),
-            check_cancelled=check_cancelled,
-        )
-        if any(grouping.attempted and grouping.groups is None for grouping in groupings):
-            return None
-        x_groups, y_groups = groupings[0].groups, groupings[1].groups
-        if x_groups is not None:
-            x_cells = (x_groups.centres, x_groups.indices(x))
-        if y_groups is not None:
-            y_cells = (y_groups.centres, y_groups.indices(y))
-    (x_centres, column_index), (y_centres, row_index) = x_cells, y_cells
-    # Unmeasured planned cells are reserved at the end each sweep has not
-    # reached yet; with an unknown direction, only the acquired extent shows.
-    rows = planned_axis_frame(y_centres.size, shape[0], sweep_direction(row_index))
-    columns = planned_axis_frame(x_centres.size, shape[1], sweep_direction(column_index))
-    grid = _measured_mean_grid(
-        (rows.length, columns.length),
-        row_index + rows.offset,
-        column_index + columns.offset,
-        z, check_cancelled,
-    )
-    # Unmeasured planned cells have no coordinates yet; such an axis is
-    # drawn in index order.
-    return (
-        x_centres if columns.length == x_centres.size else None,
-        y_centres if rows.length == y_centres.size else None,
-        grid,
-    )
-
-
-def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: None):
-    xs, ys = np.unique(x), np.unique(y)
-    if not xs.size or not ys.size or xs.size * ys.size > max_cells:
-        return None
-    # The axes include located rows without a reading; their cells stay NaN.
-    measured = np.isfinite(z)
-    grid = unique_coordinate_grid(
-        x[measured], y[measured], z[measured], unique=(xs, ys),
-        check_cancelled=check_cancelled, occupied_only=True,
-    )
-    return grid.x, grid.y, grid.values
-
-
-def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
-    """Bin by sample density; return the cell centres and the mean grid.
-
-    As in the plot, an axis whose distinct coordinates fit its bins keeps
-    them exactly, so sparse bins cannot leave empty stripes between measured
-    rows. Empty bins stay missing: a preview never invents values.
-    """
-    measured = int(np.count_nonzero(np.isfinite(z)))
-    rows, columns = _preview_bin_shape(
-        grid_shape, size, max_cells=max(1, measured // PREVIEW_SAMPLES_PER_CELL),
-    )
-    x_centres, column_index = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
-    y_centres, row_index = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
-    grid = _measured_mean_grid(
-        (y_centres.size, x_centres.size), row_index, column_index, z, check_cancelled,
-    )
-    return x_centres, y_centres, grid
-
-
-def _preview_bin_shape(grid_shape, size, max_cells):
-    size = max(1, int(size))
-    max_cells = max(1, min(int(max_cells), size * size))
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None:
-        rows = size
-        columns = size
-    else:
-        rows, columns = shape
-
-    rows = max(1, min(int(rows), size))
-    columns = max(1, min(int(columns), size))
-    if rows * columns > max_cells:
-        scale = np.sqrt(max_cells / (rows * columns))
-        rows = max(1, int(rows * scale))
-        columns = max(1, int(columns * scale))
-
-    while rows * columns > max_cells:
-        if rows >= columns and rows > 1:
-            rows -= 1
-        elif columns > 1:
-            columns -= 1
-        else:
-            break
-
-    return rows, columns
-
-
-def _normalise_grid_shape(grid_shape):
-    if grid_shape is None:
-        return None
-
-    try:
-        if len(grid_shape) < 2:
-            return None
-    except TypeError:
-        return None
-
-    try:
-        rows = int(grid_shape[0])
-        columns = int(grid_shape[1])
-    except (TypeError, ValueError):
-        return None
-
-    if rows <= 0 or columns <= 0:
-        return None
-    return rows, columns
-
-
 def _preview_grid_shape(metadata, parameter):
     run_description = _json_dict(metadata.get("run_description"))
     shapes = run_description.get("shapes")
     if isinstance(shapes, dict):
         shape = shapes.get(parameter)
-        normalised = _normalise_grid_shape(shape)
+        normalised = preview_gridding.normalise_grid_shape(shape)
         if normalised is not None:
             return normalised
 
     for key in ("setpoint_shape", "point_shape"):
-        normalised = _normalise_grid_shape(metadata.get(key))
+        normalised = preview_gridding.normalise_grid_shape(metadata.get(key))
         if normalised is not None:
             return normalised
 
@@ -2724,7 +2454,7 @@ def _select_arrays(
         sampling="stride",
         eligible_columns=None,
         ):
-    max_rows = int(max_rows or MAX_PREVIEW_ROWS)
+    max_rows = int(max_rows or preview_gridding.MAX_PREVIEW_ROWS)
     count = _metadata_result_count(metadata)
 
     selected_columns = ", ".join(_sqlite_identifier(column) for column in columns)
