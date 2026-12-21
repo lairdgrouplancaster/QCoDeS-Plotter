@@ -9,10 +9,12 @@ import stat
 import sys
 import tempfile
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
+from weakref import WeakSet
 
+from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.file_identity import (
@@ -25,6 +27,7 @@ from qplot.datahandling.file_identity import (
 
 from ._export_names import ExportSuffixPolicy
 from ._export_names import normalize_export_path as normalize_export_path
+from ._export_sources import DatabaseSourceOwner
 from ._small_dialogs import confirm_action
 
 _DATABASE_ARTIFACT_SUFFIXES = ("", *SQLITE_SIDECAR_SUFFIXES)
@@ -419,109 +422,35 @@ def write_export_atomically(
         stage.close()
 
 
-def collect_protected_database_files(
-    owner: object | None,
-) -> ProtectedDatabaseFiles:
-    """Collect current and retained DB artifacts without opening SQLite."""
+_source_owners: WeakSet[DatabaseSourceOwner] = WeakSet()
+
+
+def register_database_source_owner(owner: DatabaseSourceOwner) -> None:
+    """Track owners without keeping them alive or relying on window visibility."""
+    _source_owners.add(owner)
+
+
+def collect_protected_database_files(owner: object | None) -> ProtectedDatabaseFiles:
+    """Take fresh GUI-thread observations and expand both path spellings."""
     identities: set[DatabaseFileIdentity] = set()
     database_paths: set[str] = set()
-
-    def add_identity(candidate: object) -> None:
-        if isinstance(candidate, tuple) and len(candidate) in {2, 3}:
-            try:
-                hash(candidate)
-            except TypeError:
-                return
-            identities.add(candidate)  # type: ignore[arg-type]
-
-    def add_identities(candidates: object) -> None:
-        add_identity(candidates)
-        if isinstance(candidates, (frozenset, set, list)):
-            for candidate in candidates:
-                add_identity(candidate)
-
-    def add_path(candidate: object) -> None:
-        if candidate:
-            try:
-                database_paths.add(os.path.abspath(os.fspath(candidate)))
-            except (TypeError, ValueError):
-                # Non-path candidates supply no database filename; destination
-                # validation is performed separately.
-                pass
-
-    def add_source(candidate: object) -> None:
-        if candidate is None:
-            return
-        if isinstance(candidate, (str, os.PathLike)):
-            add_path(candidate)
-            return
-        add_identity(candidate)
-        for attribute in ("database_identity", "identity"):
-            try:
-                add_identity(getattr(candidate, attribute, None))
-            except RuntimeError:
-                # A deleted source wrapper cannot supply this identity; continue
-                # inspecting the other identity sources.
-                pass
-        for attribute in (
-            "sidecar_identities",
-            "sqlite_sidecar_identities",
-            "protected_database_identities",
-        ):
-            try:
-                add_identities(getattr(candidate, attribute, None))
-            except RuntimeError:
-                # A deleted source wrapper cannot supply these identities; continue
-                # inspecting the other identity sources.
-                pass
-        for attribute in (
-            "database_path",
-            "logical_path",
-            "path_to_db",
-            "resolved_database_path",
-            "resolved_path",
-        ):
-            try:
-                add_path(getattr(candidate, attribute, None))
-            except RuntimeError:
-                # A deleted source wrapper cannot supply this path; continue inspecting
-                # its remaining independent sources.
-                pass
-        try:
-            cache = getattr(candidate, "cache", None)
-            cached_dataset = getattr(cache, "_dataset", None)
-            add_path(getattr(cached_dataset, "path_to_db", None))
-        except RuntimeError:
-            # A deleted dataset cache cannot supply metadata; continue inspecting the
-            # other database sources.
-            pass
-
-    application = qtw.QApplication.instance()
-    owners: list[object] = []
-    if owner is not None:
-        owners.append(owner)
-    if application is not None:
-        # Do not retain protection observations from hidden, deleted-later Qt
-        # test or closed-window objects.  Their filesystem identities may be
-        # reused for an unrelated export on filesystems such as ext4.  The
-        # active export owner is always included above; other active plot/main
-        # windows are top-level and visible.
-        for widget in qtw.QApplication.topLevelWidgets():
-            try:
-                if widget.isVisible():
-                    owners.append(widget)
-            except RuntimeError:
-                # An already deleted Qt window cannot contribute another live database
-                # owner.
-                pass
-
-    seen_owners: set[int] = set()
-    for current_owner in owners:
-        if id(current_owner) in seen_owners:
+    providers = list(_source_owners)
+    if isinstance(owner, DatabaseSourceOwner) and all(owner is not item for item in providers):
+        providers.append(owner)
+    for provider in providers:
+        if isinstance(provider, QtCore.QObject) and sip.isdeleted(provider):
             continue
-        seen_owners.add(id(current_owner))
-        _collect_owner_database_sources(current_owner, add_source, add_identity)
+        for instance in provider.protected_database_instances():
+            database_paths.update((instance.logical_path, instance.resolved_path))
+            if instance.identity is not None:
+                identities.add(instance.identity)
+            identities.update(instance.sidecar_identities)
+    return _expand_database_files(database_paths, identities)
 
+
+def _expand_database_files(
+    database_paths: set[str], identities: set[DatabaseFileIdentity],
+) -> ProtectedDatabaseFiles:
     logical_paths: set[str] = set()
     resolved_paths: set[str] = set()
     for database_path in database_paths:
@@ -541,110 +470,6 @@ def collect_protected_database_files(
         resolved_paths=frozenset(resolved_paths),
         identities=frozenset(identities),
     )
-
-
-def _collect_owner_database_sources(
-    owner: object,
-    add_source: Callable[[object], None],
-    add_identity: Callable[[object], None],
-) -> None:
-    """Inspect the bounded set of qPlot state holders used by its windows."""
-    add_source(owner)
-    # These references are plain Python state and remain available when a Qt
-    # wrapper is retiring; avoid invoking its native attribute lookup here.
-    owner_state = getattr(owner, "__dict__", {})
-    manager = owner_state.get("_export_task_manager")
-    tasks = set(owner_state.get("_export_tasks", ()))
-    tasks.update(getattr(manager, "tasks", ()))
-    for task in tasks:
-        for source in task.source_keys:
-            add_source(source)
-    for attribute in (
-        "_dataset_key",
-        "_loaded_database_instance",
-        "_database_refresh_instance",
-        "_database_load_worker",
-        "_database_refresh_worker",
-        "_test_database_generation_worker",
-        "worker",
-    ):
-        try:
-            add_source(getattr(owner, attribute, None))
-        except RuntimeError:
-            # Deleted Qt owners cannot supply more paths; continue collecting the
-            # remaining independent source attributes.
-            pass
-
-    try:
-        run_selection = getattr(owner, "run_selection", None)
-        if run_selection is not None:
-            add_source(run_selection.dataset_key)
-    except RuntimeError:
-        pass
-
-    try:
-        detail_loader = getattr(owner, "_database_detail_loader", None)
-        if detail_loader is not None:
-            channels = detail_loader.channels
-            for channel in (channels.basic, channels.expensive):
-                add_source(channel.worker)
-                add_source(channel.instance)
-    except RuntimeError:
-        pass
-
-    for holder_name in ("_dataset_holder", "dataset_holder"):
-        try:
-            holder = getattr(owner, holder_name, None)
-            items = getattr(holder, "items", None)
-            if callable(items):
-                for dataset_key, dataset_handle in items():
-                    add_source(dataset_key)
-                    add_source(dataset_handle)
-        except (RuntimeError, TypeError):
-            # An unavailable/deleted holder cannot supply metadata; continue collecting
-            # the remaining database sources.
-            pass
-
-    try:
-        load_state = getattr(owner, "_database_load_state", None)
-    except RuntimeError:
-        load_state = None
-    if load_state is not None:
-        add_source(load_state.load_instance)
-        add_source(load_state.abspath)
-
-    try:
-        replacement_state = getattr(owner, "_test_database_replacement_state", None)
-    except RuntimeError:
-        replacement_state = None
-    add_source(replacement_state)
-    add_source(getattr(replacement_state, "original_instance", None))
-
-    for container_name in ("_plot_workers", "_workers"):
-        try:
-            container = getattr(owner, container_name, None)
-            if isinstance(container, Mapping):
-                sources: Iterable[object] = container.values()
-            elif isinstance(container, (set, frozenset, list, tuple)):
-                sources = container
-            else:
-                continue
-            for source in tuple(sources):
-                add_source(source)
-        except RuntimeError:
-            # Deleted Qt owners cannot supply more paths; continue collecting the other
-            # live database owners.
-            pass
-
-    try:
-        file_textbox = getattr(owner, "fileTextbox", None)
-        displayed_path = getattr(file_textbox, "text", None)
-        if callable(displayed_path):
-            add_source(displayed_path())
-    except RuntimeError:
-        # A deleted path widget cannot supply metadata; the export destination guard
-        # still checks database identity/content.
-        pass
 
 
 def inspect_export_destination(

@@ -159,9 +159,6 @@
   "src/qplot/windows/_desktop_integration.py": {
     "cross-package-private-import": 1
   },
-  "src/qplot/windows/_export_paths.py": {
-    "foreign-private-access": 4
-  },
   "src/qplot/windows/_export_tasks.py": {
     "foreign-private-access": 24
   },
@@ -682,11 +679,7 @@
     "test-private-monkeypatch": 5
   },
   "tests/windows/test_export_paths.py": {
-    "test-private-monkeypatch": 1,
-    "test-private-write": 3
-  },
-  "tests/windows/test_export_staging.py": {
-    "test-private-write": 1
+    "test-private-monkeypatch": 1
   },
   "tests/windows/test_filtered_axis_autoscale.py": {
     "test-private-write": 5

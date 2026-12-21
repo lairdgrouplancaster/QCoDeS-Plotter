@@ -11,6 +11,22 @@ def dataset():
     return SimpleNamespace(conn=SimpleNamespace(close=lambda: closed.append(True))), closed
 
 
+def test_protection_retains_distinct_main_and_sidecar_observations_through_grace(tmp_path, qapplication):
+    key = DatasetKey(str(tmp_path / "plot.db"), "guid", (1, 1), sidecar_identities=frozenset({(1, 2)}))
+    first, closed = dataset()
+    handle = DatasetHandle(first, database_identity=(1, 3), sidecar_identities=frozenset({(1, 4)}))
+    registry = DatasetRegistry({key: handle}, lambda: None)
+    registry.release(key, lambda: 60)
+    observations = registry.protected_database_instances()
+    assert registry.evict(key)
+    assert registry.protected_database_instances() == ()
+    assert closed == [True]
+    assert isinstance(observations, tuple)
+    assert [(instance.identity, instance.sidecar_identities) for instance in observations] == [
+        ((1, 1), {(1, 2)}), ((1, 3), {(1, 4)}),
+    ]
+
+
 def test_eviction_observes_selection_restored_after_release(tmp_path, qapplication):
     first, closed = dataset()
     key = DatasetKey(str(tmp_path / "source.db"), "run")

@@ -10,10 +10,16 @@ from typing import Any
 from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.diagnostics import log_exception
 
 from ._error_dialog import ErrorDialog
-from ._export_paths import ExportDestinationTransaction, StagedExport
+from ._export_paths import (
+    ExportDestinationTransaction,
+    StagedExport,
+    register_database_source_owner,
+)
+from ._export_sources import database_observations
 from ._file_manager import reveal_file_in_file_manager
 from ._window_controls import _window_is_retired
 
@@ -65,7 +71,7 @@ class ExportTask:
         self.owner = owner
         self.title = title
         self.destination = destination
-        self.source_keys = tuple(source_keys)
+        self.source_keys = database_observations(*source_keys)
         self.writer = writer
         self.before_publish = before_publish
         self.on_success = on_success
@@ -186,6 +192,11 @@ class ExportTaskManager(QtCore.QObject):
         buttons.addWidget(self.dismiss_button)
         layout.addLayout(buttons)
         self._update_selection_actions()
+        register_database_source_owner(self)
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        """Include queued and cancelling work until GUI cleanup releases it."""
+        return tuple(source for task in self.tasks for source in task.source_keys)
 
     def start(self, owner, *, title, destination, writer, before_publish=None,
               on_success=None, on_failure=None, source_keys=(), batch=None) -> ExportTask:

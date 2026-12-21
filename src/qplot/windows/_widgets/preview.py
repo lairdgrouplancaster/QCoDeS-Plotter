@@ -200,6 +200,13 @@ class PreviewTab(qtw.QWidget):
     def active(self):
         return self._preview_controller.active
 
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        sources = [self.database_instance]
+        if self._database_binding is not None:
+            sources.append(self._database_binding.database_instance)
+        sources.extend(worker.database_instance for worker in self._preview_controller.workers.values())
+        return tuple(source for source in sources if source is not None)
+
     @property
     def _workers(self):
         return self._preview_controller.workers

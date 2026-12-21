@@ -641,6 +641,32 @@ discards the stage and retains an existing destination. Shutdown counts tasks
 until GUI cleanup finishes, including cancelled queued tasks; completed history
 releases callbacks and Qt/data owners.
 
+`windows/_export_sources.py` defines the `DatabaseSourceOwner` contract.
+The main window, plots and export manager register weakly with
+`_export_paths.py`. Each provides a tuple of frozen `DatabaseInstance` values
+on the GUI thread. An explicit export owner can also provide this contract.
+Visibility has no bearing on protection. Deleted Qt owners, finished main
+windows and closed plots without retained traces contribute no stale identities.
+
+* The main window combines the committed view, selection, generation and
+  replacement sources, information worker, load, refresh and detail controllers,
+  preview and trusted bridge, retained datasets and outstanding plot workers.
+  A completing load keeps its session protected until nested callbacks return.
+  Pending and retired services remain protected until ownership transfers or
+  the zero-wait reaper confirms shutdown.
+* A plot contributes its key, worker and retained handles, including hidden
+  sources. The registry preserves a handle's own observations when they differ
+  from its key, including during delayed eviction.
+* The export manager retains each queued or active request's source observations
+  until GUI cleanup. Completed history has no claim on a database identity.
+
+Collection preserves every captured main and sidecar identity before combining
+paths. Equality of two main files alone would discard distinct sidecar sets.
+Each GUI validation expands both logical and resolved paths to include the
+three SQLite sidecar names, even when absent, and unions current evidence with
+the original approval. The writer uses only the frozen approval. The independent
+header, alias and file identity checks also protect files outside these owners.
+
 Both database-copy commands in `windows/_database_export.py` request a
 `standalone_database` destination. The command checks the selected source and
 load generation. `ExportDestinationTransaction` requires a new main file and

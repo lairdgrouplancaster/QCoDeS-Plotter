@@ -17,16 +17,18 @@ from qplot.datahandling.file_identity import (
     SQLITE_SIDECAR_SUFFIXES,
     database_instance,
 )
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._export_paths import (
     UnsafeExportDestinationError,
+    collect_protected_database_files,
     prepare_export_destination,
+    register_database_source_owner,
     write_export_atomically,
 )
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._plot_export import PlotExportMixin
+from qplot.windows._run_selection import RunSelection
 from tests.support.windows.export_paths import (
     _DATABASE_ARTIFACT_SUFFIXES as _DATABASE_ARTIFACT_SUFFIXES,
 )
@@ -39,33 +41,13 @@ from tests.support.windows.export_paths import (
 from tests.support.windows.export_paths import (
     windows_stat_timestamps as windows_stat_timestamps,
 )
-from tests.support.windows.run_selection import seed_run_selection
-
-
-@pytest.mark.parametrize("expensive", [False, True])
-@pytest.mark.parametrize("suffix", _DATABASE_ARTIFACT_SUFFIXES)
-def test_detail_channels_reserve_worker_database_paths(tmp_path, expensive, suffix):
-    database_path = tmp_path / "detail-source.data"
-    owner = SimpleNamespace()
-    channel = detail_channel(owner, expensive)
-    channel.worker = SimpleNamespace(database_path=str(database_path))
-    target = Path(f"{database_path}{suffix}")
-
-    with pytest.raises(UnsafeExportDestinationError):
-        prepare_export_destination(owner, str(target))
-    assert not target.exists()
 
 
 @pytest.mark.parametrize("suffix", _DATABASE_ARTIFACT_SUFFIXES)
 def test_pending_load_reserves_database_and_sidecar_paths(tmp_path, suffix):
     # No SQLite header or committed view: protection must come from the session.
     database_path = tmp_path / "pending.data"
-    owner = SimpleNamespace(
-        _database_load_state=DatabaseLoadSession(
-            abspath=str(database_path),
-            load_instance=database_instance(database_path),
-        ),
-    )
+    owner = DatabaseLoadSession(abspath=str(database_path), load_instance=database_instance(database_path))
     target = Path(f"{database_path}{suffix}")
     with pytest.raises(UnsafeExportDestinationError):
         prepare_export_destination(owner, str(target))
@@ -214,7 +196,11 @@ def _write_database_artifacts(
 
 class _DatabaseOwner:
     def __init__(self, database_path: Path):
-        self._dataset_key = DatasetKey(str(database_path), f"guid-{database_path.name}")
+        self.dataset_key = DatasetKey(str(database_path), f"guid-{database_path.name}")
+        self.run_selection = RunSelection(lambda *args, **kwargs: None)
+
+    def protected_database_instances(self):
+        return (self.dataset_key.database_instance, *self.run_selection.protected_database_instances())
 
 
 def _assert_database_unchanged(database_path: Path, before) -> None:
@@ -233,6 +219,9 @@ class _CsvHarness(PlotActionsMixin):
         self.RunList = SimpleNamespace(run_id_for_guid=lambda _guid: 1)
         self.status_messages = []
         self.errors = []
+
+    def protected_database_instances(self):
+        return (self.dataset_key.database_instance,)
 
     def _default_run_csv_export_filename(
             self,
@@ -269,6 +258,10 @@ class _PdfHarness(PlotExportMixin):
         self.fail = fail
         self.status_messages = []
         self.errors = []
+        self.dataset_key = DatasetKey(str(selected_path.with_name("source.db")), "pdf-export-guid")
+
+    def protected_database_instances(self):
+        return (self.dataset_key.database_instance,)
 
     def _default_plot_pdf_filename(self):
         return str(self.selected_path)
@@ -577,7 +570,7 @@ def test_pdf_and_measurement_csv_routes_reject_their_loaded_database(
         harness = _CsvHarness(database_path)
     else:
         harness = _PdfHarness(database_path)
-    harness._dataset_key = DatasetKey(
+    harness.dataset_key = DatasetKey(
         str(database_path),
         f"loaded-route-{kind}-guid",
     )
@@ -814,8 +807,13 @@ def test_database_owned_only_by_another_top_level_window_is_protected(tmp_path):
     database_path = tmp_path / "other-window.csv"
     _write_database_artifacts(database_path, sidecars=SQLITE_SIDECAR_SUFFIXES)
     database_before = _database_artifact_state(database_path)
-    database_window = qtw.QWidget()
-    database_window._dataset_key = DatasetKey(str(database_path), "other-window-guid")
+
+    class SourceWindow(qtw.QWidget):
+        def protected_database_instances(self):
+            return (database_instance(database_path),)
+
+    database_window = SourceWindow()
+    register_database_source_owner(database_window)
     database_window.show()
     qtw.QApplication.processEvents()
 
@@ -835,6 +833,7 @@ def test_database_owned_only_by_another_top_level_window_is_protected(tmp_path):
             QtCore.QEvent.Type.DeferredDelete,
         )
         qtw.QApplication.processEvents()
+    assert database_instance(database_path).identity not in collect_protected_database_files(None).identities
 
 
 @pytest.mark.parametrize("target_existed", [False, True])
@@ -1141,7 +1140,7 @@ def test_destination_newly_protected_after_approval_is_rejected_before_staging(
 
     # Acquiring this otherwise unchanged file as an input database after the
     # dialog must revoke the earlier replacement approval.
-    seed_run_selection(owner, dataset_key=DatasetKey(str(target), "newly-loaded-guid"))
+    owner.run_selection.attach_dataset(object(), DatasetKey(str(target), "newly-loaded-guid"))
     assert destination.target_signature == approved_signature
     assert _path_artifact_state(target)["lstat_identity"] == (
         approved_signature[0],
@@ -1184,7 +1183,7 @@ def test_destination_newly_protected_during_writer_aborts_publication(tmp_path):
         staging_path = Path(staging_filename)
         staged_paths.append(staging_path)
         staging_path.write_bytes(b"staged export")
-        seed_run_selection(owner, dataset_key=DatasetKey(
+        owner.run_selection.attach_dataset(object(), DatasetKey(
             str(target),
             "newly-loaded-during-writer-guid",
         ))

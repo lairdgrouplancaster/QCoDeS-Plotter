@@ -52,6 +52,7 @@ from ._database_refresh_controller import (
 )
 from ._database_refresh_ui import DatabaseRefreshUi
 from ._dataset_handle import canonical_database_path
+from ._export_sources import database_observations
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import (
     close_default,
@@ -246,6 +247,19 @@ class DatabaseActionsMixin:
     """
 
     _database_loader: DatabaseLoadController
+
+    def protected_view_instances(self) -> tuple[DatabaseInstance, ...]:
+        observations = database_observations(
+            self._loaded_database_instance, self._database_info_instance, self._database_info_worker,
+            self._trusted_read_service, *self._retired_trusted_read_services,
+            path=self.fileTextbox.text(),
+        )
+        replacement = self._test_database_replacement_state
+        if replacement is not None:
+            observations += database_observations(
+                replacement.original_instance, path=replacement.database_path,
+            )
+        return observations
 
     def _init_database_loader(self) -> None:
         self._database_loader = DatabaseLoadController(

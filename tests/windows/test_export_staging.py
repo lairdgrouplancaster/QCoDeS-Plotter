@@ -3,13 +3,12 @@
 import os
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from qplot.datahandling.file_identity import database_instance
 from qplot.windows import _export_paths
-from qplot.windows._database_load_state import DatabaseLoadSession
+from qplot.windows._dataset_handle import DatasetKey
+from qplot.windows._run_selection import RunSelection
 
 
 def _remaining_stages(target):
@@ -90,16 +89,14 @@ def test_staged_export_target_changed_before_publication_is_preserved(tmp_path, 
 
 def test_staged_export_checks_newly_protected_database_path_before_publish(tmp_path):
     target = tmp_path / "new-measurement.csv"
-    owner = SimpleNamespace()
+    owner = RunSelection(lambda *args, **kwargs: None)
     destination = _export_paths.prepare_export_destination(owner, str(target))
     stage = _export_paths.StagedExport(destination)
     try:
         stage.write(lambda name: Path(name).write_bytes(b"new export"))
         # The application starts opening this path while an export is writing.
-        # Even an absent source/sidecar is protected by the pending load.
-        owner._database_load_state = DatabaseLoadSession(
-            abspath=str(target), load_instance=database_instance(target),
-        )
+        # Even an absent source or sidecar is protected by the selection.
+        owner.attach_dataset(object(), DatasetKey(str(target), "selected"))
         with pytest.raises(_export_paths.UnsafeExportDestinationError, match="database"):
             stage.publish()
         assert not target.exists()

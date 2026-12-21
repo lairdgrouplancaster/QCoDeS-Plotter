@@ -38,6 +38,8 @@ from typing import TYPE_CHECKING, Protocol
 from ._fenced_work import WorkFence
 
 if TYPE_CHECKING:
+    from qplot.datahandling.file_identity import DatabaseInstance
+
     from ._dataset_handle import DatasetKey
 
 
@@ -89,6 +91,9 @@ class RunSelection:
     @property
     def dataset_key(self) -> DatasetKey | None:
         return self._dataset_key
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return () if self._dataset_key is None else (self._dataset_key.database_instance,)
 
     @property
     def generation(self) -> int:

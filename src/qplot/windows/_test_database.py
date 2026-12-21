@@ -25,6 +25,7 @@ from qplot.datahandling.cloud_files import (
     prefetch_database_file_with_timeout,
 )
 from qplot.datahandling.file_identity import (
+    DatabaseInstance,
     canonical_database_path,
     database_instance,
     database_instances_differ,
@@ -203,6 +204,10 @@ class SyntheticDatabaseActionsMixin:
     """User-requested synthetic generation composed into the main window."""
 
     _test_database_generation_worker: TestDatabaseGenerationWorker | None
+
+    def protected_generation_instances(self) -> tuple[DatabaseInstance, ...]:
+        worker = self._test_database_generation_worker
+        return () if worker is None else (database_instance(worker.database_path),)
 
     @QtCore.pyqtSlot()
     def open_bundled_test_database_csv_folder(self):

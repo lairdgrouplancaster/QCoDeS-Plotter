@@ -11,6 +11,7 @@ from qplot._number_formatting import (
     format_cursor_number,
     format_number,
 )
+from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.tools import (
     unpack_param,
 )
@@ -28,10 +29,13 @@ from ._complex_plots import (
     set_cursor_value,
 )
 from ._dataset_handle import DatasetKey, TraceKey
+from ._dataset_registry import retained_database_instances
 from ._dragdrop import (
     preview_drop_is_compatible,
     run_preview_payloads_from_mime,
 )
+from ._export_paths import register_database_source_owner
+from ._export_sources import database_observations
 from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._native_averaging import NativePlotItem, is_native_source_curve
@@ -388,6 +392,15 @@ class plotWidget(
         self._plot_setup_complete = False
         self._refresh_controller()
         self._publication_owner()
+        register_database_source_owner(self)
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        if self._closed and self._merged_trace_users <= 0:
+            return ()
+        return (
+            *database_observations(self._dataset_key, self._refresh_controller().worker),
+            *retained_database_instances(self._dataset_holder),
+        )
 
     @final
     def add_source_warning(self, warning: qtw.QLabel) -> None:

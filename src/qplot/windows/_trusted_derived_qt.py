@@ -51,6 +51,7 @@ from qplot.datahandling.trusted_work_scheduler import (
 
 from ._auto_plot import update_auto_plot
 from ._database_detail_state import set_run_metadata_loading
+from ._export_sources import database_observations
 from ._shutdown_resources import shutdown_step
 from ._snapshot_session import (
     SnapshotRequestFence,
@@ -578,6 +579,12 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             with self._wakeup_lock:
                 self._accepting_wakeups = False
             self._snapshot_session.shutdown()
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return database_observations(
+            self._database_instance, self._service,
+            *(coordinator.scheduler for coordinator in self._retiring),
+        )
 
     def background_active(self) -> bool:
         self._require_owner()

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from qplot.datahandling.file_identity import DatabaseFileIdentity, DatabaseInstance
 
+from ._export_sources import database_observations
+
 if TYPE_CHECKING:
     from qplot.datahandling.database import DatabaseLoadWorker
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
@@ -28,6 +30,11 @@ class DatabaseLoadSession:
     worker: DatabaseLoadWorker | None = None
     trusted_service: TrustedLiveReadService | None = None
     owns_trusted_service: bool = False
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return database_observations(
+            self.load_instance, self.worker, self.trusted_service, path=self.abspath,
+        )
 
 
 @dataclass(frozen=True)

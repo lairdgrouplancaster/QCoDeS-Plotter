@@ -11,6 +11,7 @@ from qplot.datahandling.file_identity import DatabaseInstance, logical_database_
 from qplot.datahandling.readonly import DatabaseInstanceChangedError
 from qplot.diagnostics import log_exception
 
+from ._export_sources import database_observations
 from ._fenced_work import (
     DeferredCompletion,
     WorkFence,
@@ -74,6 +75,14 @@ class DatabaseRefreshController:
         self._session: RefreshSession | None = None
         self._publication_active = False
         self._finishing_session: RefreshSession | None = None
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return tuple(
+            instance
+            for session in (self._session, self._finishing_session)
+            if session is not None
+            for instance in database_observations(session.instance, session.worker, path=session.path)
+        )
 
     @property
     def generation(self) -> int:

@@ -24,6 +24,7 @@ from qplot.datahandling.database import (
     database_info_report,
     database_path_from_mime_data,
 )
+from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.diagnostics import log_user_error
 from qplot.windows._database_detail_state import detail_controller
 
@@ -36,7 +37,10 @@ from ._config_persistence import (
 )
 from ._database_actions import DatabaseActionsMixin
 from ._dataset_handle import DatasetHandle, DatasetKey
+from ._dataset_registry import dataset_registry
 from ._error_dialog import ErrorDialog
+from ._export_paths import register_database_source_owner
+from ._export_sources import DatabaseBinding, database_observations
 from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._plot_actions import PlotActionsMixin
@@ -175,6 +179,23 @@ class MainWindow(
     python's garbarge collector
     """
     
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        """Observe active owners, including hidden views and readers retiring asynchronously."""
+        if self._shutdown.ready:
+            return ()
+        return (
+            *self.protected_view_instances(),
+            *self.protected_generation_instances(),
+            *self._database_loader.protected_database_instances(),
+            *self._database_refresher.protected_database_instances(),
+            *self._database_detail_loader.protected_database_instances(),
+            *self._trusted_derived_bridge.protected_database_instances(),
+            *self.infoBox.preview.protected_database_instances(),
+            *self.run_selection.protected_database_instances(),
+            *dataset_registry(self).protected_database_instances(),
+            *database_observations(*self._plot_workers),
+        )
+
     def __init__(self, startup_database_path=None):
         startup_start = perf_counter()
         super().__init__()
@@ -204,7 +225,7 @@ class MainWindow(
             "threadPool",
             max_threads=self.config.get(MAX_THREADS_KEY),
         )
-        self._plot_workers: set[object] = set()
+        self._plot_workers: set[DatabaseBinding] = set()
         self.threadPool._qplot_workers = self._plot_workers  # type: ignore[attr-defined]
         self.databaseLoadThreadPool = resources.create_pool(
             "databaseLoadThreadPool", parent=self,
@@ -314,6 +335,7 @@ class MainWindow(
         primary_screen = cast(QtGui.QScreen, qtw.QApplication.primaryScreen())
         self.screenrect = primary_screen.availableGeometry()
         
+        register_database_source_owner(self)
         # Try to bring window to top 
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowType.WindowStaysOnTopHint)
         self.show() 

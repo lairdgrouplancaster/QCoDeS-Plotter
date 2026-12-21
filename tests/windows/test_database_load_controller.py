@@ -15,6 +15,7 @@ from qplot.windows._database_load_state import DatabaseLoadSession
 class Worker:
     def __init__(self, service):
         self.trusted_service = service
+        self.database_instance = service.database_instance
         self.access_mode = TRUSTED_LIVE_MODE
         self.fallback_reason = None
         self.cancelled = False
@@ -117,6 +118,27 @@ def test_startup_failure_releases_pending_ownership_and_allows_another_load(load
         assert host.worker.cancelled
         assert host.retired == [(host.service, True)]
     assert controller.start(replace(session, worker=None), "Retry")
+
+
+def test_pending_service_remains_protected_after_invalidation_until_ownership_transfer(load):
+    controller, host, session, _ = load
+    assert controller.start(session, "Loading")
+    controller.invalidate()
+    assert controller.protected_database_instances() == (host.service.database_instance,)
+    assert controller.take_pending_services() == (host.service,)
+    assert controller.protected_database_instances() == ()
+
+
+def test_snapshot_remains_protected_inside_reentrant_completion_without_a_service(load, monkeypatch):
+    controller, host, session, _ = load
+    host.worker.trusted_service = None
+    host.worker.access_mode = None
+    during = []
+    monkeypatch.setattr(host, "hide_loading", lambda: during.extend(controller.protected_database_instances()))
+    assert controller.start(session, "Loading")
+    controller.finish(controller.generation, session.abspath, {}, None)
+    assert session.load_instance in during
+    assert controller.protected_database_instances() == ()
 
 
 def test_cancellation_failure_does_not_lose_pending_reader(load, monkeypatch):

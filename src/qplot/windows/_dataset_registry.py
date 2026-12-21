@@ -1,15 +1,34 @@
 """Ownership and delayed eviction for datasets retained by plot windows."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from PyQt6 import QtCore
 
+from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.diagnostics import log_exception
 
 from ._dataset_handle import DatasetHandle, DatasetKey, close_dataset_connection
 
 DEL_GRACE_PERIOD_KEY = "runtime_settings.del_grace_period"
+
+
+def retained_database_instances(
+    handles: Mapping[DatasetKey, DatasetHandle],
+) -> tuple[DatabaseInstance, ...]:
+    """Protect keys and the identities held by their possibly older handles."""
+    instances = []
+    for key, handle in handles.items():
+        source = key.database_instance
+        instances.append(source)
+        identity = handle.database_identity or source.identity
+        sidecars = handle.sidecar_identities
+        if sidecars is None:
+            sidecars = source.sidecar_identities
+        if identity != source.identity or sidecars != source.sidecar_identities:
+            instances.append(replace(source, identity=identity, sidecar_identities=sidecars))
+    return tuple(instances)
 
 
 class DatasetRegistry:
@@ -27,6 +46,9 @@ class DatasetRegistry:
     ) -> None:
         self.handles = handles
         self._selected_dataset = selected_dataset
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return retained_database_instances(self.handles)
 
     def holds(self, dataset: object | None) -> bool:
         return dataset is not None and any(

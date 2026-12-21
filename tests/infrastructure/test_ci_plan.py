@@ -290,7 +290,8 @@ COMPREHENSIVE_PATHS = (
     "src/qplot/datahandling/cloud_files.py", "src/qplot/datahandling/qcodes_cache.py",
     # Choosing which files qPlot may write.
     "src/qplot/_auxiliary_paths.py", "src/qplot/windows/_database_export.py",
-    "src/qplot/windows/_export_paths.py", "src/qplot/windows/_test_database.py", "src/qplot/testdata.py",
+    "src/qplot/windows/_export_paths.py", "src/qplot/windows/_export_sources.py",
+    "src/qplot/windows/_test_database.py", "src/qplot/testdata.py",
     # Process supervision and startup.
     "src/qplot/__main__.py", "src/qplot/_shutdown_supervisor.py", "src/qplot/_process_shutdown.py",
     "src/qplot/_shutdown_protocol.py", "src/qplot/_windows_shutdown_job.py",

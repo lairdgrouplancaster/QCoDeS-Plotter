@@ -18,9 +18,11 @@ from qplot.datahandling.complex_data import (
 )
 from qplot.datahandling.dimensions import ensure_supported_plot_dimensions
 from qplot.datahandling.file_identity import (
+    DatabaseInstance,
     canonical_database_path,
     database_file_identity,
     database_sidecar_identities,
+    logical_database_path,
     sidecar_identities_match,
 )
 from qplot.datahandling.heatmap_reduction import (
@@ -184,6 +186,14 @@ class loader(QtCore.QRunnable):
         self._complex_heatmap_dtype: np.dtype | None = None
         
     
+    @property
+    def database_instance(self) -> DatabaseInstance:
+        """Protect the cache source even after its originating plot closes."""
+        path = logical_database_path(cache_database_path(self.cache))
+        return DatabaseInstance(
+            path, canonical_database_path(path), self.database_identity, self.sidecar_identities,
+        )
+
     # Numerical state belongs to the processor; these accessors retain the
     # existing plot-window and volume-worker interface.
     @property

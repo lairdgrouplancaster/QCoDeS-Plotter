@@ -91,6 +91,7 @@ def routine_path(path: str) -> bool:
         "src/qplot/windows/_database", "src/qplot/windows/_trusted",
         "src/qplot/windows/_snapshot", "src/qplot/windows/_shutdown",
         "src/qplot/windows/_test_database", "src/qplot/windows/_export_paths",
+        "src/qplot/windows/_export_sources",
         # Fencing shared by the database load, refresh and detail, plot refresh
         # and preview controllers.
         "src/qplot/windows/_fenced_work",
