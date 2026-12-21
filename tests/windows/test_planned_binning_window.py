@@ -101,9 +101,7 @@ def test_jittered_run_plots_a_filled_planned_grid(tmp_path, monkeypatch, full_po
         assert "binned to the planned setpoints" in resolution_summary(report)
         assert "binned to the planned setpoints" in resolution_details(report)
         assert not plot.heatmap_downsample_button.isHidden()
-        if full_points is None:
-            assert plot.heatmap_downsample_button.toolTip().startswith(
-                "This heatmap is binned to its planned setpoints")
+        assert "binned" in plot.heatmap_downsample_button.toolTip()
         assert "binned read-back" in plot.plot_status.message
 
 
@@ -112,3 +110,31 @@ def test_jittered_run_without_a_plan_keeps_its_exact_grid(tmp_path, monkeypatch)
         assert np.asarray(plot.dataGrid).shape[0] * np.asarray(plot.dataGrid).shape[1] > SIZE * SIZE
         assert plot._heatmap_resolution_report is None or not plot._heatmap_resolution_report.planned_binned
         assert "binned read-back" not in plot.plot_status.message
+
+
+def test_planned_hover_cut_marquee_and_csv_use_the_displayed_grid(tmp_path, monkeypatch):
+    from PyQt6 import QtCore
+    from pyqtgraph.exporters import CSVExporter
+
+    from tests.support.windows.svg_export_integration import select_exporter
+
+    with _jittered_plot(tmp_path, monkeypatch) as plot:
+        x, y = plot.axis_data["x"], plot.axis_data["y"]
+        point = QtCore.QPointF(x[40], y[30])
+        scene = plot.plot.vb.mapViewToScene(point)
+        plot.mouseMoved(scene)
+        assert plot.pos_labels["x"].text() == plot.format_cursor_number(x[40])
+        assert plot.sweep_pixel_centre("x", 40) == x[40]
+        assert plot.sweep_index_at_value("y", y[30]) == 30
+        plot.set_marquee_rect(QtCore.QRectF(point, QtCore.QPointF(x[42], y[32])))
+        assert "cells" in plot._marquee_stats_text()
+        capture = plot._capture_heatmap_csv()
+        np.testing.assert_array_equal(capture.x, x)
+        np.testing.assert_array_equal(capture.y, y)
+        np.testing.assert_array_equal(capture.grid, plot.dataGrid)
+        dialog = select_exporter(plot, CSVExporter)
+        try:
+            assert "bin centres" in dialog.csv_scope.text()
+            assert "bin centres" in dialog.csv_scope.toolTip()
+        finally:
+            dialog.close()

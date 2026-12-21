@@ -2581,7 +2581,7 @@
  "jittered_incomplete_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 6 x 2 = 12 cells.\n\nSource rows:\nSpatial averaging used 53 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 2 display grid.\nThe source x/y positions would form up to 53 x 53 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 5 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 6 x 2 = 12 cells.\n\nSource rows:\nSpatial averaging used 53 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 2 display grid.\nThe source x/y positions would form up to 53 x 53 cells.\nRead-back coordinates were binned using the planned shape (12 x setpoints and 5 y setpoints). The displayed grid has different cell centres.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2670,7 +2670,7 @@
      "int:53"
     ]
    },
-   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 15 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 5 y setpoints).",
+   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 15 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints and 5 y setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "3f715b43562da73fd1691db7e212cd3fa9fbb1ee372dda3f35a1ea407fe8e23f95447c8a62bae83ff6e70dd4458cee3f",
@@ -2903,7 +2903,7 @@
  "jittered_log_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 4 x 3 = 12 cells.\n\nSource rows:\nSpatial averaging used 70 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 4 x 3 display grid.\nThe source x/y positions would form up to 70 x 70 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 7 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 4 x 3 = 12 cells.\n\nSource rows:\nSpatial averaging used 70 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 4 x 3 display grid.\nThe source x/y positions would form up to 70 x 70 cells.\nRead-back coordinates were binned using the planned shape (10 x setpoints and 7 y setpoints). The displayed grid has different cell centres.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2992,7 +2992,7 @@
      "int:70"
     ]
    },
-   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 17 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 7 y setpoints).",
+   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 17 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints and 7 y setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "64790c6394195540be8d240f7ca6764092fec2824903844046b6f3fd54b38c40",
@@ -3225,7 +3225,7 @@
  "jittered_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 6 x 4 = 24 cells.\n\nSource rows:\nSpatial averaging used 108 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 6 x 4 = 24 cells.\n\nSource rows:\nSpatial averaging used 108 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.\nRead-back coordinates were binned using the planned shape (12 x setpoints). The displayed grid has different cell centres.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3307,7 +3307,7 @@
      "int:108"
     ]
    },
-   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 27 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).",
+   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 27 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "3166f4eae02da73f009c9c089013cd3f3b0f3eebd32dda3f3ae816e9efe8e23fd7c88edcf5bae83f74a906d0fb8cee3f",
@@ -3715,7 +3715,7 @@
  "jittered_serpentine_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 5 x 4 = 20 cells.\n\nSource rows:\nSpatial averaging used 80 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 5 x 4 display grid.\nThe source x/y positions would form up to 74 x 8 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 5 x 4 = 20 cells.\n\nSource rows:\nSpatial averaging used 80 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 5 x 4 display grid.\nThe source x/y positions would form up to 74 x 8 cells.\nRead-back coordinates were binned using the planned shape (10 x setpoints). The displayed grid has different cell centres.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3797,7 +3797,7 @@
      "int:74"
     ]
    },
-   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 20 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).",
+   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 20 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "377d9df5f97bb93fd9bfaa0ebdfbdf3f3210f7cf3dccec3f3c604c8c4ecdf43f5f389d307e34fb3f",

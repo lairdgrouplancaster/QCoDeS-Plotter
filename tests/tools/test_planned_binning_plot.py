@@ -20,7 +20,7 @@ from qplot.tools.plot_processing import (
 pytestmark = pytest.mark.pure
 
 
-def _processor(*, axes=None, **options):
+def _processor(*, axes=None, operations=(), **options):
     parameters = {
         name: SimpleNamespace(name=name, label=name, unit="V", type="numeric", depends_on_=())
         for name in ("y", "x")
@@ -28,7 +28,7 @@ def _processor(*, axes=None, **options):
     signal = SimpleNamespace(name="signal", label="Signal", unit="A", type="numeric", depends_on_=("y", "x"))
     parameters[signal.name] = signal
     return PlotProcessor(
-        PlotProcessingSpec(signal, parameters, axes or {"x": "x", "y": "y"}, [], **options),
+        PlotProcessingSpec(signal, parameters, axes or {"x": "x", "y": "y"}, list(operations), **options),
         cancelled=lambda: False,
     )
 
@@ -135,3 +135,41 @@ def test_crop_near_zero_does_not_turn_jitter_into_extra_log_setpoints():
     ).process(capture)
     assert cropped.heatmap_planned_binning["y"]["groups"] == 4
     np.testing.assert_allclose(cropped.axis_data["y"], [0, 0.5, 1, 1.5], atol=0.0003)
+
+
+def test_live_prefix_derivative_and_operation_reduction_retain_provenance():
+    from qplot.tools.plot_tools import differentiate
+
+    data = _jittered_scan(columns=10, rows=5)
+    for rows in range(1, 6):
+        prefix = {name: array[:10 * rows] for name, array in data.items()}
+        capture = PlotProcessingInput(prefix, {"signal": 10 * rows}, (5, 10))
+        result = _processor().process(capture)
+        assert result.dataGrid.shape == (rows, 20 if rows == 2 else 10)
+        assert result.heatmap_full_resolution == (rows <= 2)
+
+    derivative = _processor(operations=[lambda d: differentiate("x", d)]).process(capture)
+    np.testing.assert_allclose(
+        derivative.dataGrid, np.gradient(data["signal"].reshape(5, 10), result.axis_data["x"], axis=1))
+
+    def expand(d):
+        return {"x": np.r_[d["x"], d["x"] + 2], "z": np.tile(d["z"], 2)}
+
+    reduced = _processor(operations=[expand], max_full_heatmap_points=50).process(capture)
+    assert resolution_report(reduced).planned_binned
+
+
+def test_further_spatial_reduction_does_not_claim_group_centres():
+    data = _jittered_scan()
+    reduced = _processor(max_full_heatmap_points=5000, max_heatmap_grid_cells=2500).process(
+        PlotProcessingInput(data, {"signal": 10_000}, (100, 100)))
+    assert "Each cell is centred on the mean" not in resolution_details(resolution_report(reduced))
+
+
+def test_ambiguous_readings_do_not_claim_exact_coordinates_after_spatial_reduction():
+    data = _jittered_scan(columns=20, rows=10, noise=0.02)
+    result = _processor(max_full_heatmap_points=100).process(
+        PlotProcessingInput(data, {"signal": 200}, (10, 20)))
+    assert result.heatmap_downsample_info["grid_binned"]
+    assert "kept exact" not in planned_binning_status(
+        result.heatmap_planned_binning, result.heatmap_downsample_info)

@@ -111,6 +111,14 @@ class HeatmapResolutionReport:
         return self.planned_columns is not None or self.planned_rows is not None
 
     @property
+    def planned_centres_displayed(self) -> bool:
+        return self.planned_binned and all(
+            count is None or count == size
+            for count, size in ((self.planned_columns, self.displayed.columns),
+                                (self.planned_rows, self.displayed.rows))
+        )
+
+    @property
     def reduced(self) -> bool:
         return self.sampled or self.aggregated or self.binned or self.interpolated or self.inferred_reduction
 
@@ -236,11 +244,16 @@ def planned_binning_text(report: HeatmapResolutionReport) -> str:
     parts = [f"{count:,} {axis} setpoints"
              for axis, count in (("x", report.planned_columns), ("y", report.planned_rows))
              if count is not None]
+    if not report.planned_centres_displayed:
+        return ("Read-back coordinates were binned using the planned shape ("
+                + " and ".join(parts) + "). The displayed grid has different cell centres.")
     return ("Read-back coordinates were binned to the planned setpoints ("
             + " and ".join(parts) + ").")
 
 
-def planned_binning_status(binning: Mapping[str, Any] | None) -> str:
+def planned_binning_status(
+    binning: Mapping[str, Any] | None, grid_info: Mapping[str, Any] | None = None,
+) -> str:
     """Return a status-bar suffix for planned binning, or an empty string.
 
     ``binning`` maps ``"x"``/``"y"`` to the outcome for each axis whose
@@ -256,9 +269,15 @@ def planned_binning_status(binning: Mapping[str, Any] | None) -> str:
             if isinstance(outcome, Mapping) and outcome.get("reason")]
     parts = []
     if grouped:
-        parts.append("binned read-back " + " and ".join(grouped))
+        report = HeatmapResolutionReport.from_metadata(grid_info) if grid_info else None
+        if report and not report.planned_centres_displayed:
+            parts.append("binned read-back coordinates using the planned shape and reduced the grid")
+        else:
+            parts.append("binned read-back " + " and ".join(grouped))
     if kept:
-        parts.append("read-back coordinates kept exact (" + "; ".join(kept) + ")")
+        exact = not grid_info or not grid_info.get("grid_binned")
+        label = "read-back coordinates kept exact" if exact else "planned grouping skipped"
+        parts.append(label + " (" + "; ".join(kept) + ")")
     return "; " + "; ".join(parts) if parts else ""
 
 
@@ -360,7 +379,8 @@ def resolution_details(report: HeatmapResolutionReport) -> str:
             lines.append(f"The source x/y positions would form up to {report.unique_x:,} x {report.unique_y:,} cells.")
         if report.planned_binned:
             lines.append(planned_binning_text(report))
-            lines.append("Each cell is centred on the mean of its group's distinct coordinates.")
+            if report.planned_centres_displayed:
+                lines.append("Each cell is centred on the mean of its group's distinct coordinates.")
     elif report.inferred_reduction:
         lines.append(f"Loaded values were displayed on a {columns} x {rows} grid.")
         lines.append("The reduction method is unavailable in the result metadata.")

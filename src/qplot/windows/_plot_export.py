@@ -150,6 +150,16 @@ def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | T
     return attach(capture, quantities["x"], quantities["y"])
 
 
+def _csv_heatmap_report(source: Any) -> Any:
+    return getattr(source, "_heatmap_resolution_report", None)
+
+
+def _planned_csv_note(report: Any) -> str:
+    if report is not None and report.planned_binned:
+        return " The exported grid uses bin centres in place of individual read-back coordinates."
+    return ""
+
+
 def _csv_shared_coordinates_match(reference: Any, candidate: Any) -> bool:
     """Keep the existing validation seam backed by the shared CSV writer."""
     return shared_coordinates_match(reference, candidate)
@@ -535,14 +545,14 @@ if (
                 grid = np.asarray(layer.__dict__.get("data_grid", layer.__dict__.get("dataGrid", [])))
                 shape = f" · {grid.shape[1]:,} × {grid.shape[0]:,} cells" if grid.ndim == 2 else ""
                 source = selection[0].source if selection else owner
-                report = getattr(source, "_heatmap_resolution_report", None)
+                report = _csv_heatmap_report(source)
                 processing = "The grid retains applied operations and any spatial averaging."
                 if report is not None:
                     if report.spatial_mean or (report.binned and not report.aggregated):
                         processing = "Includes spatial averaging into display cells."
                     if report.sampled:
                         processing += " The source rows were sampled."
-                text = f"Current heatmap grid{shape}\n{processing}"
+                text = f"Current heatmap grid{shape}\n{processing}" + _planned_csv_note(report)
             elif exporter.params["values"] == CSV_TRANSFORMED_VALUES:
                 text = "All loaded samples, after operations and plot transforms. Zoom does not limit the export."
             else:
@@ -1102,12 +1112,13 @@ class PlotExportMixin(_PlotExportBase):
             layer = selection[0].item if selection else self
             grid = np.asarray(layer.__dict__.get("data_grid", layer.__dict__.get("dataGrid", [])))
             shape = f" ({grid.shape[1]:,} × {grid.shape[0]:,} cells)" if grid.ndim == 2 else ""
+            source = selection[0].source if selection else self
             return prefix + (
                 f"Selected heatmap grid{shape}, including applied operations and "
                 "any spatial averaging. Retains the currently loaded extent and resolution; "
                 "other layers are not included. No fresh database read. "
                 "Use the main-window CSV action for raw measurement values."
-            )
+            ) + _planned_csv_note(_csv_heatmap_report(source))
         values = exporter.parameters().names.get("values")
         transformed = values is not None and values.value() == CSV_TRANSFORMED_VALUES
         if transformed:

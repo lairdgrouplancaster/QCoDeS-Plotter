@@ -1631,6 +1631,13 @@ class PlotProcessor:
             max_cells=max_cells,
             planned=False,
         )
+        # Regridding the operation output replaces the grid metadata. Keep
+        # the original binning as provenance without reapplying it.
+        if self.heatmap_planned_binning:
+            for axis, key in (("x", "planned_group_columns"), ("y", "planned_group_rows")):
+                groups = self.heatmap_planned_binning.get(axis, {}).get("groups")
+                if groups is not None:
+                    self._heatmap_grid_info[key] = groups
         source_count = int(source_rows * source_columns)
         self._heatmap_aggregated_source_rows = int(z_data.size)
         self._heatmap_source_info = {
