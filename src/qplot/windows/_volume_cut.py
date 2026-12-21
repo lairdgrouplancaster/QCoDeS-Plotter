@@ -1,7 +1,7 @@
 """Live coordinate-bound volume cuts and independent frozen 2D snapshots."""
 
 from copy import copy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from html import escape
 from math import isfinite
 from typing import Any
@@ -16,11 +16,12 @@ from qplot.datahandling.complex_data import ComplexSamples
 from qplot.datahandling.plot_progress import PlotProgress
 from qplot.tools.plot_csv import CsvColumns
 from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
-from qplot.tools.volume_cuts import extract_cut
+from qplot.tools.volume_cuts import CutSelection, extract_cut
 from qplot.tools.worker import loader
 
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_host import PlotHost
+from ._plot_publication import StagedDisplay
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
 from ._widgets import CopyableTableWidget
@@ -113,13 +114,23 @@ class _CutTargetItem(pg.TargetItem):
             super().mouseClickEvent(event)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class DisplayedCut:
+    """The provenance and coverage of one accepted line, independent of navigation."""
+
+    refresh_generation: int
+    selection: CutSelection
+    metadata: tuple[tuple[str, object], ...]
+    description: str
+    depth_is_output: bool
+    counts: np.ndarray
+    depths: np.ndarray
+    sizes: tuple[int, ...]
+
+
 class VolumeCut(plot1d):
     _requires_volume_source = True
     bind_cut_operations = True
-    _extra_publication_fields = (
-        "_displayed_cut_metadata", "_displayed_description", "_coverage_counts", "_coverage_depths",
-        "_coverage_sizes", "_coverage_selection", "_displayed_cut_generation", "_depth_is_output",
-    )
 
     def __init__(self, dataset_key, param, source, selection, config, threadPool,
                  dataset_holder, **kwargs):
@@ -134,10 +145,7 @@ class VolumeCut(plot1d):
         self.slice_operation_state = plane.operation_state
         self.source_complex_mode = plane.complex_mode
         self._registration = SourceConsumerRegistration(source)
-        self._displayed_cut_generation = None
-        self._depth_is_output = False
-        self._displayed_cut_metadata = ()
-        self._displayed_description = None
+        self._cut = StagedDisplay[DisplayedCut]()
         self.marker = None
         self.depth_marker = None
         synthetic = ParamSpec(param.name, "numeric", label=param.label, unit=param.unit,
@@ -303,7 +311,8 @@ class VolumeCut(plot1d):
         return "y" if getattr(vertical, "name", None) == self.selection.depth else "x"
 
     def _depth_navigation_available(self):
-        if self._depth_is_output:
+        cut = self._cut.rendering
+        if cut is not None and cut.depth_is_output:
             return False
         mapped_vertical_depth = self._depth_dimension() == "y" and (
             self.line.opts.get("derivativeMode") or self.line.opts.get("subtractMeanMode")
@@ -399,18 +408,28 @@ class VolumeCut(plot1d):
         # if its publication succeeded. A failed request must remain retryable.
         worker = controller.worker
         if (worker is None or worker.source_signature != self._requested_source_signature()
-                or not controller.busy and self._displayed_cut_generation != controller.generation):
+                or not controller.busy and not self._cut_is_current()):
             self._reload_cut(automatic=automatic)
 
     def _requested_source_signature(self):
         return (self.volume, self.selection, self.slice_operation_state.entries,
                 self.source_complex_mode, self.raw_data.isChecked())
 
+    def _cut_is_current(self) -> bool:
+        cut = self._cut.accepted
+        return cut is not None and cut.refresh_generation == self._refresh_controller().generation
+
     def _cut_settled(self):
         controller = self._refresh_controller()
-        if self._closed or self.marker is None or controller.busy:
+        if self._closed or controller.busy:
             return
-        if self._displayed_cut_generation != controller.generation:
+        cut = self._cut.accepted
+        self.coverage_label.setText(
+            f" Valid cells per depth: {cut.counts.min()}–{cut.counts.max()}"
+            if cut is not None and cut.selection.kind == "mean" and cut.counts.size else "")
+        if self.marker is None:
+            return
+        if not self._cut_is_current():
             self.marker.hide()
         elif not self.marker.isVisible():
             self._sync_marker()
@@ -439,11 +458,14 @@ class VolumeCut(plot1d):
         return worker
 
     def _prepare_plot_publication(self, worker, result):
-        self._displayed_cut_generation = self._refresh_controller().generation
-        # A derivative or limit applied to depth is not a navigable depth.
-        self._depth_is_output = worker.cut_input_x == self.source_param.name
-        self._displayed_cut_metadata = worker.cut_metadata
-        self._displayed_description = worker.cut_description
+        publication = self._refresh_publication_for(worker)
+        assert publication is not None
+        self._cut.stage(publication, DisplayedCut(
+            self._refresh_controller().generation, worker.selection,
+            worker.cut_metadata, worker.cut_description,
+            worker.cut_input_x == self.source_param.name,
+            worker.counts, worker.volume.axes[worker.selection.depth], tuple(worker.region_sizes),
+        ))
 
     def refreshWindow(self, force=False):
         if not self._plot_setup_complete or self._closed:
@@ -459,15 +481,7 @@ class VolumeCut(plot1d):
     def _complete_plot_publication(self, worker):
         if not self._publication_step(worker, self._update_plot_annotation):
             return
-        counts = getattr(worker, "counts", np.array([]))
-        self._coverage_counts = counts.copy()
-        self._coverage_depths = worker.volume.axes[worker.selection.depth].copy()
-        self._coverage_sizes = tuple(worker.region_sizes)
-        self._coverage_selection = worker.selection
         self._sync_depth_marker()
-        self.coverage_label.setText(
-            f" Valid cells per depth: {counts.min()}–{counts.max()}"
-            if self.selection.kind == "mean" and counts.size else "")
 
     def _requested_description(self):
         s = self.selection
@@ -481,22 +495,30 @@ class VolumeCut(plot1d):
     def _update_plot_annotation(self):
         super()._update_plot_annotation()
         if self.__dict__.get("raw_data") is not None:
-            _append_annotation(self, self._displayed_description or self._requested_description())
+            cut = self._cut.rendering
+            _append_annotation(self, cut.description if cut is not None else self._requested_description())
+
+    def _marquee_cut_description(self) -> str | None:
+        cut = self._cut.accepted
+        return cut.description if cut is not None else None
 
     def _add_cut_csv_metadata(self, capture, x_param, y_param):
-        if (self.selection.kind == "mean" and not self._depth_is_output and isinstance(capture, CsvColumns)
+        cut = self._cut.accepted
+        if cut is None:
+            raise ValueError("No cut is ready to export.")
+        if (cut.selection.kind == "mean" and not cut.depth_is_output and isinstance(capture, CsvColumns)
                 and len(capture.columns) == 2
-                and np.array_equal(capture.columns[1 if y_param.name == self.selection.depth else 0],
-                                   self.__dict__.get("_coverage_depths", []))):
+                and np.array_equal(capture.columns[1 if y_param.name == cut.selection.depth else 0], cut.depths)):
             capture = replace(capture, headers=(*capture.headers, "finite_cells"),
-                              columns=(*capture.columns, self._coverage_counts.copy()))
-        return replace(capture, constants=(*self._displayed_cut_metadata,
+                              columns=(*capture.columns, cut.counts.copy()))
+        return replace(capture, constants=(*cut.metadata,
                                           ("x_unit", x_param.unit), ("value_unit", y_param.unit)))
 
     def show_coverage(self):
-        if "_coverage_counts" not in self.__dict__:
+        cut = self._cut.accepted
+        if cut is None:
             return
-        selection = self._coverage_selection
+        selection = cut.selection
         if selection.kind != "mean" or selection.bounds is None:
             return
         dialog = qtw.QDialog(self)
@@ -514,7 +536,7 @@ class VolumeCut(plot1d):
         heading.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         heading.setWordWrap(True)
         layout.addWidget(heading)
-        table = CopyableTableWidget(len(self._coverage_counts), 3)
+        table = CopyableTableWidget(len(cut.counts), 3)
         table.setAccessibleName("Mean-cut coverage by depth")
         depth = params[selection.depth]
         depth_name = depth.label or depth.name
@@ -527,7 +549,7 @@ class VolumeCut(plot1d):
         vertical_header.hide()
         table.setEditTriggers(qtw.QAbstractItemView.EditTrigger.NoEditTriggers)
         for row, (coordinate, count, total) in enumerate(zip(
-            self._coverage_depths, self._coverage_counts, self._coverage_sizes, strict=True,
+            cut.depths, cut.counts, cut.sizes, strict=True,
         )):
             table.setItem(row, 0, qtw.QTableWidgetItem(str(coordinate)))
             table.setItem(row, 1, qtw.QTableWidgetItem(str(count)))

@@ -10,7 +10,7 @@ from qplot.tools.heatmap_geometry import HeatmapGeometry
 from qplot.tools.plot_csv import HeatmapCsv, frozen_array
 from qplot.tools.plot_result import PlotLoadResult
 
-from ._plot_publication import PublicationOutcome, RefreshPublication
+from ._plot_publication import RefreshPublication, StagedDisplay
 
 if TYPE_CHECKING:
     from ._widgets.operations import OperationsState
@@ -80,39 +80,7 @@ class DisplayedPlane:
         )
 
 
-class VolumePublication:
-    """Dependent views can render a candidate before it becomes exportable."""
-
-    def __init__(self) -> None:
-        self._accepted: DisplayedPlane | None = None
-        self._staged: tuple[RefreshPublication, DisplayedPlane] | None = None
-
-    @property
-    def accepted(self) -> DisplayedPlane | None:
-        # A preview or nested callback may run immediately after owner.commit().
-        self._settle()
-        return self._accepted
-
-    def _settle(self) -> None:
-        if self._staged is not None:
-            publication, plane = self._staged
-            if publication.outcome is not PublicationOutcome.PENDING:
-                self._staged = None
-                if publication.outcome is PublicationOutcome.COMMITTED:
-                    self._accepted = plane
-                elif publication.outcome is PublicationOutcome.RENDER_FAILED:
-                    self._accepted = None
-
-    @property
-    def rendering(self) -> DisplayedPlane | None:
-        accepted = self.accepted
-        return self._staged[1] if self._staged else accepted
-
-    def stage(self, publication: RefreshPublication, plane: DisplayedPlane) -> None:
-        self._settle()
-        assert publication.generation == plane.generation
-        self._staged = publication, plane
-
-    def clear(self) -> None:
-        self._accepted = None
-        self._staged = None
+class VolumePublication(StagedDisplay[DisplayedPlane]):
+    def stage(self, publication: RefreshPublication, candidate: DisplayedPlane) -> None:
+        assert publication.generation == candidate.generation
+        super().stage(publication, candidate)

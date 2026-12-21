@@ -351,7 +351,13 @@ The concrete renderers share a publication scope with separate successful and
 exceptional exits. Lines publish their data before updating overlays; heatmaps
 rotate cut markers before installing geometry and restoring interactions.
 Volume annotations, navigation feedback and cut coverage metadata finish
-inside that scope. `windows/_volume_publication.py` associates the displayed
+inside that scope. `StagedDisplay` in `windows/_plot_publication.py` makes
+the candidate available to the renderer and promotes it only on commit.
+A skipped refresh retains the accepted record. A cleared failed renderer
+loses that record. `DisplayedCut` combines the cut selection, operation
+metadata, depth navigation and coverage buffers in one record, so the
+coverage dialogue and CSV always use the same selection.
+`windows/_volume_publication.py` associates the displayed
 plane with the refresh generation, worker result, geometry, projection,
 operations and depth parameter. A requested depth belongs to navigation
 until rendering succeeds. A skipped render keeps the accepted plane, while

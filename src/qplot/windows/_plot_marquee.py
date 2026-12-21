@@ -113,6 +113,9 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
     this mixin.
     """
 
+    def _marquee_cut_description(self) -> str | None:
+        return None
+
     def _init_marquee(self) -> None:
         """
         Create the reusable marquee graphics shown after Alt-dragging.
@@ -563,7 +566,7 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
         if quantity_text(measured):
             lines.append(f"Statistics quantity: {quantity_text(measured)}")
         lines.append(f"Data: {contribution}")
-        cut = self.__dict__.get("_displayed_description")
+        cut = self._marquee_cut_description()
         if cut:
             lines.append(f"Cut: {cut}")
         if rect is not None:

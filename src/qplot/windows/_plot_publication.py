@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import MutableMapping
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from qplot.datahandling.qcodes_cache import (
     CacheParameterPublicationState,
@@ -67,6 +67,48 @@ class RefreshPublication:
     published_cache: CacheParameterPublicationState | None = None
     outcome: PublicationOutcome = PublicationOutcome.PENDING
     completing: bool = False
+
+
+T = TypeVar("T")
+
+
+class StagedDisplay(Generic[T]):
+    """An immutable candidate becomes exportable only when its publication commits."""
+
+    def __init__(self) -> None:
+        self._accepted: T | None = None
+        self._staged: tuple[RefreshPublication, T] | None = None
+
+    @property
+    def accepted(self) -> T | None:
+        # A preview or nested callback may run immediately after owner.commit().
+        self._settle()
+        return self._accepted
+
+    def _settle(self) -> None:
+        if self._staged is not None:
+            publication, candidate = self._staged
+            if publication.outcome is not PublicationOutcome.PENDING:
+                self._staged = None
+                if publication.outcome is PublicationOutcome.COMMITTED:
+                    self._accepted = candidate
+                elif publication.outcome is PublicationOutcome.RENDER_FAILED:
+                    self._accepted = None
+
+    @property
+    def rendering(self) -> T | None:
+        accepted = self.accepted
+        return self._staged[1] if self._staged else accepted
+
+    def stage(self, publication: RefreshPublication, candidate: T) -> None:
+        # Settle any prior commit even if no observer has read it yet.
+        self._settle()
+        if publication.outcome is PublicationOutcome.PENDING:
+            self._staged = publication, candidate
+
+    def clear(self) -> None:
+        self._accepted = None
+        self._staged = None
 
 
 class PlotPublicationOwner:

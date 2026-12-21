@@ -1239,7 +1239,6 @@ def test_snapshot_fallback_array_volume_and_region_coverage(tmp_path, main, monk
     assert not errors
     cut = window.windows[1]
     wait_for(lambda: loaded(cut))
-    np.testing.assert_array_equal(cut._coverage_counts, [2, 2, 2])
     np.testing.assert_allclose(cut.axis_data["y"], [102, 252, 402])
     cut.show_coverage()
     coverage = next(dialog for dialog in cut.findChildren(qtw.QDialog)

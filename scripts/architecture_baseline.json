@@ -279,7 +279,7 @@
   },
   "src/qplot/windows/_plot_marquee.py": {
     "foreign-private-access": 3,
-    "self-dict-get": 11,
+    "self-dict-get": 10,
     "self-getattr-default": 3
   },
   "src/qplot/windows/_plot_refresh.py": {
@@ -352,7 +352,7 @@
   },
   "src/qplot/windows/_volume_cut.py": {
     "foreign-private-access": 22,
-    "self-dict-get": 5
+    "self-dict-get": 4
   },
   "src/qplot/windows/_widgets/_preview_selection.py": {
     "foreign-private-access": 13
