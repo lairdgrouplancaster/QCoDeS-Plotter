@@ -1461,9 +1461,18 @@ Paths:
   (`heatmap_reduction.planned_group`). It has at most 1,023 thresholds and
   96 KiB of SQL per axis, to stay within one trusted query's 4,096 bindings and
   256 KiB of SQL. A larger grouped axis falls back to the previous binning.
-- **Snapshot fallback preview (V1)**: the small path's planned (fixed) grid
-  groups read-back axes with the same rule, and frames incomplete runs as
-  before. Its large SQL aggregation path keeps planned-shape spatial bins.
+- **Snapshot fallback preview (V1)**: the small fixed grid and the large
+  SQL path both group read-back axes. The large path shares
+  `heatmap_reduction.snapshot_planned_axes` with the snapshot plot, including
+  the bounded distinct reads, paged collision check and bound expressions.
+  It checks all rows with finite setpoints so a missing reading keeps its
+  place. Only finite readings contribute to the means.
+  Accepted group counts determine the measured extent of each sweep.
+  Setpoints that fit the preview retain their centres for rendering,
+  including an exact companion axis. Where a grouped axis exceeds the pixel
+  budget, SQL reduces whole group indices to pixels after assignment.
+  Both SQL and streaming means use the same assignments. Without an accepted
+  proposal the original spatial bins and framing apply.
 
 Each attempted axis's outcome (planned count, observed count, and groups or
 the fallback reason) is kept in `heatmap_planned_binning`. The resolution

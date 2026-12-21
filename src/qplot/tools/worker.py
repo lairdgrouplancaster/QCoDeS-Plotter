@@ -24,8 +24,7 @@ from qplot.datahandling.file_identity import (
 )
 from qplot.datahandling.heatmap_reduction import (
     grouped_means,
-    planned_coordinate_pages,
-    planned_sql_axes,
+    snapshot_planned_axes,
     spatial_group,
 )
 from qplot.datahandling.numeric_samples import (
@@ -1530,15 +1529,13 @@ class loader(QtCore.QRunnable):
         z_column = _sqlite_identifier(self.param.name)
         columns = (x_column, y_column)
         counts = (summary.x_count, summary.y_count)
-        groupings, distinct = self._planned_sql_groupings(conn, where_sql, parameters, summary)
-        groupings, expressions = planned_sql_axes(columns, groupings)
-        check = PlannedGridCheck(groupings, distinct)
-        if check.required:
-            for sql, bindings in planned_coordinate_pages(table, columns, where_sql, parameters, watermark):
-                self._check_cancelled()
-                with closing(conn.execute(sql, bindings)) as cursor:
-                    check.add_rows(cursor.fetchall(), self._check_cancelled)
-        groupings = check.finish(summary.matching_rows)
+        with closing(conn.cursor()) as cursor:
+            groupings, expressions, _ = snapshot_planned_axes(
+                cursor, table, columns, where_sql, parameters, counts=counts,
+                planned=self.processing.planned_axis_counts(), observations=summary.matching_rows,
+                watermark=watermark, check_cancelled=self._check_cancelled,
+                cropped=bool(self.processing.selected_heatmap_ranges()),
+            )
         groups = tuple(grouping.groups for grouping in groupings)
         x_bins, y_bins = self.processing._bounded_grid_shape(*counts, planned=groups)
         self.processing.record_planned_binning(groupings)
@@ -1647,40 +1644,6 @@ class loader(QtCore.QRunnable):
             "strategy": "spatial mean",
             })
         return x_centres[x_index_data], y_centres[y_index_data], z_data
-
-
-    def _planned_sql_groupings(self, conn, where_sql, parameters, summary):
-        """Group read-back axes to the planned shape with bounded DISTINCT reads.
-
-        Both axes supply indices for the cell check, only when one exceeds
-        its plan and both fit within the distinct-value budget.
-        """
-        planned = self.processing.planned_axis_counts()
-        table = _sqlite_identifier(self.table_name)
-        unique: list[np.ndarray | None] = [None, None]
-        counts = (summary.x_count, summary.y_count)
-        needed = (planned is not None and max(counts) <= MAX_ARRAY_HEATMAP_AXIS_VALUES
-                  and any(counts[i] > planned[i] for i in (0, 1)))
-        for axis, name in enumerate(("x", "y")):
-            if not needed:
-                break
-            self._check_cancelled()
-            column = _sqlite_identifier(self.axes_dict[name])
-            values = []
-            with closing(conn.execute(
-                    f"SELECT DISTINCT {column} FROM {table} WHERE {where_sql} LIMIT ?",
-                    (*parameters, MAX_ARRAY_HEATMAP_AXIS_VALUES + 1))) as cursor:
-                for number, (value,) in enumerate(cursor):
-                    if number % 1024 == 0:
-                        self._check_cancelled()
-                    values.append(value)
-            unique[axis] = np.array(sorted(values), dtype=float)
-        groupings = self.processing.planned_axis_groupings(
-            tuple(unique), observations=summary.matching_rows,
-            cropped=bool(self.processing.selected_heatmap_ranges()),
-            observed_counts=counts,
-        )
-        return groupings, unique
 
 
     def _selected_parameter_row_count(self, conn):

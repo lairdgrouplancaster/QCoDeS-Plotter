@@ -38,6 +38,9 @@ a reference.
   collisions before applying the usual display limits. The resolution report
   identifies binning, and plot CSV export explains when it uses bin centres.
   Small snapshot fallback previews use the same checks.
+- Use the planned heatmap shape for large snapshot thumbnails and previews
+  when read-back values jitter around distinct setpoints. This removes false
+  gaps while keeping missing measurements visible.
 
 ### Fixed
 

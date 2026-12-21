@@ -7,8 +7,11 @@ import numpy as np
 
 from qplot.tools.heatmap_geometry import spatial_axis_bins
 from qplot.tools.heatmap_gridding import (
+    MAX_PLANNED_AXIS_VALUES,
     MAX_PLANNED_GROUPS,
     PLANNED_GROUP_SQL_LIMIT_REASON,
+    PlannedGridCheck,
+    planned_axis_groupings,
     reject_planned_grid,
 )
 
@@ -85,6 +88,57 @@ def planned_coordinate_pages(table, columns, where, bindings, watermark):
            f"WHERE id>? AND id<=? AND {where} LIMIT ?")
     for start in range(0, watermark, page):
         yield sql, (start, min(start + page, watermark), *bindings, page)
+
+
+def snapshot_planned_axes(
+        cursor, table, columns, where, bindings, *, counts, planned, observations,
+        watermark, check_cancelled, cropped=False,
+        ):
+    """Propose and verify the same cell assignments for snapshot plots and previews.
+
+    Both axes supply indices for the collision check, even if just one
+    exceeds its plan. Never expose a CASE for a rejected proposal.
+    """
+    unique: list[np.ndarray | None] = [None, None]
+    if (planned is not None and max(counts) <= MAX_PLANNED_AXIS_VALUES
+            and any(counts[i] > planned[i] for i in (0, 1))
+            and observations <= planned[0] * planned[1]):
+        for axis, column in enumerate(columns):
+            check_cancelled()
+            cursor.execute(
+                f"SELECT DISTINCT {column} FROM {table} WHERE {where} LIMIT ?",
+                (*bindings, MAX_PLANNED_AXIS_VALUES + 1),
+            )
+            values: list[float] = []
+            for number, (value,) in enumerate(cursor):
+                if number % 1024 == 0:
+                    check_cancelled()
+                # The preview can display large integer counters relatively,
+                # but float thresholds cannot distinguish rounded coordinates.
+                if isinstance(value, int) and float(value) != value:
+                    break
+                values.append(value)
+            if len(values) != counts[axis]:
+                break
+            unique[axis] = np.sort(np.asarray(values, dtype=float))
+
+    groupings = planned_axis_groupings(
+        (unique[0], unique[1]), planned, observations=observations, cropped=cropped,
+        observed_counts=counts, check_cancelled=check_cancelled,
+    )
+    groupings, expressions = planned_sql_axes(columns, groupings)
+    check = PlannedGridCheck(groupings, unique)
+    if check.required:
+        for sql, params in planned_coordinate_pages(table, columns, where, bindings, watermark):
+            check_cancelled()
+            cursor.execute(sql, params)
+            check.add_rows(cursor.fetchall(), check_cancelled)
+    groupings = check.finish(observations)
+    if not any(item.groups is not None for item in groupings):
+        return groupings, (None, None), (None, None)
+    centres = tuple(item.groups.centres if item.groups is not None else values
+                    for item, values in zip(groupings, unique, strict=True))
+    return groupings, expressions, centres
 
 
 def mean_needs_replay(total, count, minimum, maximum, integer, fractional):

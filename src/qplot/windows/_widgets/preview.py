@@ -26,7 +26,12 @@ from qplot.datahandling.file_identity import (
 from qplot.datahandling.file_identity import (
     database_instance as capture_database_instance,
 )
-from qplot.datahandling.heatmap_reduction import grouped_means, spatial_group
+from qplot.datahandling.heatmap_reduction import (
+    grouped_means,
+    planned_group,
+    snapshot_planned_axes,
+    spatial_group,
+)
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
@@ -1988,7 +1993,7 @@ def _preview_2d(
         check_cancelled=lambda: None,
         ):
     grid_shape = _preview_grid_shape(metadata, parameter)
-    grid = _aggregate_large_heatmap_preview(
+    aggregate = _aggregate_large_heatmap_preview(
         cursor,
         table_name,
         metadata,
@@ -1998,8 +2003,9 @@ def _preview_2d(
         axes=axes,
         check_cancelled=check_cancelled,
         )
-    if grid is not None:
-        image = render_heatmap_grid_preview(grid, size=size)
+    if aggregate is not None:
+        grid, centres = aggregate
+        image = render_heatmap_grid_preview(grid, size=size, **centres)
         return {
             "parameter": parameter,
             "axes": list(axes),
@@ -2319,17 +2325,11 @@ def _aggregate_large_heatmap_preview(
     if len(axes) < 2:
         return None
 
+    centres: dict[str, np.ndarray] = {}
+    layout = dict(check_cancelled=check_cancelled, centres=centres, x_axis=axes[1],
+                  y_axis=axes[0], grid_shape=shape, size=size)
     try:
-        return _spatial_mean_preview_grid(
-            cursor,
-            table_name,
-            parameter,
-            check_cancelled=check_cancelled,
-            x_axis=axes[1],
-            y_axis=axes[0],
-            grid_shape=shape,
-            size=size,
-            )
+        grid = _spatial_mean_preview_grid(cursor, table_name, parameter, **layout)
     except (InterruptedError, TimeoutError):
         raise
     except Exception as error:
@@ -2339,16 +2339,8 @@ def _aggregate_large_heatmap_preview(
             error,
             __name__,
             )
-        return _streaming_spatial_mean_preview_grid(
-            cursor,
-            table_name,
-            parameter,
-            check_cancelled=check_cancelled,
-            x_axis=axes[1],
-            y_axis=axes[0],
-            grid_shape=shape,
-            size=size,
-            )
+        grid = _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, **layout)
+    return None if grid is None else (grid, centres)
 
 
 def _preview_requires_spatial_aggregation(
@@ -2377,7 +2369,9 @@ def _preview_requires_spatial_aggregation(
 
 
 def _spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled=lambda: None, **layout):
-    setup = _spatial_preview_aggregation_setup(cursor, table_name, parameter, **layout)
+    setup = _spatial_preview_aggregation_setup(
+        cursor, table_name, parameter, check_cancelled=check_cancelled, **layout,
+    )
     if setup is None:
         return None
     source, parameters, full_shape, (row_offset, column_offset) = setup
@@ -2392,7 +2386,9 @@ def _spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled
 
 def _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled=lambda: None, **layout):
     """Fallback without GROUP BY. Store only one exact total per occupied bin."""
-    setup = _spatial_preview_aggregation_setup(cursor, table_name, parameter, **layout)
+    setup = _spatial_preview_aggregation_setup(
+        cursor, table_name, parameter, check_cancelled=check_cancelled, **layout,
+    )
     if setup is None:
         return None
     source, parameters, full_shape, (row_offset, column_offset) = setup
@@ -2428,7 +2424,9 @@ def _preview_axis_group(column, low, high, count, bins):
     return expression, bindings
 
 
-def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis, y_axis, grid_shape, size):
+def _spatial_preview_aggregation_setup(
+        cursor, table_name, parameter, *, x_axis, y_axis, grid_shape, size, check_cancelled, centres=None,
+        ):
     table = _sqlite_identifier(table_name)
     x, y, z = map(_sqlite_identifier, (x_axis, y_axis, parameter))
     limit = float(np.finfo(float).max)
@@ -2438,12 +2436,27 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
     valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
     cursor.execute(
         f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
-        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}) FROM {table} WHERE {located}"
+        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}), COUNT(*) FROM {table} WHERE {located}"
     )
-    x_min, x_max, x_count, y_min, y_max, y_count = cursor.fetchone()
+    x_min, x_max, x_count, y_min, y_max, y_count, observations = cursor.fetchone()
     if not x_count or not y_count:
         return None
     shape = _normalise_grid_shape(grid_shape)
+
+    expressions = (None, None)
+    axes = (None, None)
+    if shape and (x_count > shape[1] or y_count > shape[0]):
+        check_cancelled()
+        span = _rowid_span(cursor, table_name)
+        check_cancelled()
+        if span is not None:
+            _, expressions, axes = snapshot_planned_axes(
+                cursor, table, (x, y), located, (), counts=(x_count, y_count),
+                planned=shape[::-1], observations=observations, watermark=span[1],
+                check_cancelled=check_cancelled,
+            )
+            if axes[0] is not None and axes[1] is not None:
+                x_count, y_count = len(axes[0]), len(axes[1])
 
     def direction(column, observed, planned):
         # Only an incomplete axis needs its sweep direction, and fewer than
@@ -2461,8 +2474,26 @@ def _spatial_preview_aggregation_setup(cursor, table_name, parameter, *, x_axis,
     (full_shape, (rows, columns)), offsets = _spatial_preview_grid_shapes(
         shape, observed_rows=y_count, observed_columns=x_count, size=size, directions=directions,
     )
-    gx, x_bindings = _preview_axis_group(x, x_min, x_max, x_count, columns)
-    gy, y_bindings = _preview_axis_group(y, y_min, y_max, y_count, rows)
+
+    def axis_sql(index, column, low, high, count, bins):
+        axis = axes[index]
+        expression = expressions[index]
+        if axis is not None and expression is None and count <= bins:
+            # An exact companion axis may also be non-uniform. Each value
+            # except the last is the inclusive upper bound of its own cell.
+            expression = planned_group(column, axis[:-1])
+        if expression is None:
+            return _preview_axis_group(column, low, high, count, bins)
+        if count > bins:
+            # Reduce whole setpoints to pixels, never split a jitter cluster.
+            sql, bindings = expression
+            return f"(({sql}) * ? / ?)", (*bindings, bins, count)
+        if centres is not None and count == full_shape[1 - index]:
+            centres[("x", "y")[index]] = axis
+        return expression
+
+    gx, x_bindings = axis_sql(0, x, x_min, x_max, x_count, columns)
+    gy, y_bindings = axis_sql(1, y, y_min, y_max, y_count, rows)
     source = (f"SELECT {gx} AS x_group, {gy} AS y_group, {z} AS z_value "
               f"FROM {table} WHERE {valid}")
     return source, (*x_bindings, *y_bindings), full_shape, offsets
