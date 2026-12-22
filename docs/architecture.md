@@ -538,6 +538,14 @@ heatmap colour bar mixin.
 owns horizontal and vertical cut creation, cut-line cursor behaviour, keyboard
 movement, grouped dragging, and synchronisation with 1D sweep windows.
 
+`windows/_subplots/subplot2d.py` publishes an ordinary heatmap cut through
+the same render scope as its parent. Its `_SweepSnapshot` keeps the exact grid
+and row references, fixed coordinate, axis selection and CSV grid description.
+The separate axis request saves only the controls and queued intent it changes
+before a worker starts. If drawing fails, the cut rebuilds its line, title and
+slider from the restored state. Only a committed cut updates its parent's
+marker and notifies overlays.
+
 `src/qplot/windows/_colorbar.py` contains the heatmap colour-map catalogue,
 filtering helpers, preview rendering, and colour bar table items used by
 `_plot2d_colorbar.py`.

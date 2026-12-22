@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from time import perf_counter
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ import pytest
 from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.plot_progress import PlotProgress
 from qplot.datahandling.qcodes_cache import cache_parameter_is_synchronized
 from qplot.tools.heatmap_geometry import HeatmapGeometry
 from qplot.tools.heatmap_resolution import resolution_details, resolution_summary
@@ -240,76 +242,6 @@ def _colorbar_config_values(overrides=None):
 
 
 class Plot2dLiveRefreshTestCase(unittest.TestCase):
-    def test_empty_cut_refresh_clears_trace_and_releases_worker(self):
-        class Slider:
-            def __init__(self):
-                self.range = None
-                self.enabled = True
-                self.blocked = True
-
-            def setRange(self, low, high):
-                self.range = (low, high)
-
-            def setValue(self, value):
-                self.value = value
-
-            def setEnabled(self, enabled):
-                self.enabled = enabled
-
-            def blockSignals(self, blocked):
-                self.blocked = blocked
-
-        class TextBox:
-            def text(self):
-                return ""
-
-            def setText(self, text):
-                self.value = text
-
-        class Line:
-            def __init__(self):
-                self.calls = []
-
-            def setData(self, *args, **kwargs):
-                self.calls.append((args, kwargs))
-
-        class Worker:
-            running = True
-
-        cut = sweeper.__new__(sweeper)
-        qtw.QMainWindow.__init__(cut)
-        worker = Worker()
-        slider = Slider()
-        set_plot_worker(cut, worker)
-        cut.axis_data = {"x": np.asarray([]), "y": np.asarray([])}
-        cut.axis_param = {"x": object(), "y": object()}
-        cut.dataGrid = np.empty((0, 0))
-        cut.line = Line()
-        cut.picker = type(
-            "Picker",
-            (),
-            {"slider": slider, "text_box": TextBox()},
-            )()
-        cut.param = type("Param", (), {"name": "signal"})()
-        statuses = []
-        states = []
-        cut.show_status = lambda *args: statuses.append(args)
-        cut.show_plot_state = lambda *args, **kwargs: states.append((args, kwargs))
-        trace_updates = []
-        cut.trace_updated.connect(lambda: trace_updates.append(True))
-
-        with patch.object(plotWidget, "refreshPlot", return_value=True):
-            sweeper.refreshPlot(cut, True, worker=worker)
-
-        self.assertFalse(worker.running)
-        self.assertEqual(cut.line.calls[-1], (([], []), {}))
-        self.assertEqual(slider.range, (0, 0))
-        self.assertFalse(slider.enabled)
-        self.assertFalse(slider.blocked)
-        self.assertEqual(trace_updates, [True])
-        self.assertIn("Waiting for plottable data", statuses[-1][0])
-        self.assertEqual(states[-1][0][0], "Waiting for plottable cut data")
-
     def test_cursor_driven_cut_update_notifies_merged_traces(self):
         class Signal:
             def __init__(self):
@@ -325,7 +257,8 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
             def setData(self, *, x, y):
                 self.data = (x, y)
 
-        cut = type("Cut", (), {})()
+        cut = sweeper.__new__(sweeper)
+        cut.fixed_indep_data = np.array([0., 1.])
         cut.fixed_index = 1
         cut.dataGrid = np.array([[10.0, 11.0], [20.0, 21.0]])
         cut.axis_data = {"x": np.array([0.0, 1.0]), "y": np.array([])}
@@ -333,7 +266,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         cut.trace_updated = Signal()
         cut.sweep_moved = Signal()
 
-        sweeper.update_sweep(cut, emit=False)
+        cut.update_sweep(emit=False)
 
         np.testing.assert_array_equal(cut.axis_data["y"], [20.0, 21.0])
         np.testing.assert_array_equal(cut.line.data[0], [0.0, 1.0])
@@ -984,7 +917,11 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
 
 class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
     class Worker:
+        read_data = False
+        progress = PlotProgress("Loading cut")
+
         def __init__(self, *, running=True):
+            self.started_at = perf_counter()
             self.running = running
             self.cancelled = False
             self.database_replaced = False
@@ -1042,6 +979,7 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
             worker = CutAxisTransactionQtIntegrationTestCase.Worker()
             self.workers.append(worker)
             set_plot_worker(self.cut, worker)
+            self.cut.plot_state_overlay.track(worker)
             self.cut._refresh_worker_will_start(worker)
 
     def setUp(self):
@@ -1153,21 +1091,50 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
         gate = cut.param_dict["gate"]
         bias = cut.param_dict["bias"]
         field = SimpleNamespace(name="field", label="Field", unit="T")
-        cut.axis_data = {
+        worker.axis_data = {
             "x": np.asarray([10.0, 20.0, 30.0]),
             "y": np.asarray([0.0, 1.0]),
             }
-        cut.axis_param = {
+        worker.axis_param = {
             "x": bias,
             "y": gate if fixed == "gate" else field,
             }
-        cut.dataGrid = np.asarray([
+        worker.dataGrid = np.asarray([
             [1.0, 3.0, 5.0],
             [2.0, 4.0, 6.0],
             ])
-        cut.hide_plot_state()
-        with patch.object(plotWidget, "refreshPlot", return_value=True):
-            cut.refreshPlot(True, worker=worker)
+        worker.result = capture_fake_plot_result(worker)
+        cut.refreshPlot(True, worker=worker)
+
+    @staticmethod
+    def _finish_empty(cut, worker):
+        worker.axis_data = {"x": np.asarray([]), "y": np.asarray([])}
+        worker.axis_param = {axis: cut.param_dict[name] for axis, name in cut.axis_options.items()}
+        worker.dataGrid = np.empty((0, 0))
+        worker.result = capture_fake_plot_result(worker)
+        cut.refreshPlot(True, worker=worker)
+
+    def test_empty_cut_refresh_clears_trace_and_releases_worker(self):
+        cut = self._cut()
+        worker = self.Worker()
+        set_plot_worker(cut, worker)
+        statuses = []
+        cut.show_status = lambda *args: statuses.append(args)
+        trace_updates = []
+        cut.trace_updated.connect(lambda: trace_updates.append(True))
+
+        self._finish_empty(cut, worker)
+
+        self.assertFalse(worker.running)
+        self.assertEqual(cut.line.x.size, 0)
+        self.assertEqual(cut.line.y.size, 0)
+        slider = cut.picker.slider
+        self.assertEqual((slider.minimum(), slider.maximum()), (0, 0))
+        self.assertFalse(slider.isEnabled())
+        self.assertFalse(slider.signalsBlocked())
+        self.assertEqual(trace_updates, [True])
+        self.assertIn("Waiting for plottable data", statuses[-1][0])
+        self.assertEqual(cut.plot_state_overlay.title_label.text(), "Waiting for plottable cut data")
 
     def _assert_prior_state_and_single_slider_update(
             self,
@@ -1275,15 +1242,7 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
             )
         transaction = self._start_axis_change(cut)
         worker = transaction.worker
-        cut.axis_data = {"x": np.asarray([]), "y": np.asarray([])}
-        cut.axis_param = {
-            "x": cut.param_dict["bias"],
-            "y": cut.param_dict["gate"],
-            }
-        cut.dataGrid = np.empty((0, 0))
-
-        with patch.object(plotWidget, "refreshPlot", return_value=True):
-            cut.refreshPlot(True, worker=worker)
+        self._finish_empty(cut, worker)
 
         self.assertTrue(transaction.finalized)
         self.assertIsNone(cut._axis_change_transaction)

@@ -329,10 +329,8 @@
   "src/qplot/windows/_subplots/subplot2d.py": {
     "explicit-class-dispatch": 1,
     "foreign-private-access": 2,
-    "manual-signal-blocking": 1,
-    "self-dict-get": 26,
-    "self-getattr-default": 11,
-    "self-hasattr": 1
+    "self-dict-get": 17,
+    "self-getattr-default": 3
   },
   "src/qplot/windows/_svg_export.py": {
     "foreign-private-access": 2
