@@ -194,6 +194,28 @@ def ready_plot(tmp_path, monkeypatch, request):
         assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
+def test_test_window_cleanup_uses_close_event_and_leaves_sibling_open(tmp_path, monkeypatch):
+    configure_temp_qplot(monkeypatch, tmp_path)
+    events = []
+
+    class Observer(QtCore.QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QtCore.QEvent.Type.Close:
+                events.append(watched)
+            return False
+
+    owner, sibling = MainWindow(), MainWindow()
+    observer = Observer()
+    owner.installEventFilter(observer)
+    try:
+        close_main_window(owner)
+        assert events and events[0] is owner
+        assert sip.isdeleted(owner)
+        assert sibling.isVisible()
+    finally:
+        close_main_window(sibling)
+
+
 def test_successful_setup_cannot_be_repeated_or_replace_renderers(ready_plot):
     _, source, reads = ready_plot
     original_line, original_worker, original_canvas = source.line, source.worker, source.widget

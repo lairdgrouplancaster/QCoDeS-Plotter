@@ -407,9 +407,6 @@
     "test-private-default-lookup": 3,
     "test-private-write": 2
   },
-  "tests/_window_lifecycle.py": {
-    "test-private-default-lookup": 1
-  },
   "tests/configuration/test_config.py": {
     "test-private-monkeypatch": 1
   },
