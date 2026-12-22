@@ -836,27 +836,9 @@ class plotWidget(
     
     @property
     def ds(self):
-        """
-        Returns the window's dataset from the dictionary of stored datasets
+        """Observe a retained dataset without acquiring a user or changing its lifetime."""
+        return self._dataset_holder[self._dataset_key].dataset
 
-        Returns
-        -------
-        qcodes.dataset.data_set.dataset
-
-        """
-        # Check dataset exists, produce new one if needed.
-        handle = self._dataset_holder.get(self._dataset_key)
-        if handle is None:
-            self.show_status(f"Dataset {self._guid} not found. Reloading...", 5000)
-            self.make_ds.emit(self._dataset_key)
-            handle = self._dataset_holder[self._dataset_key]
-        
-        # Check a deletion timer is not active and stop
-        else:
-            handle.cancel_delete_timer()
-            
-        return handle.dataset
-        
 ###############################################################################
 # Init functions   
     

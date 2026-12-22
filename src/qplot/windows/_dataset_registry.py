@@ -100,9 +100,15 @@ class DatasetRegistry:
                 timer = QtCore.QTimer()
                 timer.setSingleShot(True)
                 handle.delete_timer = timer
-                timer.timeout.connect(lambda: self.evict(key))
+                # A queued timeout may outlive both its grace period and its key.
+                timer.timeout.connect(lambda: self._expire(key, timer))
                 timer.start(int(delay * 1000))
         return True
+
+    def _expire(self, key: DatasetKey, timer: QtCore.QTimer) -> None:
+        handle = self.handles.get(key)
+        if handle is not None and handle.delete_timer is timer:
+            self.evict(key)
 
     def evict(self, key: DatasetKey) -> bool:
         # Replacement cleanup is best effort. A plot or secondary trace

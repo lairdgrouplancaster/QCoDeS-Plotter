@@ -100,6 +100,21 @@ def test_temporary_action_cannot_close_retained_plot_dataset(tmp_path):
     assert closed == [True]
 
 
+def test_old_timer_cannot_evict_a_new_grace_period(tmp_path, qapplication):
+    first, closed = dataset()
+    key = DatasetKey(str(tmp_path / "source.db"), "run")
+    handle = DatasetHandle(first)
+    registry = DatasetRegistry({key: handle}, lambda: None)
+    registry.release(key, lambda: 60)
+    old_timer = handle.delete_timer
+    handle.retain()
+    registry.release(key, lambda: 60)
+    old_timer.timeout.emit()
+    assert not closed
+    assert registry.holds(first)
+    registry.close_all()
+
+
 def test_remaining_plot_user_does_not_read_eviction_preferences(tmp_path):
     first, closed = dataset()
     key = DatasetKey(str(tmp_path / "source.db"), "run")

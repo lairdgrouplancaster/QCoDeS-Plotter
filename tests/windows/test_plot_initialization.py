@@ -85,6 +85,26 @@ def test_constructor_defers_controls_and_reading_until_explicit_setup(
         sip.delete(window)
 
 
+def test_observing_a_dataset_does_not_take_ownership_or_reload(construction_inputs):
+    key, dataset, parameter, settings, pool = construction_inputs
+    timer = QtCore.QTimer()
+    timer.start(60_000)
+    holder = {key: DatasetHandle(dataset, users=0, delete_timer=timer)}
+    window = plot1d(key, parameter, settings, pool, holder, show=False)
+    reloads = []
+    window.make_ds.connect(reloads.append)
+    try:
+        assert window.ds is dataset
+        assert timer.isActive()
+        holder.clear()
+        with pytest.raises(KeyError):
+            _ = window.ds
+        assert not reloads
+    finally:
+        timer.stop()
+        sip.delete(window)
+
+
 def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
     construction_inputs, monkeypatch,
 ):
