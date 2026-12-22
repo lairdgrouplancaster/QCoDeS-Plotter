@@ -813,7 +813,7 @@
     "test-private-write": 4
   },
   "tests/windows/test_plot_window.py": {
-    "test-private-write": 76
+    "test-private-write": 70
   },
   "tests/windows/test_preferences.py": {
     "test-private-write": 4
