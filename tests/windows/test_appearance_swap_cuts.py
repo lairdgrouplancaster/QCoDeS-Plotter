@@ -99,6 +99,7 @@ def test_axis_panel_is_available_only_as_cut_controls(heatmap_with_cuts):
         assert cut.axes_dock.windowTitle() == "Cut controls"
         assert action in menu.actions() and action.isVisible()
         assert action.text() == "Cut controls"
+        assert action.property("qplotCommandId") == "toolbar.axis_control"
         assert action.shortcut().toString() == "Ctrl+Alt+A"
         action.trigger()
         qtw.QApplication.processEvents()

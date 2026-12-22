@@ -495,21 +495,15 @@ def plot_measurement_command_spec(index: int) -> CommandSpec:
     )
 
 
-def toolbar_toggle_command_spec(title: str) -> CommandSpec | None:
-    """
-    Returns the command used for a plot toolbar or dock toggle action.
-
-    """
-    by_title = {
-        "Coordinates": "toolbar.coordinates",
-        "Cut controls": "toolbar.axis_control",
-        "Data operations": "toolbar.operations",
-        "Slice operations": "toolbar.operations",
-    }
-    command_id = by_title.get(title)
-    if command_id is None:
-        return None
-    return command_spec(command_id)
+def bind_panel_toggle(
+    owner: qtw.QMainWindow, panel: qtw.QToolBar | qtw.QDockWidget, command_id: str,
+) -> None:
+    """Bind Qt's existing toggle action once, independently of later title changes."""
+    spec = command_spec(command_id)
+    panel.setWindowTitle(spec.text)
+    action = panel.toggleViewAction()
+    assert action is not None
+    configure_action(action, spec, add_to=owner)
 
 
 def create_action(
@@ -566,6 +560,7 @@ def configure_action(
     """
     spec = command_spec(command) if isinstance(command, str) else command
 
+    action.setProperty("qplotCommandId", spec.command_id)
     if set_text:
         action.setText(spec.text)
 

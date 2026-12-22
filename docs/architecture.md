@@ -278,7 +278,10 @@ teardown also uses this inventory instead of maintaining another pool list.
 `src/qplot/windows/_commands.py` is the shared command and shortcut registry.
 Use it when adding menu actions, context-menu actions, keyboard shortcuts, or
 shortcut-help rows so labels, status tips, tooltips, and in-app shortcut help
-stay in sync.
+stay in sync. Configured actions carry their command ID in the Qt property
+`qplotCommandId`. Plot docks and toolbars bind their existing toggle actions
+by ID when created. Building a menu only lists those actions, so renaming a
+panel cannot change shortcut assignment.
 
 ## Plot Windows
 

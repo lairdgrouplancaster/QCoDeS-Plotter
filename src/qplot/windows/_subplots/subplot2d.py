@@ -5,6 +5,7 @@ import numpy as np
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows._commands import bind_panel_toggle
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._native_transforms import NativePlotDataItem
 from qplot.windows._plot1d_snap import Plot1DSnapMixin
@@ -146,7 +147,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
 
         # Got back to default before line picker
         super().initAxes()
-        self.axes_dock.setWindowTitle("Cut controls")
+        bind_panel_toggle(self, self.axes_dock, "toolbar.axis_control")
         
         # Set correct display on axis picker
         with blocked_signals(self.axis_dropdown["x"]):

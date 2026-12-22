@@ -19,6 +19,7 @@ from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
 from qplot.tools.volume_cuts import CutSelection, extract_cut
 from qplot.tools.worker import loader
 
+from ._commands import bind_panel_toggle
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_host import PlotHost
 from ._plot_publication import Absent, PlotSnapshot, StagedDisplay
@@ -168,7 +169,8 @@ class VolumeCut(plot1d):
         self.setMinimumSize(600, 420)
         self.line.setData(connect="finite")
         self.line.setPen(pg.mkPen(self.cut_color, width=2))
-        self.cut_toolbar = qtw.QToolBar("Cut controls", self)
+        self.cut_toolbar = qtw.QToolBar(self)
+        bind_panel_toggle(self, self.cut_toolbar, "toolbar.axis_control")
         self.addToolBarBreak()
         self.addToolBar(self.cut_toolbar)
         self.raw_data = qtw.QCheckBox("Raw data")

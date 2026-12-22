@@ -15,6 +15,7 @@ from qcodes.dataset import (
 )
 
 from qplot.datahandling.volume import VolumeStore
+from qplot.windows._commands import command_spec
 from qplot.windows._plot_publication import RefreshSkipped
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from qplot.windows.plot3d import plot3d
@@ -194,6 +195,20 @@ def test_slice_operations_menus_share_the_panel_shortcut(tmp_path, main, qapplic
     assert toggle in panels.actions() and toggle.isCheckable()
     assert toggle.shortcut().toString() == "Ctrl+Alt+O"
     assert not toggle.isChecked()
+
+    # Rebuilding the menu must not give a second widget the same shortcut.
+    plot.oper_dock.setWindowTitle("Plane processing")
+    unrelated = qtw.QDockWidget("Slice operations", plot)
+    plot.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, unrelated)
+    menu = plot.createPopupMenu()
+    assert unrelated.toggleViewAction() in menu.actions()
+    assert not unrelated.toggleViewAction().shortcuts()
+    for widget, command in ((plot.oper_dock, "toolbar.operations"), (plot.toolbarCo_ord, "toolbar.coordinates")):
+        action = widget.toggleViewAction()
+        assert action in menu.actions()
+        assert action.property("qplotCommandId") == command
+        assert action.shortcuts() == command_spec(command).resolved_shortcuts()
+        assert action.shortcutContext() == QtCore.Qt.ShortcutContext.WindowShortcut
 
     toggle.trigger()
     assert plot.oper_dock.isVisible() and toggle.isChecked()
@@ -498,6 +513,9 @@ def test_keyboard_cycles_visible_volume_probes_and_moves_selected_probe(tmp_path
         wait_for(lambda: loaded(cuts[-1]) or bool(errors))
         assert not errors
     first, second, vertical, depth, mean = cuts
+    cut_control = first.cut_toolbar.toggleViewAction()
+    assert cut_control.property("qplotCommandId") == "toolbar.axis_control"
+    assert cut_control.shortcuts() == command_spec("toolbar.axis_control").resolved_shortcuts()
     assert mean.marker is None
     assert plot._active_volume_cut is depth
     assert depth.marker.pen.widthF() == 3.

@@ -19,10 +19,10 @@ from qplot.tools import (
 
 from ._axis_ticks import _configure_major_ticks
 from ._commands import (
+    bind_panel_toggle,
     command_spec,
     command_with_status,
     create_action,
-    toolbar_toggle_command_spec,
 )
 from ._complex_plots import (
     apply_complex_preference,
@@ -880,7 +880,8 @@ class plotWidget(
         Sets up bottom toolbar which displays cursor point.
 
         """
-        self.toolbarCo_ord = qtw.QToolBar("Coordinates")
+        self.toolbarCo_ord = qtw.QToolBar(self)
+        bind_panel_toggle(self, self.toolbarCo_ord, "toolbar.coordinates")
         self.addToolBar(QtCore.Qt.ToolBarArea.BottomToolBarArea, self.toolbarCo_ord)
         
         self.pos_labels = {}
@@ -1307,7 +1308,8 @@ class plotWidget(
             qplot.tools.plot_tools for functions
 
         """
-        self.oper_dock = QDock_context("Data operations", self)
+        self.oper_dock = QDock_context(self)
+        bind_panel_toggle(self, self.oper_dock, "toolbar.operations")
         self.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, self.oper_dock)
         self.oper_dock.setVisible(False)# Large window so toggle off by default
         
@@ -1706,12 +1708,6 @@ class plotWidget(
         for widget in widgets:
             action = widget.toggleViewAction()
             if isinstance(action, QtGui.QAction):
-                command = toolbar_toggle_command_spec(widget.windowTitle())
-                if command is not None:
-                    self.register_shortcut(
-                        action,
-                        command,
-                        )
                 menu.addAction(action)
     
         return menu
