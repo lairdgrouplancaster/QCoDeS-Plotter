@@ -389,7 +389,7 @@
     "self-hasattr": 3
   },
   "src/qplot/windows/plot3d.py": {
-    "foreign-private-access": 8,
+    "foreign-private-access": 6,
     "self-dict-get": 12
   },
   "tests/_database_load_fakes.py": {
@@ -578,9 +578,6 @@
   },
   "tests/tools/test_tools.py": {
     "test-private-write": 13
-  },
-  "tests/widgets/test_operations.py": {
-    "test-private-write": 1
   },
   "tests/widgets/test_plot_preview_reuse.py": {
     "test-private-write": 7

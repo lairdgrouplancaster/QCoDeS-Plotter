@@ -752,10 +752,13 @@ def differentiate(
     return {key : new_data}
 
 
+DEFAULT_FILL_DEPTH = 10
+
+
 def fill_heatmap(
         which : str,
         data_dict : dict,
-        max_depth : int = 10,
+        max_depth : int = DEFAULT_FILL_DEPTH,
         cancelled_callback=None,
         ):
     _check_cancelled(cancelled_callback)

@@ -107,8 +107,7 @@ class plot3d(plot2d):
             axis = row.spec.derivative_axis
             label = (f"d({self.param.label or self.param.name})/d({axes[axis]})"
                      if axis in axes else row.spec.name)
-            option._label.setText(label)
-            row._label.setText(label)
+            option.set_label(label)
 
     def initFrame(self):
         super().initFrame()

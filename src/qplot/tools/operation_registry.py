@@ -9,11 +9,13 @@ from collections.abc import Callable, Iterable, Mapping
 from copy import copy
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
 from typing import Any
 
 import numpy as np
 
 from qplot.tools.plot_tools import (
+    DEFAULT_FILL_DEPTH,
     differentiate,
     fill_heatmap,
     pass_filter,
@@ -26,10 +28,16 @@ class OperationSpec:
     key: str
     name: str
     func: Callable
-    input_type: object
+    input_type: type | list[str] | tuple[str, ...] | None
     default: object = ""
     derivative_axis: str | None = None
     transposed_key: str | None = None
+    input_help: str = ""
+
+    def bind(self, value: object, *, label: str) -> "OperationCall":
+        """Capture the validated input while keeping the displayed name for errors."""
+        function = self.func if self.input_type is None else partial(self.func, value)
+        return OperationCall(label, function, self.derivative_axis, cooperative=True)
 
 
 @dataclass(frozen=True)
@@ -130,6 +138,7 @@ COMMON_OPERATION_SPECS = (
             "low", limit, data, cancelled_callback=cancelled_callback
             ),
         Decimal,
+        input_help="Replace values above this limit with the limit.",
         ),
     OperationSpec(
         "limit_minimum", "Limit Minimum",
@@ -137,6 +146,7 @@ COMMON_OPERATION_SPECS = (
             "high", limit, data, cancelled_callback=cancelled_callback
             ),
         Decimal,
+        input_help="Replace values below this limit with the limit.",
         ),
     )
 
@@ -195,8 +205,12 @@ PLOT_OPERATION_SPECS = {
                 cancelled_callback=cancelled_callback,
                 ),
             int,
-            10,
+            DEFAULT_FILL_DEPTH,
             transposed_key="fill_right",
+            input_help=(
+                "Fill gaps down each column with the preceding value, up to this many cells. "
+                "Only gaps bounded by data are filled. Zero disables filling."
+            ),
             ),
         OperationSpec(
             "fill_right", "Fill Right",
@@ -207,8 +221,12 @@ PLOT_OPERATION_SPECS = {
                 cancelled_callback=cancelled_callback,
                 ),
             int,
-            10,
+            DEFAULT_FILL_DEPTH,
             transposed_key="fill_below",
+            input_help=(
+                "Fill gaps along each row with the preceding value, up to this many cells. "
+                "Only gaps bounded by data are filled. Zero disables filling."
+            ),
             ),
         ),
     "sweeper": (
@@ -246,7 +264,7 @@ PLOT_OPERATION_SPECS = {
     }
 
 
-def operation_specs_for(plot_type):
+def operation_specs_for(plot_type: str) -> tuple[OperationSpec, ...]:
     """
     Return common and plot-specific operations for a plot widget class name.
 

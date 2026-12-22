@@ -609,8 +609,10 @@ and the trusted derived-data bridge remain separate from this ownership change.
 
 `src/qplot/windows/_widgets/operations.py` defines the operation panel widgets
 that collect user-selected data operations before refresh processing. Operation
-identity and heatmap transposition pairs live in `tools/operation_registry.py`;
-promotion copies ordered panel state through `capture_state`/`restore_state`,
+identity, input types, help, defaults and heatmap transposition pairs live in
+`tools/operation_registry.py`. The editor uses the specification even when the
+display label or placeholder changes. Its validated value is bound on Apply.
+Promotion copies ordered panel state through `capture_state`/`restore_state`,
 including exact editor text and Apply generation, without using display labels
 as operation identifiers. This state is transient, not a settings format.
 Each operation row owns explicit read, reset, and validation methods. The panel

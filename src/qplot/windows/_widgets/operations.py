@@ -1,4 +1,3 @@
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias, cast, overload
@@ -21,8 +20,6 @@ from qplot.tools.operation_registry import (
 from .dropbox import expandingComboBox
 
 OperationKind: TypeAlias = Literal["plot1d", "plot2d", "sweeper"]
-OperationFunc: TypeAlias = Callable[..., Any]
-OperationInputType: TypeAlias = type | Sequence[str] | None
 
 
 @dataclass(frozen=True)
@@ -63,7 +60,7 @@ def operations_widget(window: Any) -> "operations_options_base":
     otherwise specialised plot windows get the same operations as their base
     plot type. Window is also passed to the class.
     
-    PLEASE SEE BOTTOM OF FILE FOR WHICH OPTIONS ARE ADDED.
+    See operation_registry for the available operations and inputs.
 
     Parameters
     ----------
@@ -165,15 +162,9 @@ class operations_options_base(qtw.QWidget):
         
     def add_option(self, spec: OperationSpec) -> None:
         """Create an enable toggle and editor for one registered operation."""
-        row = optionToggleRowItem(spec.name, None, bool)
+        row = optionToggleRowItem(spec)
         self.list_options.addItem(row)
         self.list_options.setItemWidget(row, row.row_widget)
-        row.operation_row = rowItem(
-            spec.name, spec.func, cast(OperationInputType, spec.input_type),
-            default=spec.default,
-        )
-        row.operation_row.spec = spec
-        row.operation_row.derivative_axis = spec.derivative_axis
         row.input.stateChanged.connect(
             lambda state: self.add_or_remove_operation(state, row.operation_row)
         )
@@ -255,9 +246,7 @@ class operations_options_base(qtw.QWidget):
     
     def get_data(self) -> list[OperationCall]:
         """
-        Returns the function of the items in the active operation listWidget
-        (self.list_order) from top to bottom. Also adds the user input to the
-        functions ready for processing by qplot.tools.worker.loader.do_operations.
+        Bind each enabled operation to its validated input in display order.
 
         Returns
         -------
@@ -271,31 +260,10 @@ class operations_options_base(qtw.QWidget):
             if item.isHidden():
                 continue
 
-            output = item.validated_output()
-            
-            if output is None: # No input requried
-                func = item.func
-            else: # Add input
-                # Bind this row's value independently of later loop iterations.
-                func = func_with_input(item.func, output) 
-                
-            operations.append(OperationCall(
-                item.label,
-                func,
-                getattr(item, "derivative_axis", None),
-                cooperative=True,
-                ))
+            operations.append(item.spec.bind(item.validated_output(), label=item.label))
         return operations
  
     
-def func_with_input(func: OperationFunc, value: object) -> OperationFunc:
-    return lambda data, cancelled_callback=None: func(
-        value,
-        data,
-        cancelled_callback=cancelled_callback,
-        )
- 
-
 class draggableListWidget(qtw.QListWidget):
     """Keep operation editors intact when a row is dropped back into its own slot."""
 
@@ -330,37 +298,15 @@ class draggableListWidget(qtw.QListWidget):
             item.setToolTip(self.toolTip())
    
 class rowItem(qtw.QListWidgetItem):
-    """
-    A QListWidgetItem which can have different input boxes based on input_type.
-    
-    Each row owns its editor and its read/reset/validation behavior.
+    """Own the editor and validation for a single operation or its toggle."""
 
-    Key attributes:
-        label : str - Display name of item
-        func : callable - copy of function to be used in do_operations
-        input : QWidget - The input widget
-    """
-    
-    spec: OperationSpec
-
-    def __init__(
-        self,
-        label: str,
-        func: OperationFunc | None,
-        input_type: OperationInputType,
-        default: object = "",
-        ):
+    def __init__(self, spec: OperationSpec, *, toggle: bool = False):
         super().__init__()
-        
-        self.func: OperationFunc
-        self.derivative_axis: str | None = None
-        if callable(func):
-            self.func = func
-        elif func is not None:
-            raise AssertionError("Func is not callable")
-            
+        self.spec = spec
+        label = spec.name
+        input_type = bool if toggle else spec.input_type
+        default = False if toggle else spec.default
         self._label = qtw.QLabel(label)
-        self.input_type = input_type
         self.input: qtw.QCheckBox | qtw.QLineEdit | expandingComboBox | None
         
         self.row_widget = qtw.QWidget()
@@ -378,14 +324,8 @@ class rowItem(qtw.QListWidgetItem):
         elif input_type in [int, float, Decimal, str]: # Textbox input
             line_edit = qtw.QLineEdit()
             self.input = line_edit
-            input_help = {
-                "Limit Maximum": "Replace values above this limit with the limit.",
-                "Limit Minimum": "Replace values below this limit with the limit.",
-                "Fill Below": "Fill gaps down each column with the preceding value, up to this many cells. Only gaps bounded by data are filled; zero disables filling.",
-                "Fill Right": "Fill gaps along each row with the preceding value, up to this many cells. Only gaps bounded by data are filled; zero disables filling.",
-            }
             line_edit.setToolTip(
-                input_help.get(label, f"Enter the value for {label}.")
+                (spec.input_help or f"Enter the value for {label}.")
                 + " Use Apply/Refresh to update the plot."
             )
             # Restrict user input to reduce errors
@@ -424,7 +364,7 @@ class rowItem(qtw.QListWidgetItem):
         
 
     def reset(self) -> None:
-        """Clear the editor while retaining its configured placeholder default."""
+        """Clear the editor while retaining the configured default."""
         if isinstance(self.input, qtw.QCheckBox):
             self.input.setChecked(False)
         elif isinstance(self.input, qtw.QLineEdit):
@@ -433,12 +373,12 @@ class rowItem(qtw.QListWidgetItem):
             self.input.setCurrentIndex(-1)
 
     def output(self) -> object:
-        """Read the current editor value without applying a placeholder default."""
+        """Read the current editor value without applying a default."""
         if isinstance(self.input, qtw.QCheckBox):
             return bool(self.input.isChecked())
         if isinstance(self.input, qtw.QLineEdit):
             text = self.input.text()
-            return cast(type, self.input_type)(text) if text else ""
+            return cast(type, self.spec.input_type)(text) if text else ""
         if isinstance(self.input, qtw.QComboBox):
             return self.input.currentText()
         return None
@@ -461,15 +401,14 @@ class rowItem(qtw.QListWidgetItem):
 
         if value != "":
             return value
-        if not isinstance(self.input, (qtw.QLineEdit, qtw.QComboBox)):
+        default = self.spec.default
+        if default == "":
             raise OperationValidationError(f"{self.label}: a value is required.")
-        placeholder = self.input.placeholderText()
-        if not placeholder:
-            raise OperationValidationError(f"{self.label}: a value is required.")
-        if not isinstance(self.input_type, type):
-            return placeholder
+        input_type = self.spec.input_type
+        if not isinstance(input_type, type) or isinstance(default, input_type):
+            return default
         try:
-            return self.input_type(placeholder)
+            return input_type(default)
         except (TypeError, ValueError, OverflowError) as error:
             raise OperationValidationError(
                 f"{self.label}: enter a valid value."
@@ -497,11 +436,21 @@ class rowItem(qtw.QListWidgetItem):
     def label(self) -> str:
         return self._label.text()
 
+    def set_label(self, text: str) -> None:
+        self._label.setText(text)
+
 
 
 class optionToggleRowItem(rowItem):
-    operation_row: rowItem
     input: qtw.QCheckBox
+
+    def __init__(self, spec: OperationSpec):
+        super().__init__(spec, toggle=True)
+        self.operation_row = rowItem(spec)
+
+    def set_label(self, text: str) -> None:
+        super().set_label(text)
+        self.operation_row.set_label(text)
 
 
 class operations_options_common(operations_options_base):
