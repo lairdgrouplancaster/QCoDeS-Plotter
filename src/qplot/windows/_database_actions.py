@@ -343,8 +343,7 @@ class DatabaseActionsMixin:
         if retired is not None:
             for service in tuple(retired):
                 if getattr(service, "_qplot_retained_by_plots", False):
-                    if any(getattr(handle.dataset, "service", None) is service
-                           for handle in getattr(self, "dataset_holder", {}).values()):
+                    if self.dataset_holder.retains_service(service):
                         continue
                     service._qplot_retained_by_plots = False
                     service.close_async()
@@ -389,10 +388,7 @@ class DatabaseActionsMixin:
             self._retired_trusted_read_services = retired
         already_retiring = service in retired
         retired.add(service)
-        keep_plots = not force and any(
-            getattr(handle.dataset, "service", None) is service
-            for handle in getattr(self, "dataset_holder", {}).values()
-        )
+        keep_plots = not force and self.dataset_holder.retains_service(service)
         if keep_plots:
             service._qplot_retained_by_plots = True
         elif (not already_retiring

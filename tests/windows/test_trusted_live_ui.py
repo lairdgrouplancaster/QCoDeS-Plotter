@@ -37,6 +37,7 @@ from qplot.windows import _plot_actions as plot_actions
 from qplot.windows import _run_controls as run_controls
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
+from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
 from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import seed_load
@@ -1627,6 +1628,7 @@ def test_runtime_reaper_releases_delayed_quarantine_without_database_switch():
         _retired_service_reap_diagnostics={},
         _retired_service_reaper_timer=QtCore.QTimer(),
     )
+    owner.dataset_holder = registry_for(owner)
     owner._retired_service_reaper_timer.setInterval(5)
     owner._retired_service_reaper_timer.timeout.connect(
         lambda: (
@@ -1656,13 +1658,26 @@ def test_runtime_reaper_releases_delayed_quarantine_without_database_switch():
     assert set(service.wait_timeouts) == {0}
 
 
+def test_service_survives_a_switch_during_first_plot_construction():
+    service = _FakeService(_instance("building.db", (1, 1)))
+    owner = SimpleNamespace()
+    owner.dataset_holder = registry_for(owner)
+    key = DatasetKey("building.db", "run")
+    with owner.dataset_holder.constructing(key, SimpleNamespace(service=service)):
+        database_actions.DatabaseActionsMixin._retire_trusted_read_service(owner, service)
+        database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
+        assert service.close_async_calls == 0
+    owner.dataset_holder.release(key, lambda: 0)
+    database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
+    assert service.close_async_calls == 1
+
+
 @pytest.mark.parametrize("force", [False, True])
 def test_plot_retained_service_closes_once_when_released_or_forced(force):
     service = _FakeService(_instance("plot-source.db", (1, 1)))
-    owner = SimpleNamespace(
-        _trusted_read_service=None,
-        dataset_holder={"plot": SimpleNamespace(dataset=SimpleNamespace(service=service))},
-    )
+    owner = SimpleNamespace()
+    key = DatasetKey("plot-source.db", "run")
+    owner.dataset_holder = registry_for(owner, {key: SimpleNamespace(service=service)})
     retire = database_actions.DatabaseActionsMixin._retire_trusted_read_service
     reap = database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services
 
@@ -1672,7 +1687,7 @@ def test_plot_retained_service_closes_once_when_released_or_forced(force):
     if force:
         retire(owner, service, force=True)
     else:
-        owner.dataset_holder.clear()
+        owner.dataset_holder.release(key, lambda: 0)
         reap(owner)
     assert not service._qplot_retained_by_plots
     assert service.close_async_calls == 1

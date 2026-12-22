@@ -128,7 +128,7 @@
     "explicit-class-dispatch": 69,
     "foreign-private-access": 7,
     "manual-signal-blocking": 3,
-    "self-getattr-default": 140,
+    "self-getattr-default": 138,
     "self-hasattr": 7
   },
   "src/qplot/windows/_database_detail_state.py": {
@@ -877,7 +877,7 @@
   "tests/windows/test_trusted_live_ui.py": {
     "test-private-default-lookup": 2,
     "test-private-monkeypatch": 14,
-    "test-private-write": 29
+    "test-private-write": 28
   },
   "tests/windows/test_trusted_plot_launch.py": {
     "test-private-default-lookup": 2,

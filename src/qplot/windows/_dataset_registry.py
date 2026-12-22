@@ -119,6 +119,14 @@ class DatasetRegistry(Mapping[DatasetKey, DatasetView]):
     def holds(self, dataset: object | None) -> bool:
         return dataset is not None and any(view.dataset is dataset for view in self.values())
 
+    def retains_service(self, service: object) -> bool:
+        """A first plot can borrow a reader before its window joins the registry."""
+        return any(
+            getattr(entry.handle.dataset, "service", None) is service
+            for entries in (self._entries.values(), self._building)
+            for entry in entries
+        )
+
     def close_unowned(self, dataset: object | None, *, context: str) -> bool:
         if dataset is None or dataset is self._selection.dataset or self.holds(dataset):
             return False
