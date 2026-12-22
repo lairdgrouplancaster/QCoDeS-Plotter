@@ -50,7 +50,10 @@ def close_main_window(window, timeout_ms=12_000):
                 )
             app.processEvents()
             time.sleep(0.01)
-    diagnostics = window._shutdown.state.diagnostics
+    # Deferred deletion below can destroy even a plot that never received
+    # its close event. Verify owner release separately from Qt disposal.
+    registered = len(window.windows)
+    shutdown = window._shutdown.state
     assert window.run_selection.dataset is None
     assert window.dataset_holder == {}
     for plot in plots:
@@ -59,5 +62,7 @@ def close_main_window(window, timeout_ms=12_000):
     window.deleteLater()
     app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
     app.processEvents()
-    assert not diagnostics, diagnostics
+    assert not shutdown.deadline_exhausted, shutdown.final_diagnostics
+    assert not shutdown.diagnostics, shutdown.diagnostics
+    assert registered == 0, f"{registered} plot windows still registered after shutdown"
     assert all(sip.isdeleted(plot) for plot in plots)

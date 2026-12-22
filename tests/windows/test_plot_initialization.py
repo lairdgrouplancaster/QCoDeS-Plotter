@@ -1,5 +1,6 @@
 """Plot setup belongs to the owner, after all constructors have returned."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -153,6 +154,12 @@ def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
 
 @pytest.fixture(params=[False, True], ids=["hidden", "visible"])
 def ready_plot(tmp_path, monkeypatch, request):
+    with opened_plot(tmp_path, monkeypatch, visible=request.param) as plot:
+        yield plot
+
+
+@contextmanager
+def opened_plot(tmp_path, monkeypatch, *, visible):
     configure_temp_qplot(monkeypatch, tmp_path)
     path = tmp_path / "setup.db"
     _, guid, _ = build_line_database(path, 5)
@@ -182,7 +189,7 @@ def ready_plot(tmp_path, monkeypatch, request):
         database_loaded = owner.load_file(str(path))
         assert database_loaded
         wait_for(lambda: not owner._database_load_active)
-        owner.openPlot(guid=guid, show=request.param)
+        owner.openPlot(guid=guid, show=visible)
         wait_for(lambda: len(owner.windows) == 1)
         source = owner.windows[0]
         wait_for(lambda: "axis_data" in source.__dict__ and not source.worker.running)
@@ -190,11 +197,21 @@ def ready_plot(tmp_path, monkeypatch, request):
         assert reads and reads[0] is source
         yield owner, source, reads
     finally:
-        close_main_window(owner)
-        assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+        try:
+            close_main_window(owner)
+        finally:
+            assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
-def test_test_window_cleanup_uses_close_event_and_leaves_sibling_open(tmp_path, monkeypatch):
+def test_window_cleanup_reports_a_skipped_plot_close(tmp_path, monkeypatch):
+    with pytest.raises(AssertionError, match="plot windows still registered"):
+        with opened_plot(tmp_path, monkeypatch, visible=False) as (owner, source, _):
+            monkeypatch.setattr(owner, "close_plot_windows", lambda **kwargs: True)
+    assert sip.isdeleted(source)
+    assert sip.isdeleted(owner)
+
+
+def test_window_cleanup_uses_close_event_and_leaves_sibling_open(tmp_path, monkeypatch):
     configure_temp_qplot(monkeypatch, tmp_path)
     events = []
 
