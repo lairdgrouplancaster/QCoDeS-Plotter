@@ -342,7 +342,7 @@ so clear counted patterns before renaming a file. The check also rejects any imp
 
 The import rule covers literal `__import__` and `importlib.import_module` calls,
 including imported aliases, literal `fromlist` entries and relative imports
-with a literal package. Computed module names still require review.
+with a literal package or `__import__` level. Computed names still require review.
 Fresh-process numerical tests block application
 dependencies, including `qplot_native`, and exercise the import guard itself.
 
@@ -352,7 +352,9 @@ blobs. It counts operations by enclosing class and function, action and target.
 Moving a line is harmless. Deleting one private write cannot pay for another
 in the same file. The comparison includes direct replacements on imported
 modules, including dotted names. For simple local aliases of private
-attributes it checks stores, container mutations and patch targets.
+attributes it checks stores, container mutations and patch targets. Stores
+and mutations include indexed members and aliases captured by callbacks.
+An argument with the same name shadows the enclosing alias.
 Use the same command locally before review.
 
 The comparison reports new database opens and likely destructive file calls

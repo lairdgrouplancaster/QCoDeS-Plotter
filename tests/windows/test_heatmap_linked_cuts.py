@@ -96,6 +96,55 @@ def test_declined_cut_reuses_last_display_and_controls(tmp_path, monkeypatch, ch
         assert updates == [options]
 
 
+@pytest.mark.parametrize("interruption", ["replace", "swap", "reject"])
+def test_interrupted_axis_change_keeps_cut_consistent(tmp_path, monkeypatch, interruption):
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=12, show=True, shaped=True) as (window, plot):
+        plot.show_hover_pixel_outline(0, 0)
+        plot.openSweep("v" if interruption == "swap" else "h")
+        cut = window.windows[-1]
+        wait_for(lambda: cut._qplot_display_synchronized)
+        cut.spinBox.setValue(0.)
+        original = cut.axis_options
+        interrupted = []
+        bounds = []
+
+        def interrupt(*args):
+            if not interrupted:
+                interrupted.append(cut.worker)
+                if interruption == "swap":
+                    cut.axis_dropdown["x"].setCurrentText(original["x"])
+                else:
+                    cut.load_data()
+
+        def observe():
+            slider = cut.picker.slider
+            if slider.isEnabled():
+                bounds.append((slider.maximum(), cut.fixed_indep_data.size))
+
+        cut.end_wait.connect(observe)
+        if interruption == "reject":
+            def reject(*args):
+                raise RuntimeError("rejected submission")
+
+            with monkeypatch.context() as fault:
+                fault.setattr(cut.threadPool, "start", reject)
+                cut.axis_dropdown["x"].setCurrentText(original["y"])
+                wait_for(lambda: cut.plot_retry_required)
+            cut.refresh_plot_data()
+            wait_for(lambda: not cut.worker.running)
+        else:
+            cut.line.sigPlotChanged.connect(interrupt)
+            cut.axis_dropdown["x"].setCurrentText(original["y"])
+            wait_for(lambda: interrupted and cut.worker is not interrupted[0] and not cut.worker.running)
+
+        assert bounds and all(maximum < size for maximum, size in bounds)
+        capture = cut._capture_line_csv(CSVExporter(cut.plot))
+        assert dict(capture.constants)["fixed_parameter"] == cut.fixed_indep == cut.axis_options["y"]
+        np.testing.assert_array_equal(capture.columns[1], cut.axis_data["y"])
+        cut.update_sweep_line(cut.sweep_id, cut.fixed_indep_data[-1])
+        assert cut.fixed_value == cut.fixed_indep_data[-1]
+
+
 def test_interrupted_cut_notifies_only_after_retry(tmp_path, monkeypatch):
     with sql_heatmap(tmp_path, monkeypatch, grid_cells=12, show=True, shaped=True) as (window, plot):
         plot.show_hover_pixel_outline(0, 0)

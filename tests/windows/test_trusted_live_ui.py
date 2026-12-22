@@ -107,7 +107,7 @@ class _RefreshPublicationSource:
 
 
 class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
-    def __init__(self) -> None:
+    def __init__(self, accepted_instance=None) -> None:
         seed_refresh(self, generation=7)
         seed_refresh(self, active=True)
         seed_refresh(self, publication_active=False)
@@ -121,8 +121,10 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         self._shutdown_ready = False
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         seed_run_selection(self, run_id=1, guid="guid-1")
-        self.fileTextbox = _Field("refresh.db")
-        accepted_instance = database_instance(self.fileTextbox.text())
+        self.reloads = []
+        self.fileTextbox = _Field(accepted_instance.logical_path if accepted_instance else "refresh.db")
+        if accepted_instance is None:
+            accepted_instance = database_instance(self.fileTextbox.text())
         seed_refresh(self, instance=accepted_instance)
         self._loaded_database_identity = accepted_instance.identity
         self._loaded_database_instance = accepted_instance
@@ -150,6 +152,9 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         self.selection_updates: list[str | None] = []
         self.empty_state_syncs = 0
         self.status_messages = []
+
+    def _reload_replaced_database(self, database_path, *, generation_recovery=False):
+        self.reloads.append(database_path)
 
     def _reload_if_worker_database_instance_changed(
         self,
@@ -408,14 +413,15 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
     (frozenset(), frozenset({(2, 12)})),
     ids=("new-sidecar-removed", "new-sidecar-replaced"),
 )
-def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
-    changed_sidecars,
+@pytest.mark.parametrize("promotion", ["preflight", "worker"])
+def test_refresh_commit_uses_promoted_sidecar_baseline(
+    changed_sidecars, promotion,
 ):
-    harness = _RefreshPublicationHarness()
-    source = _RefreshPublicationSource()
-    seed_refresh(harness, worker=source)
     path = logical_database_path("refresh-promoted-sidecar.db")
     initially_empty = DatabaseInstance(path, path, (1, 2))
+    harness = _RefreshPublicationHarness(initially_empty)
+    source = _RefreshPublicationSource()
+    seed_refresh(harness, worker=source)
     appeared = DatabaseInstance(
         path,
         path,
@@ -428,11 +434,9 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
         (1, 2),
         sidecar_identities=changed_sidecars,
     )
-    harness.fileTextbox.setText(path)
-    seed_refresh(harness, instance=initially_empty)
-    harness._loaded_database_identity = initially_empty.identity
-    harness._loaded_database_instance = initially_empty
-    observed = [appeared]
+    if promotion == "worker":
+        source.database_instance = appeared
+    observed = [changed if promotion == "worker" else appeared]
     page = {
         run_id: {
             "guid": f"guid-{run_id}",
@@ -442,13 +446,6 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
         }
         for run_id in range(3, 304)
     }
-
-    def accept_first_sidecar(_self, _database_path, _expected_instance):
-        assert database_actions.DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-            harness,
-            appeared,
-        )
-        return False
 
     def replace_source(*_args) -> None:
         observed[0] = changed
@@ -461,12 +458,6 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
                 side_effect=lambda _path: observed[0],
             ),
             patch.object(database_actions, "log_exception"),
-            patch.object(
-                _RefreshPublicationHarness,
-                "_reload_if_worker_database_instance_changed",
-                new=accept_first_sidecar,
-            ),
-            patch.object(harness, "_reload_replaced_database") as reload_replaced,
             patch.object(
                 treeWidgets.QtCore.QCoreApplication,
                 "processEvents",
@@ -482,14 +473,15 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
 
         assert source.acknowledgements == 0
         assert len(source.rejections) == 1
-        assert isinstance(
-            source.rejections[0],
-            database_actions.DatabaseInstanceChangedError,
-        )
+        # A lost worker observation stops the page before any rows are
+        # installed. Losing a preflight addition aborts the commit itself.
+        expected = (database_actions.RefreshPublicationAborted if promotion == "worker"
+                    else database_actions.DatabaseInstanceChangedError)
+        assert isinstance(source.rejections[0], expected)
         assert harness.RunList.maxRunId == 2
         assert harness.RunList.topLevelItemCount() == 2
         assert harness._database_refresh_staged_new_runs == {}
-        reload_replaced.assert_called_once_with(path)
+        assert harness.reloads == [path]
     finally:
         harness.dispose()
 

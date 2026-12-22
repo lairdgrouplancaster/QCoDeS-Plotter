@@ -154,11 +154,14 @@ def read_parameter(
         return Line(parameter, located, x, y)
 
     y_axis, x_axis = located[:2]
+    # QCoDeS leaves this output NULL on rows belonging to sibling outputs.
+    # Recorded non-finite signals still locate cells and determine direction.
+    shared_table = bool(set(types).difference(("id", parameter, *declared)))
     shape = _preview_grid_shape(metadata, parameter)
     if _preview_requires_spatial_aggregation(cursor, table_name, metadata, shape):
         aggregate = snapshot_heatmap.spatial_preview(
             cursor, table_name, parameter, x_axis=x_axis, y_axis=y_axis,
-            grid_shape=shape, size=size, check_cancelled=check_cancelled,
+            grid_shape=shape, size=size, check_cancelled=check_cancelled, require_signal=shared_table,
         )
         if aggregate is not None:
             return Heatmap(parameter, located[:2], aggregate, spatial_mean=True)
@@ -166,6 +169,7 @@ def read_parameter(
     x, y, z = sample_columns(
         cursor, table_name, (x_axis, y_axis, parameter), metadata,
         max_rows=preview_gridding.row_limit(shape), sampling="stratified",
+        eligible_columns=(parameter,) if shared_table else None,
     )
     check_cancelled()
     cells = preview_gridding.sampled_grid(x, y, z, size=size, grid_shape=shape, check_cancelled=check_cancelled)

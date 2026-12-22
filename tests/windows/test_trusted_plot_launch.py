@@ -206,6 +206,43 @@ def test_auto_plot_delayed_description_and_completed_batch(
         writer.close()
 
 
+def test_switch_cleanup_failure_still_activates_new_database(tmp_path, auto_plot_window, monkeypatch):
+    from qplot.windows import _database_load_publication
+
+    window, errors = auto_plot_window
+    first, second = tmp_path / "first.db", tmp_path / "second.db"
+    _, a, _ = make_run(first, dimensions=1)
+    _, b, _ = make_run(second, dimensions=1)
+    assert window.load_file(str(first))
+    wait_for(lambda: window.run_selection.guid == a and window._trusted_derived_bridge._accepting_publications)
+
+    def fail(window):
+        raise RuntimeError("cleanup failure")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(_database_load_publication, "cancel_auto_plot", fail)
+        assert window.load_file(str(second))
+        wait_for(lambda: not window._database_load_active)
+    assert window.run_selection.guid == b
+    wait_for(lambda: window._trusted_derived_bridge._accepting_publications)
+    assert errors and errors[-1][-1] == "cleanup failure"
+
+
+def test_same_run_update_preserves_pending_selection(tmp_path, auto_plot_window):
+    window, errors = auto_plot_window
+    path = tmp_path / "pending-update.db"
+    run_id, guid, _ = make_run(path, dimensions=1)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
+    window.monitor.stop()
+    window.measurementBox.setText("*")
+    window.openRun()
+    assert window._trusted_plot_pending
+    window.updateSelected(guid)
+    wait_for(lambda: not window._trusted_plot_pending)
+    assert len(window.windows) == 1 and not errors
+
+
 @pytest.mark.parametrize("explicit", [False, True], ids=["run-box", "named-run"])
 def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, auto_plot_window, explicit):
     window, errors = auto_plot_window

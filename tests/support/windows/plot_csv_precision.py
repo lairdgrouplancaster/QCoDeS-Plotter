@@ -16,6 +16,8 @@ from qcodes.dataset.sqlite.database import connect
 from qcodes.parameters import ManualParameter
 
 from qplot.windows import main as main_window
+from qplot.windows._plot_export import PlotExportMixin
+from qplot.windows._plot_refresh import PlotRefreshMixin
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.plot_integration import (
     configure_temp_qplot,
@@ -24,11 +26,16 @@ from tests.support.windows.plot_integration import (
 )
 
 __all__ = [
+    'CapturePlot',
     '_create_measurements',
     '_export_from_dialog',
     '_open_csv_dialog',
     'precision_plot',
 ]
+
+
+class CapturePlot(PlotRefreshMixin, PlotExportMixin):
+    """Exercise the ordinary publication gate and CSV metadata together."""
 
 
 def _create_measurements(database_path, datasets):

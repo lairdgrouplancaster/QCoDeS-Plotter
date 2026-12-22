@@ -25,6 +25,14 @@ from qplot.windows._widgets.toolbar import QDock_context
 
 
 class OperationsPanelTestCase(unittest.TestCase):
+    def test_limits_reject_group_separators(self):
+        for spec in COMMON_OPERATION_SPECS:
+            row = rowItem(spec)
+            row.input.setText("1,000")
+            with self.assertRaises(OperationValidationError):
+                row.validated_output()
+            self.assertFalse(row.input.hasAcceptableInput())
+
     def _panel(self, panel_type):
         main = qtw.QMainWindow()
         main.oper_dock = QDock_context("Data operations", main)

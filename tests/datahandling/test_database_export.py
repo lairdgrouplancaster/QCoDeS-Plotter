@@ -105,10 +105,11 @@ def test_copy_accepts_new_writer_or_reader_sidecars(tmp_path, writer_active):
             assert database_instance(source).sidecar_identities
         protected = [source, Path(f"{source}-wal")] if writer_active else [source]
         before = [(digest(path), path.stat().st_mtime_ns) for path in protected]
-        export_database_copy(
+        accepted = export_database_copy(
             stage, instance=selected, live=True,
             cancelled=lambda: False, progress=lambda *_: None,
         )
+        assert accepted.sidecar_identities == database_instance(source).sidecar_identities
         assert [(digest(path), path.stat().st_mtime_ns) for path in protected] == before
         with closing(sqlite3.connect(sqlite_read_only_uri(stage, immutable=True), uri=True)) as copy:
             ids = copy.execute("SELECT run_id FROM runs ORDER BY run_id").fetchall()
@@ -116,6 +117,29 @@ def test_copy_accepts_new_writer_or_reader_sidecars(tmp_path, writer_active):
     finally:
         if writer is not None:
             writer.close()
+
+
+def test_copy_rechecks_additions_seen_only_by_the_backup_process(tmp_path, monkeypatch):
+    source = tmp_path / "source.db"
+    stage = tmp_path / "stage.db"
+    stage.touch()
+    with closing(sqlite3.connect(source)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE runs(run_id INTEGER PRIMARY KEY, result_table_name TEXT)")
+        insert_embedded_run(writer, 1, b"first")
+        writer.commit()
+        actual = database_instance(source)
+        assert actual.sidecar_identities
+        # Only the parent sees the simulated loss. The spawned reader binds
+        # the real WAL, which the test writer keeps open and unchanged.
+        selected = replace(actual, sidecar_identities=frozenset())
+        monkeypatch.setattr(database_export, "database_instance", lambda path: selected)
+        progress = []
+        with pytest.raises(RuntimeError, match="sidecar"):
+            export_database_copy(stage, instance=selected, live=True, cancelled=lambda: False,
+                                 progress=lambda message, *_: progress.append(message))
+        assert "Checking standalone database" in progress
+        assert stage.stat().st_size == 0
 
 
 def test_cancel_during_copy_does_not_write_stage(tmp_path):

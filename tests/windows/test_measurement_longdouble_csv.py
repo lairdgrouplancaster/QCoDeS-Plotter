@@ -15,7 +15,7 @@ from qplot.datahandling.readonly import load_by_id_read_only
 from qplot.tools.worker import loader
 from qplot.windows._native_averaging import NativePlotItem
 from qplot.windows._native_transforms import NativePlotDataItem
-from qplot.windows._plot_export import PlotExportMixin
+from tests.support.windows.plot_csv_precision import CapturePlot
 from tests.support.workers.derivative_numeric_ranges import _source_state
 
 
@@ -26,7 +26,7 @@ def test_plot_csv_preserves_float_samples_on_both_axes(tmp_path, qapplication, d
     try:
         plot.addItem(NativePlotDataItem(values, values[::-1]))
         destination = tmp_path / "floats.csv"
-        PlotExportMixin()._write_line_csv_stage(str(destination), CSVExporter(plot))
+        CapturePlot()._write_line_csv_stage(str(destination), CSVExporter(plot))
         with destination.open(newline="", encoding="utf-8") as exported:
             rows = list(csv.reader(exported))[1:]
         # Ordinary float32 values must also retain their exact stored value when
@@ -79,7 +79,7 @@ def test_real_qcodes_extended_float_plot_csv_preserves_recorded_steps(tmp_path, 
         np.testing.assert_array_equal(curve.getOriginalDataset()[1], signal)
 
         destination = tmp_path / "extended.csv"
-        PlotExportMixin()._write_line_csv_stage(str(destination), CSVExporter(plot))
+        CapturePlot()._write_line_csv_stage(str(destination), CSVExporter(plot))
         with destination.open(newline="", encoding="utf-8") as exported:
             rows = list(csv.reader(exported))
         recovered = np.asarray([row[1] for row in rows[1:]], dtype=np.longdouble)

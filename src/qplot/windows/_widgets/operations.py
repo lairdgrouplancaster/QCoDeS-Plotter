@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol, TypeAlias, cast, overload
 
 from PyQt6 import (
@@ -334,7 +334,9 @@ class rowItem(qtw.QListWidgetItem):
             elif input_type in (float, Decimal):
                 validator = QtGui.QDoubleValidator()
                 validator.setNotation(QtGui.QDoubleValidator.Notation.ScientificNotation)
-                validator.setLocale(QtCore.QLocale("C"))  # Avoids locale issues like commas
+                locale = QtCore.QLocale("C")
+                locale.setNumberOptions(locale.numberOptions() | QtCore.QLocale.NumberOption.RejectGroupSeparator)
+                validator.setLocale(locale)
                 line_edit.setValidator(validator)
         
         elif input_type is None: # No input needed
@@ -394,7 +396,7 @@ class rowItem(qtw.QListWidgetItem):
 
         try:
             value = self.output()
-        except (TypeError, ValueError, OverflowError) as error:
+        except (TypeError, ValueError, OverflowError, InvalidOperation) as error:
             raise OperationValidationError(
                 f"{self.label}: enter a valid value."
             ) from error
@@ -409,7 +411,7 @@ class rowItem(qtw.QListWidgetItem):
             return default
         try:
             return input_type(default)
-        except (TypeError, ValueError, OverflowError) as error:
+        except (TypeError, ValueError, OverflowError, InvalidOperation) as error:
             raise OperationValidationError(
                 f"{self.label}: enter a valid value."
             ) from error

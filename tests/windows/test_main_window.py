@@ -847,6 +847,15 @@ class DatasetHandleTestCase(unittest.TestCase):
         self.assertTrue(old_dataset.conn.closed)
         self.assertFalse(new_dataset.conn.closed)
 
+    def test_dataset_view_does_not_allow_changing_user_count(self):
+        key = DatasetKey("database.db", "guid")
+        registry = registry_for(self)
+        view = registry.retain(key, object())
+        # Frozen slotted dataclasses on Python 3.12 raise TypeError here.
+        with self.assertRaises((AttributeError, TypeError)):
+            view.users = 5
+        self.assertEqual(registry[key].users, 1)
+
     def test_failed_plot_construction_preserves_existing_dataset_ownership(self):
         class Connection:
             def __init__(self):
@@ -872,8 +881,6 @@ class DatasetHandleTestCase(unittest.TestCase):
         def failing_widget(*args, **kwargs):
             construction_handle = args[-1][dataset_key]
             self.assertIs(construction_handle.dataset, dataset)
-            with self.assertRaises(AttributeError):
-                construction_handle.users = 5
             raise RuntimeError("plot construction failed")
 
         timer = QtCore.QTimer()
@@ -2398,7 +2405,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
         self.assertFalse(holder.is_alive())
         self.assertTrue(active)
 
-    def test_shutdown_cancels_all_plot_workers_and_discards_queued_work(self):
+    def test_shutdown_cancels_all_plot_workers_and_drains_queued_work(self):
         class Worker:
             def __init__(self):
                 self.cancelled = False
@@ -2429,7 +2436,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
 
         self.assertTrue(active_worker.cancelled)
         self.assertTrue(queued_worker.cancelled)
-        self.assertTrue(harness.threadPool.cleared)
+        self.assertFalse(harness.threadPool.cleared)
 
     def test_deferred_shutdown_finishes_after_workers_return(self):
         old_close_all_windows = qtw.QApplication.closeAllWindows

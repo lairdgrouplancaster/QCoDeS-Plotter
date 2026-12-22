@@ -68,7 +68,10 @@ def export_database(window, *, selected=False):
         instance = validate_source()
 
         def write(filename, cancelled, progress):
-            return export_database_copy(
+            # The GUI calls validate_source only after this writer returns.
+            # Carry its accepted source, including the backup child's additions.
+            nonlocal instance
+            instance = export_database_copy(
                 filename, instance=instance, live=live,
                 cancelled=cancelled, progress=progress,
                 run_ids=run_ids,

@@ -17,6 +17,89 @@ from tests.support.windows.plot_integration import (
 from tests.support.windows.refresh_interval_precision import live_view
 
 
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_csv_capture_waits_for_samples_and_labels_to_agree(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (_, open_plot):
+        plot = open_plot("signal_a")
+        old = plot.axis_data
+        attempts = []
+        label = plot.plot.setLabel
+
+        def capture():
+            if heatmap:
+                return plot._capture_heatmap_csv()
+            return plot._capture_line_csv(CSVExporter(plot.plot))
+
+        def observe(*args, **kwargs):
+            if plot.axis_data is not old and not attempts:
+                try:
+                    attempts.append(capture())
+                except ValueError as error:
+                    attempts.append(str(error))
+            return label(*args, **kwargs)
+
+        monkeypatch.setattr(plot.plot, "setLabel", observe)
+        plot.refresh_plot_data()
+        wait_for(lambda: loaded(plot) and plot.axis_data is not old)
+        assert attempts == ["Wait for the plot to finish drawing before exporting CSV."]
+        assert capture() is not None
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_cancelled_replacement_restores_renderer_and_csv(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (_, open_plot):
+        plot = open_plot("signal_a")
+        previous = plot.dataGrid if heatmap else plot.axis_data["y"]
+        replaced = []
+
+        def replace(*args):
+            if not replaced:
+                replaced.append(plot.worker)
+                plot.load_data()
+                plot.worker.cancel()
+
+        signal = plot.image.sigImageChanged if heatmap else plot.line.sigPlotChanged
+        signal.connect(replace)
+        op = OperationEntry("row_mean", None) if heatmap else OperationEntry("limit_maximum", "2")
+        plot.oper_widget.restore_state(OperationsState((op,), 1))
+        plot.refresh_plot_data()
+        wait_for(lambda: replaced and plot.worker is not replaced[0] and not plot.worker.running)
+        if heatmap:
+            np.testing.assert_array_equal(plot.dataGrid, previous)
+            np.testing.assert_array_equal(plot.image.image, previous)
+            np.testing.assert_array_equal(plot._capture_heatmap_csv().grid, previous)
+        else:
+            np.testing.assert_array_equal(plot.axis_data["y"], previous)
+            np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], previous)
+            np.testing.assert_array_equal(plot._capture_line_csv(CSVExporter(plot.plot)).columns[1], previous)
+
+
+def test_cancelled_slice_replacement_restores_navigator_mesh_and_csv(volume):
+    _, plot = volume
+    frame = plot.slice_frame
+    depth = plot.depth_entry.text()
+    tooltip = plot.depth_entry.toolTip()
+    levels = plot.bar.levels()
+    replaced = []
+
+    def replace(*args):
+        if not replaced:
+            replaced.append(plot.worker)
+            plot.load_data()
+            plot.worker.cancel()
+
+    plot.depth_entry.textChanged.connect(replace)
+    plot.select_slice(2)
+    wait_for(lambda: replaced and plot.worker is not replaced[0] and not plot.worker.running)
+    assert plot.slice_frame is frame
+    assert plot.slice_index.value() == plot.slice_slider.value() == frame.index
+    assert plot.depth_entry.text() == depth
+    assert plot.depth_entry.toolTip() == tooltip
+    assert plot.bar.levels() == levels
+    np.testing.assert_array_equal(plot.heatmap_mesh.z, frame.values)
+    np.testing.assert_array_equal(plot._capture_heatmap_csv().grid, frame.values)
+
+
 @pytest.fixture
 def volume(tmp_path, main):
     window, errors = main

@@ -334,7 +334,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             }
 
 
-    def _draw_cut(self, transaction: _AxisChangeTransaction | None) -> bool:
+    def _draw_cut(self, transaction: _AxisChangeTransaction | None, worker: Any) -> bool:
         """Select a row from the candidate grid without announcing it yet."""
         x_data = np.asarray(self.axis_data["x"])
         fixed_data = np.asarray(self.axis_data["y"])
@@ -354,7 +354,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             self._set_slider_state((0, 0), 0, False)
             self.picker.text_box.setText("")
             self.line.setData([], [])
-            self._set_param_axis_labels()
+            self._publication_step(worker, self._set_param_axis_labels)
             return False
 
         self.fixed_indep_data = fixed_data[:rows]
@@ -362,6 +362,8 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         self.fixed_index = (min(transaction.requested_index, rows - 1) if transaction is not None
                             else self._fixed_index_for_value(self.fixed_value))
         self._draw_row(x_data[:columns])
+        if not self._refresh_publication_source_is_current(worker):
+            return False
         self._set_slider_state((0, rows - 1), self.fixed_index, True)
         self.picker.text_box.setText(self.formatNum(self.fixed_value))
         self._set_param_axis_labels()
@@ -404,6 +406,17 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             return None
         return transaction
 
+
+    def refresh_settled(self, worker: Any) -> None:
+        transaction = self._active_transaction_for_worker(worker)
+        if transaction is not None:
+            self._finalize_axis_change(transaction, "failure", preserve_overlay=True)
+
+    def supersede_pending_display(self) -> None:
+        super().supersede_pending_display()
+        transaction = self._axis_change_transaction
+        if transaction is not None and transaction.worker is not None:
+            self._finalize_axis_change(transaction, "failure")
 
     def _refresh_worker_will_start(self, worker: Any) -> None:
         transaction = self.__dict__.get("_axis_change_transaction")
@@ -517,11 +530,12 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 self._set_slider_state((0, 0), 0, False)
                 self.picker.text_box.setText("")
             self.setWindowTitle(previous_title)
-            if "axis_data" in self.__dict__ and {"x", "y"}.issubset(self.axis_data):
-                self.line.setData(**self.axis_data)
-                self._set_param_axis_labels()
-            else:
-                self.line.setData([], [])
+            with blocked_signals(self.line):
+                if "axis_data" in self.__dict__ and {"x", "y"}.issubset(self.axis_data):
+                    self.line.setData(**self.axis_data)
+                    self._restore_display_labels()
+                else:
+                    self.line.setData([], [])
 
         def notify() -> None:
             if transaction is not None:
@@ -532,10 +546,10 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             if self._publication_step(plot_worker, self.trace_updated.emit) and has_cut_data:
                 self._announce_marker()
 
-        with self._render_publication(plot_worker, restore_cut, notify):
+        with self._render_publication(plot_worker, restore_cut, notify, restore_renderer=restore_cut):
             if not self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
                 return
-            has_cut_data = self._draw_cut(transaction)
+            has_cut_data = self._draw_cut(transaction, plot_worker)
             if not self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
                 return
             if not has_cut_data:
@@ -659,6 +673,8 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             requested_sweep: str,
             requested_fixed: str,
             ) -> None:
+        if self._refresh_publication is not None:
+            self.supersede_pending_display()
         self._supersede_axis_change()
         try:
             prior = self._capture_axis_state()

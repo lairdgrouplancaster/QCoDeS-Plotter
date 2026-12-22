@@ -36,6 +36,57 @@ def test_wide_companion_preserves_the_two_measured_sweep_positions(offset, strea
             np.testing.assert_allclose((grid - np.min(grid)) / np.ptp(grid), expected)
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+def test_each_heatmap_uses_its_own_acquired_positions(streaming):
+    with closing(sqlite3.connect(":memory:")) as db:
+        cursor = db.cursor()
+        cursor.execute("CREATE TABLE results(id INTEGER PRIMARY KEY, x NUMERIC, y NUMERIC, z NUMERIC, a NUMERIC)")
+        cursor.executemany(
+            "INSERT INTO results(x,y,z,a) VALUES (?,?,?,?)",
+            [(x + offset, y, None if offset else x, x if offset else None)
+             for y in range(3) for offset in (0, 2**60) for x in range(3)],
+        )
+        types = column_types(cursor, "results")
+        if streaming:
+            db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 7)
+        for hint in (18, 50_004):
+            for name in ("z", "a"):
+                preview = read_parameter(cursor, "results", {"result_count": hint}, name,
+                                         ["y", "x"], 40, types=types)
+                assert preview.spatial_mean == (hint > 18)
+                np.testing.assert_array_equal(preview.cells.values, [[0, 1, 2]] * 3)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("spread", [0., 0.0625])
+def test_adjacent_real_means_preserve_relative_colour(streaming, spread):
+    from qplot.tools.preview_raster import normalised_grid
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        cursor = db.cursor()
+        cursor.execute("CREATE TABLE results(id INTEGER PRIMARY KEY, x NUMERIC, y NUMERIC, z NUMERIC)")
+        low = 0.25
+        high = float(np.nextafter(low, np.inf))
+        cursor.executemany("INSERT INTO results(x,y,z) VALUES (?,0,?)",
+                           [(0, low), (1, low - spread), (1, high + spread), (2, high)] * 12501)
+        if streaming:
+            db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 7)
+        result = spatial_preview(cursor, "results", "z", x_axis="x", y_axis="y", grid_shape=None, size=40)
+        np.testing.assert_array_equal(normalised_grid(result.values), [[0, .5, 1]])
+
+
+def test_ineligible_counter_plan_skips_type_scans():
+    with closing(sqlite3.connect(":memory:")) as db:
+        cursor = db.cursor()
+        cursor.execute("CREATE TABLE results(id INTEGER PRIMARY KEY, x NUMERIC, y NUMERIC, z NUMERIC)")
+        cursor.executemany("INSERT INTO results(x,y,z) VALUES (?,?,?)",
+                           [(2**60 + i, 2**60 + i, i) for i in range(10)])
+        sql = []
+        db.set_trace_callback(sql.append)
+        spatial_preview(cursor, "results", "z", x_axis="x", y_axis="y", grid_shape=(2, 2), size=40)
+        assert not any("SELECT 1 FROM" in query and "typeof(" in query for query in sql)
+
+
 def test_snapshot_reduction_runs_without_importing_qt():
     result = subprocess.run(
         [sys.executable, "-c", """

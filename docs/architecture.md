@@ -148,7 +148,9 @@ exceptions are reported through the normal error UI; a failure after commit does
 not retire the newly committed reader or reverse a completed ownership transfer.
 Before cancelling consumers, the publication schedules retirement of the
 previous reader and any unused trusted reader from a load that fell back to
-a snapshot. Both transfers run even if cancellation or cleanup raises.
+a snapshot. Both transfers run even if cancellation or cleanup raises. A cleanup
+failure is reported separately so the committed view can still select its run
+and start progressive reads, provided its generation is current.
 
 `datahandling/file_identity.py` owns source comparisons. Each observation
 captures the logical path, resolved path, main identity and a set of sidecar
@@ -157,10 +159,10 @@ identities. The comparison depends on what the caller has already accepted.
 | Consumer | Continuity required |
 | --- | --- |
 | Reader selection, service matching, raw CSV prefix acquisition and `DatabaseInstance` equality | `database_instances_differ` compares the two paths and main identity. SQLite may create sidecars after preflight. The native reader independently verifies its actual open handles. |
-| Metadata workers, snapshot previews and the loaded view | `advance_database_observation` permits additions and returns the new baseline. Losing or replacing an accepted identity invalidates the observation. Callers retain their own quarantine, retry and publication checks. |
+| Metadata workers, snapshot previews and the loaded view | `advance_database_observation` permits additions and returns the new baseline. Load and refresh publication check the worker's latest observation as well as the GUI baseline. Losing or replacing an accepted identity invalidates the observation. |
 | Pending loads and rollback | `database_observation_invalidated` applies that directional rule when both samples exist. Optional samples cannot by themselves prove replacement. |
 | Trusted derived publication | The bridge checks the current source against its accepted baseline without changing the coordinator binding. |
-| Database copies | Both commands check the selection and current view against one filesystem observation. The worker and backup process bind additions before opening the reader and recheck their own baselines after copying. |
+| Database copies | The backup process returns its accepted observation after closing the reader. The parent advances it after staging. Before publication the GUI checks that observation and the current view against one filesystem observation. |
 | Plot binding | A transient key may adopt additions while opening a dataset. A retained key and its worker require exact sidecar identities. An existing file with unknown main identity cannot back a plot. |
 
 `DatasetKey.database_instance` returns the frozen observation already held by
@@ -215,8 +217,9 @@ callbacks. Staging and shutdown can invalidate work before changing the target.
 Rollback restores the selected fields with a fresh generation. Trusted and
 snapshot selections share the source and row checks in
 `_prepare_selected_run_state` and retain their separate detail policies.
-Deferred plot requests for the selected run capture its generation. Changing
-rows and returning to the same run invalidates that request. A plot requested
+Deferred plot requests capture `target_generation`, which survives a metadata
+update for the same run. Changing rows and returning to the same run or
+explicitly invalidating the selection cancels that request. A plot requested
 by an explicit GUID remains independent of row selection.
 
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
@@ -355,8 +358,11 @@ subclass also captures progress fields whose updates occur at separate points
 during publication. The same typed fields drive capture and installation,
 retaining exact array references and distinguishing absence from `None`.
 An admitted replacement restores the last accepted plot fields before
-constructing its worker. This keeps a superseded candidate out of the next
-rollback snapshot even when the replacement finishes asynchronously.
+constructing its worker. During drawing the renderer registers a restoration
+callback with the publication. Superseding that publication retires it before
+redrawing the accepted line or heatmap and restoring linked controls. Even a
+cancelled replacement therefore leaves the visible samples and CSV in agreement.
+Linked heatmap cuts also settle their axis change on worker start failure.
 The superseded job's valid shared cache entries remain available.
 Volume and frozen snapshots extend the record with colour state and frozen
 operation metadata respectively. Volume mode controls and the replacement
@@ -379,11 +385,9 @@ the candidate available to the renderer and promotes it only on commit.
 A skipped refresh retains the accepted record. A cleared failed renderer
 loses that record. `DisplayedCut` combines the cut selection, operation
 metadata, depth navigation and coverage buffers in one record, so the
-coverage dialogue and CSV always use the same selection. During a cut redraw,
-Qt can signal a change to the samples before the matching selection commits.
-CSV capture declines that interval and resumes on the committed update.
-If that signal starts another load, the cut restores both its previous
-selection and the line item before the replacement worker is constructed.
+coverage dialogue and CSV always use the same selection. During drawing,
+Qt can signal a change to the samples before the matching metadata commits.
+Line and heatmap CSV capture decline that interval and resume on commit.
 `windows/_volume_publication.py` associates the displayed
 plane with the refresh generation, worker result, geometry, projection,
 operations and depth parameter. A requested depth belongs to navigation
@@ -1485,8 +1489,10 @@ capture writes to the measurement source.
 
 Plot workers use cooperative cancellation:
 shutdown marks every registered worker as cancelled, interrupts its active
-read-only SQLite connection, clears work that has not started, and keeps the Qt
-event loop alive until running workers unwind. Built-in operations receive a
+read-only SQLite connection and keeps the Qt event loop alive while workers
+unwind. Queued jobs must observe cancellation and deliver completion to release
+callbacks and plot references. Clearing the plot pool would skip that step.
+Built-in operations receive a
 cancellation callback and long Python loops check it periodically. Existing
 third-party operation callables remain compatible with the one-argument
 ``operation(data_dict)`` contract; a callable that does not cooperate cannot be
@@ -1720,9 +1726,10 @@ They share these rules:
   its first and latest rows, with `ORDER BY id` and
   `ORDER BY id DESC` reads that each stop at the first eligible row.
   Unmeasured cells have no coordinates, so a reserved axis is drawn in index
-  order. Axes, framing and direction come from every row with finite
-  setpoints; the signal filter applies only to the cell means, so a row whose
-  signal is entirely non-finite stays in its own place as a missing row.
+  order. Axes, framing and direction come from finite setpoints for the
+  selected signal. In shared result tables the snapshot reader excludes
+  rows with a NULL for that output. Recorded non-finite signals still
+  locate cells but contribute nothing to the mean.
 * **Physical axis widths.** Where cell coordinates are known, a non-uniform
   axis is drawn in proportion, as in the plot. Uniform axes, and axes binned
   spatially, look exactly as they would in index order. The snapshot and
@@ -1733,6 +1740,10 @@ They share these rules:
 * **One colour scale.** `tools/preview_raster.py` owns the 256-entry Viridis
   table, min–max normalisation over finite cells, and the missing colour.
   Equal normalised values have identical colours in every renderer.
+  Grouped snapshot previews compare the range of the cell means with the
+  spacing of representable numbers. If rounding could lose a colour step,
+  the reader recomputes the means exactly before normalising. Constant cells
+  retain their original value. Plot means keep their physical units.
 
 The aggregation differs by path. The snapshot preview averages every row it
 reads into its cells: with grouped SQL spatial means above its row and cell

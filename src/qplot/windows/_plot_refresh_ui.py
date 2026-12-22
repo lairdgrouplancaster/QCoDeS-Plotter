@@ -200,6 +200,7 @@ class PlotRefreshUi:
         window = self.window
         controller = window._refresh_controller()
         generation = controller.generation
+        window.refresh_settled(session.worker)
         window.end_wait.emit()
         if generation == controller.generation and not getattr(session.worker, "_qplot_source_rejected", False):
             window._ensure_refresh_monitor()

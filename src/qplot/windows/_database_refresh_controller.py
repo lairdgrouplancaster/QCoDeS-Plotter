@@ -44,6 +44,11 @@ class RefreshSession:
     )
     publication_error: Exception | None = None
 
+    @property
+    def publication_instance(self) -> DatabaseInstance | None:
+        """The worker advances the initial source at each page and completion."""
+        return getattr(self.worker, "database_instance", self.instance)
+
 
 class DatabaseRefreshHost(Protocol):
     def create_worker(self, session: RefreshSession) -> DatabaseRefreshWorker | None: ...

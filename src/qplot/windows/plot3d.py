@@ -568,6 +568,14 @@ class plot3d(plot2d):
                 self.color_mode.setCurrentIndex(self.color_mode.findData(self._color_mode))
             self._sync_color_mode_controls()
 
+    def _restore_heatmap_controls(self) -> None:
+        super()._restore_heatmap_controls()
+        if self._planes.accepted is not None:
+            with blocked_signals(self.depth_entry):
+                self._update_navigator()
+            self._update_depth_readout()
+            self._update_plot_annotation()
+
     def _update_navigator(self):
         plane = self._planes.rendering
         assert plane is not None
@@ -582,6 +590,8 @@ class plot3d(plot2d):
         self.slice_slider.setToolTip(index_range)
         self.slice_index.setToolTip(index_range)
         self.depth_entry.setText(self._depth_text(frame.depth, depth.name))
+        if self._planes.rendering is not plane:
+            return
         self.depth_entry.setToolTip(
             f"Depth: {depth.label or depth.name}\n"
             f"Recorded coordinate: {frame.depth!r} {depth.unit}\n"

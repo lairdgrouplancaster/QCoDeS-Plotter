@@ -120,6 +120,18 @@ def test_startup_failure_releases_pending_ownership_and_allows_another_load(load
     assert controller.start(replace(session, worker=None), "Retry")
 
 
+@pytest.mark.parametrize("trusted", [True, False])
+def test_load_retains_promoted_observation(load, trusted):
+    controller, host, session, queued = load
+    if not trusted:
+        host.worker.trusted_service = host.worker.access_mode = None
+    assert controller.start(session, "Loading")
+    host.worker.database_instance = replace(host.instance, sidecar_identities=frozenset({(2, 3)}))
+    host.instance = replace(host.instance, sidecar_identities=frozenset({(2, 4)}))
+    controller.finish(controller.generation, session.abspath, {1: {"guid": "old"}}, None, host.worker)
+    assert not host.results and len(queued) == 1
+
+
 def test_pending_service_remains_protected_after_invalidation_until_ownership_transfer(load):
     controller, host, session, _ = load
     assert controller.start(session, "Loading")

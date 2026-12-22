@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, fields
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
@@ -91,6 +91,7 @@ class RefreshPublication:
     published_cache: CacheParameterPublicationState | None = None
     outcome: PublicationOutcome = PublicationOutcome.PENDING
     completing: bool = False
+    restore_renderer: Callable[[], None] | None = None
 
 
 T = TypeVar("T")
@@ -163,6 +164,9 @@ class PlotPublicationOwner:
         if publication is not None:
             publication.plot.install(state)
             self.discard(publication.worker)
+            # Retire the transaction before a graphics update can emit signals.
+            if publication.restore_renderer is not None:
+                publication.restore_renderer()
 
     def begin(
         self, worker: Any, state: MutableMapping[str, Any], *,

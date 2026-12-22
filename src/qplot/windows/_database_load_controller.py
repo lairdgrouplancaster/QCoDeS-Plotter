@@ -280,7 +280,8 @@ class DatabaseLoadController:
         error: object,
     ) -> bool:
         if (isinstance(error, DatabaseInstanceChangedError)
-                or database_observation_invalidated(session.load_instance, instance)):
+                or database_observation_invalidated(session.load_instance, instance)
+                or database_observation_invalidated(getattr(session.worker, "database_instance", None), instance)):
             self._retire_pending(generation)
             self.queue_retry(session)
             return False

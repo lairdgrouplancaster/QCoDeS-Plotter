@@ -289,7 +289,7 @@ def test_failed_plot_cancellation_does_not_strand_other_plots_or_pool(shutdown):
     window.windows = [SimpleNamespace(worker=Worker(cancel)) for cancel in (fail, lambda: cancelled.append("second"))]
     MainWindow.closeEvent(window, CloseEvent())
     assert sorted(cancelled) == ["first", "second"]
-    assert window.threadPool.clears == 1
+    assert window.threadPool.clears == 0
     assert any("plot failed" in entry for entry in window.coordinator.state.diagnostics)
 
 

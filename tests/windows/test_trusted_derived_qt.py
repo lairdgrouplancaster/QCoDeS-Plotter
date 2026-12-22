@@ -1912,7 +1912,6 @@ def test_unsupported_and_malformed_images_are_bounded_and_nonfatal(
     assert window.RunList.preview_updates[-1][1][0]["unsupported"] is True
 
 
-@pytest.mark.timing
 @pytest.mark.parametrize("failure", ["metadata", "viewer", "coordinator"])
 def test_shutdown_retains_derived_work_after_cleanup_failure(bound_bridge, monkeypatch, failure):
     window, bridge, coordinator, _runs = bound_bridge
@@ -1955,6 +1954,7 @@ def test_bridge_escalation_reaches_every_retiring_coordinator(bound_bridge, monk
     assert first.joined and second.joined
 
 
+@pytest.mark.timing
 def test_shutdown_is_prompt_and_disarms_timers_and_queued_publication(
     bound_bridge,
 ) -> None:

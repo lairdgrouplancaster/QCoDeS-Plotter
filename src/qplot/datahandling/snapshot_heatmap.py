@@ -15,12 +15,14 @@ from qplot.tools.preview_raster import (
     MIN_DIRECTION_VALUES,
     UNKNOWN_DIRECTION,
     direction_from_ends,
+    means_need_relative_precision,
     preview_values,
 )
 
 from ._sqlite_identifiers import quote_identifier_text
 from .heatmap_reduction import (
     GroupedQueryUnavailable,
+    can_plan_snapshot_axes,
     grouped_means,
     planned_group,
     snapshot_planned_axes,
@@ -46,19 +48,22 @@ class _SpatialPlan:
 def spatial_preview(
     cursor: sqlite3.Cursor, table_name: str, parameter: str, *,
     x_axis: str, y_axis: str, grid_shape: Shape | None, size: int,
-    check_cancelled: Callable[[], None] = lambda: None,
+    check_cancelled: Callable[[], None] = lambda: None, require_signal: bool = False,
 ) -> PreviewGrid | None:
     """Reduce located rows once, falling back only for an unavailable grouped query."""
     check_cancelled()
     plan = _spatial_plan(
         cursor, table_name, parameter, x_axis=x_axis, y_axis=y_axis,
-        grid_shape=grid_shape, size=size, check_cancelled=check_cancelled,
+        grid_shape=grid_shape, size=size, check_cancelled=check_cancelled, require_signal=require_signal,
     )
     if plan is None:
         return None
     check_cancelled()
     try:
-        xs, ys, means, _ = grouped_means(cursor, plan.source, plan.parameters, check_cancelled)
+        xs, ys, means, _ = grouped_means(
+            cursor, plan.source, plan.parameters, check_cancelled,
+            extra_replay=means_need_relative_precision,
+        )
     except GroupedQueryUnavailable as error:
         check_cancelled()
         log_exception("SQL preview aggregation failed. Using streaming spatial means.", error, __name__)
@@ -122,6 +127,7 @@ def _preview_axis_group(column, low, high, count, bins):
 def _spatial_plan(
     cursor: sqlite3.Cursor, table_name: str, parameter: str, *,
     x_axis: str, y_axis: str, grid_shape: Shape | None, size: int, check_cancelled: Callable[[], None],
+    require_signal: bool,
 ) -> _SpatialPlan | None:
     table = quote_identifier_text(table_name)
     x, y, z = map(quote_identifier_text, (x_axis, y_axis, parameter))
@@ -129,6 +135,8 @@ def _spatial_plan(
     # Rows with finite setpoints define the axes and sweep direction, so a row
     # whose readings are all missing keeps its place; means need a reading.
     located = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y))
+    if require_signal:
+        located += f" AND {z} IS NOT NULL"
     valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
     cursor.execute(
         f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
@@ -156,7 +164,7 @@ def _spatial_plan(
     coordinates = (x, y)
     expressions = (None, None)
     axes = (None, None)
-    if shape and (x_count > shape[1] or y_count > shape[0]):
+    if shape and can_plan_snapshot_axes((x_count, y_count), shape[::-1], observations):
         check_cancelled()
         span = rowid_span(cursor, table_name)
         check_cancelled()

@@ -143,7 +143,7 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
                 target.execute("PRAGMA journal_mode=DELETE").fetchall()
         # Recheck the pre-open baseline. A sidecar first seen inside a
         # transient reader need not survive closure of that reader.
-        require_source(instance)
+        instance = require_source(instance)
         # Verify that the published file can be read alone, without sidecars.
         if run_ids is not None:
             _retain_selected_runs(output, run_ids, progress)
@@ -155,7 +155,7 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
             _require_embedded_results(check)
             if check.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise RuntimeError("The exported database failed its integrity check.")
-        channel.send(("done",))
+        channel.send(("done", instance))
     except BaseException as error:
         channel.send(("error", str(error)[:500]))
     finally:
@@ -164,7 +164,7 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
 
 
 def export_database_copy(filename, *, instance, live, cancelled, progress,
-                         timeout=1800, run_ids=None):
+                         timeout=1800, run_ids=None) -> DatabaseInstance:
     """Write a private export stage, never an existing user database.
 
     The caller supplies an owned empty stage and publishes it atomically only
@@ -229,7 +229,8 @@ def export_database_copy(filename, *, instance, live, cancelled, progress,
             process.join(2)
             if process.is_alive() or process.exitcode != 0:
                 raise RuntimeError("The database export process did not close cleanly.")
-            require_source(instance)
+            instance = require_source(instance, observed=message[1])
+            instance = require_source(instance)
             size = os.path.getsize(output)
             copied = 0
             with open(output, "rb") as source, open(filename, "r+b") as target:
@@ -242,7 +243,7 @@ def export_database_copy(filename, *, instance, live, cancelled, progress,
                     copied += len(chunk)
                     progress("Preparing exported file", copied, size)
             check()
-            require_source(instance)
+            return require_source(instance)
         finally:
             send.close()
             receive.close()

@@ -22,7 +22,7 @@ from tests.support.workers.worker_array_heatmaps import heatmap_dataset
 @pytest.fixture(params=["grouped", "stream"])
 def spatial_grid(monkeypatch, request):
     if request.param == "stream":
-        def unavailable(*args):
+        def unavailable(*args, **kwargs):
             raise GroupedQueryUnavailable("GROUP BY unavailable")
 
         monkeypatch.setattr(snapshot_heatmap, "grouped_means", unavailable)

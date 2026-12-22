@@ -384,7 +384,7 @@
   "src/qplot/windows/plot2d.py": {
     "explicit-class-dispatch": 2,
     "foreign-private-access": 5,
-    "self-dict-get": 32,
+    "self-dict-get": 30,
     "self-getattr-default": 6,
     "self-hasattr": 3
   },
@@ -762,9 +762,6 @@
   "tests/windows/test_plot_appearance_layout.py": {
     "test-private-monkeypatch": 2
   },
-  "tests/windows/test_plot_csv_modes.py": {
-    "test-private-write": 1
-  },
   "tests/windows/test_plot_csv_selection.py": {
     "test-private-default-lookup": 3
   },
@@ -873,8 +870,8 @@
   },
   "tests/windows/test_trusted_live_ui.py": {
     "test-private-default-lookup": 2,
-    "test-private-monkeypatch": 14,
-    "test-private-write": 28
+    "test-private-monkeypatch": 12,
+    "test-private-write": 26
   },
   "tests/windows/test_trusted_plot_launch.py": {
     "test-private-default-lookup": 2,

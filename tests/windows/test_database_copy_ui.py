@@ -113,6 +113,7 @@ def test_switch_database_before_publication_cancels(export_window, tmp_path, mon
         started.set()
         assert release.wait(5)
         Path(filename).write_bytes(b"private completed copy")
+        return _kwargs["instance"]
 
     monkeypatch.setattr(_database_export, "export_database_copy", write)
     _database_export.export_database(window)
@@ -140,6 +141,7 @@ def test_selected_database_action_captures_only_run_selection(export_window, tmp
     def write(filename, **kwargs):
         captured.append(kwargs["run_ids"])
         Path(filename).write_bytes(b"test copy")
+        return kwargs["instance"]
     monkeypatch.setattr(_database_export, "export_database_copy", write)
     action = window.findChild(QtGui.QAction, "exportSelectedRunsDatabaseAction")
     assert action.isEnabled()
@@ -195,12 +197,30 @@ def copy_request(export_window, tmp_path, monkeypatch):
     def write(filename, **kwargs):
         writes.append(filename)
         Path(filename).write_bytes(b"inert copy")
+        return kwargs["instance"]
 
     monkeypatch.setattr(_database_export, "export_database_copy", write)
     yield window, target, writes
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(source, before)
     assert not list(tmp_path.glob(".copy.db.*"))
+
+
+def test_copy_retains_promoted_observation(copy_request, monkeypatch):
+    window, target, writes = copy_request
+
+    def write(path, *, instance, **kwargs):
+        writes.append(path)
+        Path(path).write_bytes(b"inert copy")
+        return replace(instance, sidecar_identities=instance.sidecar_identities | {(2, 33)})
+
+    monkeypatch.setattr(_database_export, "export_database_copy", write)
+    manager = export_task_manager(window)
+    window.exportDatabaseAction.trigger()
+    task = manager.history[-1]
+    wait_for(lambda: task.done)
+    assert len(writes) == 1 and not target.exists()
+    assert "sidecar" in str(task.error)
 
 
 def test_copy_rejects_sidecar_swap_after_the_destination_dialogue(copy_request, monkeypatch):
@@ -220,6 +240,7 @@ def test_copy_rejects_sidecar_swap_after_the_destination_dialogue(copy_request, 
         writes.append(path)
         Path(path).write_bytes(b"inert copy")
         sidecars = frozenset({(2, 32)})
+        return kwargs["instance"]
 
     monkeypatch.setattr(database_export, "database_instance", observe)
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose)

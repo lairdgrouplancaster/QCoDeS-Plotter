@@ -254,14 +254,18 @@ def _call_target(call: ast.Call, imports: dict[str, str]) -> str:
     return ".".join([imports.get(parts[0], parts[0]), *parts[1:]])
 
 
-def _literal_imports(call: ast.Call, bindings: ImportBindings):
+def _literal_imports(call: ast.Call, bindings: ImportBindings, current: str, is_package: bool):
     target = _call_target(call, bindings.targets)
     if target not in {"__import__", "builtins.__import__", "importlib.import_module"}:
         return
     name = _constant_string(_argument(call, 0, "name"))
-    if not name:
+    if name is None:
         return
     if target != "importlib.import_module":
+        level = _argument(call, 4, "level")
+        if isinstance(level, ast.Constant) and isinstance(level.value, int) and level.value > 0:
+            relative = ast.ImportFrom(module=name, names=[], level=level.value)
+            name = _resolve_from(relative, current, is_package)
         requested = _argument(call, 3, "fromlist")
         if isinstance(requested, ast.List | ast.Tuple):
             members = [_import_member(name, member) for item in requested.elts if (member := _constant_string(item))]
@@ -309,7 +313,7 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
                 counts["foreign-private-access"] += 1
         elif isinstance(node, ast.Call):
             _count_call(node, counts, imported, relative_path)
-            for target in _literal_imports(node, bindings):
+            for target in _literal_imports(node, bindings, current, is_package):
                 _count_import(target, node, source_package, report, relative_path)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             if id(node) not in excluded_strings and any(
@@ -1046,6 +1050,16 @@ def _module_receiver(receiver: ast.AST, bindings: SuiteBindings, parameters: fro
     return root is not None and ".".join([root, *parts[1:]]) in bindings.modules
 
 
+def _alias_owner(node: ast.AST, bindings: SuiteBindings) -> str | None:
+    """Resolve a direct private alias through indexing and member access."""
+    root = node
+    while isinstance(root, ast.Attribute | ast.Subscript):
+        root = root.value
+    if isinstance(root, ast.Name) and root.id in bindings.aliases:
+        return ast.unparse(bindings.aliases[root.id]) + ast.unparse(node)[len(root.id):]
+    return None
+
+
 def _ownership_sites(path: str, source: str, modules: frozenset[str]):
     tree = ast.parse(source, filename=path)
     test = path.startswith(f"{TEST_ROOT}/")
@@ -1055,13 +1069,17 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
         bindings.private_names.clear()
 
     def walk(node, scope, bindings, parameters):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        if isinstance(node, ast.ClassDef):
             scope = f"{scope}.{node.name}" if scope else node.name
             bindings = replace(bindings, aliases={})
-            if not isinstance(node, ast.ClassDef):
-                parameters = parameters.union(
-                    arg.arg for arg in ast.iter_child_nodes(node.args) if isinstance(arg, ast.arg)
-                )
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            if not isinstance(node, ast.Lambda):
+                scope = f"{scope}.{node.name}" if scope else node.name
+            local = {arg.arg for arg in ast.iter_child_nodes(node.args) if isinstance(arg, ast.arg)}
+            parameters = parameters.union(local)
+            bindings = replace(bindings, aliases={
+                key: value for key, value in bindings.aliases.items() if key not in local
+            })
         elif isinstance(node, ast.Assign | ast.AnnAssign):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
@@ -1084,18 +1102,15 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
 
         if isinstance(node, ast.Attribute | ast.Subscript) and _is_write(node, bindings):
             receiver = node.value
-            if isinstance(receiver, ast.Name) and receiver.id in bindings.aliases:
-                owner = ast.unparse(bindings.aliases[receiver.id])
-                member = f".{node.attr}" if isinstance(node, ast.Attribute) else f"[{ast.unparse(node.slice)}]"
-                yield (scope, "alias-write", type(node.ctx).__name__, owner + member), node.lineno
+            if owner := _alias_owner(node, bindings):
+                yield (scope, "alias-write", type(node.ctx).__name__, owner), node.lineno
             elif (test and isinstance(node, ast.Attribute) and _module_receiver(receiver, bindings, parameters)
                   and not _has_private_segment(node, bindings)):
                 yield (scope, "module-replacement", "assign", ast.unparse(node)), node.lineno
         elif isinstance(node, ast.Call):
             func = node.func
             if (isinstance(func, ast.Attribute) and func.attr in MUTATORS
-                    and isinstance(func.value, ast.Name) and func.value.id in bindings.aliases):
-                owner = ast.unparse(bindings.aliases[func.value.id])
+                    and (owner := _alias_owner(func.value, bindings))):
                 yield (scope, "alias-mutation", func.attr, owner), node.lineno
             if not test and (target := _review_call(node, bindings)):
                 yield (scope, "review", "file or database operation", target), node.lineno

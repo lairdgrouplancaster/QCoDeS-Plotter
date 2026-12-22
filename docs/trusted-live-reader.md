@@ -43,10 +43,11 @@ preflight observation with this baseline before copying any pages. A replaced
 WAL already present at preflight could otherwise pass a check of the current
 handles alone. The snapshot branch retains its private copy and provenance
 checks. Both branches recheck the pre-open baseline after closing the source,
-so a sidecar created only for the reader need not outlive it. The parent checks
-its own baseline after the child exits and after writing the private stage.
-Before publication, the GUI checks both its approved selection and the current
-view against one observation, as well as the load generation. These checks
+so a sidecar created only for the reader need not outlive it. The child
+returns that final observation. The parent checks it against its own baseline
+and the source after a clean child exit, then checks again after writing the
+private stage. Before publication, the GUI checks this updated baseline and
+the current view against one observation, as well as the load generation. These checks
 permit commits and new sidecars. Losing or replacing an accepted sidecar
 requires reopening the database, even after an ordinary writer restart.
 

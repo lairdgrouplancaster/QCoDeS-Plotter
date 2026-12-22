@@ -223,6 +223,20 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def supersede_pending_display(self) -> None:
         self._publication_owner().supersede(self.__dict__)
 
+    def refresh_settled(self, worker: Any) -> None:
+        """Finish dependent transactions even if admission failed after startup."""
+
+    def require_stable_display(self) -> None:
+        publication = self._refresh_publication
+        if publication is not None and publication.restore_renderer is not None:
+            raise ValueError("Wait for the plot to finish drawing before exporting CSV.")
+
+    def _restore_display_labels(self) -> None:
+        if "axis_param" in self.__dict__:
+            self._set_param_axis_labels()
+        if "complex_samples" in self.__dict__ and self.complex_samples is not None:
+            sync_complex_axes(self)
+
     def _record_refresh_cache_publication(self, worker: Any) -> None:
         self._publication_owner().record_cache(worker)
 
@@ -320,6 +334,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
     @contextmanager
     def _render_publication(
             self, worker: Any, clear_display: Callable[[], None], notify: Callable[[], None],
+            *, restore_renderer: Callable[[], None],
             ) -> Iterator[None]:
         """Separate accepted display outcomes from interrupted rendering.
 
@@ -328,6 +343,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
         keeps its stronger cache rollback and replacement-recovery behaviour.
         """
         publication = self._refresh_publication_for(worker)
+        if publication is not None:
+            publication.restore_renderer = restore_renderer
         try:
             yield
             if self._refresh_publication_for(worker) is not None:
@@ -346,6 +363,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     clear_display()
             raise
         finally:
+            if publication is not None:
+                publication.restore_renderer = None
             overlay = self.__dict__.get("plot_state_overlay")
             if overlay is not None:
                 overlay.finish(worker)
@@ -790,6 +809,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 if not self._refresh_publication_source_is_current(worker):
                     return False
             DisplaySamples.from_result(result, self.param).install(self.__dict__)
+            # Label changes can synchronously export or start another read
+            # before a concrete renderer has even touched the graphics item.
+            publication = self._refresh_publication_for(worker)
+            if publication is not None:
+                publication.restore_renderer = self._restore_display_labels
             self._set_param_axis_labels()
             if not self._refresh_publication_source_is_current(worker):
                 return False

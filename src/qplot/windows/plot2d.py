@@ -47,6 +47,7 @@ from ._plot_marquee import _snapped_span
 from ._plot_publication import PublicationOutcome
 from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
+from ._signal_blocking import blocked_signals
 
 
 class plot2d(
@@ -71,6 +72,7 @@ class plot2d(
         ("heatmap.vertical_cut", "v"),
     )
     _uses_heatmap_viewport = True
+    _heatmap_color_range_rejected = False
     _initial_load_message = "Heatmap ready; loading data..."
     get_mergables = QtCore.pyqtSignal()
     open_subplot = QtCore.pyqtSignal([object, object, tuple])
@@ -424,8 +426,30 @@ class plot2d(
             if callable(hide):
                 hide()
 
+        prior_geometry = self._heatmap_geometry()
+        prior_levels = self.bar.levels() if "bar" in self.__dict__ else None
+        prior_rejected = self._heatmap_color_range_rejected
+
+        def restore_heatmap():
+            if prior_geometry is None:
+                clear_display()
+                return
+            self._install_heatmap_geometry(prior_geometry)
+            self._heatmap_color_range_rejected = prior_rejected
+            self._heatmap_publication_color_levels = prior_levels
+            try:
+                with blocked_signals(self.image, self.heatmap_mesh):
+                    self._render_heatmap()
+            finally:
+                self.__dict__.pop("_heatmap_publication_color_levels", None)
+            if prior_levels is not None:
+                self._set_colorbar_levels(*prior_levels)
+            self._restore_display_labels()
+            self._restore_heatmap_controls()
+
         try:
-            with self._render_publication(plot_worker, clear_display, self._emit_heatmap_trace_updated):
+            with self._render_publication(plot_worker, clear_display, self._emit_heatmap_trace_updated,
+                                          restore_renderer=restore_heatmap):
                 self._stage_heatmap_resolution(plot_worker.result)
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
@@ -589,7 +613,7 @@ class plot2d(
             if (publication is not None and publication.outcome is PublicationOutcome.COMMITTED
                     and self._qplot_publication_generation == publication.generation
                     and (viewport is None or not viewport.pending)
-                    and full_sql_refresh and not self.__dict__.get("_heatmap_color_range_rejected", False)):
+                    and full_sql_refresh and not self._heatmap_color_range_rejected):
                 self._schedule_visible_heatmap_reload()
 
 
@@ -883,10 +907,15 @@ class plot2d(
         axis_data["y"] = y_centres
         self.__dict__["axis_data"] = axis_data
         self.__dict__["dataGrid"] = data_grid
+        self._install_heatmap_geometry(geometry)
+        return geometry
+
+    def _install_heatmap_geometry(self, geometry: HeatmapGeometry) -> None:
         self.__dict__["heatmap_geometry"] = geometry
         if heatmap_display_range_is_finite(geometry):
             self.__dict__["rect"] = QtCore.QRectF(*geometry.rect)
-        return geometry
+        else:
+            self.__dict__.pop("rect", None)
 
 
     def _heatmap_geometry(self) -> HeatmapGeometry | None:
@@ -903,11 +932,15 @@ class plot2d(
         return geometry
 
 
+    def _restore_heatmap_controls(self) -> None:
+        self.rotate_sweeps()
+        self._restore_heatmap_interactions()
+
     def _render_heatmap(self) -> None:
         """Render uniform grids as images and rectilinear grids as meshes."""
 
         if (
-                self.__dict__.get("_heatmap_color_range_rejected", False)
+                self._heatmap_color_range_rejected
                 or not self.__dict__.get("_primary_heatmap_visible", True)
                 ):
             self._hide_heatmap_renderers()
@@ -924,6 +957,8 @@ class plot2d(
             if color_levels is not None:
                 image_options["levels"] = color_levels
             self.image.setImage(data_grid, **image_options)
+            if geometry is not self._heatmap_geometry():
+                return
             self.image.setRect(QtCore.QRectF(*geometry.rect))
             self.heatmap_mesh.hide()
             self.image.show()
@@ -945,6 +980,8 @@ class plot2d(
             mesh_data,
             autoLevels=False,
             )
+        if geometry is not self._heatmap_geometry():
+            return
         self.image.hide()
         self.heatmap_mesh.show()
         self._schedule_heatmap_view_validation()

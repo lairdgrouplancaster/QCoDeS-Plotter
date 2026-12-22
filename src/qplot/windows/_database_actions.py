@@ -975,7 +975,9 @@ class DatabaseActionsMixin:
     def _publish_database_refresh_page(self, session, new_runs, publication_is_current):
         """Apply a basic-row transaction inside the controller's publication gate."""
         publication_source_changed = False
-        refresh_instance = session.instance
+        # The worker adopts additions before emitting a page and waits for
+        # acknowledgement. Freeze that observation across all GUI callbacks.
+        refresh_instance = session.publication_instance
         database_path = session.path
         publication_baseline_instance = getattr(
             self,
@@ -1096,7 +1098,7 @@ class DatabaseActionsMixin:
             DatabaseActionsMixin._cancel_database_refresh(self)
             self._reload_replaced_database(database_path)
             return
-        refresh_instance = session.instance
+        refresh_instance = session.publication_instance
         current_instance = database_instance(database_path)
         loaded_instance = getattr(self, "_loaded_database_instance", None)
         if (
@@ -2284,7 +2286,11 @@ class DatabaseActionsMixin:
                 apply_refresh_interval(self._current_refresh_interval())
             return False
 
-        return True
+        if publication.cleanup_error is not None:
+            log_exception("Previous database cleanup failed", publication.cleanup_error, __name__)
+            self.show_error("Database Cleanup Failed", "The new database was loaded, but cleanup failed.",
+                            str(publication.cleanup_error))
+        return self._database_load_generation == publication.generation
 
 
     def _complete_database_load_publication(self, publication: DatabaseLoadPublication):
@@ -2402,8 +2408,6 @@ class DatabaseActionsMixin:
             else:
                 self._start_database_detail_load(abspath, runs)
         else:
-            if derived_bridge is not None:
-                derived_bridge.clear_database()
             self._start_database_detail_load(abspath, runs)
 
 

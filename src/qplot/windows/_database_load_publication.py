@@ -63,6 +63,7 @@ class DatabaseLoadPublication:
         self.derived_bridge = getattr(window, "_trusted_derived_bridge", None)
         self.staged_instance = result.instance
         self.error: Exception | None = None
+        self.cleanup_error: Exception | None = None
         self.rollback_error: Exception | None = None
         self.rollback_source_changed = False
         self.state = PublicationState.STAGING
@@ -130,7 +131,11 @@ class DatabaseLoadPublication:
                 self.error = error
 
             if self.committed:
-                self._transfer_services()
+                try:
+                    self._transfer_services()
+                except Exception as error:
+                    # The committed view still needs selection and progressive reads.
+                    self.cleanup_error = error
             if self.error is not None:
                 self._rollback()
             if self.aborted:
@@ -195,9 +200,11 @@ class DatabaseLoadPublication:
                 cleanup.callback(self.window._retire_trusted_read_service, self.pending_service, force=True)
             if self.old_service is not self.new_service:
                 cleanup.callback(self.window._retire_trusted_read_service, self.old_service, force=False)
+            if self.old_service is not self.new_service or self.new_service is None:
                 clear_derived = getattr(self.derived_bridge, "clear_database", None)
                 if callable(clear_derived):
                     cleanup.callback(clear_derived)
+            if self.old_service is not self.new_service:
                 cancel_auto_plot(self.window)
 
     def _rollback(self) -> None:

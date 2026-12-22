@@ -137,11 +137,8 @@ class ShutdownResources:
                 if callable(cancel):
                     cancel()
 
-        with shutdown_step(diagnostics, "plot queue clear"):
-            pool = getattr(self.window, "threadPool", None)
-            clear = getattr(pool, "clear", None)
-            if callable(clear):
-                clear()
+        # Let cancelled plot jobs drain. QThreadPool.clear() deletes queued
+        # runnables without the completion that retires callbacks and windows.
 
     def inspect(self) -> ResourceStatus:
         diagnostics = []
@@ -294,7 +291,7 @@ class ShutdownResources:
         for pool_name, pool in self.pools:
             with shutdown_step(escalation_diagnostics, f"pool {pool_name} clear"):
                 exports = getattr(self.window, "_export_task_manager", None)
-                if pool is not getattr(exports, "pool", None):
+                if pool is not getattr(exports, "pool", None) and pool is not getattr(self.window, "threadPool", None):
                     pool.clear()
 
         with shutdown_step(escalation_diagnostics, "preview shutdown"):

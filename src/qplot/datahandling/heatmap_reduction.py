@@ -2,6 +2,7 @@
 
 import math
 import sqlite3
+from collections.abc import Callable
 from fractions import Fraction
 
 import numpy as np
@@ -91,6 +92,13 @@ def planned_coordinate_pages(table, columns, where, bindings, watermark):
         yield sql, (start, min(start + page, watermark), *bindings, page)
 
 
+def can_plan_snapshot_axes(counts, planned, observations) -> bool:
+    """Reject unbounded or overfull proposals before inspecting either axis."""
+    return (planned is not None and max(counts) <= MAX_PLANNED_AXIS_VALUES
+            and any(counts[i] > planned[i] for i in (0, 1))
+            and observations <= planned[0] * planned[1])
+
+
 def snapshot_planned_axes(
         cursor, table, columns, where, bindings, *, counts, planned, observations,
         watermark, check_cancelled, cropped=False,
@@ -101,9 +109,7 @@ def snapshot_planned_axes(
     exceeds its plan. Never expose a CASE for a rejected proposal.
     """
     unique: list[np.ndarray | None] = [None, None]
-    if (planned is not None and max(counts) <= MAX_PLANNED_AXIS_VALUES
-            and any(counts[i] > planned[i] for i in (0, 1))
-            and observations <= planned[0] * planned[1]):
+    if can_plan_snapshot_axes(counts, planned, observations):
         for axis, column in enumerate(columns):
             check_cancelled()
             cursor.execute(
@@ -165,7 +171,10 @@ class GroupedQueryUnavailable(sqlite3.OperationalError):
     """SQLite cannot execute this grouped projection within its limits."""
 
 
-def grouped_means(cursor, source, parameters, check_cancelled):
+def grouped_means(
+    cursor, source, parameters, check_cancelled, *,
+    extra_replay: Callable[[int | float, int | float], bool] | None = None,
+):
     """Reduce one private snapshot. Retain at most one entry per occupied bin.
 
     The source selects x_group, y_group and z_value. Exact means stay rational
@@ -188,20 +197,30 @@ def grouped_means(cursor, source, parameters, check_cancelled):
         raise
     xs, ys, means = [], [], []
     replay = {}
+    candidates = {}
+    low, high = math.inf, -math.inf
     rows = 0
     for number, (x, y, value, count, lo, hi, integer, fraction) in enumerate(cursor):
         if number % 1024 == 0:
             check_cancelled()
-        # MIN retains the original integer type for singletons, unlike AVG.
-        if count == 1:
+        # MIN preserves constant samples exactly, even across many repeats.
+        if count == 1 or lo == hi:
             value = lo
         elif mean_needs_replay(value, count, lo, hi, bool(integer), bool(fraction)):
             replay[x, y] = (number, count)
+        elif extra_replay is not None:
+            candidates[x, y] = (number, count)
+        if extra_replay is not None and value is not None and math.isfinite(value):
+            low, high = min(low, value), max(high, value)
         xs.append(x)
         ys.append(y)
         means.append(value)
         rows += count
 
+    # Colours depend on the range of the means. Even widely separated
+    # readings can have a midpoint between adjacent representable means.
+    if candidates and extra_replay is not None and extra_replay(low, high):
+        replay.update(candidates)
     if replay:
         # One extra scan across all risky bins, never one scan per bin.
         totals = dict.fromkeys(replay, Fraction())

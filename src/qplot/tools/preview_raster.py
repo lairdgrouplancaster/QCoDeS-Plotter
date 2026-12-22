@@ -295,6 +295,11 @@ def viridis_rgb_grid(values) -> np.ndarray:
     return rgb
 
 
+def means_need_relative_precision(low: int | float, high: int | float) -> bool:
+    """Preserve exact means when rounding a float can cost a colour step."""
+    return high - low <= len(_VIRIDIS_TABLE) * math.ulp(max(abs(low), abs(high)))
+
+
 def preview_values(values) -> np.ndarray:
     """Convert a bounded, autoscaled preview after preserving relative steps."""
     values = np.asarray(values)

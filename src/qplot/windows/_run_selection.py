@@ -66,7 +66,7 @@ class RunSelectionSnapshot:
 class RunSelection:
     """Own the selected run and fence its asynchronous publication."""
 
-    __slots__ = ("_close_dataset", "_dataset", "_dataset_key", "_fence", "_guid", "_run_id")
+    __slots__ = ("_close_dataset", "_dataset", "_dataset_key", "_fence", "_guid", "_run_id", "_target_generation")
 
     def __init__(self, close_dataset: CloseDataset) -> None:
         self._close_dataset = close_dataset
@@ -75,6 +75,7 @@ class RunSelection:
         self._dataset: object | None = None
         self._dataset_key: DatasetKey | None = None
         self._fence = WorkFence()
+        self._target_generation = self._fence.generation
 
     @property
     def run_id(self) -> int | None:
@@ -102,14 +103,21 @@ class RunSelection:
     def is_current(self, generation: int) -> bool:
         return self._fence.current(generation)
 
+    @property
+    def target_generation(self) -> int:
+        """Lifetime of a selected target across updates to its metadata."""
+        return self._target_generation
+
     def invalidate_publication(self) -> int:
         """Fence queued work without changing the selected run or its dataset."""
-        return self._fence.advance()
+        self._target_generation = self._fence.advance()
+        return self._target_generation
 
     def _target(self, run_id: int | None, guid: str | None) -> int:
         # Cleanup can synchronously select another row. Never write the old
         # target afterwards or return a newer selection's generation.
-        generation = self.invalidate_publication()
+        same_run = guid is not None and (run_id, guid) == (self._run_id, self._guid)
+        generation = self._fence.advance() if same_run else self.invalidate_publication()
         self._run_id = run_id
         self._guid = guid
         self.release_dataset()
