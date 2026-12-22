@@ -6,7 +6,12 @@ import pyqtgraph as pg
 import pytest
 from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
-from qplot.windows._commands import _PlotKeyFocusFilter, create_action
+from qplot.windows._commands import (
+    _PlotKeyFocusFilter,
+    command_spec,
+    create_action,
+    shortcut_help_html,
+)
 from qplot.windows._plot2d_layers import Plot2DLayerMixin
 from qplot.windows._plot2d_sweeps import Plot2DSweepMixin
 from qplot.windows._plot_marquee import PlotMarqueeMixin, _moved_interval
@@ -73,6 +78,27 @@ def cut_host(qapplication):
         host.deleteLater()
 
 
+def test_all_cut_shortcuts_are_registered_on_the_canvas(cut_host):
+    actions = cut_host.widget.actions()
+    expected = {
+        "heatmap.next_cut": "Ctrl+Tab",
+        "heatmap.previous_cut": "Ctrl+Shift+Tab",
+        "heatmap.move_cut_left": "Left",
+        "heatmap.move_cut_right": "Right",
+        "heatmap.move_cut_down": "Down",
+        "heatmap.move_cut_up": "Up",
+    }
+    html = shortcut_help_html(sections=("2D Heatmap Windows",))
+    for command_id, key in expected.items():
+        action, = [item for item in actions if item.shortcut() == QtGui.QKeySequence(key)]
+        assert action.property("qplotCommandId") == command_id
+        spec = command_spec(command_id)
+        assert action.shortcuts() == spec.resolved_shortcuts()
+        assert action.shortcutContext() == QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut
+        assert spec.shortcut_display_text() in html
+        assert spec.help_row()[1] in html
+
+
 def test_new_cut_is_selected_highlighted_and_moves_by_arrow(cut_host):
     host = cut_host
     host.update_sweep_line(1, "gate", "field", 2.0, pg.mkPen("r"))
@@ -125,6 +151,11 @@ def test_cut_keyboard_cycle_wraps_moves_only_selection_and_keeps_tab_navigation(
     assert not host.widget.hasFocus()
     assert host.active_sweep_line_id == 3
     editor.setFocus()
+    editor.setText("12")
+    editor.setCursorPosition(1)
+    press(QtCore.Qt.Key.Key_Right)
+    assert editor.cursorPosition() == 2
+    assert host.sweep_lines[3].sweep_index == 2
     press(QtCore.Qt.Key.Key_Tab, control)
     assert host.active_sweep_line_id == 3
     host.widget.setFocus()

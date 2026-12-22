@@ -281,7 +281,9 @@ shortcut-help rows so labels, status tips, tooltips, and in-app shortcut help
 stay in sync. Configured actions carry their command ID in the Qt property
 `qplotCommandId`. Plot docks and toolbars bind their existing toggle actions
 by ID when created. Building a menu only lists those actions, so renaming a
-panel cannot change shortcut assignment.
+panel cannot change shortcut assignment. `CUT_MOVEMENTS` defines the arrow
+commands and the axis and step for each one. Heatmap and volume canvases
+share these shortcuts, which apply only when the canvas or a child has focus.
 
 ## Plot Windows
 

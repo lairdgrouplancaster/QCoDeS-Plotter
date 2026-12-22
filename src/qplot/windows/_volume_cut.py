@@ -19,7 +19,7 @@ from qplot.tools.plot_result import PlotLoadResult, capture_plot_result
 from qplot.tools.volume_cuts import CutSelection, extract_cut
 from qplot.tools.worker import loader
 
-from ._commands import bind_panel_toggle
+from ._commands import CUT_MOVEMENTS, bind_panel_toggle
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_host import PlotHost
 from ._plot_publication import Absent, PlotSnapshot, StagedDisplay
@@ -288,14 +288,16 @@ class VolumeCut(plot1d):
         if self.marker is None or not self.marker.isVisible() or self._closed:
             return False
         s = self.selection
-        horizontal = key in (QtCore.Qt.Key.Key_Left, QtCore.Qt.Key.Key_Right)
+        movement = CUT_MOVEMENTS.get(key)
+        if movement is None:
+            return False
+        horizontal = movement.axis == "x"
         if s.kind == "h" and horizontal or s.kind == "v" and not horizontal:
             return False
         name = s.x if horizontal else s.y
         values = self.volume.axes[name]
         value = s.x_value if horizontal else s.y_value
-        delta = -1 if key in (QtCore.Qt.Key.Key_Left, QtCore.Qt.Key.Key_Down) else 1
-        index = min(max(0, self.volume.nearest_index(name, value) + delta), len(values) - 1)
+        index = min(max(0, self.volume.nearest_index(name, value) + movement.step), len(values) - 1)
         self.selection = replace(s, **{"x_value" if horizontal else "y_value": float(values[index])})
         self._sync_marker()
         self._reload_cut()
