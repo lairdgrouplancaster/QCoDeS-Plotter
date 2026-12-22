@@ -128,7 +128,7 @@
     "explicit-class-dispatch": 69,
     "foreign-private-access": 7,
     "manual-signal-blocking": 3,
-    "self-getattr-default": 141,
+    "self-getattr-default": 140,
     "self-hasattr": 7
   },
   "src/qplot/windows/_database_detail_state.py": {
@@ -149,9 +149,6 @@
   },
   "src/qplot/windows/_database_refresh_ui.py": {
     "foreign-private-access": 12
-  },
-  "src/qplot/windows/_dataset_registry.py": {
-    "foreign-private-access": 1
   },
   "src/qplot/windows/_dataset_statistics.py": {
     "cross-package-private-import": 1
@@ -234,8 +231,8 @@
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
-    "explicit-class-dispatch": 22,
-    "foreign-private-access": 40,
+    "explicit-class-dispatch": 21,
+    "foreign-private-access": 39,
     "self-getattr-default": 55
   },
   "src/qplot/windows/_plot_annotation.py": {

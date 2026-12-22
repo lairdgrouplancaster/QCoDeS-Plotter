@@ -23,6 +23,7 @@ from qplot.windows.plot1d import plot1d
 from qplot.windows.plot2d import plot2d
 from tests._plot_results import capture_fake_plot_result
 from tests.support.plot_refresh import set_plot_worker
+from tests.support.windows.dataset_registry import registry_for
 
 
 def test_unknown_main_identity_is_compatible_only_while_absent(tmp_path):
@@ -692,7 +693,7 @@ def test_line_render_swap_clears_display_and_rolls_back_axis_state(tmp_path, plo
     ) == _normalized_paths([database_path])
 
 
-def test_first_sidecars_are_promoted_into_plot_and_holder_key(tmp_path):
+def test_first_sidecars_are_promoted_into_plot_and_holder_key(tmp_path, qapplication):
     database_path = tmp_path / "first-sidecars.db"
     database_path.write_bytes(b"main database identity")
     initial_key = DatasetKey(database_path, "run-guid")
@@ -702,14 +703,8 @@ def test_first_sidecars_are_promoted_into_plot_and_holder_key(tmp_path):
 
     class Harness(PlotActionsMixin):
         def __init__(self):
-            self.dataset_holder = {
-                initial_key: DatasetHandle(
-                    dataset,
-                    users=0,  # No open plot is bound to the transient key.
-                    database_identity=initial_key.database_identity,
-                    sidecar_identities=initial_key.sidecar_identities,
-                )
-            }
+            self.dataset_holder = registry_for(self, {initial_key: dataset})
+            self.dataset_holder.release(initial_key, lambda: 60)
             self._plot_target_dataset_key = initial_key
             self.recoveries = []
             self.statuses = []

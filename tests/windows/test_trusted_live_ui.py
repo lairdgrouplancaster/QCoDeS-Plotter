@@ -42,6 +42,7 @@ from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.fences import advance_to
+from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.run_selection import run_selection, seed_run_selection
 from tests.support.windows.trusted_live_ui import (
     _Button as _Button,
@@ -975,7 +976,7 @@ class _TrustedActionHarness(plot_actions.PlotActionsMixin):
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         self._trusted_read_service = service
         seed_run_selection(self, run_id=7, guid=guid, dataset=None, dataset_key=None)
-        self.dataset_holder = {}
+        self.dataset_holder = registry_for(self)
         self.RunList = _ActionRunList(7, guid)
         self.windows = []
         self.infoBox = SimpleNamespace(

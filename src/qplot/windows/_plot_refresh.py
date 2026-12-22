@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
@@ -165,7 +165,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         dataset_holder = self.__dict__.get("_dataset_holder")
         dataset_key = self.__dict__.get("_dataset_key")
-        if not isinstance(dataset_holder, dict) or dataset_key is None:
+        if not isinstance(dataset_holder, Mapping) or dataset_key is None:
             return False
 
         handle = dataset_holder.get(dataset_key)

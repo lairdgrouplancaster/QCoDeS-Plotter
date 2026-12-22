@@ -36,8 +36,7 @@ from ._config_persistence import (
     set_widget_value_without_signals,
 )
 from ._database_actions import DatabaseActionsMixin
-from ._dataset_handle import DatasetHandle, DatasetKey
-from ._dataset_registry import dataset_registry
+from ._dataset_registry import DatasetRegistry
 from ._error_dialog import ErrorDialog
 from ._export_paths import register_database_source_owner
 from ._export_sources import DatabaseBinding, database_observations
@@ -192,7 +191,7 @@ class MainWindow(
             *self._trusted_derived_bridge.protected_database_instances(),
             *self.infoBox.preview.protected_database_instances(),
             *self.run_selection.protected_database_instances(),
-            *dataset_registry(self).protected_database_instances(),
+            *self.dataset_holder.protected_database_instances(),
             *database_observations(*self._plot_workers),
         )
 
@@ -206,7 +205,7 @@ class MainWindow(
         self.windows = [] # prevent auto delete of windows
         self.run_selection = RunSelection(self._close_dataset_if_unowned)
         self.preview_size = self._configured_preview_size()
-        self.dataset_holder: dict[DatasetKey, DatasetHandle] = {}
+        self.dataset_holder = DatasetRegistry(self.run_selection)
         self.monitor = QtCore.QTimer()
         self._init_database_loader()
         self._init_database_refresher()

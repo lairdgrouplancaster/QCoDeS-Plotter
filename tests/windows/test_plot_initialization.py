@@ -15,6 +15,7 @@ from qplot.windows.main import MainWindow
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot2d import plot2d
 from tests._window_lifecycle import close_main_window
+from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
     build_line_database,
@@ -111,13 +112,13 @@ def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
     key, dataset, parameter, settings, pool = construction_inputs
     delete_timer = QtCore.QTimer()
     delete_timer.start(60_000)
-    handle = DatasetHandle(dataset, users=0, delete_timer=delete_timer)
 
     class Owner(PlotActionsMixin):
         def __init__(self):
             self.config = settings
             self.threadPool = pool
-            self.dataset_holder = {key: handle}
+            self.dataset_holder = registry_for(self, {key: dataset}, timer_factory=lambda: delete_timer)
+            self.dataset_holder.release(key, lambda: 60)
             self.windows = []
             self.spinBox = RefreshIntervalSpinBox()
             set_refresh_interval(
@@ -140,9 +141,8 @@ def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
         assert entered[0]._closed
         assert not entered[0].monitor.isActive()
         assert owner.windows == []
-        assert owner.dataset_holder == {key: handle}
-        assert handle.users == 0
-        assert handle.delete_timer is delete_timer
+        assert owner.dataset_holder[key].dataset is dataset
+        assert owner.dataset_holder[key].users == 0
         assert delete_timer.isActive()
     finally:
         delete_timer.stop()

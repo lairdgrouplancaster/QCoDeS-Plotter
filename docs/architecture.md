@@ -425,10 +425,15 @@ and coordinates publication; reporting does not acquire data or query a database
 `src/qplot/windows/_dataset_handle.py` defines the small `DatasetHandle`
 structure used by the main window and plot windows to track an open dataset,
 its active plot-window user count, and any delayed-release timer.
-`_dataset_registry.py` owns retained-handle creation, release, eviction, and
-unowned connection cleanup. It resolves the current selected dataset at each
-close boundary, including after database-view rollback; action methods retain
-source identity validation and selection/UI changes. A plot looks up its
+The dataset registry owns binding, lookup, retention, release and eviction.
+Its mapping exposes read-only observations. A plot receives a view of its own
+entry during construction. It gains a user only after initialisation, signal
+connections and source checks succeed. A nested selection change or grace
+timeout cannot close the borrowed dataset during setup. Failure releases
+only newly acquired or otherwise unowned resources. Eviction invalidates the
+view even if a later plot reuses the key. Reading a plot's dataset never loads
+one or alters a timer. Action methods still decide when to check the source
+and when to request recovery. A plot looks up its
 dataset by key. `DatasetKey` equality ignores SQLite sidecars, but an open
 plot remains bound to the exact sidecars it accepted. Neither a lookup nor
 binding a selected run may discard or rebind a handle that a plot still uses.

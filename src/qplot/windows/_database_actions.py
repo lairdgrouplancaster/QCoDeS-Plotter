@@ -777,13 +777,7 @@ class DatabaseActionsMixin:
         self.run_selection.clear()
         self.localLastFile = None
 
-        close_handles = getattr(self, "_close_all_dataset_handles", None)
-        if callable(close_handles):
-            close_handles()
-        else:
-            for holder in self.dataset_holder.values():
-                holder.cancel_delete_timer()
-            self.dataset_holder.clear()
+        self.dataset_holder.close_all()
 
         self.RunList.blockSignals(True)
         self.RunList.clearSelection()

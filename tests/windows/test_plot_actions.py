@@ -16,9 +16,9 @@ from qcodes.dataset import (
 from qcodes.parameters import ManualParameter
 
 from qplot.windows import main as main_window
-from qplot.windows._dataset_handle import DatasetHandle
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._widgets import treeWidgets
+from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.run_selection import seed_run_selection
 
 
@@ -44,7 +44,7 @@ class _ActionHarness(PlotActionsMixin):
             dataset=dataset,
             dataset_key=self._current_dataset_key(dataset.guid),
         )
-        self.dataset_holder = {}
+        self.dataset_holder = registry_for(self)
         self.plot_calls = []
         self.export_calls = []
         self.load_calls = []
@@ -238,7 +238,7 @@ def test_selected_action_guards_keep_none_behavior(tmp_path):
     harness = _ActionHarness.__new__(_ActionHarness)
     harness.fileTextbox = _Field(tmp_path / "none.db")
     seed_run_selection(harness, dataset=None, dataset_key=None)
-    harness.dataset_holder = {}
+    harness.dataset_holder = registry_for(harness)
     harness.plot_calls = []
     harness.export_calls = []
     harness.load_calls = []
@@ -347,7 +347,7 @@ def test_non_single_selection_does_not_close_a_plot_held_dataset(tmp_path):
     harness.run_idBox = _Field("8")
     harness.RunList = RunList()
     harness.infoBox = InfoBox()
-    harness.dataset_holder = {dataset_key: DatasetHandle(dataset)}
+    harness.dataset_holder.retain(dataset_key, dataset)
 
     harness.clear_non_single_run_selection()
 
@@ -482,7 +482,7 @@ def test_run_preview_loads_its_requested_dataset_without_a_selection(tmp_path):
     harness = _ActionHarness.__new__(_ActionHarness)
     harness.fileTextbox = _Field(tmp_path / "run-preview.db")
     seed_run_selection(harness, dataset=None, dataset_key=None)
-    harness.dataset_holder = {}
+    harness.dataset_holder = registry_for(harness)
     harness.plot_calls = []
     harness.export_calls = []
     harness.load_calls = []
