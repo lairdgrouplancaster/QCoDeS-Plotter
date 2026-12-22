@@ -18,7 +18,7 @@ import json
 import subprocess
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 SOURCE_ROOT = "src/qplot"
@@ -136,6 +136,10 @@ def _resolve_from(node: ast.ImportFrom, current_module: str, is_package: bool) -
     return ".".join(base)
 
 
+def _import_member(source: str, name: str) -> str:
+    return source if name == "*" else f"{source}.{name}"
+
+
 def _imported_modules(node: ast.Import | ast.ImportFrom, current, is_package):
     """Yield every dotted module or member path an import statement names."""
     if isinstance(node, ast.Import):
@@ -144,7 +148,7 @@ def _imported_modules(node: ast.Import | ast.ImportFrom, current, is_package):
         return
     source = _resolve_from(node, current, is_package)
     for alias in node.names:
-        yield source if alias.name == "*" else f"{source}.{alias.name}"
+        yield _import_member(source, alias.name)
 
 
 def _docstring_nodes(tree: ast.AST) -> set[int]:
@@ -250,20 +254,29 @@ def _call_target(call: ast.Call, imports: dict[str, str]) -> str:
     return ".".join([imports.get(parts[0], parts[0]), *parts[1:]])
 
 
-def _literal_import(call: ast.Call, bindings: ImportBindings) -> str | None:
+def _literal_imports(call: ast.Call, bindings: ImportBindings):
     target = _call_target(call, bindings.targets)
     if target not in {"__import__", "builtins.__import__", "importlib.import_module"}:
-        return None
+        return
     name = _constant_string(_argument(call, 0, "name"))
-    if name and name.startswith(".") and target == "importlib.import_module":
+    if not name:
+        return
+    if target != "importlib.import_module":
+        requested = _argument(call, 3, "fromlist")
+        if isinstance(requested, ast.List | ast.Tuple):
+            members = [_import_member(name, member) for item in requested.elts if (member := _constant_string(item))]
+            if members:
+                yield from members
+                return
+    elif name.startswith("."):
         package = _constant_string(_argument(call, 1, "package"))
         if not package:
-            return None
+            return
         try:
-            return importlib.util.resolve_name(name, package)
+            name = importlib.util.resolve_name(name, package)
         except ImportError:
-            return None
-    return name
+            return
+    yield name
 
 
 def analyse_source(source: str, relative_path: str) -> FileReport:
@@ -296,7 +309,7 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
                 counts["foreign-private-access"] += 1
         elif isinstance(node, ast.Call):
             _count_call(node, counts, imported, relative_path)
-            if target := _literal_import(node, bindings):
+            for target in _literal_imports(node, bindings):
                 _count_import(target, node, source_package, report, relative_path)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             if id(node) not in excluded_strings and any(
@@ -390,8 +403,10 @@ class SuiteBindings:
     private_names: set[str] = field(default_factory=set)
     # The dotted path each imported name is bound to.
     imported: dict[str, str] = field(default_factory=dict)
-    # Names bound by ``import x`` or ``import x.y as z``, which are modules.
+    # Modules named by import statements, including unaliased dotted imports.
     module_imports: set[str] = field(default_factory=set)
+    # Only the base comparison tracks direct local aliases of private attributes.
+    aliases: dict[str, ast.Attribute] = field(default_factory=dict)
     # Every qplot module and package, as dotted names.
     modules: frozenset[str] = frozenset()
     # Targets of annotations without a value, which write nothing.
@@ -410,6 +425,8 @@ def _bind_import(node: ast.Import, bindings: SuiteBindings) -> None:
             alias.name if alias.asname else root
         )
         bindings.module_imports.add(alias.asname or root)
+        if not alias.asname:
+            bindings.module_imports.add(alias.name)
         if alias.name in ("mock", "unittest.mock") and alias.asname:
             bindings.mock_modules.add(alias.asname)
         elif alias.name == "mock":
@@ -654,7 +671,7 @@ def _dunder_setter_findings(call: ast.Call):
     else:
         receiver, name = func.value, _string_argument(call, 0)
     if receiver is not None and _is_private_member(name) and not _is_own(receiver):
-        yield PRIVATE_WRITE, name
+        yield PRIVATE_WRITE, f"{ast.unparse(receiver)}.{name}"
 
 
 def _dict_method_findings(call: ast.Call, owner: ast.AST):
@@ -673,15 +690,28 @@ def _dict_method_findings(call: ast.Call, owner: ast.AST):
         yield from ((PRIVATE_WRITE, key) for key in keys)
 
 
+def _patch_receiver(call: ast.Call, bindings: SuiteBindings) -> ast.AST | None:
+    """Resolve the first argument of an attribute or mapping patch."""
+    method = call.func.attr if isinstance(call.func, ast.Attribute) else None
+    keyword = "target"
+    if method in MONKEYPATCH_ITEM_METHODS:
+        keyword = "dic"
+    elif method == "dict":
+        keyword = "in_dict"
+    receiver = _argument(call, 0, keyword)
+    if isinstance(receiver, ast.Name):
+        return bindings.aliases.get(receiver.id, receiver)
+    return receiver
+
+
 def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings):
     """Count ``patch``, ``patch.object`` and ``patch.dict`` with private targets."""
+    target = _patch_receiver(call, bindings)
     if helper == "object":
-        target = _argument(call, 0, "target")
         name = _constant_string(_argument(call, 1, "attribute"))
         if _is_private_member(name) or _reaches_private_attribute(target, bindings):
             yield PRIVATE_MONKEYPATCH, _label(name, target)
         return
-    target = _argument(call, 0, "in_dict" if helper == "dict" else "target")
     text = _constant_string(target)
     if text is not None:
         if _is_private_target(text, bindings.modules):
@@ -699,7 +729,7 @@ def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings)
 def _monkeypatch_findings(call: ast.Call, bindings: SuiteBindings):
     """Count ``monkeypatch.setattr``/``delattr``/``setitem``/``delitem``."""
     method = call.func.attr
-    target = _argument(call, 0, "target")
+    target = _patch_receiver(call, bindings)
     if method in MONKEYPATCH_ATTRIBUTE_METHODS:
         text = _constant_string(target)
         if text is not None:
@@ -710,13 +740,12 @@ def _monkeypatch_findings(call: ast.Call, bindings: SuiteBindings):
         if _is_private_member(name) or _reaches_private_attribute(target, bindings):
             yield PRIVATE_MONKEYPATCH, _label(name, target)
         return
-    mapping = _argument(call, 0, "dic")
     key = _constant_string(_argument(call, 1, "name"))
-    owner = _dict_owner(mapping)
+    owner = _dict_owner(target)
     if (
         owner is not None and _is_private_member(key) and not _is_own(owner)
-    ) or _reaches_private_attribute(mapping, bindings):
-        yield PRIVATE_MONKEYPATCH, _label(key, mapping)
+    ) or _reaches_private_attribute(target, bindings):
+        yield PRIVATE_MONKEYPATCH, _label(key, target)
 
 
 def _test_call_findings(call: ast.Call, bindings: SuiteBindings):
@@ -993,17 +1022,28 @@ def _review_call(node: ast.Call, bindings: SuiteBindings) -> str | None:
     return None
 
 
-def _mutation_target(call: ast.Call, name: str) -> str:
+def _mutation_target(call: ast.Call, name: str, bindings: SuiteBindings) -> str:
     """Distinguish owners of the same member without recording assigned values."""
     func = call.func
     if _builtin_name(func) in {"setattr", "delattr"} or (
         isinstance(func, ast.Attribute)
         and func.attr in MONKEYPATCH_ATTRIBUTE_METHODS | MONKEYPATCH_ITEM_METHODS | {"object", "dict"}
     ):
-        receiver = _argument(call, 0, "target") or _argument(call, 0, "dic")
+        receiver = _patch_receiver(call, bindings)
         if receiver is not None and not isinstance(receiver, ast.Constant):
-            return f"{ast.unparse(receiver)}.{name}"
+            owner = ast.unparse(receiver)
+            return owner if name == owner else f"{owner}.{name}"
     return name
+
+
+def _module_receiver(receiver: ast.AST, bindings: SuiteBindings, parameters: frozenset[str]) -> bool:
+    parts = _dotted_name(receiver)
+    if not parts or parts[0] in parameters:
+        return False
+    if ".".join(parts) in bindings.module_imports:
+        return True
+    root = bindings.imported.get(parts[0])
+    return root is not None and ".".join([root, *parts[1:]]) in bindings.modules
 
 
 def _ownership_sites(path: str, source: str, modules: frozenset[str]):
@@ -1014,25 +1054,29 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
         # An imported helper in production is not a test replacement target.
         bindings.private_names.clear()
 
-    def walk(node, scope, aliases):
+    def walk(node, scope, bindings, parameters):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             scope = f"{scope}.{node.name}" if scope else node.name
-            aliases = {}
+            bindings = replace(bindings, aliases={})
+            if not isinstance(node, ast.ClassDef):
+                parameters = parameters.union(
+                    arg.arg for arg in ast.iter_child_nodes(node.args) if isinstance(arg, ast.arg)
+                )
         elif isinstance(node, ast.Assign | ast.AnnAssign):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
                 if not isinstance(target, ast.Name):
                     continue
-                aliases.pop(target.id, None)
+                bindings.aliases.pop(target.id, None)
                 if isinstance(node.value, ast.Attribute) and _has_private_segment(node.value, bindings):
-                    aliases[target.id] = ast.unparse(node.value)
+                    bindings.aliases[target.id] = node.value
 
         for kind, name in _test_node_findings(node, bindings):
             if kind not in (PRIVATE_WRITE, PRIVATE_MONKEYPATCH):
                 continue
             if isinstance(node, ast.Call):
                 operation = ast.unparse(node.func)
-                target = _mutation_target(node, name)
+                target = _mutation_target(node, name, bindings)
             else:
                 operation = type(node.ctx).__name__
                 target = ast.unparse(node)
@@ -1040,26 +1084,26 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
 
         if isinstance(node, ast.Attribute | ast.Subscript) and _is_write(node, bindings):
             receiver = node.value
-            if isinstance(receiver, ast.Name):
-                if receiver.id in aliases:
-                    yield (scope, "alias-write", type(node.ctx).__name__, aliases[receiver.id]), node.lineno
-                elif test and isinstance(node, ast.Attribute) and (
-                    receiver.id in bindings.module_imports
-                    or bindings.imported.get(receiver.id) in modules
-                ) and not _has_private_segment(node, bindings):
-                    yield (scope, "module-replacement", "assign", ast.unparse(node)), node.lineno
+            if isinstance(receiver, ast.Name) and receiver.id in bindings.aliases:
+                owner = ast.unparse(bindings.aliases[receiver.id])
+                member = f".{node.attr}" if isinstance(node, ast.Attribute) else f"[{ast.unparse(node.slice)}]"
+                yield (scope, "alias-write", type(node.ctx).__name__, owner + member), node.lineno
+            elif (test and isinstance(node, ast.Attribute) and _module_receiver(receiver, bindings, parameters)
+                  and not _has_private_segment(node, bindings)):
+                yield (scope, "module-replacement", "assign", ast.unparse(node)), node.lineno
         elif isinstance(node, ast.Call):
             func = node.func
             if (isinstance(func, ast.Attribute) and func.attr in MUTATORS
-                    and isinstance(func.value, ast.Name) and func.value.id in aliases):
-                yield (scope, "alias-mutation", func.attr, aliases[func.value.id]), node.lineno
+                    and isinstance(func.value, ast.Name) and func.value.id in bindings.aliases):
+                owner = ast.unparse(bindings.aliases[func.value.id])
+                yield (scope, "alias-mutation", func.attr, owner), node.lineno
             if not test and (target := _review_call(node, bindings)):
                 yield (scope, "review", "file or database operation", target), node.lineno
 
         for child in ast.iter_child_nodes(node):
-            yield from walk(child, scope, aliases)
+            yield from walk(child, scope, bindings, parameters)
 
-    yield from walk(tree, "", {})
+    yield from walk(tree, "", bindings, frozenset())
 
 
 def new_ownership_sites(path: str, before: str, after: str, modules: frozenset[str]):

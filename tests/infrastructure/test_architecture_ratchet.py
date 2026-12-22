@@ -231,10 +231,20 @@ def test_new_file_with_violations_fails(tmp_path, capsys):
     ("tests/test_ui.py", "monkeypatch.setattr(w, '_a', 1)", "monkeypatch.setattr(w, '_b', 1)", "_b"),
     ("tests/test_ui.py", "monkeypatch.setattr(a, '_x', 1)", "monkeypatch.setattr(b, '_x', 1)", "b._x"),
     ("tests/test_ui.py", "setattr(a, '_x', 1)", "setattr(b, '_x', 2)", "b._x"),
+    ("tests/test_ui.py", "object.__setattr__(a, '_x', 1)", "object.__setattr__(b, '_x', 2)", "b._x"),
+    (WINDOW, "type.__delattr__(A, '_x')", "type.__delattr__(B, '_x')", "B._x"),
     ("tests/test_ui.py", "from unittest.mock import patch\npatch.object(a, '_x')",
      "from unittest.mock import patch\npatch.object(target=b, attribute='_x')", "b._x"),
     ("tests/test_ui.py", "", "import example as lib\nlib.method = fake", "method"),
+    ("tests/test_ui.py", "", "import example.lib\nexample.lib.method = fake", "example.lib.method"),
     ("tests/test_ui.py", "", "jobs = w._jobs\njobs.clear()", "_jobs"),
+    ("tests/test_ui.py", "jobs = w._jobs\njobs.old = 1", "jobs = w._jobs\njobs.new = 1", "w._jobs.new"),
+    (WINDOW, "jobs = w._jobs\njobs['old'] = 1", "jobs = w._jobs\njobs['new'] = 1", "w._jobs['new']"),
+    ("tests/test_ui.py", "", "jobs = w._jobs\nmonkeypatch.setattr(jobs, 'submit', fake)", "w._jobs.submit"),
+    ("tests/test_ui.py", "", "jobs = w._jobs\nmonkeypatch.setitem(dic=jobs, name='k', value=1)", "w._jobs"),
+    ("tests/test_ui.py", "", "from unittest.mock import patch\njobs = w._jobs\npatch.object(target=jobs, "
+     "attribute='submit')", "w._jobs.submit"),
+    ("tests/test_ui.py", "", "from unittest.mock import patch\njobs = w._jobs\npatch.dict(in_dict=jobs)", "w._jobs"),
 ])
 def test_new_mutations_identify_owner_and_target(path, before, after, expected):
     errors, _review = new_ownership_sites(path, before, after, frozenset())
@@ -247,10 +257,23 @@ def test_new_mutations_identify_owner_and_target(path, before, after, expected):
     "obj.public.clear()",
     "jobs = obj._jobs\njobs = []\njobs.clear()",
     "jobs = obj._jobs\ndef other(jobs): jobs.clear()",
+    "jobs = obj._jobs\njobs = public\nmonkeypatch.setattr(jobs, 'submit', fake)",
+    "import example.lib\nexample.lib.config.setting = 1",
+    "import module\ndef f(module): module.x = 3",
+    "import module\ndef f(*, module): module.x = 3",
     "import module\nmonkeypatch.setattr(module, 'public', fake)",
 ])
 def test_ownership_check_does_not_ban_observations_or_own_state(source):
     assert new_ownership_sites("tests/test_ui.py", "", source, frozenset()) == ([], [])
+
+
+def test_ownership_check_uses_module_inventory_for_dotted_names():
+    modules = frozenset({"qplot", "qplot.tools", "qplot.tools.plot_processing"})
+    source = "from qplot import tools as lib\nlib.plot_processing.apply_operation = fake"
+    errors, _ = new_ownership_sites("tests/test_ui.py", "", source, modules)
+    assert len(errors) == 1 and "module-replacement" in errors[0]
+    via_instance = source.replace("plot_processing.", "plot_processing.instance.")
+    assert new_ownership_sites("tests/test_ui.py", "", via_instance, modules) == ([], [])
 
 
 def test_ownership_check_ignores_line_movement_and_reports_sensitive_calls():
@@ -400,6 +423,8 @@ def test_layering_rejects_lazy_window_imports_without_baseline(
     "import importlib as lib\nlib.import_module('qplot.windows.main')",
     "from importlib import import_module as load\nload('qplot.windows')",
     "__import__('qplot.windows._plot_actions')",
+    "__import__('qplot', fromlist=('windows',))",
+    "from builtins import __import__ as load\nload('qplot', globals(), locals(), ['tools', 'windows'])",
     "import importlib\nimportlib.import_module('..windows', 'qplot.tools')",
 ])
 def test_literal_dynamic_window_imports_cannot_bypass_layering(statement):
