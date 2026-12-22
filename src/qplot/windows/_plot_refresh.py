@@ -220,6 +220,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
         )
         worker._qplot_source_rejected = False
 
+    def supersede_pending_display(self) -> None:
+        self._publication_owner().supersede(self.__dict__)
+
     def _record_refresh_cache_publication(self, worker: Any) -> None:
         self._publication_owner().record_cache(worker)
 

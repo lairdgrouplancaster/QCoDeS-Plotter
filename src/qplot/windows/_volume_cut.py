@@ -23,6 +23,7 @@ from ._commands import CUT_MOVEMENTS, bind_panel_toggle
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_host import PlotHost
 from ._plot_publication import Absent, PlotSnapshot, StagedDisplay
+from ._signal_blocking import blocked_signals
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
 from ._widgets import CopyableTableWidget
@@ -468,6 +469,18 @@ class VolumeCut(plot1d):
             worker.counts, worker.volume.axes[worker.selection.depth], tuple(worker.region_sizes),
         ))
 
+    def supersede_pending_display(self) -> None:
+        drawing = self._cut.pending
+        super().supersede_pending_display()
+        if drawing:
+            # A replacement can start from setData itself. Restore the line
+            # alongside its selection without triggering another replacement.
+            with blocked_signals(self.line):
+                if self._cut.accepted is not None and self._has_plottable_line_data():
+                    self.line.setData(**self.axis_data)
+                else:
+                    self.line.setData([], [])
+
     def refreshWindow(self, force=False):
         if not self._plot_setup_complete or self._closed:
             return
@@ -507,6 +520,10 @@ class VolumeCut(plot1d):
         cut = self._cut.accepted
         if cut is None:
             raise ValueError("No cut is ready to export.")
+        # setData emits sigPlotChanged before the new cut commits. At that
+        # point the Qt samples can already differ from the accepted selection.
+        if self._cut.pending:
+            raise ValueError("Wait for the plot to finish drawing before exporting CSV.")
         if (cut.selection.kind == "mean" and not cut.depth_is_output and isinstance(capture, CsvColumns)
                 and len(capture.columns) == 2
                 and np.array_equal(capture.columns[1 if y_param.name == cut.selection.depth else 0], cut.depths)):

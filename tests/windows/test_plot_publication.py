@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from qplot.datahandling.qcodes_cache import snapshot_cache_parameter_publication_state
 from qplot.windows._plot_publication import (
     PlotPublicationOwner,
     PlotSnapshot,
@@ -150,6 +151,19 @@ def test_replacement_job_without_publication_prevents_old_rollback(publication):
     assert not owner.rollback(worker, object(), state)
     assert state["axis_data"] is current
     assert record.outcome is PublicationOutcome.DISCARDED
+
+
+def test_replacement_restores_accepted_plot_without_reverting_shared_cache(publication):
+    owner, worker, record, state, cache = publication
+    accepted = state["axis_data"]
+    publish(owner, worker, state, cache)
+    valid = snapshot_cache_parameter_publication_state(cache, "signal")
+    owner.supersede(state)
+    assert owner.current is None
+    assert record.outcome is PublicationOutcome.DISCARDED
+    assert state["axis_data"] is accepted
+    assert state["cut_metadata"] == ("accepted",)
+    assert snapshot_cache_parameter_publication_state(cache, "signal") == valid
 
 
 def test_staged_volume_tracks_nested_publication_outcomes(publication):

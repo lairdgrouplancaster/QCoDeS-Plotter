@@ -77,6 +77,9 @@ class PlotRefreshUi:
 
     def create_worker(self, request: PlotRefreshRequest) -> Any:
         window = self.window
+        # A replacement can be admitted inside a display callback. Its result
+        # may arrive much later, after the older callback has lost ownership.
+        window.supersede_pending_display()
         kwargs = {
             "read_data": True,
             "operations": request.operations,

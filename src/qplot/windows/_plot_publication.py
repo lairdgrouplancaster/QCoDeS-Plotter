@@ -124,6 +124,12 @@ class StagedDisplay(Generic[T]):
         accepted = self.accepted
         return self._staged[1] if self._staged else accepted
 
+    @property
+    def pending(self) -> bool:
+        """The renderer can see a candidate whose metadata is not yet accepted."""
+        self._settle()
+        return self._staged is not None
+
     def stage(self, publication: RefreshPublication, candidate: T) -> None:
         # Settle any prior commit even if no observer has read it yet.
         self._settle()
@@ -147,13 +153,23 @@ class PlotPublicationOwner:
         self.generation = 0
         self.current: RefreshPublication | None = None
 
+    def supersede(self, state: MutableMapping[str, Any]) -> None:
+        """Restore accepted buffers before a replacement can observe the candidate.
+
+        The new job owns this transition. Keep the valid shared cache, just
+        as a nested publication would, even if the new worker cannot start.
+        """
+        publication = self.current
+        if publication is not None:
+            publication.plot.install(state)
+            self.discard(publication.worker)
+
     def begin(
         self, worker: Any, state: MutableMapping[str, Any], *,
         cache: Any, parameter_name: str, snapshot: type[PlotSnapshot] = PlotSnapshot,
     ) -> RefreshPublication:
-        # A superseded outer callback may already have installed candidate
-        # buffers. Only the previously accepted display is a rollback target.
-        plot = self.current.plot if self.current is not None else snapshot.capture(state)
+        self.supersede(state)
+        plot = snapshot.capture(state)
         try:
             prior_cache = (snapshot_cache_parameter_publication_state(cache, parameter_name)
                            if cache is not None else None)
@@ -161,8 +177,6 @@ class PlotPublicationOwner:
             # Partial test caches cannot receive the shared-cache mutation,
             # but their plot fields still need the same publication lifetime.
             prior_cache = None
-        if self.current is not None:
-            self.current.outcome = PublicationOutcome.DISCARDED
         self.generation += 1
         publication = RefreshPublication(worker, self.generation, cache, parameter_name, prior_cache, plot)
         self.current = publication

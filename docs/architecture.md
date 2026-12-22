@@ -354,7 +354,10 @@ the worker's axes, grid, parameters and complex samples. Its `PlotSnapshot`
 subclass also captures progress fields whose updates occur at separate points
 during publication. The same typed fields drive capture and installation,
 retaining exact array references and distinguishing absence from `None`.
-An interrupted outer candidate never becomes a nested job's rollback target.
+An admitted replacement restores the last accepted plot fields before
+constructing its worker. This keeps a superseded candidate out of the next
+rollback snapshot even when the replacement finishes asynchronously.
+The superseded job's valid shared cache entries remain available.
 Volume and frozen snapshots extend the record with colour state and frozen
 operation metadata respectively. Volume mode controls and the replacement
 range scan follow a committed change of units.
@@ -376,7 +379,11 @@ the candidate available to the renderer and promotes it only on commit.
 A skipped refresh retains the accepted record. A cleared failed renderer
 loses that record. `DisplayedCut` combines the cut selection, operation
 metadata, depth navigation and coverage buffers in one record, so the
-coverage dialogue and CSV always use the same selection.
+coverage dialogue and CSV always use the same selection. During a cut redraw,
+Qt can signal a change to the samples before the matching selection commits.
+CSV capture declines that interval and resumes on the committed update.
+If that signal starts another load, the cut restores both its previous
+selection and the line item before the replacement worker is constructed.
 `windows/_volume_publication.py` associates the displayed
 plane with the refresh generation, worker result, geometry, projection,
 operations and depth parameter. A requested depth belongs to navigation

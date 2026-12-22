@@ -34,12 +34,17 @@ def volume(tmp_path, main):
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
 
 
-def test_cut_export_keeps_accepted_samples_and_provenance_until_drawing(volume, monkeypatch):
+@pytest.fixture
+def horizontal_cut(volume):
     window, plot = volume
     plot.show_hover_pixel_outline(1, 1)
     plot.openSweep("h")
     wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
-    cut = window.windows[-1]
+    return plot, window.windows[-1]
+
+
+def test_cut_export_keeps_accepted_samples_and_provenance_until_drawing(horizontal_cut, monkeypatch):
+    plot, cut = horizontal_cut
 
     def export():
         return cut._capture_line_csv(CSVExporter(cut.plot))
@@ -98,7 +103,8 @@ def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):
     assert plot.display_param.unit != "A"
 
 
-def test_nested_skip_restores_accepted_buffers_not_superseded_candidate(volume, monkeypatch):
+@pytest.mark.parametrize("wait", [False, True], ids=["asynchronous", "nested"])
+def test_nested_skip_restores_accepted_buffers_not_superseded_candidate(volume, monkeypatch, wait):
     _, plot = volume
     axes, grid = plot.axis_data, plot.dataGrid
     callbacks = []
@@ -106,7 +112,7 @@ def test_nested_skip_restores_accepted_buffers_not_superseded_candidate(volume, 
     def replace_then_defer(host):
         callbacks.append(host.dataGrid)
         if len(callbacks) == 1:
-            plot.load_data(wait_on_thread=True)
+            plot.load_data(wait_on_thread=wait)
         else:
             raise RefreshSkipped("deferred nested candidate")
 
@@ -158,19 +164,53 @@ def test_frozen_csv_before_drawing_and_at_publication(volume, monkeypatch, line)
     assert not np.array_equal(previous, result)
 
 
-def test_cut_notifies_observers_only_after_provenance_commits(volume):
-    window, plot = volume
-    plot.show_hover_pixel_outline(1, 1)
-    plot.openSweep("h")
-    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
-    cut = window.windows[-1]
+@pytest.mark.parametrize("transformed", [False, True])
+def test_cut_notifies_observers_only_after_provenance_commits(horizontal_cut, transformed):
+    plot, cut = horizontal_cut
     updates = []
+    during_drawing = []
+
+    def capture_during_drawing(*args):
+        try:
+            during_drawing.append(cut._capture_line_csv(CSVExporter(cut.plot), transformed=transformed))
+        except ValueError as error:
+            during_drawing.append(str(error))
+
+    cut.line.sigPlotChanged.connect(capture_during_drawing)
     cut.trace_updated.connect(lambda: updates.append(cut._capture_line_csv(CSVExporter(cut.plot))))
     plot.select_slice(2)
     wait_for(lambda: loaded(plot) and loaded(cut) and updates)
+    assert during_drawing
+    assert all(message == "Wait for the plot to finish drawing before exporting CSV." for message in during_drawing)
     published, = updates
     np.testing.assert_array_equal(published.columns[1], [434, 430, 455])
     assert "field=4.0 V" in dict(published.constants)["cut"]
+
+
+def test_overlapping_cut_redraw_and_skip_keep_previous_line_and_selection(horizontal_cut, monkeypatch):
+    plot, cut = horizontal_cut
+    rendering = cut.plot_state_overlay.rendering
+    replacements = []
+
+    def replace(*args):
+        if not replacements:
+            replacements.append(cut.worker)
+            cut.load_data()
+
+    def defer_replacement(worker):
+        if replacements:
+            raise RefreshSkipped("deferred cut")
+        rendering(worker)
+
+    cut.line.sigPlotChanged.connect(replace)
+    monkeypatch.setattr(cut.plot_state_overlay, "rendering", defer_replacement)
+    plot.select_slice(2)
+    wait_for(lambda: loaded(plot) and loaded(cut) and replacements)
+    assert cut.worker is not replacements[0]
+    assert cut.plot_state_overlay.title_label.text() == "Refresh skipped"
+    current = cut._capture_line_csv(CSVExporter(cut.plot))
+    np.testing.assert_array_equal(current.columns[1], [134, 130, 155])
+    assert "field=1.0 V" in dict(current.constants)["cut"]
 
 
 @pytest.mark.parametrize("heatmap", [False, True])
