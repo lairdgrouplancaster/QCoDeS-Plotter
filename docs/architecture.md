@@ -146,6 +146,9 @@ closes the view. The action mixin handles restoration feedback and restarting
 progressive work after the transaction has released its gates. Completion
 exceptions are reported through the normal error UI; a failure after commit does
 not retire the newly committed reader or reverse a completed ownership transfer.
+Before cancelling consumers, the publication schedules retirement of the
+previous reader and any unused trusted reader from a load that fell back to
+a snapshot. Both transfers run even if cancellation or cleanup raises.
 
 `datahandling/file_identity.py` owns source comparisons. Each observation
 captures the logical path, resolved path, main identity and a set of sidecar

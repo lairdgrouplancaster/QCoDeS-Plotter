@@ -31,6 +31,7 @@ from qplot.datahandling.trusted_query_types import (
 )
 from qplot.windows import _database_actions as database_actions
 from qplot.windows import _database_detail_ui as detail_ui
+from qplot.windows import _database_load_publication as load_publication
 from qplot.windows import _database_load_ui as load_ui
 from qplot.windows import _dataset_registry as dataset_registry_module
 from qplot.windows import _plot_actions as plot_actions
@@ -39,6 +40,7 @@ from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
+from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
@@ -2498,6 +2500,45 @@ def test_dual_replacement_does_not_republish_a_when_b_rollback_is_needed(cancel_
         request = retry.call_args.args[0]
         assert request.abspath == instance_a.logical_path
         assert isinstance(request.load_started_at, float)
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("failure", ["auto-plot", "derived", "previous reader"])
+def test_switch_finishes_reader_transfers_when_post_commit_cleanup_raises(monkeypatch, fallback, failure):
+    previous = _instance("database-a.db", (1, 1))
+    target = _instance("database-b.db", (1, 2))
+    instances = {source.logical_path: source for source in (previous, target)}
+    old_reader = _FakeService(previous)
+    pending = _FakeService(target, accepted=not fallback)
+    worker = _FakeLoadWorker(pending)
+    if fallback:
+        worker.access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
+    calls = []
+
+    def step(name):
+        calls.append(name)
+        if name == failure:
+            raise RuntimeError(f"failed {name}")
+
+    bridge = SimpleNamespace(suspend_publications=lambda: None, clear_database=lambda: step("derived"))
+    window = _LifecycleHarness(previous, old_reader, derived_bridge=bridge)
+    monkeypatch.setattr(database_actions, "database_instance", lambda path: instances[logical_database_path(path)])
+    monkeypatch.setattr(database_actions, "get_DB_location", lambda: previous.logical_path)
+    monkeypatch.setattr(database_actions, "set_qcodes_database_location", lambda path: None)
+    monkeypatch.setattr(load_ui, "DatabaseLoadWorker", lambda *args, **kwargs: worker)
+    monkeypatch.setattr(load_publication, "cancel_auto_plot", lambda owner: step("auto-plot"))
+    monkeypatch.setattr(old_reader, "close_async", lambda: step("previous reader"))
+    monkeypatch.setattr(pending, "close_async", lambda: step("fallback reader"))
+
+    assert window.load_file(target.logical_path)
+    window.database_load_finished(window._database_load_generation, target.logical_path, {}, None, worker)
+
+    assert calls == ["auto-plot", "derived", "previous reader"] + (["fallback reader"] if fallback else [])
+    assert window.fileTextbox.text() == target.logical_path
+    assert window.error_messages[-1][-1] == f"failed {failure}"
+    assert not window._pending_trusted_read_services
+    assert ShutdownResources(window).read_services() == {old_reader, pending}
+    assert set(window.protected_view_instances()) == {previous, target}
 
 
 def test_post_commit_selection_failure_still_retires_old_service():

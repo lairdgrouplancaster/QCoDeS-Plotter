@@ -8,6 +8,7 @@ every publication boundary. No database contents are read or written here.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -186,32 +187,18 @@ class DatabaseLoadPublication:
         self.state = PublicationState.COMMITTED
 
     def _transfer_services(self) -> None:
-        # The controller fields now name B.  Transfer every remaining
-        # service immediately, before signal restoration or control
-        # synchronisation in the enclosing finally can raise.
-        if self.old_service is not self.new_service:
-            cancel_auto_plot(self.window)
-            # The old coordinator may still own a bounded read against
-            # A.  Retire it at the same commit boundary that transfers
-            # the trusted service, before the queued Stage 5C bind
-            # creates B's coordinator.  This keeps stale work harmless
-            # and promptly releases Windows reader locks.
-            clear_derived = getattr(
-                self.derived_bridge,
-                "clear_database",
-                None,
-            )
-            if callable(clear_derived):
-                clear_derived()
-            self.window._retire_trusted_read_service(
-                self.old_service,
-                force=False,
-            )
-        if self.access_mode != TRUSTED_LIVE_MODE and self.session.owns_trusted_service:
-            self.window._retire_trusted_read_service(
-                self.pending_service,
-                force=True,
-            )
+        # The view already names B. Register retirements in reverse order
+        # before cancelling any consumers. Each must run even if a previous
+        # callback raises, while publication still holds the signal gates.
+        with ExitStack() as cleanup:
+            if self.access_mode != TRUSTED_LIVE_MODE and self.session.owns_trusted_service:
+                cleanup.callback(self.window._retire_trusted_read_service, self.pending_service, force=True)
+            if self.old_service is not self.new_service:
+                cleanup.callback(self.window._retire_trusted_read_service, self.old_service, force=False)
+                clear_derived = getattr(self.derived_bridge, "clear_database", None)
+                if callable(clear_derived):
+                    cleanup.callback(clear_derived)
+                cancel_auto_plot(self.window)
 
     def _rollback(self) -> None:
         try:

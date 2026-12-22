@@ -215,6 +215,8 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self,
         instance: DatabaseInstance,
         service: _FakeService,
+        *,
+        derived_bridge=None,
     ) -> None:
         runs = {1: {"guid": "guid-a", "run_timestamp": 1.0}}
         seed_load(self, generation=4)
@@ -227,6 +229,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         seed_refresh(self, worker=None)
         run_selection(self)
         self._trusted_read_service = service
+        self._trusted_derived_bridge = derived_bridge
         seed_load(self, pending_services={})
         self._retired_trusted_read_services = set()
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
