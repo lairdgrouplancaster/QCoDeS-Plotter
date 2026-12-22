@@ -39,7 +39,7 @@ from ._database_actions import DatabaseActionsMixin
 from ._dataset_registry import DatasetRegistry
 from ._error_dialog import ErrorDialog
 from ._export_paths import register_database_source_owner
-from ._export_sources import DatabaseBinding, database_observations
+from ._export_sources import DatabaseSourceOwner
 from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._plot_actions import PlotActionsMixin
@@ -192,7 +192,7 @@ class MainWindow(
             *self.infoBox.preview.protected_database_instances(),
             *self.run_selection.protected_database_instances(),
             *self.dataset_holder.protected_database_instances(),
-            *database_observations(*self._plot_workers),
+            *(source for worker in self._plot_workers for source in worker.protected_database_instances()),
         )
 
     def __init__(self, startup_database_path=None):
@@ -224,7 +224,7 @@ class MainWindow(
             "threadPool",
             max_threads=self.config.get(MAX_THREADS_KEY),
         )
-        self._plot_workers: set[DatabaseBinding] = set()
+        self._plot_workers: set[DatabaseSourceOwner] = set()
         self.threadPool._qplot_workers = self._plot_workers  # type: ignore[attr-defined]
         self.databaseLoadThreadPool = resources.create_pool(
             "databaseLoadThreadPool", parent=self,

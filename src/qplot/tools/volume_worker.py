@@ -256,6 +256,10 @@ def _scalar_columns(rows):
 class VolumeTask(QtCore.QRunnable):
     """Secondary analysis with bounded lifetime and no source database handle."""
 
+    def protected_database_instances(self) -> tuple[()]:
+        """The scan and prefetch tasks read the private in-memory volume only."""
+        return ()
+
     def __init__(self, function):
         super().__init__()
         self.emitter = _TaskSignals()

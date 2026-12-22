@@ -16,6 +16,10 @@ from qcodes.dataset import (
 
 from qplot.datahandling.volume import VolumeStore
 from qplot.windows._commands import command_spec
+from qplot.windows._export_paths import (
+    UnsafeExportDestinationError,
+    inspect_export_destination,
+)
 from qplot.windows._plot_publication import RefreshSkipped
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from qplot.windows.plot3d import plot3d
@@ -147,6 +151,11 @@ def test_reselecting_volume_restarts_a_stopped_colour_scan(tmp_path, main):
     # for worker exit before changing scope to exercise a retired scan.
     plot.autoscale_color()
     stopped = plot._range_task
+    # Before the completion callback runs the scan still participates in
+    # shutdown, but an in-memory task contributes no database of its own.
+    inspect_export_destination(window, str(tmp_path / "independent.csv"))
+    with pytest.raises(UnsafeExportDestinationError):
+        inspect_export_destination(window, str(path))
     plot.stop_range.trigger()
     wait_for(lambda: not stopped.running)
     assert "Provisional" in plot.range_status.text()

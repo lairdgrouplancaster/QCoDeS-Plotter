@@ -194,6 +194,9 @@ class loader(QtCore.QRunnable):
             path, canonical_database_path(path), self.database_identity, self.sidecar_identities,
         )
 
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return (self.database_instance,)
+
     # Numerical state belongs to the processor; these accessors retain the
     # existing plot-window and volume-worker interface.
     @property
