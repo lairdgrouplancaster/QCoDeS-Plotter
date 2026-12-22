@@ -212,6 +212,9 @@ callbacks. Staging and shutdown can invalidate work before changing the target.
 Rollback restores the selected fields with a fresh generation. Trusted and
 snapshot selections share the source and row checks in
 `_prepare_selected_run_state` and retain their separate detail policies.
+Deferred plot requests for the selected run capture its generation. Changing
+rows and returning to the same run invalidates that request. A plot requested
+by an explicit GUID remains independent of row selection.
 
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:

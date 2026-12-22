@@ -150,7 +150,7 @@ class PlotActionsMixin:
         if target == "":
             target = None
         selected = self.run_selection
-        selection = (selected.run_id, selected.guid) if target is None else None
+        selection_generation = selected.generation if target is None else None
         if target is None:
             metadata = self._run_metadata_for_id(selected.run_id)
             target = metadata.get("guid") or selected.guid
@@ -198,8 +198,8 @@ class PlotActionsMixin:
                      or launch_generation != getattr(self, "_plot_launch_generation", 0)
                      or getattr(target_window, "_closed", False)
                      or service is not getattr(self, "_trusted_read_service", None)
-                     or (selection is not None
-                         and selection != (selected.run_id, selected.guid))
+                     or (selection_generation is not None
+                         and not selected.is_current(selection_generation))
                      or not self._dataset_key_is_current(key))
             if stale:
                 request.cancel()

@@ -206,6 +206,31 @@ def test_auto_plot_delayed_description_and_completed_batch(
         writer.close()
 
 
+@pytest.mark.parametrize("explicit", [False, True], ids=["run-box", "named-run"])
+def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, auto_plot_window, explicit):
+    window, errors = auto_plot_window
+    path = tmp_path / "return.db"
+    _, other, _ = make_run(path, dimensions=1)
+    run_id, guid, _ = make_run(path, dimensions=1)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
+    window.monitor.stop()
+    if explicit:
+        window.openPlot(guid)
+    else:
+        window.measurementBox.setText("*")
+        window.openRun()
+    # Both transitions happen before Qt can deliver the metadata callback.
+    assert window._trusted_plot_pending
+    window.updateSelected(other)
+    assert window.run_selection.guid == other
+    window.updateSelected(guid)
+    assert window.run_selection.guid == guid
+    wait_for(lambda: not window._trusted_plot_pending)
+    assert len(window.windows) == int(explicit)
+    assert not errors
+
+
 @pytest.mark.parametrize("action", ["disable", "switch", "close", "shutdown"])
 def test_auto_plot_pending_metadata_is_cancelled_by_lifecycle(
         tmp_path, monkeypatch, auto_plot_window, action):
