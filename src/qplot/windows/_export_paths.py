@@ -104,11 +104,19 @@ class ExportDestinationTransaction:
 
     def validate(self, *, parent_fd: int | None = None) -> None:
         """Revalidate the exact approval without changing filesystem state."""
-        _ensure_parent_is_unchanged(self, parent_fd=parent_fd)
+        protected_files = self.current_protection()
+        self.check_approved_target(protected_files, parent_fd=parent_fd)
+        _run_existing_target_validator(self, self.target_signature)
+        self.check_database_destination(parent_fd=parent_fd)
 
-        protected_files = self.protected_database_files.merged(
-            collect_protected_database_files(self.owner)
-        )
+    def current_protection(self) -> ProtectedDatabaseFiles:
+        return self.protected_database_files.merged(collect_protected_database_files(self.owner))
+
+    def check_approved_target(
+        self, protected_files: ProtectedDatabaseFiles, *, parent_fd: int | None,
+    ) -> None:
+        """Check the approved path and file against fixed evidence without callbacks."""
+        _ensure_parent_is_unchanged(self, parent_fd=parent_fd)
         _ensure_target_is_not_protected(
             self.filename, protected_files, parent_fd=parent_fd,
         )
@@ -125,8 +133,6 @@ class ExportDestinationTransaction:
             raise UnsafeExportDestinationError(
                 "Replacement of the existing export file was not confirmed."
             )
-        _run_existing_target_validator(self, current_signature)
-        self.check_database_destination(parent_fd=parent_fd)
 
 
 def choose_export_path(
@@ -900,9 +906,7 @@ def _stage_refers_to_protected_database(
     protected_files: ProtectedDatabaseFiles | None = None,
 ) -> bool:
     if protected_files is None:
-        protected_files = destination.protected_database_files.merged(
-            collect_protected_database_files(destination.owner)
-        )
+        protected_files = destination.current_protection()
     stage_database_identity = _stage_database_identity(stage_path, stage_stat)
     return (
         stage_database_identity is None
@@ -948,6 +952,26 @@ def _verify_owned_stage(
         )
 
 
+def _verify_publication(
+    destination: ExportDestinationTransaction,
+    stage_path: str,
+    stage_name: str,
+    stage_identity: tuple[int, ...] | None,
+    *,
+    parent_fd: int | None,
+) -> None:
+    # Format validators and source observations may enter application code.
+    # Finish all callbacks before checking both names against one final view.
+    destination.validate(parent_fd=parent_fd)
+    protected = destination.current_protection()
+    _verify_owned_stage(
+        destination, stage_path, stage_name, stage_identity,
+        parent_fd=parent_fd, protected_files=protected,
+    )
+    destination.check_approved_target(protected, parent_fd=parent_fd)
+    destination.check_database_destination(parent_fd=parent_fd)
+
+
 def _replace_approved_target(
     destination: ExportDestinationTransaction,
     stage_path: str,
@@ -956,20 +980,7 @@ def _replace_approved_target(
     *,
     parent_fd: int | None,
 ) -> None:
-    # Keep the target/protection check in the publication helper so no qPlot
-    # callback or format-specific code can sit between it and the rename.
-    destination.validate(parent_fd=parent_fd)
-    _verify_owned_stage(
-        destination,
-        stage_path,
-        stage_name,
-        stage_identity,
-        parent_fd=parent_fd,
-    )
-    if not destination.replacement_confirmed:
-        raise UnsafeExportDestinationError(
-            "Replacement of the existing export file was not confirmed."
-        )
+    _verify_publication(destination, stage_path, stage_name, stage_identity, parent_fd=parent_fd)
     if parent_fd is None:
         os.replace(stage_path, destination.filename)
     else:
@@ -990,17 +1001,7 @@ def _publish_new_target(
     parent_fd: int | None,
 ) -> None:
     """Publish with atomic no-clobber semantics for an absent approval."""
-    destination.validate(parent_fd=parent_fd)
-    _verify_owned_stage(
-        destination,
-        stage_path,
-        stage_name,
-        stage_identity,
-        parent_fd=parent_fd,
-    )
-    # Stage verification consults active owners. Recheck siblings after
-    # those callbacks, immediately before the no-clobber operation.
-    destination.check_database_destination(parent_fd=parent_fd)
+    _verify_publication(destination, stage_path, stage_name, stage_identity, parent_fd=parent_fd)
     try:
         if os.name == "nt":
             # Win32 rename is atomic and refuses an existing destination. It
