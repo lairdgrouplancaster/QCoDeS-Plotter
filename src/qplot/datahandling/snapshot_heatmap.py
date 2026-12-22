@@ -101,13 +101,18 @@ def _streaming_means(
     return preview_values(grid)
 
 
-def _preview_axis_group(column, low, high, count, bins):
+def _counter_origin(low, high) -> int | None:
     # Numeric QCoDeS counters can differ by one at a 60-bit offset. Subtract
     # in SQLite integer arithmetic before the shared floating-point geometry.
     # A thumbnail uses relative positions and never publishes physical labels.
     if (isinstance(low, int) and isinstance(high, int)
-            and max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53
-            and low != high and bins > 1):
+            and max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53):
+        return low
+    return None
+
+
+def _preview_axis_group(column, low, high, count, bins):
+    if _counter_origin(low, high) is not None and low != high and bins > 1:
         _, expression, bindings = spatial_group(f"({column} - ?)", 0., float(high - low), count, bins)
         return expression, (low, *bindings)
     _, expression, bindings = spatial_group(column, float(low), float(high), count, bins)
@@ -134,6 +139,21 @@ def _spatial_plan(
         return None
     shape = preview_gridding.normalise_grid_shape(grid_shape)
 
+    def planning_coordinate(column, low, high):
+        origin = _counter_origin(low, high)
+        if origin is None:
+            return column
+        # A REAL mixed with large INTEGERs would round the offset during
+        # subtraction. Keep the physical reader's rejection rule in that case.
+        check_cancelled()
+        cursor.execute(f"SELECT 1 FROM {table} WHERE {located} AND typeof({column}) != 'integer' LIMIT 1")
+        if cursor.fetchone() is not None:
+            return column
+        # The bounded CASE tree can repeat this expression at every split.
+        # Only a decimal SQLite integer is embedded, with no extra bindings.
+        return f"({column} - ({origin:d}))"
+
+    coordinates = (x, y)
     expressions = (None, None)
     axes = (None, None)
     if shape and (x_count > shape[1] or y_count > shape[0]):
@@ -141,8 +161,9 @@ def _spatial_plan(
         span = rowid_span(cursor, table_name)
         check_cancelled()
         if span is not None:
+            coordinates = (planning_coordinate(x, x_min, x_max), planning_coordinate(y, y_min, y_max))
             _, expressions, axes = snapshot_planned_axes(
-                cursor, table, (x, y), located, (), counts=(x_count, y_count),
+                cursor, table, coordinates, located, (), counts=(x_count, y_count),
                 planned=shape[::-1], observations=observations, watermark=span[1],
                 check_cancelled=check_cancelled,
             )
@@ -174,7 +195,7 @@ def _spatial_plan(
         if axis is not None and expression is None and count <= bins:
             # An exact companion axis may also be non-uniform. Each value
             # except the last is the inclusive upper bound of its own cell.
-            expression = planned_group(column, axis[:-1])
+            expression = planned_group(coordinates[index], axis[:-1])
         if expression is None:
             return (*_preview_axis_group(column, low, high, count, bins), None)
         if count > bins:

@@ -5,9 +5,35 @@ import subprocess
 import sys
 from contextlib import closing
 
+import numpy as np
 import pytest
 
 from qplot.datahandling.snapshot_heatmap import spatial_preview
+from qplot.datahandling.snapshot_preview import column_types, read_parameter
+
+
+@pytest.mark.parametrize("offset", [2**60, -(2**60)])
+@pytest.mark.parametrize("streaming", [False, True])
+def test_wide_companion_preserves_the_two_measured_sweep_positions(offset, streaming):
+    with closing(sqlite3.connect(":memory:")) as db:
+        cursor = db.cursor()
+        cursor.execute("CREATE TABLE results(id INTEGER PRIMARY KEY, x NUMERIC, y REAL, z REAL)")
+        cursor.executemany(
+            "INSERT INTO results(x, y, z) VALUES (?, ?, ?)",
+            [(offset + x, y + x * .001, 10 * y + x) for y in (0, 1) for x in range(5)],
+        )
+        types = column_types(cursor, "results")
+        if streaming:
+            db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 7)
+        expected = np.array([[0, 1, 2, 3, 4], [10, 11, 12, 13, 14]]) / 14
+        for hint in (10, 300_000):
+            result = read_parameter(
+                cursor, "results", {"result_count": hint, "setpoint_shape": (4, 5)},
+                "z", ["y", "x"], 40, types=types,
+            )
+            assert result.spatial_mean == (hint > 10)
+            grid = result.cells.values
+            np.testing.assert_allclose((grid - np.min(grid)) / np.ptp(grid), expected)
 
 
 def test_snapshot_reduction_runs_without_importing_qt():
