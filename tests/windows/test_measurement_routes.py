@@ -9,6 +9,7 @@ from PyQt6 import QtWidgets
 
 from qplot.datahandling.trusted_plot import TrustedPlotDataset
 from qplot.windows._database_detail_state import detail_channel
+from qplot.windows._heatmap_viewport import AxisRanges
 from tests._window_lifecycle import wait_for_exports
 from tests.support.windows.differentiation_integration import operation_option
 from tests.support.windows.plot3d import main as main
@@ -18,16 +19,20 @@ from tests.support.windows.plot_csv_precision import (
 )
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
+    csv_rows,
+    export_real_plot_csv,
     force_snapshot_fallback,
     trusted_database_artifact_state,
     wait_for,
 )
+from tests.support.windows.sql_heatmap import idle, view
 from tests.support.workers.measurement_routes import (
     ENCODINGS,
     NAMES,
     assert_grid,
     reference,
     scan,
+    write_records,
     write_scan,
 )
 
@@ -106,4 +111,47 @@ def test_measurement_and_plot_exports(tmp_path, main, monkeypatch, encoding, liv
     with raw.open(newline="", encoding="utf-8") as stream:
         recorded = [tuple(float(row[name]) for name in NAMES) for row in csv.DictReader(stream)]
     assert recorded == points, route
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_zoom_from_buffered_overview_retains_every_edge(tmp_path, main, monkeypatch, live):
+    window, errors = main
+    path = tmp_path / "edges.db"
+    if not live:
+        force_snapshot_fallback(monkeypatch)
+    # An interrupted raster ends part way through the last observed row.
+    y, x = np.divmod(np.arange(12 * 14 - 4), 14)
+    z = 100 * y + x + 10_000 * (x == 0)
+    _, guid = write_records(path, [(y, x, z)], "full", live=live, shape=(20, 14))
+    protected = trusted_database_artifact_state(path)
+    window.config.config["runtime_settings"].update(max_full_heatmap_points=36, max_heatmap_grid_cells=36)
+    assert window.load_file(str(path))
+    wait_for(lambda: window.run_selection.guid == guid)
+    window.monitor.stop()
+    window.openPlot(guid=guid, show=True)
+    wait_for(lambda: len(window.windows) == 1)
+    plot = window.windows[0]
+    plot.monitor.stop()
+    idle(plot)
+    assert isinstance(plot.ds, TrustedPlotDataset) == live
+    assert plot.worker.result.loaded_from_sql_heatmap and not plot.worker.result.aggregated_heatmap_source
+    assert plot.dataGrid.size <= 36
+
+    for left, bottom in [(0, 0), (10, 0), (10, 8), (0, 8)]:
+        view(plot, AxisRanges((left - .5, left + 3.5), (bottom - .5, bottom + 3.5)))
+        plot.vb.sigRangeChangedManually.emit([True, True])
+        idle(plot)
+        expected = {(a, b): v for a, b, v in zip(x, y, z, strict=True)
+                    if left <= a <= left + 3 and bottom <= b <= bottom + 3}
+        actual = {(a, b): plot.dataGrid[j, i] for j, b in enumerate(plot.axis_data["y"])
+                  for i, a in enumerate(plot.axis_data["x"]) if np.isfinite(plot.dataGrid[j, i])}
+        assert actual == expected
+        for (a, b), value in expected.items():
+            assert plot.heatmap_sample_at(a, b)[2:] == (a, b, value)
+        target = tmp_path / f"{left}-{bottom}.csv"
+        assert export_real_plot_csv(monkeypatch, plot, target)
+        rows = csv_rows(target)
+        assert {(float(a), float(b)): float(v) for a, b, v in rows[1:] if v} == expected
+    assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
