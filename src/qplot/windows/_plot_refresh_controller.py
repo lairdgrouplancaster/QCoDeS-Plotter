@@ -90,7 +90,7 @@ class PlotRefreshHost(Protocol):
     def publish(self, worker: Any, finished: bool) -> None: ...
     def failed(self, error: Exception, *, startup: bool) -> None: ...
     def settled(self, session: PlotRefreshSession) -> None: ...
-    def cancelled(self) -> None: ...
+    def end_wait(self, session: PlotRefreshSession) -> None: ...
     def status(self, worker: Any, message: str) -> None: ...
     def error(self, worker: Any, error: Exception) -> None: ...
 
@@ -101,6 +101,9 @@ class PlotRefreshController:
         self._fence = WorkFence()
         self._callback_depth = 0
         self._session: PlotRefreshSession | None = None
+        # Closing a plot can forget its retired worker inside completion
+        # feedback. Only a new start can take over the outstanding wait.
+        self._wait_generation: int | None = None
         # None: no request; False: automatic; True: explicitly forced.
         self._pending: bool | None = None
         self._scheduled: object | None = None
@@ -213,15 +216,17 @@ class PlotRefreshController:
             "Plot failure feedback failed", __name__,
         )
 
+    def _end_wait(self, session: PlotRefreshSession) -> None:
+        if self._wait_generation == session.generation:
+            self._wait_generation = None
+            quietly(lambda: self.host.end_wait(session), "Plot wait notification failed", __name__)
+
     def _settled(self, session: PlotRefreshSession) -> None:
         if self.owns(session):
             quietly(lambda: self.host.settled(session), "Plot completion feedback failed", __name__)
-            if self.owns(session):
-                self.schedule_pending()
-        elif self._session is session:
-            # The worker retired before release or error feedback cancelled
-            # its generation. No replacement owns the outstanding waiter.
-            self.host.cancelled()
+        self._end_wait(session)
+        if self.owns(session):
+            self.schedule_pending()
 
     def _start_failure(self, session: PlotRefreshSession, error: Exception) -> None:
         if self.owns(session):
@@ -249,6 +254,7 @@ class PlotRefreshController:
         previous = self._session if self.busy else None
         session = PlotRefreshSession(self._fence.advance(), request=request)
         self._session = session
+        self._wait_generation = session.generation
         self._scheduled = None
         self._retry_required = False
         if previous is not None:
@@ -281,15 +287,14 @@ class PlotRefreshController:
     def cancel(self) -> None:
         session = self._session
         was_active = self.busy
-        generation = self._fence.advance()
+        self._fence.advance()
         self._pending = None
         self._scheduled = None
         if session is not None and was_active:
             self._cancel(session.worker)
             # Keep the last worker available to display/export observations.
             # Its eventual completion releases the pool registry entry.
-            if self._fence.current(generation):
-                self.host.cancelled()
+            self._end_wait(session)
 
     def forget_worker(self) -> None:
         session = self._session
@@ -316,11 +321,8 @@ class PlotRefreshController:
             if self.accepts(session):
                 self._failed(error, startup=False)
         finally:
-            # Cancellation before retirement already notified its waiters.
-            notify = self.accepts(session)
             self._retire(session)
-            if notify:
-                self._settled(session)
+            self._settled(session)
 
     def status(self, session: PlotRefreshSession, message: str) -> None:
         if self.accepts(session):

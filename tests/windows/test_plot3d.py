@@ -44,6 +44,25 @@ from tests.support.windows.plot_integration import (
 )
 
 
+def test_closing_volume_in_settled_releases_waiter_once(tmp_path, main, monkeypatch):
+    window, errors = main
+    path = tmp_path / "closing.db"
+    guid = build_volume(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    plot = window.windows[0]
+    plot.spinBox.setValue(0.)
+    notifications = []
+    plot.end_wait.connect(lambda: notifications.append(True))
+    monkeypatch.setattr(plot, "refresh_settled", lambda worker: plot.close())
+    assert plot.load_data()
+    wait_for(lambda: not window.windows)
+    assert notifications == [True]
+    assert not errors
+
+
 def test_skipped_refresh_keeps_export_on_the_rendered_plane(tmp_path, main, monkeypatch):
     window, errors = main
     path = tmp_path / "skipped.db"

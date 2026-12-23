@@ -35,7 +35,7 @@ class Host:
         self.publications = []
         self.failures = []
         self.settlements = []
-        self.cancellations = 0
+        self.notifications = 0
         self.callbacks = []
         self.refreshes = []
         self.messages = []
@@ -101,8 +101,8 @@ class Host:
         self.settlements.append(session)
         self.step("settled")
 
-    def cancelled(self):
-        self.cancellations += 1
+    def end_wait(self, session):
+        self.notifications += 1
 
     def status(self, worker, message):
         self.messages.append((worker, message))
@@ -283,6 +283,10 @@ def test_old_finalisation_does_not_clear_replacement(job, stage):
     assert job.controller.worker.running
     assert job.controller.worker.cancelled == 0
     assert job.host.registered == {job.controller.worker}
+    assert job.host.notifications == 0
+    del job.host.hooks[stage]
+    job.controller.finish(job.controller.session, True)
+    assert job.host.notifications == 1
 
 
 def test_publication_failure_releases_worker_and_preserves_retry(job):
@@ -421,7 +425,7 @@ def test_cancellation_is_idempotent_for_worker_and_waiters(job):
     job.controller.cancel()
     job.controller.cancel()
     assert worker.cancelled == 1
-    assert job.host.cancellations == 1
+    assert job.host.notifications == 1
 
 
 @pytest.mark.parametrize("stage", ["failed", "settled"])
@@ -475,7 +479,7 @@ def test_cancel_after_early_completion_still_retires_the_submitted_worker(job):
     assert not job.controller.busy
     assert not job.host.registered
     assert not job.controller.worker.running
-    assert job.host.cancellations == 1
+    assert job.host.notifications == 1
 
 
 def test_submission_error_inside_publication_cannot_abandon_accepted_result(job):
@@ -511,15 +515,29 @@ def test_cancellation_blocks_retirement_until_startup_or_registered_work_finishe
 
 
 @pytest.mark.parametrize("stage", ["release", "failed", "publish"])
-def test_cancellation_during_completion_releases_waiter_once(job, stage):
+@pytest.mark.parametrize("forget", [False, True])
+def test_cancellation_during_completion_releases_waiter_once(job, stage, forget):
     assert job.start()
     session = job.controller.session
-    job.host.hooks[stage] = job.controller.cancel
+    job.host.hooks[stage] = job.controller.forget_worker if forget else job.controller.cancel
     if stage == "failed":
         job.controller.submission_failed(session, RuntimeError("pool rejected worker"))
     else:
         job.controller.finish(session, True)
-    assert job.host.cancellations == 1
+    assert job.host.notifications == 1
     assert not job.host.settlements
     assert not job.controller.busy
     assert not job.host.registered
+
+
+def test_nested_replacement_and_close_release_only_the_replacement_waiter(job):
+    assert job.start()
+
+    def replace_then_close():
+        assert job.start()
+        job.controller.forget_worker()
+
+    job.host.hooks["settled"] = replace_then_close
+    job.controller.finish(job.controller.session, True)
+    assert job.host.notifications == 1
+    assert job.controller.session is None

@@ -186,22 +186,16 @@ class PlotRefreshUi:
             window.show_plot_state(message, detail, kind="error")
 
     def settled(self, session: PlotRefreshSession) -> None:
+        self.window.refresh_settled(session.worker)
+
+    def end_wait(self, session: PlotRefreshSession) -> None:
         window = self.window
         controller = window._refresh_controller()
-        try:
-            window.refresh_settled(session.worker)
-        finally:
-            # Cancellation during feedback advances the generation after
-            # retirement. Only a replacement can take over the waiter.
-            if controller.session is session:
-                window.end_wait.emit()
-        if controller.owns(session):
-            window._ensure_refresh_monitor()
-
-    def cancelled(self) -> None:
-        signal = getattr(self.window, "end_wait", None)
+        signal = getattr(window, "end_wait", None)
         if signal is not None:
             signal.emit()
+        if controller.owns(session):
+            window._ensure_refresh_monitor()
 
     def status(self, worker: Any, message: str) -> None:
         self.window.worker_printer(message, worker=worker)

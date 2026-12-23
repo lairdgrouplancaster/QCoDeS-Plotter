@@ -329,7 +329,10 @@ admits one session at a time. The session owns the worker, a single phase
 before submission returns. The generation fence decides which session may
 publish. A cancelled or replaced job still releases its registration when its
 callback arrives. Retirement is idempotent, including when cancellation itself
-calls back. Worker and pending request observations on the window are
+calls back. The controller retains the generation owed an end-of-wait signal
+until notification or replacement. This lets a window close and forget its
+retired worker during feedback without stranding a nested event loop or
+releasing another job's wait. Worker and pending request observations are
 read-only. Construction, configuration,
 signal connection, loading feedback and submission failures retire the failed
 job without replacing the displayed data. This includes a rejected trusted
