@@ -7,6 +7,7 @@ centres, while the derived edges are pixel boundaries.
 
 import math
 import operator
+import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -122,6 +123,12 @@ def _directed_edge(numerator: int, denominator: int, *, upward: bool = True) -> 
 
 def _upper_midpoint(left: float, right: float) -> float:
     """First representable position at or to the right of the true midpoint."""
+    # Halving a subnormal or a smallest-exponent normal can lose a bit
+    # before the addition. Use the same exact directed rounding as bins.
+    if min(abs(left), abs(right)) < 2 * sys.float_info.min:
+        a, b = left.as_integer_ratio()
+        c, d = right.as_integer_ratio()
+        return _directed_edge(a * d + c * b, 2 * b * d)
     middle = left / 2 + right / 2
     if math.fsum((left, -middle, right, -middle)) > 0:
         return math.nextafter(middle, math.inf)
@@ -333,7 +340,7 @@ class AxisGeometry:
 
     def index_at(
         self, value: float, *, clamp: bool = False,
-        project: Callable[[float], float] | None = None,
+        project_edge: Callable[[int], float] | None = None,
     ) -> int | None:
         """Return the cell containing ``value``.
 
@@ -348,19 +355,14 @@ class AxisGeometry:
             return None
 
         lower, upper = self.bounds
-        key = project
-        if project is not None:
-            # Compare the query with forward-mapped edges. Inverting a
-            # large affine translation can round across a whole clock tick.
-            lower, upper = project(lower), project(upper)
-            if lower > upper:
-                lower, upper, coordinate = -lower, -upper, -coordinate
-                def inverted(edge: float) -> float:
-                    return -project(edge)
-
-                key = inverted
+        if project_edge is not None:
+            # The renderer may operate in pixel indices or physical units.
+            # Inverting a large translation can lose a whole clock tick.
+            lower, upper = project_edge(0), project_edge(self.count)
+            direction = 1 if lower < upper else -1
             if lower == upper:
                 return None
+            lower, upper, coordinate = direction * lower, direction * upper, direction * coordinate
         if coordinate < lower:
             return 0 if clamp else None
         if coordinate > upper:
@@ -368,7 +370,10 @@ class AxisGeometry:
         if coordinate == upper:
             return self.count - 1
 
-        return bisect_right(self.edges, coordinate, key=key) - 1
+        if project_edge is not None:
+            return bisect_right(range(self.count + 1), coordinate,
+                                key=lambda i: direction * project_edge(i)) - 1
+        return bisect_right(self.edges, coordinate) - 1
 
     def snap_interval(self, low: float, high: float) -> tuple[float, float]:
         """Expand an interval to the cell edges that contain it."""

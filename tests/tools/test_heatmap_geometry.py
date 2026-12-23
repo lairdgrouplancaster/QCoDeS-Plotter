@@ -232,3 +232,10 @@ def test_reduced_clock_bins_cover_the_complete_recorded_domain():
     axis = AxisGeometry(reduced.centres, spatial_edges=reduced.edges)
     assert not axis.is_uniform
     assert [axis.index_at(t) for t in times] == [0] * 6 + [1] * 6
+
+
+def test_subnormal_midpoint_has_a_single_right_owner():
+    unit = math.ulp(0.)
+    axis = AxisGeometry([3 * unit, 11 * unit])
+    assert axis.edges[1] == 7 * unit
+    assert axis.index_at(7 * unit) == 1

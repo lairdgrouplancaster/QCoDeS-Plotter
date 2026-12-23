@@ -118,3 +118,30 @@ def test_nearby_epoch_centres_hit_the_painted_cell(tmp_path, monkeypatch, qappli
                 point = plot.vb.mapViewToScene(QtCore.QPointF(value, 0.))
                 plot.mouseMoved(point)
                 assert float(plot.pos_labels["z"].text()) == z[index]
+
+
+@pytest.mark.parametrize("ticks", [(3, 11), (2, 10, 22)])
+def test_epoch_readout_tracks_painted_transition(tmp_path, monkeypatch, qapplication, ticks):
+    epoch = -1_700_000_000.
+    x = epoch + np.array(ticks) * abs(np.spacing(epoch))
+    z = np.array([-35., *([100.] * (len(x) - 1))])
+    records = [{"x": x, "slow": np.full(len(x), row), "signal": z} for row in range(2)]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (_, plot):
+        for width in (800, 1050, 935):
+            plot.resize(width, 704)
+            qapplication.processEvents()
+            image = plot.widget.grab().toImage()
+            left, right = (plot.widget.mapFromScene(plot.vb.mapViewToScene(QtCore.QPointF(t, 0.)))
+                           for t in x[:2])
+
+            def colour(column, image=image, left=left):
+                return image.pixelColor(round(column * image.devicePixelRatio()),
+                                        round(left.y() * image.devicePixelRatio()))
+
+            assert colour(left.x()) != colour(right.x())
+            split = next(i for i in range(left.x(), right.x() + 1) if colour(i) == colour(right.x()))
+            for column, expected in ((split - 2, -35.), (split + 2, 100.)):
+                scene = plot.widget.mapToScene(column, left.y())
+                plot.mouseMoved(scene)
+                assert float(plot.pos_labels["z"].text()) == expected
+            plot.hide_hover_pixel_outline()

@@ -1016,8 +1016,19 @@ class plot2d(
         geometry = self._heatmap_geometry()
         if geometry is None:
             return None
-        i = geometry.x.index_at(point.x(), project=lambda x: view.mapViewToScene(QtCore.QPointF(x, 0.)).x())
-        j = geometry.y.index_at(point.y(), project=lambda y: view.mapViewToScene(QtCore.QPointF(0., y)).y())
+        # Qt composes the item transform before painting. Projecting via
+        # the ViewBox instead rounds differently at large absolute offsets.
+        image = geometry.is_uniform
+        transform = (self.image if image else self.heatmap_mesh).sceneTransform()
+
+        def x_edge(index: int) -> float:
+            return transform.map(QtCore.QPointF(index if image else geometry.x.edges[index], 0.)).x()
+
+        def y_edge(index: int) -> float:
+            return transform.map(QtCore.QPointF(0., index if image else geometry.y.edges[index])).y()
+
+        i = geometry.x.index_at(point.x(), project_edge=x_edge)
+        j = geometry.y.index_at(point.y(), project_edge=y_edge)
         if i is None or j is None:
             return None
         return self.heatmap_sample_at(geometry.x.centre(i), geometry.y.centre(j))
