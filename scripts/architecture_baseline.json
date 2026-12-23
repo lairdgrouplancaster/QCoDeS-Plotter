@@ -526,9 +526,6 @@
   "tests/support/widgets/preview_jobs.py": {
     "test-private-write": 1
   },
-  "tests/support/windows/color_scale_locale.py": {
-    "test-private-write": 2
-  },
   "tests/support/windows/plot_integration.py": {
     "test-private-default-lookup": 1
   },
@@ -582,9 +579,6 @@
   },
   "tests/windows/test_bounded_shutdown.py": {
     "test-private-write": 3
-  },
-  "tests/windows/test_color_scale_refresh.py": {
-    "test-private-monkeypatch": 1
   },
   "tests/windows/test_complex_volume_arrays.py": {
     "test-private-monkeypatch": 1

@@ -26,13 +26,13 @@ from qplot.windows._plot2d_sweeps import Plot2DSweepMixin
 from qplot.windows._plot_state import PlotStateOverlay
 from qplot.windows._plot_status import PlotStatusWidget
 from qplot.windows._plotWin import plotWidget
-from qplot.windows._subplots import custom_viewbox
 from qplot.windows._subplots.subplot2d import sweeper
 from qplot.windows.plot2d import plot2d
 from tests._plot_results import capture_fake_plot_result
 from tests.support.heatmap_resolution import publish_resolution, set_resolution
 from tests.support.heatmap_viewport import set_viewport, stage_viewport
 from tests.support.plot_refresh import seed_cache_display, set_plot_worker
+from tests.support.windows.heatmap_window import heatmap_window
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 
 
@@ -242,19 +242,8 @@ def _colorbar_config_values(overrides=None):
     return values
 
 
-def _heatmap_window():
-    """Construct the real range owner without scheduling a measurement read."""
-    dataset = SimpleNamespace(run_id=1, number_of_results=4)
-    key = DatasetKey("database.db", "guid")
-    window = plot2d(
-        key, SimpleNamespace(name="signal", label="Signal"), SimpleNamespace(),
-        QtCore.QThreadPool.globalInstance(), {key: DatasetHandle(dataset)},
-    )
-    window.widget = pg.GraphicsLayoutWidget()
-    window.setCentralWidget(window.widget)
-    window.vb = custom_viewbox()
-    window.plot = window.widget.addPlot(viewBox=window.vb)
-    window.vb.setParent(window.plot)
+def _cursor_window():
+    window = heatmap_window()
     # Include off-grid cursor positions inside the plotted area.
     window.vb.setRange(xRange=(-2, 30), yRange=(-2, 30), padding=0)
     return window
@@ -2245,7 +2234,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertEqual(qtw.QApplication.clipboard().text(), "Average\t7.5")
 
     def test_mouse_moved_clamps_heatmap_edge_to_last_cell(self):
-        window = _heatmap_window()
+        window = _cursor_window()
         self.addCleanup(window.deleteLater)
         plot_item = window.plot
         self.configure_geometry(
@@ -2275,7 +2264,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertEqual(window.pos_labels["z"].text(), "4.0")
 
     def test_nonuniform_hover_reports_recorded_setpoint(self):
-        window = _heatmap_window()
+        window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
         self.configure_geometry(
@@ -2306,7 +2295,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             widget.deleteLater()
 
     def test_hover_outside_geometry_clears_stale_index_and_value(self):
-        window = _heatmap_window()
+        window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
         self.configure_geometry(
@@ -2459,7 +2448,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertEqual(window.sweep_moved.calls, [])
 
     def test_mouse_moved_shows_heatmap_indices_before_coordinates(self):
-        window = _heatmap_window()
+        window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
         self.configure_geometry(

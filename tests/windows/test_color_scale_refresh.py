@@ -1,9 +1,11 @@
 """Colour fits use finite displayed samples and respect the current range mode."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PyQt6 import QtWidgets as qtw
 
 from qplot.tools.heatmap_geometry import HeatmapGeometry
 from tests.support.windows.color_scale_locale import enter_colour_value
@@ -36,7 +38,6 @@ def test_manual_percentage_only_applies_on_fit_or_field_action(heatmap):
 def test_visible_colour_fit_uses_assigned_view_and_recovers_after_empty_view(heatmap, qapplication):
     entry = heatmap.colorbar_range_entry
     heatmap.heatmap_geometry = HeatmapGeometry.from_centres([0, 1], [0, 1])
-    heatmap._watch_heatmap_view_transform(heatmap.plot.vb)
     heatmap.plot.vb.setRange(xRange=(-.2, .2), yRange=(-.2, 1.2), padding=0)
     entry.visible_only.setChecked(True)
     assert heatmap.bar.levels() == (0., 2.)
@@ -51,37 +52,59 @@ def test_visible_colour_fit_uses_assigned_view_and_recovers_after_empty_view(hea
     assert not entry.error_label.text()
 
 
-def test_visible_colour_fit_combines_only_samples_in_each_layers_view(heatmap, monkeypatch):
-    geometry = HeatmapGeometry.from_centres([0, 1], [0, 1])
-    heatmap.heatmap_geometry = geometry
-    overlay = SimpleNamespace(visible=True, geometry=geometry, data_grid=np.array([[90., 100.], [110., 120.]]))
-    heatmap.heatmaps = {"host": heatmap, "overlay": overlay}
-    first = SimpleNamespace(viewRange=lambda: ((-.1, .1), (-.1, 1.1)))
-    second = SimpleNamespace(viewRange=lambda: ((.9, 1.1), (.9, 1.1)))
-    monkeypatch.setattr(heatmap, "_heatmap_axis_viewbox", lambda layer: first if layer is heatmap else second)
+@pytest.fixture
+def add_overlay(heatmap, request):
+    heatmap.axis_dropdown = {}
+    heatmap.param_dict = {}
+    for axis in ("x", "y"):
+        dropdown = qtw.QComboBox(heatmap)
+        dropdown.addItem(axis)
+        heatmap.axis_dropdown[axis] = dropdown
+        heatmap.param_dict[axis] = SimpleNamespace(name=axis, unit="V")
+    heatmap.heatmap_geometry = HeatmapGeometry.from_centres([0, 1], [0, 1])
+
+    def add(samples):
+        source = SimpleNamespace(
+            label="overlay", param=heatmap.param, param_dict=heatmap.param_dict,
+            axis_options=heatmap.axis_options, axis_data={"x": [0, 1], "y": [0, 1]},
+            dataGrid=np.array(samples),
+        )
+        assert heatmap.add_heatmap(source)
+        request.addfinalizer(lambda: heatmap.remove_heatmap(trace_key=source.label))
+        return source.label
+
+    return add
+
+
+def test_visible_colour_fit_combines_only_samples_in_each_layers_view(heatmap, add_overlay):
+    key = add_overlay([[90., 100.], [110., 120.]])
+    style = replace(heatmap.heatmap_style(key), x_axis="Top", y_axis="Right")
+    heatmap.set_heatmap_style(key, style)
+    # Hold the two viewports fixed while visibility changes.
+    heatmap.disable_axes_autoscale()
+    heatmap.vb.setRange(xRange=(-.1, .1), yRange=(-.1, 1.1), padding=0)
+    heatmap.top_vb.setXRange(.9, 1.1, padding=0)
+    heatmap.right_vb.setYRange(.9, 1.1, padding=0)
     entry = heatmap.colorbar_range_entry
     entry.visible_only.setChecked(True)
     entry.percent.setValue(50)
     # The three eligible values are 0, 2 and 120.
     assert heatmap.bar.levels() == (1., 61.)
-    overlay.visible = False
-    heatmap.scaleColorbar()
+    heatmap.set_heatmap_style(key, replace(style, visible=False))
     assert heatmap.bar.levels() == (.5, 1.5)
 
 
-def test_hiding_a_layer_refits_automatic_and_changes_manual_fit_source(heatmap):
-    overlay = SimpleNamespace(visible=True, geometry=HeatmapGeometry.from_centres([0, 1], [0, 1]),
-                              data_grid=np.array([[10., 20.], [30., 40.]]))
-    overlay.set_visible = lambda visible: setattr(overlay, "visible", visible)
-    heatmap.heatmaps = {"host": heatmap, "overlay": overlay}
+def test_hiding_a_layer_refits_automatic_and_changes_manual_fit_source(heatmap, add_overlay):
+    key = add_overlay([[10., 20.], [30., 40.]])
     entry = heatmap.colorbar_range_entry
     assert not entry.visible_only.isChecked()
     heatmap.scaleColorbar()
     assert heatmap.bar.levels() == (0., 40.)
-    heatmap._set_layer_visibility(overlay, False)
+    original = heatmap.heatmap_style(key)
+    heatmap.set_heatmap_style(key, replace(original, visible=False))
     assert heatmap.bar.levels() == (0., 3.)
     entry.manual_radio.click()
-    heatmap._set_layer_visibility(overlay, True)
+    heatmap.set_heatmap_style(key, original)
     assert heatmap.bar.levels() == (0., 3.)
     entry.fit_button.click()
     assert heatmap.bar.levels() == (0., 40.)
@@ -104,11 +127,11 @@ def test_colour_options_and_lock_restore_across_session(heatmap):
     entry = heatmap.colorbar_range_entry
     entry.percent.setValue(50)
     entry.locks["span"].click()
-    before = heatmap._capture_colour_range_settings()
+    before = heatmap.shared_colour_range()
     entry.locks["max"].click()
     entry.percent.setValue(100)
     entry.manual_radio.click()
-    heatmap._restore_colour_range_settings(before)
+    heatmap.restore_shared_colour_range(before)
     assert entry.state == before[0]
     assert entry.percent.value() == 50
     assert heatmap.bar.levels() == pytest.approx(before[0].limits)
