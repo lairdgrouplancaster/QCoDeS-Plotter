@@ -143,6 +143,9 @@ class DatabaseLoadPublication:
                 window.RunList.watching = []
                 window.RunList.maxRunId = 0
 
+    def _can_stage(self) -> bool:
+        return self.is_current() and not self.window.load_publication_cancelled
+
     def _stage_and_commit(self) -> None:
         # Stage B's run model while every action remains gated and A is
         # still the committed service/instance.  Only after staging and
@@ -156,8 +159,11 @@ class DatabaseLoadPublication:
         )
         staged = self.window.RunList.addRuns(
             self.runs,
-            continue_loading=self.is_current,
+            continue_loading=self._can_stage,
         )
+        if self.is_current() and self.window.load_publication_cancelled:
+            self._rollback()
+            return
         if staged is False or not self.is_current():
             raise _PublicationAborted(
                 "The database view was closed while B was staged."

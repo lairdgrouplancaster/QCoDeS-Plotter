@@ -122,14 +122,14 @@
   },
   "src/qplot/windows/_database_actions.py": {
     "foreign-private-access": 1,
-    "self-getattr-default": 29,
+    "self-getattr-default": 24,
     "self-hasattr": 5
   },
   "src/qplot/windows/_database_detail_state.py": {
     "foreign-private-access": 1
   },
   "src/qplot/windows/_database_detail_ui.py": {
-    "foreign-private-access": 4
+    "foreign-private-access": 1
   },
   "src/qplot/windows/_database_export.py": {
     "foreign-private-access": 5
@@ -373,7 +373,7 @@
   },
   "tests/_database_load_fakes.py": {
     "test-private-default-lookup": 1,
-    "test-private-write": 6
+    "test-private-write": 5
   },
   "tests/_database_refresh_fakes.py": {
     "test-private-default-lookup": 1,

@@ -192,7 +192,7 @@ def main():
             if window._database_access_mode != "trusted_live":
                 raise RuntimeError("Benchmark requires an accepted trusted session")
             window.monitor.stop()
-            metadata = window._run_metadata_for_id(args.run_id)
+            metadata = window.RunList.metadata_for_id(args.run_id)
             guid = metadata["guid"]
             def launch(run_guid):
                 if args.action == "guid":
@@ -223,7 +223,7 @@ def main():
                 aggregate_started.clear()
                 large_summary_started.clear()
                 if args.preceding_run is not None:
-                    preceding_guid = window._run_metadata_for_id(args.preceding_run)["guid"]
+                    preceding_guid = window.RunList.metadata_for_id(args.preceding_run)["guid"]
                     launch(preceding_guid)
 
                     def preceding_ready():

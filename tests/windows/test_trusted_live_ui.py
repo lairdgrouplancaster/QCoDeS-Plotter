@@ -43,7 +43,7 @@ from qplot.windows._reader_retirement import ReaderRetirement
 from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
 from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows._widgets import treeWidgets
-from tests._database_load_fakes import AvailabilityRecorder, seed_load
+from tests._database_load_fakes import AvailabilityRecorder, IdleShutdown, seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.fences import advance_to
 from tests.support.windows.dataset_registry import registry_for
@@ -116,7 +116,7 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin, Availabi
         seed_refresh(self, instance=None)
         seed_refresh(self, staged_new_runs={})
         seed_load(self, active=False)
-        seed_load(self, publication_active=False)
+        seed_load(self)
         self._shutdown_started = False
         self._shutdown_ready = False
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
@@ -464,9 +464,9 @@ def test_refresh_commit_uses_promoted_sidecar_baseline(
 
 @pytest.mark.parametrize("unchanged_bootstrap", [False, True])
 def test_trusted_refresh_updates_selected_completed_row_and_reloads_detail(unchanged_bootstrap):
-    class Harness(database_actions.DatabaseActionsMixin):
+    class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self) -> None:
-            seed_load(self, publication_active=False)
+            seed_load(self)
             seed_refresh(self, publication_active=False)
             seed_load(self)
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
@@ -1378,7 +1378,7 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
         callback_name,
     )
 
-    class Harness(database_actions.DatabaseActionsMixin):
+    class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self):
             run_selection(self)
             seed_load(self)
@@ -1422,7 +1422,7 @@ def test_trusted_refresh_callback_rechecks_after_final_view_publication(tmp_path
         "refresh-final-callback",
     )
 
-    class Harness(database_actions.DatabaseActionsMixin):
+    class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self):
             run_selection(self)
             seed_load(self)
@@ -1497,7 +1497,7 @@ def test_lost_trusted_service_cannot_start_snapshot_detail_workers(unusable_stat
     service = _FakeService(instance)
     setattr(service, unusable_state, True)
 
-    class Harness(database_actions.DatabaseActionsMixin):
+    class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self) -> None:
             seed_load(self)
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
@@ -1517,7 +1517,6 @@ def test_lost_trusted_service_cannot_start_snapshot_detail_workers(unusable_stat
             self.error_messages.append((title, message, details))
 
     harness = Harness()
-    worker_kwargs = {"expected_database_instance": instance}
     with (
         patch.object(detail_ui, "DatabaseDetailWorker") as cheap_worker,
         patch.object(
@@ -1529,25 +1528,13 @@ def test_lost_trusted_service_cannot_start_snapshot_detail_workers(unusable_stat
             instance.logical_path,
             {1: {"guid": "guid-1"}},
         )
-        harness._start_database_cheap_detail_worker(
-            instance.logical_path,
-            [1],
-            instance,
-            worker_kwargs,
-        )
-        harness._start_database_expensive_detail_worker(
-            instance.logical_path,
-            [1],
-            instance,
-            worker_kwargs,
-        )
 
     cheap_worker.assert_not_called()
     expensive_worker.assert_not_called()
     assert not detail_channel(harness).active
     assert not detail_channel(harness, True).active
-    # Trusted enrichment belongs to the bridge; these snapshot worker entry
-    # points stay inert even when the accepted service is unavailable.
+    # Trusted enrichment belongs to the bridge; the snapshot worker entry
+    # point stays inert even when the accepted service is unavailable.
     assert harness.error_messages == []
 
 

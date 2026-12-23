@@ -53,7 +53,7 @@ from qplot.windows._window_controls import (
 )
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot3d import plot3d
-from tests._database_load_fakes import LoadObservations, seed_load
+from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, seed_refresh
 from tests._shutdown_harness import attach_shutdown
 from tests.support.fences import advance_to
@@ -3368,14 +3368,14 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             harness = self.Harness()
             harness.fileTextbox.setText("unrelated.db")
             job = harness.database_generation
-            job.begin(output.name)
+            token = job.begin(output.name)
 
             self.assertFalse(harness.load_file(output.name))
             self.assertFalse(harness.databaseLoadThreadPool.started)
             self.assertIsNone(job.replacement)
             self.assertFalse(job.blocks(harness.fileTextbox.text()))
 
-            job.finish(job.take_result(output.name), replaced=False, guarded=False)
+            job.finish(token, replaced=False, guarded=False)
             self.assertFalse(job.blocks(output.name))
 
     def test_generation_gate_blocks_released_same_file_reload(self):
@@ -3419,10 +3419,15 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             path = os.path.abspath(database.name)
             harness = self.Harness()
             harness.fileTextbox.setText(path)
+            retained_key = DatasetKey("unrelated.db", "retained")
+            reader = Mock()
+            dataset = SimpleNamespace(service=reader)
+            harness.dataset_holder.retain(retained_key, dataset)
+            harness.retire_database_reader(reader)
             job = harness.database_generation
-            job.begin(path)
+            token = job.begin(path)
             harness._prepare_test_database_replacement(path)
-            job.finish(job.take_result(path), replaced=False, guarded=False)
+            job.finish(token, replaced=False, guarded=False)
             self.assertTrue(harness.load_file(path, force=True, generation_recovery=True))
 
             harness.cancel_database_load()
@@ -3431,6 +3436,79 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             self.assertEqual(len(harness.databaseLoadThreadPool.started), 1)
             self.assertIsNone(job.replacement)
             self.assertFalse(harness.fileTextbox.text())
+            self.assertTrue(harness.dataset_holder.holds(dataset))
+            reader.close_async.assert_not_called()
+
+    def test_generation_recovery_can_be_cancelled_during_staging_or_retry(self):
+        for stage in ("staging", "retry", "identity"):
+            with self.subTest(stage=stage), tempfile.NamedTemporaryFile(suffix=".db") as database:
+                path = os.path.abspath(database.name)
+                harness = self.Harness()
+                harness.fileTextbox.setText(path)
+                job = harness.database_generation
+                token = job.begin(path)
+                harness._prepare_test_database_replacement(path)
+                job.finish(token, replaced=False, guarded=False)
+                if stage == "identity":
+                    from dataclasses import replace
+
+                    unknown = replace(database_actions.database_instance(path), identity=None)
+                    with patch.object(database_actions, "database_instance", return_value=unknown):
+                        self.assertFalse(harness.load_file(path, force=True, generation_recovery=True))
+                    self.assertEqual(harness.error_messages[-1][0], "Database Identity Unavailable")
+                else:
+                    self.assertTrue(harness.load_file(path, force=True, generation_recovery=True))
+                    generation = harness._database_load_generation
+                    if stage == "retry":
+                        error = database_actions.DatabaseInstanceChangedError("source changed")
+                        harness.database_load_finished(generation, path, {}, error)
+                        harness.cancel_database_load()
+                    else:
+                        add_runs = harness.RunList.addRuns
+
+                        def cancel_loading(runs, harness=harness, add_runs=add_runs, **kwargs):
+                            if runs:
+                                harness.cancel_database_load()
+                            return add_runs(runs, **kwargs)
+
+                        with patch.object(harness.RunList, "addRuns", side_effect=cancel_loading):
+                            harness.database_load_finished(generation, path, {1: {"guid": "one"}}, None)
+                    self.assertEqual(len(harness.databaseLoadThreadPool.started), 1)
+                    self.assertFalse(harness.error_messages)
+                self.assertFalse(job.reserved)
+                self.assertFalse(harness.fileTextbox.text())
+                self.assertTrue(harness.load_file(path))
+                harness.cancel_database_load()
+
+    def test_queued_commands_after_shutdown_cannot_submit_database_work(self):
+        class ClosingWindow(self.Harness):
+            _shutdown_started = True
+
+            def __init__(self):
+                super().__init__()
+                self.databaseDetailThreadPool = self.databaseLoadThreadPool
+                self.databaseRefreshThreadPool = self.databaseLoadThreadPool
+
+        with tempfile.NamedTemporaryFile(suffix=".db") as database:
+            window = ClosingWindow()
+            window.fileTextbox.setText(database.name)
+            window.show_database_info()
+            window.refreshMain()
+            window.load_database_path(database.name)
+            window.load_file(database.name)
+            self.assertFalse(window.databaseLoadThreadPool.started)
+
+    def test_database_information_startup_failure_releases_worker(self):
+        with tempfile.NamedTemporaryFile(suffix=".db") as database:
+            window = self.Harness()
+            window.fileTextbox.setText(database.name)
+            window.databaseDetailThreadPool = window.databaseLoadThreadPool
+            with patch.object(window.databaseDetailThreadPool, "start", side_effect=RuntimeError("pool failed")):
+                window.show_database_info()
+            self.assertFalse(window.database_info_active)
+            self.assertIn("pool failed", window.error_messages[-1][-1])
+            window.show_database_info()
+            self.assertEqual(len(window.databaseDetailThreadPool.started), 1)
 
     def test_generation_release_records_the_accepted_database_instance(self):
         active_database = get_DB_location()
@@ -3539,6 +3617,26 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 ("Wait for the current database load to finish.", 5000),
             )
             self.assertEqual(len(harness.databaseLoadThreadPool.started), 1)
+        finally:
+            set_qcodes_database_location(active_database)
+
+    def test_close_from_loaded_status_cannot_start_snapshot_details(self):
+        class CloseOnStatus(self.Harness):
+            def show_status(self, message, timeout=5000):
+                super().show_status(message, timeout)
+                if message.startswith("Loaded 1 run"):
+                    self.close_database(status=False)
+
+        active_database = get_DB_location()
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".db") as database:
+                window = CloseOnStatus()
+                self.assertTrue(window.load_file(database.name))
+                window.database_load_finished(
+                    window._database_load_generation, database.name, {1: {"guid": "one"}}, None,
+                )
+                self.assertFalse(window.fileTextbox.text())
+                self.assertFalse(window.detail_loads)
         finally:
             set_qcodes_database_location(active_database)
 
@@ -3674,7 +3772,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             def __init__(self):
                 self.preview = Preview()
 
-        class Harness(database_actions.DatabaseActionsMixin):
+        class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self):
                 seed_load(self)
@@ -3706,7 +3804,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 self.updated_runs.append(runs)
                 return runs
 
-        class Harness(database_actions.DatabaseActionsMixin):
+        class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self):
                 seed_load(self)
@@ -3744,7 +3842,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 self.updated_runs.append(runs)
                 return runs
 
-        class Harness(database_actions.DatabaseActionsMixin):
+        class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self, view_path):
                 seed_load(self)
@@ -4551,6 +4649,7 @@ class AutoPlotToggleTestCase(unittest.TestCase):
 
         def __init__(self, metadata, auto_plot=False, access_mode=None):
             self.config = AutoPlotToggleTestCase.Config(auto_plot)
+            self.autoPlotBox = SimpleNamespace(isChecked=lambda: self.config.get(AUTO_PLOT_KEY))
             self.RunList = AutoPlotToggleTestCase.RunList(metadata)
             self.plotted_guids = []
             self._database_access_mode = access_mode

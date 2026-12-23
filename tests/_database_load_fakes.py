@@ -12,6 +12,13 @@ class PreviewPublicationGate:
         return previous
 
 
+class IdleShutdown:
+    """A lifecycle host with neither a pending nor a confirmed close."""
+
+    _shutdown_started = False
+    _shutdown_ready = False
+
+
 class AvailabilityRecorder:
     """Record control state for lifecycle doubles with no command widgets."""
 
@@ -63,8 +70,6 @@ def seed_load(owner, **values):
                 loader._session = DatabaseLoadSession("", database_instance(""))
             if loader.session is not None:
                 loader.session.worker = value
-        elif name == "publication_active":
-            loader._publication_active = value
         elif name == "pending_services":
             loader._pending_services = dict(value)
         else:

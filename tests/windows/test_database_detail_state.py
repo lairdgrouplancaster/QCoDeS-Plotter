@@ -12,12 +12,12 @@ from qplot.windows._database_detail_state import (
 from qplot.windows._fenced_work import WorkFence
 from qplot.windows._shutdown_coordinator import ShutdownCoordinator
 from qplot.windows._widgets.treeWidgets import RunList
-from tests._database_load_fakes import seed_load
+from tests._database_load_fakes import IdleShutdown, seed_load
 from tests.support.fences import advance_to
 from tests.support.windows.run_selection import run_selection
 
 
-class DetailWindow(DatabaseActionsMixin, QtCore.QObject):
+class DetailWindow(DatabaseActionsMixin, IdleShutdown, QtCore.QObject):
     def __init__(self, path, run_list, submit):
         super().__init__()
         seed_load(self)

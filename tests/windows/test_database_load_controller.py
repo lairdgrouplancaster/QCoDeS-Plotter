@@ -244,6 +244,7 @@ def test_queued_replacement_retry_is_fenced_by_later_action(load, supersede):
     assert host.retired == [(host.service, False)]
     if supersede == "cancel":
         controller.cancel()
+        assert host.cancelled
     elif supersede == "close":
         controller.invalidate()
     elif supersede == "new_load":
@@ -252,6 +253,38 @@ def test_queued_replacement_retry_is_fenced_by_later_action(load, supersede):
         host.closing = True
     queued.pop()()
     assert not host.retries
+
+
+@pytest.mark.parametrize("when", ["cancel", "stale", "publication"])
+def test_retirement_failure_does_not_prevent_terminal_feedback(load, monkeypatch, when):
+    controller, host, session, _queued = load
+    assert controller.start(session, "Loading")
+    generation = controller.generation
+    retire = host.retire_service
+
+    def fail_after_transfer(service, *, force=False):
+        retire(service, force=force)
+        raise RuntimeError("first close failed")
+
+    monkeypatch.setattr(host, "retire_service", fail_after_transfer)
+    if when == "cancel":
+        controller.cancel()
+        assert host.cancelled and not host.loading
+    else:
+        if when == "stale":
+            controller.invalidate()
+        else:
+            def fail_publish(result):
+                with controller.publication(result, committed=lambda: False):
+                    raise RuntimeError("could not publish")
+
+            monkeypatch.setattr(host, "publish", fail_publish)
+        controller.finish(generation, session.abspath, {}, None)
+        if when == "publication":
+            assert host.errors[0][-1] == "could not publish"
+    assert not controller.active and not controller.publication_active
+    assert not controller.pending_services
+    assert host.retired == [(host.service, when == "publication")]
 
 
 def test_current_retry_retains_recovery_context_and_original_start_time(load):

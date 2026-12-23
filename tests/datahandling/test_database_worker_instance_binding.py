@@ -32,7 +32,7 @@ from qplot.testdata import (
 from qplot.windows import _database_actions as database_actions
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
-from tests._database_load_fakes import LoadObservations, seed_load
+from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, seed_refresh
 from tests.support.fences import advance_to
 
@@ -1178,7 +1178,7 @@ def test_detail_instance_error_invalidates_both_workers_and_reloads(
         def cancel(self):
             self.cancelled = True
 
-    class Harness(database_actions.DatabaseActionsMixin):
+    class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self):
             seed_load(self)
             self.fileTextbox = Field()

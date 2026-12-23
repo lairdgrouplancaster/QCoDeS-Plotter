@@ -9,7 +9,6 @@ from qplot.datahandling.database import (
     DatabaseExpensiveDetailWorker,
 )
 from qplot.datahandling.file_identity import DatabaseInstance
-from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._database_detail_controller import RunMetadata
 from ._database_detail_state import DetailWorker, set_run_metadata_loading
@@ -98,9 +97,7 @@ class DatabaseDetailUi:
 
         window = self.window
         return bool(
-            not getattr(window, "_shutdown_started", False)
-            and not getattr(window, "_shutdown_ready", False)
-            and getattr(window, "_database_access_mode", None) != TRUSTED_LIVE_MODE
+            not window.trusted_live
             and _database_paths_equal(path, window.fileTextbox.text())
             and window.database_generation_read_allowed(path, notify=False)
         )
