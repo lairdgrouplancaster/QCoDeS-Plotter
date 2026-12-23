@@ -138,6 +138,10 @@ class _ExportSourceWindow(qtw.QMainWindow):
 
 
 class _AtomicPrintHost(_ExportSourceWindow):
+    def require_stable_display(self):
+        """The print test owns an immutable scene with no active worker."""
+
+
     print_plot = plotWidget.print_plot
     _prepare_print_pdf_destination = plotWidget._prepare_print_pdf_destination
     _print_plot_pdf_atomically = plotWidget._print_plot_pdf_atomically

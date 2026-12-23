@@ -2247,11 +2247,20 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         stats_table.copySelection()
         self.assertEqual(qtw.QApplication.clipboard().text(), "Average\t7.5")
 
+    def configure_cursor_geometry(self, window, **kwargs):
+        self.configure_geometry(window, **kwargs)
+        window.image = pg.ImageItem(axisOrder="row-major")
+        window.image.setImage(window.dataGrid)
+        window.image.setRect(window.rect)
+        window.heatmap_mesh = pg.PColorMeshItem()
+        window.plot.addItem(window.image, ignoreBounds=True)
+        window.plot.addItem(window.heatmap_mesh, ignoreBounds=True)
+
     def test_mouse_moved_clamps_heatmap_edge_to_last_cell(self):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         plot_item = window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=[0.0, 1.0],
             y_centres=[0.0, 1.0],
@@ -2281,7 +2290,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=[0.0, 1.0, 4.0],
             y_centres=[10.0, 13.0],
@@ -2312,7 +2321,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=[0.0, 1.0],
             y_centres=[0.0, 1.0],
@@ -2465,7 +2474,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=np.arange(0.5, 4.0),
             y_centres=np.arange(0.5, 3.0),
