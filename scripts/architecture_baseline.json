@@ -104,7 +104,7 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_auto_plot.py": {
-    "foreign-private-access": 16
+    "foreign-private-access": 2
   },
   "src/qplot/windows/_axis_edit_session.py": {
     "foreign-private-access": 4
@@ -124,10 +124,10 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_database_actions.py": {
-    "explicit-class-dispatch": 64,
+    "explicit-class-dispatch": 59,
     "foreign-private-access": 1,
     "manual-signal-blocking": 2,
-    "self-getattr-default": 117,
+    "self-getattr-default": 116,
     "self-hasattr": 7
   },
   "src/qplot/windows/_database_detail_state.py": {
@@ -137,7 +137,7 @@
     "foreign-private-access": 7
   },
   "src/qplot/windows/_database_export.py": {
-    "foreign-private-access": 6
+    "foreign-private-access": 5
   },
   "src/qplot/windows/_database_load_publication.py": {
     "foreign-private-access": 15
@@ -228,9 +228,8 @@
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
-    "explicit-class-dispatch": 18,
-    "foreign-private-access": 34,
-    "self-getattr-default": 50
+    "foreign-private-access": 33,
+    "self-getattr-default": 29
   },
   "src/qplot/windows/_plot_annotation.py": {
     "foreign-private-access": 1,
@@ -297,12 +296,11 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_run_controls.py": {
-    "explicit-class-dispatch": 16,
-    "self-getattr-default": 46,
+    "self-getattr-default": 21,
     "self-hasattr": 2
   },
   "src/qplot/windows/_run_csv_export.py": {
-    "foreign-private-access": 28
+    "foreign-private-access": 22
   },
   "src/qplot/windows/_shared_refresh.py": {
     "foreign-private-access": 1
@@ -361,11 +359,10 @@
     "foreign-private-access": 5
   },
   "src/qplot/windows/_window_controls.py": {
-    "foreign-private-access": 15
+    "foreign-private-access": 13
   },
   "src/qplot/windows/main.py": {
     "cross-package-private-import": 2,
-    "explicit-class-dispatch": 2,
     "foreign-private-access": 1,
     "manual-signal-blocking": 2,
     "self-dict-get": 1,
@@ -549,13 +546,7 @@
   "tests/support/windows/plot_integration.py": {
     "test-private-default-lookup": 1
   },
-  "tests/support/windows/plot_overlay_integration.py": {
-    "test-private-default-lookup": 2
-  },
   "tests/support/windows/run_selection.py": {
-    "test-private-default-lookup": 1
-  },
-  "tests/support/windows/typed_run_keyboard_launch.py": {
     "test-private-default-lookup": 1
   },
   "tests/tools/test_plot_result.py": {
@@ -572,7 +563,7 @@
     "test-private-write": 1
   },
   "tests/widgets/test_preview_dragdrop.py": {
-    "test-private-write": 7
+    "test-private-write": 6
   },
   "tests/widgets/test_preview_startup.py": {
     "test-private-write": 2
@@ -600,9 +591,6 @@
     "test-private-monkeypatch": 2,
     "test-private-write": 2
   },
-  "tests/windows/test_auto_plot.py": {
-    "test-private-write": 7
-  },
   "tests/windows/test_axis_limit_overflow.py": {
     "test-private-monkeypatch": 2
   },
@@ -619,7 +607,7 @@
     "test-private-write": 6
   },
   "tests/windows/test_csv_filenames.py": {
-    "test-private-write": 2
+    "test-private-write": 1
   },
   "tests/windows/test_cursor_precision_preference.py": {
     "test-private-write": 6
@@ -632,7 +620,6 @@
   },
   "tests/windows/test_database_copy_ui.py": {
     "test-private-default-lookup": 1,
-    "test-private-monkeypatch": 1,
     "test-private-write": 1
   },
   "tests/windows/test_database_detail_state.py": {
@@ -645,9 +632,6 @@
   "tests/windows/test_database_worker_errors.py": {
     "test-private-monkeypatch": 3,
     "test-private-write": 1
-  },
-  "tests/windows/test_deferred_drop_ownership.py": {
-    "test-private-default-lookup": 4
   },
   "tests/windows/test_desktop_prompt.py": {
     "test-private-monkeypatch": 5
@@ -719,7 +703,7 @@
     "test-private-default-lookup": 1
   },
   "tests/windows/test_pending_close_all_publication.py": {
-    "test-private-default-lookup": 3,
+    "test-private-default-lookup": 1,
     "test-private-monkeypatch": 1,
     "test-private-write": 1
   },
@@ -754,15 +738,12 @@
     "test-private-write": 2
   },
   "tests/windows/test_plot_integration.py": {
-    "test-private-default-lookup": 36,
+    "test-private-default-lookup": 2,
     "test-private-monkeypatch": 5,
     "test-private-write": 5
   },
   "tests/windows/test_plot_lifetime.py": {
     "test-private-monkeypatch": 1
-  },
-  "tests/windows/test_plot_overlay_integration.py": {
-    "test-private-default-lookup": 1
   },
   "tests/windows/test_plot_progress_ui.py": {
     "test-private-monkeypatch": 3
@@ -807,11 +788,7 @@
     "test-private-monkeypatch": 3,
     "test-private-write": 3
   },
-  "tests/windows/test_run_menu_source_lifecycle.py": {
-    "test-private-default-lookup": 1
-  },
   "tests/windows/test_run_preview_selection_race.py": {
-    "test-private-default-lookup": 1,
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_segment_snapping.py": {
@@ -850,12 +827,10 @@
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_trusted_live_ui.py": {
-    "test-private-default-lookup": 1,
     "test-private-monkeypatch": 11,
-    "test-private-write": 12
+    "test-private-write": 10
   },
   "tests/windows/test_trusted_plot_launch.py": {
-    "test-private-default-lookup": 2,
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_unloaded_database_export.py": {

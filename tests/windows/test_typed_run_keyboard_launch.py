@@ -85,7 +85,7 @@ def test_pending_launch_uses_each_submitted_measurement(typed_run_window, follow
     field.selectAll()
     QtTest.QTest.keyClicks(field, "1")
     QtTest.QTest.keyClick(field, QtCore.Qt.Key.Key_Return)
-    assert window._trusted_plot_pending
+    assert window.plot_launches.pending
 
     # Edit before the broker completion reaches the GUI. Only a second
     # submission should add another measurement to the requested plots.
@@ -176,7 +176,7 @@ def test_typed_run_pending_launch_still_obeys_lifecycle(typed_run_window, change
     window, runs = typed_run_window
     _type_run(window, runs[0][0])
     _launch(window, "Key_Return")
-    assert window._trusted_plot_pending
+    assert window.plot_launches.pending
     if change == "selection":
         window.RunList.setCurrentItem(window.RunList._item_for_guid(runs[1][1]))
     elif change == "typing":

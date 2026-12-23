@@ -45,13 +45,13 @@ def loaded_plot(tmp_path, monkeypatch, request):
         assert window.load_file(str(database_path))
         wait_for(lambda: not window._database_load_active)
         window.openPlot(guid=guid, show=True)
-        wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
+        wait_for(lambda: not window.plot_launches.pending)
         plot = window.windows[-1]
         wait_for(lambda: hasattr(plot, "axis_data") and not plot.worker.running)
         plot.monitor.stop()
         if merged_guid is not None:
             window.openPlot(guid=merged_guid, show=False)
-            wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
+            wait_for(lambda: not window.plot_launches.pending)
             source = window.windows[-1]
             wait_for(lambda: hasattr(source, "axis_data") and not source.worker.running)
             source.monitor.stop()

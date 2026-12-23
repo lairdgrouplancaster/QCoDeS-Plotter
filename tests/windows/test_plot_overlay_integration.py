@@ -555,7 +555,7 @@ def test_heatmap_overlays_stay_outside_registry_when_axes_change(
                 "SELECT guid FROM runs WHERE run_id = ?", (heatmap_run,),
             ).fetchone()[0]
         window.openPlot(guid=guid, show=True)
-        wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
+        wait_for(lambda: not window.plot_launches.pending)
         plot = window.windows[-1]
         wait_for(lambda: hasattr(plot, "dataGrid") and not plot.worker.running)
         plot.monitor.stop()

@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import os
+from typing import TYPE_CHECKING
 
 from PyQt6 import (
     QtCore,
@@ -10,6 +13,7 @@ from PyQt6 import (
 from PyQt6.QtGui import QIntValidator
 
 from qplot.datahandling.file_identity import (
+    DatabaseInstance,
     database_instance,
     database_instances_differ,
 )
@@ -50,7 +54,37 @@ def _run_timestamp_sort_key(metadata):
         return 0.0
 
 
-class RunControlsMixin:
+if TYPE_CHECKING:
+    from ._plot_actions import PlotActionsMixin
+
+    # MainWindow composes these controls with the plot slots and database actions.
+    class _RunControlsBase(PlotActionsMixin):
+        databaseLoadFrame: qtw.QFrame
+        targetLayout: qtw.QHBoxLayout
+        l: qtw.QVBoxLayout
+        monitor: QtCore.QTimer
+        preview_size: int
+        _loaded_database_instance: DatabaseInstance | None
+        copyDatabasePathButton: qtw.QToolButton
+        databaseInfoButton: qtw.QToolButton
+        openDatabaseFolderButton: qtw.QToolButton
+        openDatabaseFolderAction: QtGui.QAction
+        closeDatabaseAction: QtGui.QAction
+        refreshAction: QtGui.QAction
+        exportDatabaseAction: QtGui.QAction
+        exportSelectedRunsAction: QtGui.QAction
+        exportSelectedDatabaseAction: QtGui.QAction
+
+        def _sync_database_generation_controls(self) -> None: ...
+        def updateSelected(self, guid: str) -> None: ...
+        def _database_generation_transaction_blocks_path(self, database_path: str | None = ...) -> bool: ...
+        def refreshMain(self, automatic: bool = ..., *, retry_preview: bool = ...) -> None: ...
+        def closeAll(self) -> None: ...
+else:
+    _RunControlsBase = object
+
+
+class RunControlsMixin(_RunControlsBase):
     """
     Main-window controls for run selection, refresh, and empty-state display.
 
@@ -59,7 +93,8 @@ class RunControlsMixin:
 
     """
 
-    ds: object | None
+    _automatic_refresh_instance: DatabaseInstance | None
+    _automatic_refresh_load_generation: int | None
     open_param_actions: tuple[QtGui.QAction, ...] = ()
 
     def initRefresh(self):
@@ -69,6 +104,8 @@ class RunControlsMixin:
         Refresh checks for any new runs added to the dataset.
 
         """
+        style = self.style()
+        assert style is not None
         self.spinBox = RefreshIntervalSpinBox(
             refresh_description="How often the run list and live plots check for new data.",
         )
@@ -80,7 +117,6 @@ class RunControlsMixin:
             self.spinBox, self.config.get(DEFAULT_REFRESH_RATE_KEY),
         )
 
-        self._automatic_refresh_epoch = 0
         self._automatic_refresh_load_generation = None
         self._automatic_refresh_instance = None
         self._automatic_refresh_shutdown = False
@@ -94,7 +130,7 @@ class RunControlsMixin:
         self.refreshStateLabel = qtw.QLabel()
         self.refreshStateLabel.setObjectName("automaticRefreshStatus")
         self.refreshStateLabel.setAccessibleName("Automatic refresh status")
-        RunControlsMixin._update_refresh_state_label(self)
+        self._update_refresh_state_label()
 
         self.autoPlotBox = qtw.QCheckBox("Auto-plot")
         self.autoPlotBox.setChecked(self.config.get(AUTO_PLOT_KEY))
@@ -106,17 +142,17 @@ class RunControlsMixin:
         self.refreshDatabaseButton = qtw.QToolButton()
         self.refreshDatabaseButton.setObjectName("refreshIconButton")
         self.refreshDatabaseButton.setIcon(
-            self.style().standardIcon(qtw.QStyle.StandardPixmap.SP_BrowserReload)
+            style.standardIcon(qtw.QStyle.StandardPixmap.SP_BrowserReload)
             )
         self.refreshDatabaseButton.setToolTip("Refresh the run list and all live plots (R)")
         self.refreshDatabaseButton.setAccessibleName("Refresh run list and live plots")
         self.refreshDatabaseButton.setFixedSize(28, 26)
-        self.refreshDatabaseButton.clicked.connect(lambda: RunControlsMixin.refresh_all(self))
+        self.refreshDatabaseButton.clicked.connect(self.refresh_all)
 
         self.closeAllPlotsButton = qtw.QToolButton()
         self.closeAllPlotsButton.setObjectName("closeAllPlotsButton")
         self.closeAllPlotsButton.setIcon(
-            self.style().standardIcon(qtw.QStyle.StandardPixmap.SP_TitleBarCloseButton)
+            style.standardIcon(qtw.QStyle.StandardPixmap.SP_TitleBarCloseButton)
             )
         self.closeAllPlotsButton.setText("Close all plots")
         self.closeAllPlotsButton.setToolButtonStyle(
@@ -129,6 +165,8 @@ class RunControlsMixin:
         self.closeAllPlotsButton.clicked.connect(self.closeAll)
 
     def initRunDisplay(self):
+        style = self.style()
+        assert style is not None
         sublayout = qtw.QHBoxLayout()
         sublayout.setContentsMargins(8, 0, 8, 2)
         sublayout.setSpacing(6)
@@ -164,7 +202,7 @@ class RunControlsMixin:
         self.plotRunButton = qtw.QToolButton()
         self.plotRunButton.setObjectName("plotIconButton")
         self.plotRunButton.setIcon(
-            self.style().standardIcon(qtw.QStyle.StandardPixmap.SP_MediaPlay)
+            style.standardIcon(qtw.QStyle.StandardPixmap.SP_MediaPlay)
             )
         self.plotRunButton.setText("Plot")
         self.plotRunButton.setToolButtonStyle(
@@ -181,7 +219,7 @@ class RunControlsMixin:
         self.exportCsvButton = qtw.QToolButton()
         self.exportCsvButton.setObjectName("exportIconButton")
         self.exportCsvButton.setIcon(
-            self.style().standardIcon(qtw.QStyle.StandardPixmap.SP_DialogSaveButton)
+            style.standardIcon(qtw.QStyle.StandardPixmap.SP_DialogSaveButton)
             )
         self.exportCsvButton.setText("Export CSV…")
         self.exportCsvButton.setToolButtonStyle(
@@ -221,9 +259,9 @@ class RunControlsMixin:
         self.RunList.previewExportRequested.connect(self.export_run_preview_csv)
         self.RunList.batchExportRequested.connect(self.export_selected_previews_csv)
         self.RunList.previewStatsRequested.connect(self.show_run_preview_stats)
-        self.RunList.verticalScrollBar().valueChanged.connect(
-            lambda _: self._run_table_view_changed()
-            )
+        scrollbar = self.RunList.verticalScrollBar()
+        assert scrollbar is not None
+        scrollbar.valueChanged.connect(self._run_table_view_changed)
 
         self.infoBox = moreInfo(preview_size=self.preview_size)
         self.infoBox.openSnapshotPlots.connect(self.open_selected_run_all)
@@ -258,12 +296,13 @@ class RunControlsMixin:
         self.runInfoSplitter.setStretchFactor(0, 3)
         self.runInfoSplitter.setStretchFactor(1, 2)
         self.runInfoSplitter.setSizes([380, self._details_pane_height()])
-        self.runInfoSplitter.handle(1).setToolTip(
+        handle = self.runInfoSplitter.handle(1)
+        assert handle is not None
+        handle.setToolTip(
             "Drag to resize the run list and details panes"
             )
         self.l.addWidget(self.emptyStateFrame)
         self.l.addWidget(self.runInfoSplitter, 1)
-        self._sync_empty_state()
 
     def _match_run_action_button_widths(self):
         """Size the run actions after they inherit the current font and theme."""
@@ -274,25 +313,16 @@ class RunControlsMixin:
         for button in buttons:
             button.setFixedWidth(width)
 
-    def _sync_available_actions(self, reads_enabled):
+    def _sync_available_actions(self, reads_enabled: bool) -> None:
         """Enable commands only when their database or run target is available."""
-        instance = getattr(self, "_loaded_database_instance", None)
-        has_database = getattr(instance, "identity", None) is not None
+        has_database = self._committed_refresh_database_instance() is not None
         database_ready = reads_enabled and has_database
-        run_list = getattr(self, "RunList", None)
-        has_runs = bool(database_ready and run_list is not None and run_list.topLevelItemCount())
+        run_list = self.RunList
+        has_runs = bool(database_ready and run_list.topLevelItemCount())
         selected_ids = run_list.selected_run_ids() if has_runs else []
 
-        target_available = False
-        if has_runs:
-            try:
-                run_id = int(self.run_idBox.text())
-            except ValueError:
-                pass
-            else:
-                target_available = bool(run_list.findItems(
-                    str(run_id), QtCore.Qt.MatchFlag.MatchExactly, 0,
-                ))
+        run_id = self.run_selection.run_id
+        target_available = has_runs and bool(run_list.metadata_for_id(run_id).get("guid"))
         measurement = self.measurementBox.text().strip()
         scope = f"measurement {measurement}"
         try:
@@ -302,40 +332,36 @@ class RunControlsMixin:
             can_plot = False
         else:
             can_plot = target_available
-        can_refresh = reads_enabled and (has_database or bool(getattr(self, "windows", ())))
+        can_refresh = reads_enabled and (has_database or bool(self.windows))
 
         # Selecting a row updates the ID with textChanged blocked. Keep the
         # announced target in step with both table selection and typed edits.
-        export_button = getattr(self, "exportCsvButton", None)
-        if export_button is not None:
-            run = self.run_idBox.text().strip()
-            description = (f"Export {scope} from run {run} as CSV (raw values)."
-                           if run else "Select or enter a run to export raw values as CSV.")
-            export_button.setToolTip(description)
-            export_button.setAccessibleDescription(description)
+        run = self.run_idBox.text().strip()
+        description = (f"Export {scope} from run {run} as CSV (raw values)."
+                       if run else "Select or enter a run to export raw values as CSV.")
+        self.exportCsvButton.setToolTip(description)
+        self.exportCsvButton.setAccessibleDescription(description)
 
-        def enable(names, enabled):
-            for name in names:
-                control = getattr(self, name, None)
+        def enable(enabled: bool, *controls: qtw.QWidget | QtGui.QAction) -> None:
+            for control in controls:
                 if isinstance(control, qtw.QLineEdit):
                     # Losing focus during source retirement must not commit a
                     # typed selection against the reader that just closed.
-                    set_widget_value_without_signals(control, control.setEnabled, bool(enabled))
-                elif control is not None:
-                    control.setEnabled(bool(enabled))
+                    set_widget_value_without_signals(control, control.setEnabled, enabled)
+                else:
+                    control.setEnabled(enabled)
 
-        enable(("copyDatabasePathButton", "databaseInfoButton", "openDatabaseFolderButton",
-                "openDatabaseFolderAction", "exportDatabaseAction", "autoPlotBox"), database_ready)
-        enable(("closeDatabaseAction",), has_database)
-        enable(("refreshIntervalLabel", "spinBox", "refreshDatabaseButton", "refreshAction",
-                "emptyStateRefreshButton"), can_refresh)
-        enable(("runIdLabel", "run_idBox", "measurementLabel", "measurementBox"), has_runs)
-        enable(("RunList",), database_ready)
-        enable(("infoBox", "plotSelectedRunAction", "plotTableSelectionAction"), len(selected_ids) == 1)
-        enable(("plotRunButton", "exportCsvButton", "plotEnteredRunAction"), can_plot)
-        enable(("exportSelectedRunsAction", "exportSelectedDatabaseAction"), bool(selected_ids))
-        for action in self.open_param_actions:
-            action.setEnabled(target_available)
+        enable(database_ready, self.RunList, self.copyDatabasePathButton, self.databaseInfoButton,
+               self.openDatabaseFolderButton, self.openDatabaseFolderAction, self.exportDatabaseAction,
+               self.autoPlotBox)
+        enable(has_database, self.closeDatabaseAction)
+        enable(can_refresh, self.refreshIntervalLabel, self.spinBox, self.refreshDatabaseButton,
+               self.refreshAction, self.emptyStateRefreshButton)
+        enable(has_runs, self.runIdLabel, self.run_idBox, self.measurementLabel, self.measurementBox)
+        enable(len(selected_ids) == 1, self.infoBox, self.plotSelectedRunAction, self.plotTableSelectionAction)
+        enable(can_plot, self.plotRunButton, self.exportCsvButton, self.plotEnteredRunAction)
+        enable(bool(selected_ids), self.exportSelectedRunsAction, self.exportSelectedDatabaseAction)
+        enable(target_available, *self.open_param_actions)
 
     def initShortcuts(self):
         """
@@ -362,13 +388,15 @@ class RunControlsMixin:
         for index, action in enumerate(self.open_param_actions):
             action.triggered.connect(lambda _, target=index: self.open_param_by_index(target))
             self.addAction(action)
-        self._sync_database_generation_controls()
+        self._sync_empty_state()
 
     def _init_empty_state(self):
         """
         Create the empty-database prompt shown before any runs are available.
 
         """
+        style = self.style()
+        assert style is not None
         self.emptyStateFrame = qtw.QFrame()
         self.emptyStateFrame.setObjectName("mainEmptyState")
         self.emptyStateFrame.setFrameShape(qtw.QFrame.Shape.NoFrame)
@@ -378,7 +406,7 @@ class RunControlsMixin:
 
         icon = qtw.QLabel()
         icon.setPixmap(
-            self.style().standardIcon(qtw.QStyle.StandardPixmap.SP_DialogOpenButton).pixmap(24, 24)
+            style.standardIcon(qtw.QStyle.StandardPixmap.SP_DialogOpenButton).pixmap(24, 24)
             )
         layout.addWidget(icon)
 
@@ -402,18 +430,18 @@ class RunControlsMixin:
 
         refresh_button = qtw.QToolButton()
         refresh_button.setObjectName("databaseIconButton")
-        refresh_button.setIcon(self.style().standardIcon(qtw.QStyle.StandardPixmap.SP_BrowserReload))
+        refresh_button.setIcon(style.standardIcon(qtw.QStyle.StandardPixmap.SP_BrowserReload))
         refresh_button.setText("Refresh")
         refresh_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         refresh_button.setToolTip("Refresh the run list and all live plots")
         refresh_button.setAccessibleName("Refresh run list and live plots")
-        refresh_button.clicked.connect(lambda: RunControlsMixin.refresh_all(self))
+        refresh_button.clicked.connect(self.refresh_all)
         layout.addWidget(refresh_button)
         self.emptyStateRefreshButton = refresh_button
 
         help_button = qtw.QToolButton()
         help_button.setObjectName("databaseIconButton")
-        help_button.setIcon(self.style().standardIcon(qtw.QStyle.StandardPixmap.SP_DialogHelpButton))
+        help_button.setIcon(style.standardIcon(qtw.QStyle.StandardPixmap.SP_DialogHelpButton))
         help_button.setText("Quick start")
         help_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         help_button.setToolTip("Show the basic qPlot workflow")
@@ -427,9 +455,7 @@ class RunControlsMixin:
         Show the empty prompt while no runs are available.
 
         """
-        sync_controls = getattr(self, "_sync_database_generation_controls", None)
-        if callable(sync_controls):
-            sync_controls()
+        self._sync_database_generation_controls()
         frame = getattr(self, "emptyStateFrame", None)
         if frame is None:
             return
@@ -520,6 +546,8 @@ class RunControlsMixin:
     @QtCore.pyqtSlot()
     def refresh_all(self):
         """Manually refresh the run table and each live plot source once."""
+        if not self.run_action_allowed(operation="refreshing plots"):
+            return
         refresh_plot_sources(self)
         self.refreshMain(retry_preview=True)
 
@@ -572,20 +600,11 @@ class RunControlsMixin:
         Opens the newest incomplete run already present in the run list.
 
         """
-        generation_gate = getattr(
-            self,
-            "_database_generation_transaction_blocks_path",
-            None,
-        )
-        if callable(generation_gate) and generation_gate():
+        if not self.run_action_allowed(notify=False):
             return None
-        run_list = getattr(self, "RunList", None)
-        if run_list is None or not hasattr(run_list, "all_run_metadata"):
-            return None
-
         running_runs = [
             metadata
-            for metadata in run_list.all_run_metadata().values()
+            for metadata in self.RunList.all_run_metadata().values()
             if metadata.get("guid") and not run_is_complete(metadata)
             ]
         if not running_runs:
@@ -607,49 +626,21 @@ class RunControlsMixin:
         accepted by database_load_finished.
 
         """
-        generation_gate = getattr(
-            self,
-            "_database_generation_transaction_blocks_path",
-            None,
-        )
-        if callable(generation_gate) and generation_gate():
-            state = getattr(self, "_test_database_replacement_state", None)
-            if state is not None:
-                state.monitor_was_active = interval > 0
-                state.monitor_interval_ms = max(1, round(interval * 1000))
-        RunControlsMixin._update_automatic_refresh_timer(self, interval)
+        self._update_automatic_refresh_timer(interval)
         apply_shared_refresh_interval(self, interval)
 
-    def _committed_refresh_database_instance(self):
+    def _committed_refresh_database_instance(self) -> DatabaseInstance | None:
         """Return the accepted source instance, never inferring it from text."""
-        instance = getattr(self, "_loaded_database_instance", None)
-        if instance is None or getattr(instance, "identity", None) is None:
+        instance = self._loaded_database_instance
+        if instance is None or instance.identity is None:
             return None
         return instance
 
     def _automatic_refresh_should_run(self, interval):
         """Whether the main refresh timer is presently allowed to run."""
-        if (
-                interval <= 0
-                or RunControlsMixin._committed_refresh_database_instance(self)
-                is None
-                ):
+        if interval <= 0 or self._committed_refresh_database_instance() is None:
             return False
-        if getattr(self, "_automatic_refresh_shutdown", False):
-            return False
-        if (
-                getattr(self, "_shutdown_started", False)
-                or getattr(self, "_shutdown_ready", False)
-                or getattr(self, "_database_load_active", False)
-                or getattr(self, "_database_view_released_for_generation", False)
-                ):
-            return False
-        generation_gate = getattr(
-            self,
-            "_database_generation_transaction_blocks_path",
-            None,
-        )
-        return not (callable(generation_gate) and generation_gate())
+        return not self._automatic_refresh_shutdown and self.run_action_allowed(notify=False)
 
     def shutdown_automatic_refresh(self) -> None:
         """Prevent queued timeouts or database teardown from restarting the timer."""
@@ -658,28 +649,22 @@ class RunControlsMixin:
 
     def _stop_automatic_refresh_timer(self):
         """Stop the timer and invalidate timeout events already queued."""
-        self._automatic_refresh_epoch = (
-            getattr(self, "_automatic_refresh_epoch", 0) + 1
-        )
         self._automatic_refresh_load_generation = None
         self._automatic_refresh_instance = None
-        monitor = getattr(self, "monitor", None)
-        stop = getattr(monitor, "stop", None)
-        if callable(stop):
-            stop()
-        RunControlsMixin._update_refresh_state_label(self)
+        self.monitor.stop()
+        self._update_refresh_state_label()
 
     def _update_refresh_state_label(self):
         label = getattr(self, "refreshStateLabel", None)
         if label is None:
             return
-        if RunControlsMixin._committed_refresh_database_instance(self) is None:
+        if self._committed_refresh_database_instance() is None:
             state = "unavailable"
             explanation = "Load a database to enable automatic refresh."
         elif self.monitor.isActive():
             state = "on"
             explanation = "The run list is checked automatically at the selected interval."
-        elif RunControlsMixin._current_refresh_interval(self) <= 0:
+        elif self._current_refresh_interval() <= 0:
             state = "off"
             explanation = "Automatic refresh is disabled. Use Refresh to check manually."
         else:
@@ -700,39 +685,35 @@ class RunControlsMixin:
         except (TypeError, ValueError):
             interval = 0.0
 
-        RunControlsMixin._stop_automatic_refresh_timer(self)
-        if not RunControlsMixin._automatic_refresh_should_run(self, interval):
+        self._stop_automatic_refresh_timer()
+        if not self._automatic_refresh_should_run(interval):
             return False
 
-        instance = RunControlsMixin._committed_refresh_database_instance(self)
+        instance = self._committed_refresh_database_instance()
         self._automatic_refresh_load_generation = getattr(
             self,
             "_database_load_generation",
             0,
         )
         self._automatic_refresh_instance = instance
-        monitor = getattr(self, "monitor", None)
-        start = getattr(monitor, "start", None)
-        if not callable(start):
-            return False
-        start(max(1, round(interval * 1000)))
-        RunControlsMixin._update_refresh_state_label(self)
+        self.monitor.start(max(1, round(interval * 1000)))
+        self._update_refresh_state_label()
         return True
 
     @QtCore.pyqtSlot()
     def _automatic_refresh_timeout(self):
         """Refresh only if this timeout still belongs to the committed source."""
         interval = self._current_refresh_interval()
-        expected_instance = getattr(self, "_automatic_refresh_instance", None)
+        expected_instance = self._automatic_refresh_instance
         if (
-                not RunControlsMixin._automatic_refresh_should_run(self, interval)
+                not self._automatic_refresh_should_run(interval)
                 or expected_instance is None
                 or expected_instance
-                != RunControlsMixin._committed_refresh_database_instance(self)
-                or getattr(self, "_automatic_refresh_load_generation", None)
+                != self._committed_refresh_database_instance()
+                or self._automatic_refresh_load_generation
                 != getattr(self, "_database_load_generation", 0)
                 ):
-            RunControlsMixin._stop_automatic_refresh_timer(self)
+            self._stop_automatic_refresh_timer()
             return
 
         # A file can disappear or be atomically replaced between timer ticks.
@@ -747,7 +728,7 @@ class RunControlsMixin:
                 expected_instance,
                 current_instance,
                 ):
-            RunControlsMixin._stop_automatic_refresh_timer(self)
+            self._stop_automatic_refresh_timer()
             reload_database = getattr(self, "_reload_replaced_database", None)
             if callable(reload_database):
                 reload_database(database_path)
@@ -805,7 +786,7 @@ class RunControlsMixin:
             return
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
-            derived_bridge.request_priority_update()
+            derived_bridge.select_run(None)
 
     @QtCore.pyqtSlot()
     def _open_entered_run(self):
@@ -813,6 +794,8 @@ class RunControlsMixin:
         # Return is emitted before editingFinished. Without this sync, the
         # request captures a missing GUID and the subsequent selection update
         # makes that same requested run look stale to the publication guard.
+        if not self.run_action_allowed(operation="opening plots"):
+            return
         self.sync_run_id_selection()
         self.openRun()
 
@@ -826,15 +809,9 @@ class RunControlsMixin:
         if run_id is None:
             return
 
-        matches = self.RunList.findItems(
-            str(run_id),
-            QtCore.Qt.MatchFlag.MatchExactly,
-            0,
-            )
-        if not matches:
+        item = self.RunList.item_for_run_id(run_id)
+        if item is None:
             return
-
-        item = matches[0]
         # A typed Run ID selects exactly one row, even while Ctrl+Return is
         # held. ExtendedSelection otherwise interprets Ctrl as a toggle.
         self.RunList.setCurrentItem(
@@ -844,31 +821,18 @@ class RunControlsMixin:
 
 
     def _run_table_view_changed(self):
-        generation_gate = getattr(
-            self,
-            "_database_generation_transaction_blocks_path",
-            None,
-        )
-        if callable(generation_gate) and generation_gate():
+        if self._database_generation_transaction_blocks_path():
             return
         prioritize_details = getattr(self, "_prioritize_database_detail_runs", None)
         if callable(prioritize_details):
             prioritize_details()
-        derived_bridge = getattr(self, "_trusted_derived_bridge", None)
-        if derived_bridge is not None:
-            derived_bridge.request_priority_update()
         self._prioritize_preview_runs()
 
 
     def _prioritize_preview_runs(self, run_ids=None):
-        generation_gate = getattr(
-            self,
-            "_database_generation_transaction_blocks_path",
-            None,
-        )
-        if callable(generation_gate) and generation_gate():
+        if self._database_generation_transaction_blocks_path():
             return
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
+        if self._database_access_mode == TRUSTED_LIVE_MODE:
             derived_bridge = getattr(self, "_trusted_derived_bridge", None)
             if derived_bridge is not None:
                 derived_bridge.request_priority_update()
@@ -886,10 +850,10 @@ class RunControlsMixin:
 
 
     def _preview_priority_run_ids(self, run_ids=None):
-        selected_run_ids = []
-        visible_run_ids = []
-        seen_selected = set()
-        seen_visible = set()
+        selected_run_ids: list[int | str] = []
+        visible_run_ids: list[int | str] = []
+        seen_selected: set[int | str] = set()
+        seen_visible: set[int | str] = set()
 
         def add(target, seen, candidate):
             if candidate is None:

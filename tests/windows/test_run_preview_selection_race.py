@@ -87,7 +87,7 @@ def preview_window(tmp_path, monkeypatch, qapplication):
 
 
 def _drain_launches(window):
-    wait_for(lambda: not getattr(window, "_trusted_plot_pending", ())
+    wait_for(lambda: not window.plot_launches.pending
              and window.windows
              and all(hasattr(plot, "axis_data") and not plot.worker.running
                      for plot in window.windows))
@@ -106,7 +106,7 @@ def _launch_then_select(window, guids, selection):
     label = next(label for label in window.RunList.preview_cells[first].findChildren(
         PreviewImageLabel) if label.parameter == "response")
     QtTest.QTest.mouseDClick(label, QtCore.Qt.MouseButton.LeftButton)
-    assert len(window._trusted_plot_pending) == 1
+    assert window.plot_launches.pending == 1
     if selection == "second":
         _click_row(window, second)
     elif selection == "cleared":

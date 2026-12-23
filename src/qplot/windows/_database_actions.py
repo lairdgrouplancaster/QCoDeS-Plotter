@@ -255,6 +255,7 @@ class DatabaseActionsMixin:
     by MainWindow, plus show_status(), show_error(), and openPlot().
     """
 
+    _loaded_database_instance: DatabaseInstance | None
     _database_loader: DatabaseLoadController
     _restoring_selected_run_publication = False
 
@@ -476,7 +477,7 @@ class DatabaseActionsMixin:
         )
 
 
-    def _database_generation_read_allowed(
+    def database_generation_read_allowed(
             self,
             database_path=None,
             *,
@@ -484,10 +485,7 @@ class DatabaseActionsMixin:
             notify=True,
             ):
         """Central gate for actions that could acquire a database consumer."""
-        blocked = DatabaseActionsMixin._database_generation_transaction_blocks_path(
-            self,
-            database_path,
-        )
+        blocked = self._database_generation_transaction_blocks_path(database_path)
         if blocked and notify:
             if (
                     getattr(self, "_database_load_publication_active", False)
@@ -506,11 +504,25 @@ class DatabaseActionsMixin:
         return not blocked
 
 
+    def run_action_allowed(
+            self, database_path: str | None = None, *,
+            operation: str = "using run data", notify: bool = True,
+            ) -> bool:
+        """Admission for user actions, including shortcuts and deferred work."""
+        if self._shutdown_started or self._shutdown_ready:
+            return False
+        if self._database_load_active:
+            if notify:
+                self.show_status(f"Wait for database loading to finish before {operation}.", 5000)
+            return False
+        return self.database_generation_read_allowed(database_path, operation=operation, notify=notify)
+
+
     def _sync_database_generation_controls(self):
         """Keep read-producing controls aligned with the path transaction."""
         blocked = DatabaseActionsMixin._database_generation_transaction_blocks_path(self)
         load_active = bool(getattr(self, "_database_load_active", False))
-        enabled = not blocked and not load_active and not getattr(self, "_shutdown_started", False)
+        enabled = self.run_action_allowed(notify=False)
         sync_available = getattr(self, "_sync_available_actions", None)
         if callable(sync_available):
             sync_available(enabled)
@@ -785,8 +797,7 @@ class DatabaseActionsMixin:
         if getattr(self, "_database_load_active", False):
             self.show_status("Wait for database loading to finish before reading information.", 5000)
             return
-        if not DatabaseActionsMixin._database_generation_read_allowed(
-                self,
+        if not self.database_generation_read_allowed(
                 database_path,
                 operation="showing database information",
                 ):
@@ -909,8 +920,7 @@ class DatabaseActionsMixin:
             return
 
         database_path = self.fileTextbox.text()
-        if not DatabaseActionsMixin._database_generation_read_allowed(
-                self,
+        if not self.database_generation_read_allowed(
                 database_path,
                 operation="refreshing it",
                 ):
@@ -1569,8 +1579,7 @@ class DatabaseActionsMixin:
         load_started_at = perf_counter()
         log_event("Database load requested: %s", filename, logger_name=__name__)
 
-        if not DatabaseActionsMixin._database_generation_read_allowed(
-                self,
+        if not self.database_generation_read_allowed(
                 filename,
                 operation="reloading that path",
                 ):
@@ -1706,8 +1715,7 @@ class DatabaseActionsMixin:
             )
         )
         if transaction_blocks and not generation_recovery:
-            DatabaseActionsMixin._database_generation_read_allowed(
-                self,
+            self.database_generation_read_allowed(
                 abspath,
                 operation="reloading that path",
             )
@@ -2689,7 +2697,7 @@ class DatabaseActionsMixin:
     @QtCore.pyqtSlot(str)
     def updateSelected(self, guid: str) -> None:
         """Select without opening a QCoDeS dataset or preparing a snapshot."""
-        if not self._database_generation_read_allowed(operation="selecting a run"):
+        if not self.database_generation_read_allowed(operation="selecting a run"):
             return
         mode = self._database_access_mode
         if mode not in (TRUSTED_LIVE_MODE, SNAPSHOT_FALLBACK_MODE):

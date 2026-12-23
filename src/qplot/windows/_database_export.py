@@ -35,7 +35,7 @@ def _choose_database_destination(window, title, suggested):
 
 
 def export_database(window, *, selected=False):
-    if not window._generation_gate_allows_action(operation="exporting a database copy"):
+    if not window.run_action_allowed(operation="exporting a database copy"):
         return
     instance = getattr(window, "_loaded_database_instance", None)
     if instance is None:
@@ -65,6 +65,8 @@ def export_database(window, *, selected=False):
             observed = require_source(instance)
             return require_source(loaded, observed=observed)
 
+        if not window.run_action_allowed(instance.logical_path, operation="exporting a database copy"):
+            return
         instance = validate_source()
 
         def write(filename, cancelled, progress):

@@ -43,6 +43,7 @@ from ._export_sources import DatabaseSourceOwner
 from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._plot_actions import PlotActionsMixin
+from ._plot_launches import PlotLaunches
 from ._preferences import (
     MAX_THREADS_KEY,
     PreferencesDialog,
@@ -165,8 +166,8 @@ class DatabasePathLineEdit(qtw.QLineEdit):
 class MainWindow(
     DatabaseActionsMixin,
     SyntheticDatabaseActionsMixin,
-    PlotActionsMixin,
     RunControlsMixin,
+    PlotActionsMixin,
     qtw.QMainWindow,
     ):
     """
@@ -207,7 +208,8 @@ class MainWindow(
         self.run_selection = RunSelection(self._close_dataset_if_unowned)
         self.preview_size = self._configured_preview_size()
         self.dataset_holder = DatasetRegistry(self.run_selection)
-        self.monitor = QtCore.QTimer()
+        self.plot_launches = PlotLaunches(self, self._sync_plot_actions)
+        self.monitor = QtCore.QTimer(self)
         self._init_database_loader()
         self._init_database_refresher()
         self._database_detail_loader = detail_controller(self)
@@ -221,6 +223,7 @@ class MainWindow(
             persist_diagnostics=persist_shutdown_diagnostics,
         )
         resources = self._shutdown.resources
+        resources.watch_worker("deferred plots", cancel=self.plot_launches.cancel)
         self.threadPool = resources.create_pool(
             "threadPool",
             max_threads=self.config.get(MAX_THREADS_KEY),
@@ -256,7 +259,7 @@ class MainWindow(
         self._database_info_instance = None
         self._database_info_active = False
         self._loaded_database_identity = None
-        self._loaded_database_instance = None  # type: ignore[assignment]
+        self._loaded_database_instance = None
         self._snapshot_setpoint_summary_cache = {}
         self._trusted_read_service = None
         reaper_timer = QtCore.QTimer(self)
@@ -635,6 +638,12 @@ class MainWindow(
 
 
     @property
+    def shutdown_started(self) -> bool:
+        """Confirmed shutdown includes both draining and final teardown."""
+        return self._shutdown_started or self._shutdown_ready
+
+
+    @property
     def _shutdown_started(self) -> bool:
         return self._shutdown.waiting
 
@@ -681,7 +690,7 @@ class MainWindow(
         """
         plot_windows = self.windows.copy()
         if not plot_windows:
-            PlotActionsMixin._cancel_pending_plot_launches(self)
+            self._cancel_pending_plot_launches()
             if status:
                 self.show_status("No plot windows to close.", 3000)
             return True
@@ -708,7 +717,7 @@ class MainWindow(
                     self.show_status("Close all plot windows cancelled.", 3000)
                 return False
 
-        PlotActionsMixin._cancel_pending_plot_launches(self)
+        self._cancel_pending_plot_launches()
         # Auto-plot and pending plot loads can publish while the modal
         # confirmation runs its nested event loop. Close those windows too,
         # before Close Database releases their dataset handles and readers.

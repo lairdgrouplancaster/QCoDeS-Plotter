@@ -14,6 +14,7 @@ from qplot.windows._database_actions import DatabaseActionsMixin
 from qplot.windows._preferences import PreferencesDialog
 from qplot.windows._run_controls import RunControlsMixin
 from tests.support.windows.preferences import schema_nodes_with_defaults
+from tests.support.windows.run_actions import RunActionHost
 
 
 class _Config:
@@ -66,22 +67,7 @@ class _Config:
         self.values.update(values)
 
 
-class _RefreshHarness(qtw.QMainWindow):
-    initRefresh = RunControlsMixin.initRefresh
-    monitorIntervalChanged = RunControlsMixin.monitorIntervalChanged
-    _apply_refresh_interval = RunControlsMixin._apply_refresh_interval
-    _save_refresh_interval = RunControlsMixin._save_refresh_interval
-    _sync_refresh_interval = RunControlsMixin._sync_refresh_interval
-    _current_refresh_interval = RunControlsMixin._current_refresh_interval
-    _committed_refresh_database_instance = (
-        RunControlsMixin._committed_refresh_database_instance
-    )
-    _automatic_refresh_should_run = RunControlsMixin._automatic_refresh_should_run
-    _stop_automatic_refresh_timer = RunControlsMixin._stop_automatic_refresh_timer
-    shutdown_automatic_refresh = RunControlsMixin.shutdown_automatic_refresh
-    _update_automatic_refresh_timer = RunControlsMixin._update_automatic_refresh_timer
-    _automatic_refresh_timeout = RunControlsMixin._automatic_refresh_timeout
-
+class _RefreshHarness(RunActionHost, RunControlsMixin, qtw.QMainWindow):
     def __init__(self):
         super().__init__()
         self.config = _Config()

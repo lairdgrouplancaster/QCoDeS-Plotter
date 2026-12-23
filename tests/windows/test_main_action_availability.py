@@ -164,6 +164,20 @@ def test_commands_follow_first_measurement_selection_reload_and_close(window, tm
         window.menuBar().actions()[0].menu().aboutToShow.emit()
         for name in REFRESH_CONTROLS + RUN_CONTROLS + SELECTION_ACTIONS:
             assert not getattr(window, name).isEnabled(), name
+        # Already queued signals can fire after controls become unavailable.
+        # No launch or export may slip through on the still-visible source.
+        submissions = []
+        with monkeypatch.context() as disabled:
+            disabled.setattr(window.committed_reader, "submit_plot_dataset", submissions.append)
+            disabled.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                             lambda *args, **kwargs: pytest.fail("unexpected file chooser"))
+            window.openPlot(guids[0])
+            window.open_run_preview_plot(guids[0], "signal")
+            window.export_run_preview_csv(guids[0], "signal")
+            window.refresh_all()
+        assert not submissions
+        assert not window.plot_launches.pending
+        assert not window.windows
         window.cancel_database_load()
         assert not window._database_load_active
         assert window.refreshDatabaseButton.isEnabled()

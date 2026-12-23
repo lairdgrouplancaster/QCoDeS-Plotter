@@ -251,7 +251,22 @@ actions. It handles:
 * adding compatible preview traces to existing 1D plots
 * tracking datasets currently used by plot windows
 
-Its `openPlot` path selects the 1D/2D widget class before the shared duplicate
+`_plot_launches.py` owns manual metadata requests, their Qt timers and the
+Close All generation. The main window registers cancellation with shutdown.
+Every request retains its own target and reader checks through submission,
+completion and resumption. Nested launches may temporarily use broker metadata
+for the same key. The original source observation remains authoritative even
+though key equality excludes sidecars. Closing all plots retires that metadata
+and detaches requests before invoking cancellation callbacks. The read-only
+`plot_launches.pending` count drives Close All and lets tests wait for completion.
+
+`_auto_plot.py` owns one automatic queue per trusted session. It retries delayed
+descriptors independently of manual launches and row selection. Automatic
+launches use the same temporary broker metadata scope. Close All discards
+pending work while retaining the history of handled GUIDs. Disabling Auto-plot,
+retiring the source or shutting down ends the session.
+
+The `openPlot` path selects the 1D/2D widget class before the shared duplicate
 check and launch sequence, keeping dataset ownership and status handling common.
 
 `src/qplot/windows/_run_controls.py` contains the run-selection and refresh
@@ -263,7 +278,17 @@ controls owned by the main window. It handles:
 * the empty-database prompt
 * run-action keyboard shortcuts
 
-The controls, plotting actions and raw CSV requests use
+`DatabaseActionsMixin.run_action_allowed` combines load and shutdown state with
+`database_generation_read_allowed`. The latter also protects internal reader
+operations where a pending load alone need not prevent access. Controls,
+shortcuts, deferred launches and export submissions use the same admission
+decision. Approval dialogs can change the active source, so export repeats
+admission after the dialog and retains independent source validation.
+
+`RunList.item_for_run_id` and `metadata_for_id` resolve one loaded row for the
+typed run, its controls, plots and raw exports. A selected launch keeps the
+dataset and its initial key together locally until the target and final sidecar
+checks pass. The controls, plotting actions and raw CSV requests use
 `_run_selection.measurement_number` for the Measurement field. The shortcut
 range does not limit typed numbers. Plots resolve the number against dependent
 parameters, while the CSV worker uses the full list of exportable measurements.

@@ -51,6 +51,7 @@ from qplot.windows._widgets.preview import (
 from qplot.windows._widgets.run_list_items import RunPreviewCell
 from tests._shutdown_harness import attach_shutdown
 from tests._window_lifecycle import wait_for_exports
+from tests.support.windows.run_actions import RunActionHost
 
 
 def _write_csv(path, rows):
@@ -491,7 +492,7 @@ def test_high_dimension_csv_and_stats_actions_read_every_sample_and_axis(
     before = _artifact_state(path)
     dialogs, errors = [], []
 
-    class Host(PlotActionsMixin, qtw.QWidget):
+    class Host(RunActionHost, PlotActionsMixin, qtw.QWidget):
         destination = tmp_path / "export.csv"
 
         def _bound_plot_dataset_key_is_current(self, requested):

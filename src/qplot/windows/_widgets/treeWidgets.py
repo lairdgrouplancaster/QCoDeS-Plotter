@@ -1361,6 +1361,18 @@ class RunList(qtw.QTreeWidget):
         self.addRuns(runs)
         return runs
 
+    def item_for_run_id(self, run_id: int | str) -> SortableTreeWidgetItem | None:
+        """Find the row used by typed selection and run actions."""
+        matches = self.findItems(str(run_id), QtCore.Qt.MatchFlag.MatchExactly, 0)
+        if matches and isinstance(matches[0], SortableTreeWidgetItem):
+            return matches[0]
+        return None
+
+    def metadata_for_id(self, run_id: int | str | None) -> dict[str, object]:
+        """Copy one loaded row without materialising the whole run list."""
+        item = self.item_for_run_id(run_id) if run_id is not None else None
+        return dict(item.run_metadata) if item is not None else {}
+
     def all_run_metadata(self):
         runs = {}
         for index in range(self.topLevelItemCount()):

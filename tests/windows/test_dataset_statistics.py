@@ -6,6 +6,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.windows._dataset_statistics import dataset_statistics_text
 from qplot.windows._plot_marquee import new_statistics_dialog
 from qplot.windows._widgets.preview import PreviewImageLabel
+from tests.support.windows.run_actions import RunActionHost
 from tests.support.windows.typed_run_keyboard_launch import (
     typed_run_window as typed_run_window,
 )
@@ -120,7 +121,7 @@ def test_inferred_statistics_use_declared_setpoints(
     before = database_state(path)
     dialogs, errors = [], []
 
-    class Host(_plot_actions.PlotActionsMixin, qtw.QWidget):
+    class Host(RunActionHost, _plot_actions.PlotActionsMixin, qtw.QWidget):
         def show_error(self, *args):
             errors.append(args)
 

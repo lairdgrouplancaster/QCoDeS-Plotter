@@ -40,7 +40,6 @@ def prepare(window, tmp_path, monkeypatch):
     window.fileTextbox.setText(str(source))
     window.RunList.addRuns({197: {"guid": "export-run"}})
     window._sync_database_generation_controls()
-    monkeypatch.setattr(window, "_generation_gate_allows_action", lambda **_: True)
     target = tmp_path / "copy.db"
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
     return source, target

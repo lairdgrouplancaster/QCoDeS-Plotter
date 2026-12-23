@@ -42,6 +42,7 @@ from tests.support.windows.export_paths import (
 from tests.support.windows.export_paths import (
     windows_stat_timestamps as windows_stat_timestamps,
 )
+from tests.support.windows.run_actions import RunActionHost
 
 
 @pytest.mark.parametrize("suffix", _DATABASE_ARTIFACT_SUFFIXES)
@@ -213,7 +214,7 @@ def _assert_database_unchanged(database_path: Path, before) -> None:
     assert _database_artifact_state(database_path) == before
 
 
-class _CsvHarness(PlotActionsMixin):
+class _CsvHarness(RunActionHost, PlotActionsMixin):
     def __init__(self, selected_path: Path, *, fail: bool = False):
         self.selected_path = selected_path
         self.dataset_key = DatasetKey(

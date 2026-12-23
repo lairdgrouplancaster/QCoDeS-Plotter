@@ -47,6 +47,7 @@ from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.fences import advance_to
 from tests.support.windows.dataset_registry import registry_for
+from tests.support.windows.run_actions import RunActionHost
 from tests.support.windows.run_selection import run_selection, seed_run_selection
 from tests.support.windows.trusted_live_ui import (
     _Button as _Button,
@@ -171,13 +172,13 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         self.status_messages.append((message, timeout))
 
     def updateSelected(self, guid: str) -> None:
-        if not self._database_generation_read_allowed(notify=False):
+        if not self.database_generation_read_allowed(notify=False):
             return
         seed_run_selection(self, guid=str(guid))
         self.selection_updates.append(str(guid))
 
     def clear_non_single_run_selection(self) -> None:
-        if not self._database_generation_read_allowed(notify=False):
+        if not self.database_generation_read_allowed(notify=False):
             return
         seed_run_selection(self, guid=None)
         self.selection_updates.append(None)
@@ -584,6 +585,9 @@ class _SelectionRunList:
     def run_id_for_guid(self, guid: str):
         return self.run_id if guid == self.guid else None
 
+    def metadata_for_id(self, run_id):
+        return self.all_run_metadata().get(run_id, {})
+
     def all_run_metadata(self):
         if self.cleared:
             return {}
@@ -665,10 +669,14 @@ class _SelectionBridge:
 
 
 class _SelectionHarness(database_actions.DatabaseActionsMixin):
+    _shutdown_started = False
+    _shutdown_ready = False
+
     def __init__(
         self, instance: DatabaseInstance, service: _FakeService, *, publish=None,
         mode=database_actions.TRUSTED_LIVE_MODE, bridge_available=True,
     ) -> None:
+        seed_load(self)
         self.bridge = _SelectionBridge(publish)
         self._trusted_derived_bridge = self.bridge if bridge_available else None
         self._loaded_database_instance = instance
@@ -897,6 +905,9 @@ class _ActionRunList:
             }
         }
 
+    def metadata_for_id(self, run_id):
+        return dict(self.runs.get(run_id, {}))
+
     def all_run_metadata(self):
         return dict(self.runs)
 
@@ -945,7 +956,9 @@ class _ActionDataset:
         }
 
 
-class _TrustedActionHarness(plot_actions.PlotActionsMixin):
+class _TrustedActionHarness(RunActionHost, plot_actions.PlotActionsMixin):
+    committed_reader = database_actions.DatabaseActionsMixin.committed_reader
+
     def __init__(
         self,
         instance: DatabaseInstance,
@@ -961,6 +974,7 @@ class _TrustedActionHarness(plot_actions.PlotActionsMixin):
         seed_run_selection(self, run_id=7, guid=guid, dataset=None, dataset_key=None)
         self.dataset_holder = registry_for(self)
         self.RunList = _ActionRunList(7, guid)
+        self.plot_launches = plot_actions.PlotLaunches(QtCore.QObject(), lambda: None)
         self.windows = []
         self.infoBox = SimpleNamespace(
             preview=SimpleNamespace(request_guids=lambda _guids: None)
@@ -1287,7 +1301,7 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
         def set_trusted_run_error(self, *_args) -> None:
             self.events.append("stale error")
 
-    class Harness:
+    class Harness(RunActionHost):
         update_run_id = run_controls.RunControlsMixin.update_run_id
         _defer_trusted_plot_action = (
             plot_actions.PlotActionsMixin._defer_trusted_plot_action
@@ -3087,9 +3101,7 @@ def test_explicit_plot_and_export_bind_guid_to_exact_instance(
         # Model metadata already delivered by the asynchronous plot broker.
         plot_dataset = _ActionDataset(guid, 7)
         del plot_dataset.conn
-        harness._trusted_plot_ready = {
-            harness._current_dataset_key(guid): plot_dataset,
-        }
+
     load_calls, datasets, requests = [], [], []
 
     def load_selected_guid(*args, **kwargs):
@@ -3106,7 +3118,11 @@ def test_explicit_plot_and_export_bind_guid_to_exact_instance(
         patch.object(plot_actions, "load_by_guid_read_only", side_effect=load_selected_guid),
         patch.object(raw_export, "queue_raw_export", side_effect=queue_exact_request),
     ):
-        harness.openPlot(guid, show=False)
+        if access_mode == database_actions.TRUSTED_LIVE_MODE:
+            with harness.plot_launches.prepared(harness._current_dataset_key(guid), plot_dataset):
+                harness.openPlot(guid, show=False)
+        else:
+            harness.openPlot(guid, show=False)
         loads_before_export = len(load_calls)
         harness.exportRunCsv()
         # The Qt request records the selector; only its eventual worker reads.
@@ -3147,7 +3163,7 @@ def test_trusted_plot_replacement_starts_recovery_before_requesting_metadata(tmp
     reload.assert_called_once_with(instance.logical_path)
     assert not harness.opened
     assert "being reloaded" in harness.error_messages[-1][2]
-    assert not getattr(harness, "_trusted_plot_pending", ())
+    assert not harness.plot_launches.pending
 
 
 @pytest.mark.parametrize("action_outcome", ["no-plottable", "plot-error"])
@@ -3194,7 +3210,6 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
         ),
     )
     del dataset.conn
-    harness._trusted_plot_ready = {harness._current_dataset_key(guid): dataset}
     closed_datasets = []
 
     def close_action_dataset(candidate):
@@ -3205,6 +3220,7 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
         raise RuntimeError("injected explicit plot failure")
 
     with (
+        harness.plot_launches.prepared(harness._current_dataset_key(guid), dataset),
         patch.object(
             plot_actions,
             "load_by_guid_read_only",

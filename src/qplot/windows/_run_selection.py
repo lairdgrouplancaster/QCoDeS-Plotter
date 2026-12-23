@@ -38,6 +38,10 @@ from typing import TYPE_CHECKING, Protocol
 from ._fenced_work import WorkFence
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from qcodes.dataset.descriptions.param_spec import ParamSpec
+
     from qplot.datahandling.file_identity import DatabaseInstance
 
     from ._dataset_handle import DatasetKey
@@ -62,6 +66,18 @@ def measurement_number(text: str, *, count: int | None = None) -> int | None:
     return number
 
 
+class RunDataset(Protocol):
+    """The common selection surface of snapshot and broker datasets."""
+
+    @property
+    def guid(self) -> str: ...
+
+    @property
+    def run_id(self) -> int: ...
+
+    def get_parameters(self) -> Sequence[ParamSpec]: ...
+
+
 class CloseDataset(Protocol):
     """The window's policy for a dataset the selection no longer holds."""
 
@@ -78,7 +94,7 @@ class RunSelectionSnapshot:
 
     run_id: int | None = None
     guid: str | None = None
-    dataset: object | None = None
+    dataset: RunDataset | None = None
     dataset_key: DatasetKey | None = None
 
 
@@ -91,7 +107,7 @@ class RunSelection:
         self._close_dataset = close_dataset
         self._run_id: int | None = None
         self._guid: str | None = None
-        self._dataset: object | None = None
+        self._dataset: RunDataset | None = None
         self._dataset_key: DatasetKey | None = None
         self._fence = WorkFence()
         self._target_generation = self._fence.generation
@@ -105,7 +121,7 @@ class RunSelection:
         return self._guid
 
     @property
-    def dataset(self) -> object | None:
+    def dataset(self) -> RunDataset | None:
         return self._dataset
 
     @property
@@ -154,7 +170,7 @@ class RunSelection:
         """Select nothing and release the dataset."""
         return self._target(None, None)
 
-    def attach_dataset(self, dataset: object, dataset_key: DatasetKey) -> None:
+    def attach_dataset(self, dataset: RunDataset, dataset_key: DatasetKey) -> None:
         """Hold the selected run's opened dataset and adopt its key's GUID."""
         if self._guid != dataset_key.guid:
             self.invalidate_publication()

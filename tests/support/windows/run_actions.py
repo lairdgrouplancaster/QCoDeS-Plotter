@@ -1,0 +1,18 @@
+"""Idle database host for focused plot and control tests without a loader."""
+
+from qplot.windows._database_actions import DatabaseActionsMixin
+
+
+class RunActionHost:
+    _database_access_mode = None
+    _loaded_database_instance = None
+    _shutdown_started = False
+    _shutdown_ready = False
+    _database_load_active = False
+    _automatic_refresh_shutdown = False
+
+    run_action_allowed = DatabaseActionsMixin.run_action_allowed
+    database_generation_read_allowed = DatabaseActionsMixin.database_generation_read_allowed
+
+    def _database_generation_transaction_blocks_path(self, database_path=None):
+        return False

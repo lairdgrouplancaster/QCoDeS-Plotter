@@ -37,7 +37,7 @@ def _choose(menu, parameter, keyboard):
 
 
 def _drain(main):
-    wait_for(lambda: not getattr(main, "_trusted_plot_pending", ())
+    wait_for(lambda: not main.plot_launches.pending
              and all(hasattr(plot, "axis_data") and not plot.worker.running
                      for plot in main.windows))
 

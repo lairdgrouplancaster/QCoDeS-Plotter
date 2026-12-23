@@ -36,7 +36,7 @@ def run_export_request(window):
     if callable(reload_if_changed) and reload_if_changed(database_path):
         window.show_status("Database was replaced; reloading before export.", 5000)
         return None
-    metadata = window._run_metadata_for_id(run_id)
+    metadata = window.RunList.metadata_for_id(run_id)
     guid = metadata.get("guid")
     dataset = window.run_selection.dataset
     if not guid and dataset is not None and getattr(dataset, "run_id", None) == run_id:
@@ -55,7 +55,7 @@ def run_export_request(window):
 def _filename_names(window, key, selector, run_id):
     if isinstance(selector, (tuple, list)):
         return tuple(selector)
-    metadata = window._run_metadata_for_id(run_id)
+    metadata = window.RunList.metadata_for_id(run_id)
     names = tuple(metadata.get("measure_parameters") or ())
     if isinstance(selector, int):
         if selector <= len(names) and not metadata.get("parameters_truncated"):
@@ -69,7 +69,7 @@ def _writer_for(window, key, selector):
 
     service = None
     if getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-        service = getattr(window, "_trusted_read_service", None)
+        service = window.committed_reader
         if service is None or service.database_instance.identity != key.database_identity:
             raise RuntimeError("The live reader for this export is no longer available.")
     return partial(
@@ -99,6 +99,8 @@ def queue_raw_export(window, key, selector, *, run_id=None, destination=None, ba
         if (generation != getattr(window, "_database_load_generation", None)
                 or logical_database_path(window.fileTextbox.text()) != key.database_path):
             window.show_status("CSV export cancelled because the selected database changed.", 5000)
+            return None
+        if not window.run_action_allowed(key.database_path, operation="exporting run data"):
             return None
         key = window._bind_one_shot_dataset_key(key)
         window._require_run_csv_source_current(key)
@@ -218,13 +220,13 @@ def export_selected_runs(window):
     if not selected:
         window.show_status("Select runs in the table before batch export.", 5000)
         return
-    if not window._generation_gate_allows_action(operation="exporting selected runs"):
+    if not window.run_action_allowed(operation="exporting selected runs"):
         return
     generation = getattr(window, "_database_load_generation", None)
     requests = []
     common = None
     for run_id in selected:
-        metadata = window._run_metadata_for_id(run_id)
+        metadata = window.RunList.metadata_for_id(run_id)
         guid = metadata.get("guid")
         if not guid:
             window.show_status("Wait for the selected runs to finish loading.", 5000)
@@ -252,7 +254,7 @@ def export_selected_runs(window):
 
 def export_selected_previews(window, targets):
     """Export a captured thumbnail group, one raw measurement per file."""
-    if not window._generation_gate_allows_action(operation="exporting selected thumbnails"):
+    if not window.run_action_allowed(operation="exporting selected thumbnails"):
         return
     generation = getattr(window, "_database_load_generation", None)
     requests = []

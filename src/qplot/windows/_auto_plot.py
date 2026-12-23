@@ -1,7 +1,11 @@
 """Session-owned Auto-plot requests, independent of row selection/refresh jobs."""
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from time import monotonic
+from typing import TYPE_CHECKING
 
 from PyQt6 import QtCore
 
@@ -14,12 +18,16 @@ from qplot.datahandling.trusted_plot import TrustedPlotDataset
 from qplot.diagnostics import log_exception
 
 from ._dataset_handle import DatasetKey
+from ._fenced_work import quietly
 from ._window_controls import sync_close_all_plots_actions
+
+if TYPE_CHECKING:
+    from ._run_controls import RunControlsMixin
 
 RETRY_DELAYS = (1, 2, 4, 8, 16, 30, 30)
 
 
-def _revision(metadata):
+def _revision(metadata: Mapping[str, object]) -> str:
     # Counts/timestamps of database writes are deliberately excluded: an
     # unrelated acquisition must not repeatedly retry a broken description.
     return repr(tuple(metadata.get(name) for name in (
@@ -36,34 +44,34 @@ class _Run:
     due: float = 0
 
 
-def cancel_auto_plot(window):
-    queue = getattr(window, "_auto_plot_queue", None)
+def cancel_auto_plot(window: RunControlsMixin) -> None:
+    queue = getattr(window, "auto_plot_queue", None)
     if queue is not None:
-        window._auto_plot_queue = None
+        window.auto_plot_queue = None
         queue.cancel()
         queue.deleteLater()
 
 
-def update_auto_plot(window, runs):
-    queue = getattr(window, "_auto_plot_queue", None)
+def update_auto_plot(window: RunControlsMixin, runs) -> None:
+    queue = getattr(window, "auto_plot_queue", None)
     if queue is not None and runs:
         queue.update(runs)
 
 
-def enqueue_auto_plot(window, guids):
+def enqueue_auto_plot(window: RunControlsMixin, guids: Iterable[str]) -> None:
     if getattr(window, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
         for guid in guids:
             window.openPlot(guid)
         return
-    service = getattr(window, "_trusted_read_service", None)
-    queue = getattr(window, "_auto_plot_queue", None)
+    service = window.committed_reader
+    queue = getattr(window, "auto_plot_queue", None)
     if queue is not None and queue.service is not service:
         cancel_auto_plot(window)
         queue = None
     if service is None or service.closing or service.closed:
         return
     if queue is None:
-        queue = window._auto_plot_queue = AutoPlotQueue(window, service)
+        queue = window.auto_plot_queue = AutoPlotQueue(window, service)
     queue.enqueue(guids)
 
 
@@ -76,79 +84,87 @@ class AutoPlotQueue(QtCore.QObject):
     cannot reopen windows the user has already closed.
     """
 
-    def __init__(self, window, service: TrustedLiveReadService):
+    def __init__(self, window: RunControlsMixin, service: TrustedLiveReadService) -> None:
         super().__init__(window)
         self.window = window
         self.service = service
-        self.runs: dict[str, _Run] = {}
-        self.finished: set[str] = set()
-        self.active: tuple[str, TrustedReadRequest[TrustedPlotDataset]] | None = None
-        self.cancelled = False
-        self.timer = QtCore.QTimer(self)
-        self.timer.setInterval(50)
-        self.timer.timeout.connect(self.poll)
+        self._runs: dict[str, _Run] = {}
+        self._finished: set[str] = set()
+        self._active: tuple[str, TrustedReadRequest[TrustedPlotDataset]] | None = None
+        self._cancelled = False
+        self._timer = QtCore.QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self.poll)
+        self._polling = False
 
-    def cancel(self):
-        self.cancelled = True
-        self.timer.stop()
-        if self.active is not None:
-            self.active[1].cancel()
-            self.active = None
-        self.runs.clear()
-        self.finished.clear()
-        sync_close_all_plots_actions(self.window)
+    @property
+    def pending(self) -> int:
+        return len(self._runs)
 
-    def discard_pending(self):
+    @property
+    def finished(self) -> frozenset[str]:
+        return frozenset(self._finished)
+
+    @property
+    def waiting_for_metadata(self) -> bool:
+        return bool(self._runs) and not self._timer.isActive()
+
+    def cancel(self) -> None:
+        self._cancelled = True
+        self.discard_pending()
+        self._finished.clear()
+
+    def discard_pending(self) -> None:
         """Close queued plots without replaying them or disabling Auto-plot."""
-        self.timer.stop()
-        if self.active is not None:
-            self.active[1].cancel()
-            self.active = None
-        self.finished.update(self.runs)
-        self.runs.clear()
+        self._timer.stop()
+        active, self._active = self._active, None
+        self._finished.update(self._runs)
+        self._runs.clear()
+        if active is not None:
+            quietly(active[1].cancel, "Cancelling automatic plot metadata", __name__)
         sync_close_all_plots_actions(self.window)
 
-    def enqueue(self, guids):
+    def enqueue(self, guids: Iterable[str]) -> None:
         metadata = {
             run.get("guid"): run
             for run in self.window.RunList.all_run_metadata().values()
         }
         for guid in guids:
-            if not guid or guid in self.runs or guid in self.finished:
+            if not guid or guid in self._runs or guid in self._finished:
                 continue
-            self.runs[guid] = _Run(
+            self._runs[guid] = _Run(
                 self.window._current_dataset_key(guid),
                 _revision(metadata.get(guid, {})),
             )
-        if self.runs:
-            self.timer.start()
+        if self._runs:
+            self._timer.start()
         sync_close_all_plots_actions(self.window)
 
     def update(self, runs):
         for run_id, metadata in runs.items():
-            run = self.runs.get(metadata.get("guid"))
+            run = self._runs.get(metadata.get("guid"))
             if run is None:
                 continue
             # Use the merged table record, never a partial publication, to
             # avoid oscillation between cheap/expensive metadata updates.
-            merged = self.window._run_metadata_for_id(run_id)
+            merged = self.window.RunList.metadata_for_id(run_id)
             revision = _revision(merged)
             if revision != run.revision:
                 run.revision = revision
                 run.attempts = 0
                 run.due = 0
-                self.timer.start()
+                self._timer.start()
 
-    def _current(self):
+    def _current(self) -> bool:
         window = self.window
-        return (not self.cancelled
-                and not getattr(window, "_shutdown_started", False)
+        return (not self._cancelled
+                and not window.shutdown_started
                 and window.autoPlotBox.isChecked()
-                and self.service is getattr(window, "_trusted_read_service", None)
+                and self.service is window.committed_reader
                 and not self.service.closing and not self.service.closed)
 
-    def _failed(self, guid, error):
-        run = self.runs[guid]
+    def _failed(self, guid: str, error: Exception) -> None:
+        run = self._runs[guid]
         if run.attempts == 0:
             # A newer metadata publication arrived during this attempt.
             run.due = 0
@@ -162,56 +178,75 @@ class AutoPlotQueue(QtCore.QObject):
                 "You can also open the run manually.", 8000,
             )
 
-    def poll(self):
-        if self.cancelled:
+    def poll(self) -> None:
+        if self._polling:
+            return
+        self._polling = True
+        try:
+            self._advance()
+        finally:
+            self._polling = False
+
+    def _advance(self) -> None:
+        if self._cancelled:
             return
         # addRuns can pump events while another database is staged. Preserve
         # the old requests until the controller either commits or rolls back.
-        if (getattr(self.window, "_database_load_publication_active", False)
-                and not getattr(self.window, "_shutdown_started", False)
+        if (not self.window.run_action_allowed(notify=False)
+                and not self.window.shutdown_started
                 and self.window.autoPlotBox.isChecked()):
             return
         if not self._current():
             cancel_auto_plot(self.window)
             return
-        if self.active is not None:
-            guid, request = self.active
-            run = self.runs[guid]
-            if not self.window._dataset_key_is_current(run.key):
+        if self._active is not None:
+            guid, request = self._active
+            run = self._runs[guid]
+            if not self.window.plot_source_current(run.key):
                 cancel_auto_plot(self.window)
                 return
             if not request.done:
                 return
-            self.active = None
             try:
                 dataset = request.wait(0)
             except Exception as error:
-                self._failed(guid, error)
+                if self._runs.get(guid) is run:
+                    self._active = None
+                    self._failed(guid, error)
             else:
+                if self._runs.get(guid) is not run or not self.window.run_action_allowed(notify=False):
+                    return
+                if not self._current() or not self.window.plot_source_current(run.key):
+                    cancel_auto_plot(self.window)
+                    return
+                self._active = None
                 # Retire before opening: nested Qt events must not replay it.
-                del self.runs[guid]
-                self.finished.add(guid)
+                del self._runs[guid]
+                self._finished.add(guid)
                 try:
-                    self.window._resume_trusted_plot_action(
-                        run.key, dataset, lambda: self.window.openPlot(guid),
-                    )
+                    with self.window.plot_launches.prepared(run.key, dataset):
+                        self.window.openPlot(guid)
                 finally:
                     sync_close_all_plots_actions(self.window)
             return
         now = monotonic()
-        for guid, run in self.runs.items():
+        for guid, run in self._runs.items():
             if run.due > now:
                 continue
-            if not self.window._dataset_key_is_current(run.key):
+            if not self.window.plot_source_current(run.key):
                 cancel_auto_plot(self.window)
                 return
             run.attempts += 1
             try:
                 request = self.service.submit_plot_dataset(guid)
             except Exception as error:
-                self._failed(guid, error)
+                if self._runs.get(guid) is run:
+                    self._failed(guid, error)
             else:
-                self.active = (guid, request)
+                if self._runs.get(guid) is not run:
+                    quietly(request.cancel, "Cancelling superseded Auto-plot request", __name__)
+                else:
+                    self._active = (guid, request)
             return
-        if all(run.due == float("inf") for run in self.runs.values()):
-            self.timer.stop()
+        if all(run.due == float("inf") for run in self._runs.values()):
+            self._timer.stop()
