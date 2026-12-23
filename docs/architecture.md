@@ -703,6 +703,14 @@ use linear interpolation. `NativeSpectrum` records that decision alongside
 the coefficients. `windows/_native_transforms.py` keeps it with the mapped
 trace for axis and CSV labels and owns PyQtGraph display checks.
 
+`tools/sample_statistics.py` computes finite means for the FFT and other
+measurement summaries. Large binary64 traces feed one compensated sum in
+cancellable blocks. Where an exact mean is needed, for example to restore
+an offset after interpolation, each block groups integer significands by
+exponent. A block of 1,024 significands of up to 53 bits fits in signed
+64-bit bins. Python integers combine the bins and blocks before division.
+Extended precision and mixed recorded types retain their scalar arithmetic.
+
 `src/qplot/windows/_range_entry.py` shares the Min / Max and Centre / Span
 input selector between axis and colour-scale dialogs. It retains canonical
 endpoints when changing the display format; each dialog continues to validate

@@ -64,6 +64,31 @@ def test_individually_tiny_steps_still_accumulate_measurable_phase_error():
     assert spectrum.magnitudes[-1] == pytest.approx(expected, abs=2e-15)
 
 
+@pytest.mark.parametrize("subtract_mean", [False, True])
+@pytest.mark.parametrize("origin", [0., 2.**48])
+def test_resampled_impulse_on_large_offset_preserves_ac_and_residual_dc(origin, subtract_mean):
+    n = 2048
+    t = origin + np.arange(n)
+    offset = 2.**48
+    unit = math.ulp(offset)
+    samples = np.full(n, offset)
+    # The late reading brackets a uniform target with its predecessor.
+    # Interpolation weights the five-unit impulse by 4/5. Its transform
+    # therefore has magnitude four units / n at every non-DC bin.
+    t[n // 2] += .25
+    samples[n // 2] += 5 * unit
+    expected = np.full(n // 2 + 1, 4 * unit / n)
+    expected[0] = unit / n if subtract_mean else offset + 4 * unit / n
+    t.flags.writeable = samples.flags.writeable = False
+    for order in (1, -1):
+        clock, signal = t[::order], samples[::order]
+        spectrum = native_spectrum(clock, signal, subtract_mean=subtract_mean)
+        assert spectrum.resampled
+        np.testing.assert_array_equal(spectrum.magnitudes, expected)
+        trace = TransformedTrace(clock, signal, ("Hz", "V"), fft=True, subtract_mean=subtract_mean)
+        np.testing.assert_array_equal(trace.values(), (np.arange(len(expected)) / n, expected))
+
+
 @pytest.mark.parametrize("x", [np.linspace(-1., 1., 10001), 1e16 + 2*np.arange(16)])
 def test_uniform_grid_with_representational_noise_needs_no_interpolation(x):
     spectrum = native_spectrum(x, np.ones(len(x)))
