@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -246,6 +247,8 @@ def _cursor_window():
     window = heatmap_window()
     # Include off-grid cursor positions inside the plotted area.
     window.vb.setRange(xRange=(-2, 30), yRange=(-2, 30), padding=0)
+    # Eight pixels per unit keeps half-cell edges exact through both Qt transforms.
+    window.vb.setGeometry(QtCore.QRectF(32, 32, 256, 256))
     return window
 
 
@@ -2094,83 +2097,58 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             "Fit colour range to selection", "Selection statistics…",
         ])
 
-    @staticmethod
-    def dispose_menu_host(host, widget):
-        # These menu-only doubles are top-level widgets. A later real
-        # window must never discover one as a possible axis-link peer.
-        for item in (host, widget):
-            item.deleteLater()
-            qtw.QApplication.sendPostedEvents(item, QtCore.QEvent.Type.DeferredDelete)
+    def menu_window(self):
+        host = heatmap_window()
+        host.oper_dock = qtw.QDockWidget(host)
+        self.addCleanup(host.deleteLater)
+        host.initContextMenu()
+        return host
+
+    def test_context_menu_plot_detaches_link_when_peer_closes(self):
+        source = self.menu_window()
+        follower = self.menu_window()
+        follower.vb.setXLink(source.vb)
+        self.assertIs(follower.vb.linkedView(pg.ViewBox.XAxis), source.vb)
+        errors = []
+        with pytest.MonkeyPatch.context() as patcher:
+            patcher.setattr(sys, "excepthook", lambda _kind, exc, _tb: errors.append(exc))
+            self.assertTrue(source.close())
+        self.assertEqual(errors, [])
+        self.assertIsNone(follower.vb.linkedView(pg.ViewBox.XAxis))
 
     def test_context_menu_uses_short_cut_labels(self):
-        class Host(plot2d):
-            def __init__(self):
-                qtw.QMainWindow.__init__(self)
+        host = self.menu_window()
+        action_texts = [action.text().replace("&", "") for action in host.vbMenu.actions()]
 
-            def register_shortcut(self, *_args, **_kwargs):
-                pass
-
-            def _init_colorbar_scale_controls(self):
-                pass
-
-        widget = pg.GraphicsLayoutWidget()
-        host = Host()
-        host.widget = widget
-        host.plot = widget.addPlot()
-        host.vb = host.plot.vb
-        host.oper_dock = qtw.QDockWidget()
-
-        try:
-            host.initContextMenu()
-            action_texts = [action.text().replace("&", "") for action in host.vbMenu.actions()]
-
-            self.assertIn("Horizontal cut", action_texts)
-            self.assertIn("Vertical cut", action_texts)
-            self.assertNotIn("Plot Horizontal Cut", action_texts)
-            self.assertNotIn("Plot Vertical Cut", action_texts)
-        finally:
-            self.dispose_menu_host(host, widget)
+        self.assertIn("Horizontal cut", action_texts)
+        self.assertIn("Vertical cut", action_texts)
+        self.assertNotIn("Plot Horizontal Cut", action_texts)
+        self.assertNotIn("Plot Vertical Cut", action_texts)
 
     def test_context_menu_cut_retains_pixel_after_popup_clears_hover(self):
-        class Host(plot2d):
-            def __init__(self):
-                qtw.QMainWindow.__init__(self)
-                self.axis_param = {"x": SimpleNamespace(name="gate"), "y": SimpleNamespace(name="field")}
-
-            def _init_colorbar_scale_controls(self):
-                pass
-
-            def _heatmap_geometry(self):
-                return HeatmapGeometry.from_centres(np.arange(10.), np.arange(10.))
-
-        widget = pg.GraphicsLayoutWidget()
-        host = Host()
-        host.widget = widget
-        host.plot = widget.addPlot()
-        host.vb = host.plot.vb
-        host.oper_dock = qtw.QDockWidget()
-        host._dataset_key = DatasetKey("database.db", "guid")
-        host.param = SimpleNamespace(name="signal")
+        host = self.menu_window()
+        host.axis_param = {"x": SimpleNamespace(name="gate"), "y": SimpleNamespace(name="field")}
+        host.heatmap_geometry = HeatmapGeometry.from_centres(np.arange(10.), np.arange(10.))
         opened = []
         host.open_subplot.connect(lambda *args: opened.append(args))
-        try:
-            host.initContextMenu()
-            for label, expected in (("Horizontal cut", 3.0), ("Vertical cut", 2.0)):
-                host.z_index = [2, 3]
-                host.vbMenu.popup(QtCore.QPoint(20, 20))
-                host.hide_hover_pixel_outline()
-                self.assertIsNone(host.z_index)
-                # Qt hides a menu before emitting the chosen action's signal.
-                host.vbMenu.hide()
-                next(a for a in host.vbMenu.actions() if a.text() == label).trigger()
-                self.assertEqual(opened[-1][2][3], expected)
-                qtw.QApplication.processEvents()
-                self.assertIsNone(host._cut_menu)
-            host.z_index = [7, 8]
-            host.openSweep("h")
-            self.assertEqual(opened[-1][2][3], 8.0)
-        finally:
-            self.dispose_menu_host(host, widget)
+        for label, expected in (("Horizontal cut", ("gate", "field", 3.0)),
+                                ("Vertical cut", ("field", "gate", 2.0))):
+            host.z_index = [2, 3]
+            host.vbMenu.popup(QtCore.QPoint(20, 20))
+            host.hide_hover_pixel_outline()
+            self.assertIsNone(host.z_index)
+            # Qt hides a menu before emitting the chosen action's signal.
+            host.vbMenu.hide()
+            next(a for a in host.vbMenu.actions() if a.text() == label).trigger()
+            self.assertEqual(opened[-1][2][1:4], expected)
+            qtw.QApplication.processEvents()
+        # A fresh cut must follow the new hover after the menu has closed.
+        self.assertEqual(len(opened), 2)
+        host.z_index = [7, 8]
+        host.openSweep("h")
+        self.assertEqual(len(opened), 3)
+        self.assertEqual(opened[-1][2][1:4], ("gate", "field", 8.0))
+        host.close()
 
     def test_fit_colour_range_uses_data_inside_selection(self):
         window = plot2d.__new__(plot2d)
@@ -2279,6 +2257,8 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window.show_hover_pixel_outline = lambda i, j: shown_indices.append((i, j))
         window.hide_hover_pixel_outline = lambda: shown_indices.append(None)
         scene_pos = plot_item.vb.mapViewToScene(QtCore.QPointF(1.5, 1.5))
+        mapped = plot_item.vb.mapSceneToView(scene_pos)
+        self.assertEqual((mapped.x(), mapped.y()), (1.5, 1.5))
 
         plotWidget.mouseMoved(window, scene_pos)
 
@@ -2923,40 +2903,19 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertEqual(line.previous_drag_calls, [event])
 
     def test_color_autoscale_uses_shortcut_action_without_overlay_button(self):
-        class Host(plot2d):
-            def __init__(self):
-                qtw.QMainWindow.__init__(self)
-                self.scale_calls = []
+        host = self.menu_window()
+        auto_color = next(
+            action for action in host.vbMenu.actions()
+            if action.text().replace("&", "") == "Autoscale colour range"
+            )
 
-            def _init_colorbar_scale_controls(self):
-                pass
+        self.assertEqual(auto_color.shortcut().toString(), "C")
+        self.assertIn(auto_color, host.actions())
+        self.assertFalse(hasattr(host, "color_auto_button"))
 
-            def scaleColorbar(self, _checked=False):
-                self.scale_calls.append(True)
-
-        widget = pg.GraphicsLayoutWidget()
-        host = Host()
-        host.widget = widget
-        host.plot = widget.addPlot()
-        host.vb = host.plot.vb
-        host.oper_dock = qtw.QDockWidget()
-
-        try:
-            host.initContextMenu()
-            auto_color = next(
-                action for action in host.vbMenu.actions()
-                if action.text().replace("&", "") == "Autoscale colour range"
-                )
-
-            self.assertEqual(auto_color.shortcut().toString(), "C")
-            self.assertIn(auto_color, host.actions())
-            self.assertFalse(hasattr(host, "color_auto_button"))
-
+        with patch.object(host, "scaleColorbar") as scale:
             auto_color.trigger()
-
-            self.assertEqual(host.scale_calls, [True])
-        finally:
-            self.dispose_menu_host(host, widget)
+            scale.assert_called_once_with(False)
 
     def test_downsample_warning_button_opens_details_dialog(self):
         class Worker:
