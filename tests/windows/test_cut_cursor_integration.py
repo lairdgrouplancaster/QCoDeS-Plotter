@@ -88,6 +88,9 @@ def test_cut_native_processing_indices(heatmap_cut, control, logarithmic):
     cut.line.setData(x=x, y=x ** 2 + 1)
     getattr(cut.plot.ctrl, control).setChecked(True)
     cut.plot.setLogMode(x=logarithmic)
+    if control == "fftCheck":
+        assert "FFT magnitude" in cut.trace_label.text()
+        assert "Frequency of" in cut.trace_label.text()
     full_x = cut.line.getData()[0].copy()
     index = 18
     assert_toolbar_index(cut, full_x[index], index)

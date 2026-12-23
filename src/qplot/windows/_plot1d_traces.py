@@ -243,21 +243,16 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
     def _trace_axis_parameter(self, trace: Any, display_axis: str, *, shared: Sequence[Any] = ()) -> Any:
         """Describe this trace's actual native mapping of published samples."""
         options = getattr(trace, "opts", {})
-        if displays_spectrum(options) and shared:
-            # The first trace names the axis but another spectrum on the
-            # same axis may have needed interpolation.
+        others = [self._trace_axis_parameter(other, display_axis) for _, other in shared[1:]]
+        x = self._trace_input_axis_parameter(trace, "x")
+        y = self._trace_input_axis_parameter(trace, "y")
+        quantity = native_axis_quantities(x, y, options)[display_axis]
+        if displays_spectrum(options) and display_axis == "y" and others:
+            # Only a collapsed same-unit caption describes the whole group.
             methods = {bool(line.opts.get("fftResampled")) for _, line in shared}
-            if len(methods) > 1:
-                options = {**options, "fftMixedSampling": True}
-        quantity = native_axis_quantities(
-            self._trace_input_axis_parameter(trace, "x"),
-            self._trace_input_axis_parameter(trace, "y"),
-            options,
-        )[display_axis]
-        if len(shared) < 2:
-            return quantity
-        return AxisQuantity.shared([quantity, *(self._trace_axis_parameter(other, display_axis)
-                                                for _, other in shared[1:])])
+            if len(methods) > 1 and all(other.unit == quantity.unit for other in others):
+                quantity = native_axis_quantities(x, y, {**options, "fftMixedSampling": True})[display_axis]
+        return AxisQuantity.shared([quantity, *others])
 
     def _trace_input_axis_parameter(self, trace: Any, display_axis: str) -> Any:
         """Return metadata for samples before native display transforms."""

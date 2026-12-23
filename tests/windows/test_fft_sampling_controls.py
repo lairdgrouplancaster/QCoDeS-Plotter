@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 from pyqtgraph.exporters import CSVExporter
 
 from qplot.datahandling.complex_data import COMPLEX_1D_KEY
@@ -152,3 +152,29 @@ def test_transform_change_retires_the_previous_cursor_sample(fft_plots, no_callb
     assert plot.snap_marker.scene() is None
     click_control(plot, "derivativeCheck")
     assert "d(Signal)/d(Coordinate) vs Coordinate" in plot.trace_label.text()
+
+
+@pytest.mark.parametrize("fft_plots", [dict(
+    x=np.arange(8.), y=np.arange(8.), other_x=np.array([0., 1., 2.1, 3.]),
+    other_y=np.arange(4.), other_unit="nA",
+)], indirect=True)
+def test_each_quantity_keeps_its_own_resampling_label(fft_plots, no_callback_errors):
+    window, (plot, other), _, _ = fft_plots
+    merge(window, plot, other, y_axis="Left")
+    click_control(plot, "fftCheck")
+    assert_axis(plot, "left", "FFT magnitude of Signal (A), FFT magnitude of Signal (linear resampling) (nA)", "")
+
+
+@pytest.mark.parametrize("fft_plots", [dict(
+    x=np.arange(16.), y=np.arange(16.), other_x=np.arange(16.), other_y=np.arange(16.) + 50.,
+)], indirect=True)
+def test_secondary_sample_is_retired_on_leave(fft_plots, no_callback_errors):
+    window, (plot, other), _, _ = fft_plots
+    key, secondary = merge(window, plot, other, y_axis="Left")
+    x, y = secondary.getData()
+    owner = secondary.getViewBox()
+    set_sample_range(owner, x, y, 2, 10)
+    assert_snap(plot, owner, key, x, y, x, y, 6)
+    plot.plot.scene().sigMouseMoved.emit(QtCore.QPointF(-10., -10.))
+    for role in ("index", "x", "y"):
+        assert not plot.pos_labels[role].text().strip()

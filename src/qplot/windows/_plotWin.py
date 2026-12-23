@@ -1,7 +1,7 @@
 from collections.abc import Callable, Mapping
 from math import gcd, isfinite
 from os import path
-from typing import TYPE_CHECKING, cast, final
+from typing import TYPE_CHECKING, Any, cast, final
 
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui
@@ -565,13 +565,17 @@ class plotWidget(
         self.plot.setLabel(axis=axis, text=param.label, units=param.unit)
 
 
+    def _trace_axis_parameter(self, trace: Any, display_axis: str) -> Any:
+        """A standalone curve such as a cut uses its published window axes."""
+        return native_axis_quantities(
+            self.axis_param["x"], self.axis_param["y"], trace.opts,
+        )[display_axis]
+
     def _set_param_axis_labels(self):
         parameters = self.axis_param
         line = self.__dict__.get("line")
         if line is not None:
-            parameters = native_axis_quantities(
-                parameters["x"], parameters["y"], line.opts,
-            )
+            parameters = {axis: self._trace_axis_parameter(line, axis) for axis in ("x", "y")}
         self._set_param_axis_label("bottom", parameters["x"])
         self._set_param_axis_label("left", parameters["y"])
 
@@ -654,13 +658,8 @@ class plotWidget(
             self.plot.recomputeAverages()
         finally:
             self._qplot_native_transform_update = False
-        # Readout fields intentionally persist when the mouse leaves. They
-        # cease to describe the data once a different mapping is selected.
         if "pos_labels" in self.__dict__:
             self._clear_cursor_hover()
-            for label in self.pos_labels.values():
-                label.clear()
-            self.__dict__.pop("_cursor_values", None)
         self._native_transform_labels_changed()
         if error:
             self._qplot_native_fft_error_text = error

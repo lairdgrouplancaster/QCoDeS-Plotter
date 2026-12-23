@@ -40,6 +40,7 @@ if TYPE_CHECKING:
         widget: Any
         plot: Any
         trace_updated: Any
+        pos_labels: dict[str, Any]
 
         def _axis_scale_axis_for_line(
             self, line: Any, dimension: Literal["x", "y"],
@@ -176,6 +177,12 @@ class PlotCursorHoverMixin(_PlotCursorHoverBase):
 
     def _clear_cursor_hover(self):
         self.__dict__.pop("_last_cursor_scene_pos", None)
+        # Leaving a secondary trace restores the primary caption. Its
+        # previous values must never appear beside that different source.
+        if "pos_labels" in self.__dict__:
+            for label in self.pos_labels.values():
+                label.clear()
+        self.__dict__.pop("_cursor_values", None)
         self._clear_cursor_highlight()
         timer = self.__dict__.get("_cursor_hover_refresh_timer")
         if timer is not None:
