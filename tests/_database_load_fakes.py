@@ -6,6 +6,14 @@ class PreviewPublicationGate:
 
     preview_publication_suspended = False
 
+    def table_selection(self):
+        from qplot.windows._run_selection import RunTableSelection
+
+        return RunTableSelection(None, ())
+
+    def restore_table_selection(self, selection):
+        assert selection == self.table_selection()
+
     def set_preview_publication_suspended(self, suspended):
         previous = self.preview_publication_suspended
         self.preview_publication_suspended = bool(suspended)

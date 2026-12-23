@@ -190,3 +190,55 @@ def test_commands_follow_first_measurement_selection_reload_and_close(window, tm
         window.close_database()
         assert_no_database_actions(window)
         assert _protected_artifacts(database) == original
+
+
+@pytest.mark.parametrize("action", ["single", "multi", "typed", "close"])
+def test_staging_guards_the_committed_view_and_table_selection(window, tmp_path, monkeypatch, action):
+    from tests.support.datahandling.trusted_plot import make_run
+
+    first = tmp_path / "accepted.db"
+    second = tmp_path / "staged.db"
+    make_run(first, dimensions=1)
+    make_run(first, dimensions=1)
+    make_run(second, dimensions=1)
+    assert window.load_file(str(first))
+    wait_for(lambda: window.run_selection.run_id == 2)
+    table = window.RunList
+    table.setCurrentItem(table.item_for_run_id(1))
+    if action == "multi":
+        table.selectAll()
+    if action == "typed":
+        window.run_idBox.selectAll()
+        QtTest.QTest.keyClicks(window.run_idBox, "2")
+    selected = set(table.selected_run_ids())
+    current = table.currentItem()
+    current_guid = current.guid if current is not None else None
+    target = window.run_idBox.text()
+    commands = [getattr(window, name) for name in SELECTION_ACTIONS] + [window.infoBox]
+    enabled = [command.isEnabled() for command in commands]
+    original_add = table.addRuns
+    interrupted = []
+
+    def interrupt(runs, **kwargs):
+        if not interrupted:
+            interrupted.append(True)
+            if action == "close":
+                window.close_database(status=False)
+                raise RuntimeError("old staging failed after close")
+            window.cancel_database_load()
+        return original_add(runs, **kwargs)
+
+    monkeypatch.setattr(table, "addRuns", interrupt)
+    assert window.load_file(str(second))
+    wait_for(lambda: interrupted)
+    if action == "close":
+        assert window.committed_reader is None
+        assert not window.fileTextbox.text()
+        assert not table.topLevelItemCount()
+        return
+    assert window.fileTextbox.text() == str(first)
+    assert set(table.selected_run_ids()) == selected
+    current = table.currentItem()
+    assert (current.guid if current is not None else None) == current_guid
+    assert window.run_idBox.text() == target
+    assert [command.isEnabled() for command in commands] == enabled

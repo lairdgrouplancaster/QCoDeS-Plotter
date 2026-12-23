@@ -301,7 +301,7 @@ class DatabaseLoadController:
                 or database_observation_invalidated(session.load_instance, instance)
                 or database_observation_invalidated(getattr(session.worker, "database_instance", None), instance)):
             self._retire_pending(generation)
-            self.queue_retry(session)
+            self.queue_retry(session, after=generation)
             return False
 
         failure = None
@@ -340,9 +340,11 @@ class DatabaseLoadController:
         return False
 
     def queue_retry(
-        self, session: DatabaseLoadSession, *,
+        self, session: DatabaseLoadSession, *, after: int,
         message: str = "Database changed while loading; retrying...",
     ) -> None:
+        if not self._fence.current(after) or self.active:
+            return
         generation = self._fence.advance()
         self._retry = session
         self.host.show_status(message, 0)

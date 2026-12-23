@@ -344,3 +344,21 @@ def test_failed_publication_retains_reader_for_shutdown_and_always_releases_gate
     assert not controller.publication_active and not controller.pending_services
     assert host.retired == [(host.service, True)]
     assert len(host.errors) == 1
+
+
+def test_retire_cannot_queue_a_retry_over_a_newer_load(load, monkeypatch):
+    controller, host, session, queued = load
+    assert controller.start(session, "Loading")
+    retire = host.retire_service
+    newer = replace(session, worker=None)
+
+    def start_another(service, *, force=False):
+        retire(service, force=force)
+        assert controller.start(newer, "Newer")
+
+    monkeypatch.setattr(host, "retire_service", start_another)
+    controller.finish(controller.generation, session.abspath, {}, DatabaseInstanceChangedError("changed"))
+    assert controller.session is newer
+    assert not queued
+    controller.finish(controller.generation, session.abspath, {}, None)
+    assert not controller.active and host.results[0].session is newer

@@ -89,6 +89,14 @@ PREVIOUS_DATASET_CLEANUP = "Previous selected dataset cleanup failed"
 
 
 @dataclass(frozen=True, slots=True)
+class RunTableSelection:
+    """Qt's current row may differ from its selected rows and the typed run."""
+
+    current: str | None
+    selected: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RunSelectionSnapshot:
     """A selection captured for verbatim restoration."""
 

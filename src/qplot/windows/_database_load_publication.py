@@ -135,7 +135,12 @@ class DatabaseLoadPublication:
                     # The committed view still needs selection and progressive reads.
                     self.cleanup_error = error
             if self.error is not None:
-                self._rollback()
+                if self.is_current():
+                    self._rollback()
+                else:
+                    # A nested close retired the snapshot. A late failure must
+                    # never reinstall its reader, selection or path.
+                    self.state = PublicationState.ABORTED
             if self.aborted:
                 # A nested close may leave a final row inserted before cancellation.
                 window.RunList.clearSelection()

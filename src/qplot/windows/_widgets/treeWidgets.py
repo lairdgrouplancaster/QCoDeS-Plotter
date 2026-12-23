@@ -27,6 +27,7 @@ from qplot.datahandling.trusted_query_types import (
 
 from .._commands import MEASUREMENT_COMMANDS, create_action
 from .._config_persistence import persist_config_value
+from .._run_selection import RunTableSelection
 from ._run_formatting import (
     complete_cell_sort_value,
     format_complete_cell,
@@ -1418,6 +1419,23 @@ class RunList(qtw.QTreeWidget):
             if len(run_ids) >= limit:
                 break
         return run_ids
+
+    def table_selection(self) -> RunTableSelection:
+        current = self.currentItem()
+        return RunTableSelection(
+            current.guid if isinstance(current, SortableTreeWidgetItem) else None,
+            tuple(item.guid for item in self.selectedItems() if isinstance(item, SortableTreeWidgetItem)),
+        )
+
+    def restore_table_selection(self, selection: RunTableSelection) -> None:
+        """Restore focus independently of selection after rebuilding the rows."""
+        self.clearSelection()
+        current = self._item_for_guid(selection.current)
+        self.setCurrentItem(current, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
+        for guid in selection.selected:
+            item = self._item_for_guid(guid)
+            if item is not None:
+                item.setSelected(True)
 
     def selected_run_ids(self):
         run_ids = []

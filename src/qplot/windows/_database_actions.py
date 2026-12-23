@@ -1735,6 +1735,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             run_id_text=self.run_idBox.text(),
             measurement_text=self.measurementBox.text(),
             selection=self.run_selection.snapshot(),
+            table_selection=self.RunList.table_selection(),
             local_last_file=self.localLastFile,
             preview_path=self.infoBox.preview.database_path,
             trusted_service=self._trusted_read_service,
@@ -1790,9 +1791,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             self,
             snapshot: DatabaseViewSnapshot,
             *,
-            continue_loading=None,
-            ):
+            continue_loading: Callable[[], bool],
+            ) -> bool:
         """Restore A after B fails before its publication transaction commits."""
+        if not continue_loading():
+            return False
         self._trusted_read_service = snapshot.trusted_service
         self._database_access_mode = snapshot.access_mode
         self._database_fallback_reason = snapshot.fallback_reason
@@ -1808,7 +1811,10 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             snapshot.runs,
             continue_loading=continue_loading,
         )
-        if restored is False:
+        if restored is False or not continue_loading():
+            return False
+        self.RunList.restore_table_selection(snapshot.table_selection)
+        if not continue_loading():
             return False
         self.fileTextbox.setText(snapshot.database_path)
         self.infoBox.preview.set_database_runs(
@@ -1887,6 +1893,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
         if publication.aborted:
             if publication.rollback_error is not None:
+                closed_generation = self.database_load_generation
                 log_exception(
                     "Database view rollback failed",
                     publication.rollback_error,
@@ -1907,6 +1914,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                                            or database_instance(rollback_path)),
                             load_started_at=load_started_at,
                         ),
+                        after=closed_generation,
                         message="Previously displayed database changed; retrying...",
                     )
             return False
@@ -1941,7 +1949,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
         if publication.error is not None:
             if publication.source_changed:
-                self._database_loader.queue_retry(state)
+                self._database_loader.queue_retry(state, after=publication.generation)
                 return False
             log_exception(
                 "Database view publication failed",
