@@ -23,7 +23,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-_FORCED_SHUTDOWN_EXIT_CODE = 70
+from qplot._shutdown_protocol import FORCED_SHUTDOWN_EXIT_CODE
+
 _RETRY_INTERVAL_SECONDS = 0.01
 _WAIT_SLICE_MILLISECONDS = 50
 _MAX_WAIT_MILLISECONDS = 0xFFFFFFFE
@@ -406,7 +407,7 @@ class WindowsContainedProcess:
                 continue
             return self.returncode
 
-    def terminate_tree(self, exit_code: int = _FORCED_SHUTDOWN_EXIT_CODE) -> None:
+    def terminate_tree(self, exit_code: int = FORCED_SHUTDOWN_EXIT_CODE) -> None:
         """Terminate the whole retained job, retrying without releasing it.
 
         The first adapter call is always ``TerminateJobObject``.  In particular,
@@ -610,7 +611,7 @@ def _abort_failed_spawn(
         # The initial thread has not been resumed, so exact retained-handle
         # termination cannot miss a descendant and does not rely on uncertain
         # Job membership. No PID is opened or targeted.
-        child._terminate_exact_suspended_process(_FORCED_SHUTDOWN_EXIT_CODE)
+        child._terminate_exact_suspended_process(FORCED_SHUTDOWN_EXIT_CODE)
     child.wait()
     child.wait_tree_empty()
     child.close_after_empty()

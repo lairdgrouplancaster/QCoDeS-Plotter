@@ -10,9 +10,8 @@ import sys
 import threading
 from time import monotonic
 
+from qplot._shutdown_protocol import FORCED_SHUTDOWN_EXIT_CODE
 from qplot.diagnostics import get_logger, log_bounded_shutdown
-
-FORCED_SHUTDOWN_EXIT_CODE = 70
 
 
 def _flush_shutdown_diagnostics():

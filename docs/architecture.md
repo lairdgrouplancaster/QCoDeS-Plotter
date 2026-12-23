@@ -23,8 +23,9 @@ interactive users.
 
 `_shutdown_supervisor.py` owns process containment and the launcher lifecycle.
 `_shutdown_protocol.py` owns its authenticated byte layouts, frame validation,
-bootstrap schemas/codecs, and immutable outcomes, without sockets, threads, or
-Qt. Keep protocol changes there so both endpoints use the same rules. The
+bootstrap schemas/codecs, immutable outcomes and the forced exit code shared by
+the GUI fail-safe, supervisor and Windows job. A natural exit can have the same
+code, so the supervision outcome records forced termination separately. The
 supervisor retains environment-marker consumption and socket/path extraction.
 
 `_process_shutdown.py` owns the GUI process's deadline fail-safe and diagnostic
@@ -243,6 +244,11 @@ controls owned by the main window. It handles:
 * the empty-database prompt
 * run-action keyboard shortcuts
 
+The controls, plotting actions and raw CSV requests use
+`_run_selection.measurement_number` for the Measurement field. The shortcut
+range does not limit typed numbers. Plots resolve the number against dependent
+parameters, while the CSV worker uses the full list of exportable measurements.
+
 When adding a new top-level command, menu action, or workflow that coordinates
 multiple windows, start in `main.py`; put database-specific behaviour in
 `_database_actions.py`, synthetic-data commands in `_test_database.py`,
@@ -290,7 +296,9 @@ shortcut-help rows so labels, status tips, tooltips, and in-app shortcut help
 stay in sync. Configured actions carry their command ID in the Qt property
 `qplotCommandId`. Plot docks and toolbars bind their existing toggle actions
 by ID when created. Building a menu only lists those actions, so renaming a
-panel cannot change shortcut assignment. `CUT_MOVEMENTS` defines the arrow
+panel cannot change shortcut assignment. `MEASUREMENT_COMMANDS` supplies the
+indexed run actions, context menu shortcuts and help range. The menu also lists
+measurements beyond the shortcut range. `CUT_MOVEMENTS` defines the arrow
 commands and the axis and step for each one. Heatmap and volume canvases
 share these shortcuts, which apply only when the canvas or a child has focus.
 

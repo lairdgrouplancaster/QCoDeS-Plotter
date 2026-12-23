@@ -54,7 +54,7 @@ from ._plot_source_promotion import promote_plot_source
 from ._plot_tiling import place_plot_window
 from ._plotWin import plotWidget
 from ._refresh_interval import refresh_interval_value
-from ._run_selection import RunSelection
+from ._run_selection import RunSelection, measurement_number
 from ._signal_blocking import blocked_signals
 from ._subplots.subplot1d import (
     _subplot_axis_order,
@@ -1998,23 +1998,16 @@ class PlotActionsMixin:
 
     def _selected_measurement_names(self, parameter_names, run_id, measurement):
         """Apply the submitted selector to immutable parameter names."""
-        if measurement in ("", "*"):
-            return tuple(parameter_names)
-
         try:
-            index = int(measurement)
+            index = measurement_number(measurement, count=len(parameter_names))
         except ValueError:
             self.show_status("Measurement must be a number or *.", 5000)
             return None
-
-        if index < 1 or index > len(parameter_names):
-            self.show_status(
-                f"Run {run_id} has no measurement {index}.",
-                5000,
-            )
+        except IndexError as error:
+            self.show_status(f"Run {run_id} has no measurement {error}.", 5000)
             return None
 
-        return (parameter_names[index - 1],)
+        return tuple(parameter_names) if index is None else (parameter_names[index - 1],)
 
 
     def _run_csv_export_request(self):

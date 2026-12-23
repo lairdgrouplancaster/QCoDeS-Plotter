@@ -16,7 +16,7 @@ from qplot.datahandling.file_identity import (
 from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._auto_plot import cancel_auto_plot, enqueue_auto_plot
-from ._commands import create_action, plot_measurement_command_spec
+from ._commands import MEASUREMENT_COMMANDS, create_action
 from ._config_persistence import (
     persist_config_value,
     set_widget_value_without_signals,
@@ -30,6 +30,7 @@ from ._refresh_interval import (
     remember_refresh_interval,
     set_refresh_interval,
 )
+from ._run_selection import measurement_number
 from ._shared_refresh import apply_shared_refresh_interval, refresh_plot_sources
 from ._signal_blocking import blocked_signals
 from ._widgets import (
@@ -59,6 +60,7 @@ class RunControlsMixin:
     """
 
     ds: object | None
+    open_param_actions: tuple[QtGui.QAction, ...] = ()
 
     def initRefresh(self):
         """
@@ -292,11 +294,14 @@ class RunControlsMixin:
                     str(run_id), QtCore.Qt.MatchFlag.MatchExactly, 0,
                 ))
         measurement = self.measurementBox.text().strip()
+        scope = f"measurement {measurement}"
         try:
-            valid_measurement = measurement in ("", "*") or int(measurement) > 0
-        except ValueError:
-            valid_measurement = False
-        can_plot = target_available and valid_measurement
+            if measurement_number(measurement) is None:
+                scope = "all measurements"
+        except (ValueError, IndexError):
+            can_plot = False
+        else:
+            can_plot = target_available
         can_refresh = reads_enabled and (has_database or bool(getattr(self, "windows", ())))
 
         # Selecting a row updates the ID with textChanged blocked. Keep the
@@ -304,7 +309,6 @@ class RunControlsMixin:
         export_button = getattr(self, "exportCsvButton", None)
         if export_button is not None:
             run = self.run_idBox.text().strip()
-            scope = "all measurements" if measurement in ("", "*") else f"measurement {measurement}"
             description = (f"Export {scope} from run {run} as CSV (raw values)."
                            if run else "Select or enter a run to export raw values as CSV.")
             export_button.setToolTip(description)
@@ -330,7 +334,7 @@ class RunControlsMixin:
         enable(("infoBox", "plotSelectedRunAction", "plotTableSelectionAction"), len(selected_ids) == 1)
         enable(("plotRunButton", "exportCsvButton", "plotEnteredRunAction"), can_plot)
         enable(("exportSelectedRunsAction", "exportSelectedDatabaseAction"), bool(selected_ids))
-        for action in getattr(self, "open_param_actions", ()):
+        for action in self.open_param_actions:
             action.setEnabled(target_available)
 
     def initShortcuts(self):
@@ -354,12 +358,10 @@ class RunControlsMixin:
         self.RunList.addAction(table_enter)
         self.plotTableSelectionAction = table_enter
 
-        self.open_param_actions = []
-        for itr in range(9):
-            action = create_action(plot_measurement_command_spec(itr), self)
-            action.triggered.connect(lambda _, index=itr: self.open_param_by_index(index))
+        self.open_param_actions = tuple(create_action(spec, self) for spec in MEASUREMENT_COMMANDS)
+        for index, action in enumerate(self.open_param_actions):
+            action.triggered.connect(lambda _, target=index: self.open_param_by_index(target))
             self.addAction(action)
-            self.open_param_actions.append(action)
         self._sync_database_generation_controls()
 
     def _init_empty_state(self):

@@ -301,7 +301,7 @@
   },
   "src/qplot/windows/_run_controls.py": {
     "explicit-class-dispatch": 16,
-    "self-getattr-default": 47,
+    "self-getattr-default": 46,
     "self-hasattr": 2
   },
   "src/qplot/windows/_run_csv_export.py": {

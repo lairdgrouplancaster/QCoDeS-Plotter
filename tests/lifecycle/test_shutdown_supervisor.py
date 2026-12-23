@@ -100,7 +100,7 @@ def test_launcher_setup_failure_before_popen_is_exact(
         popen_factory=unexpected_popen,
     )
 
-    assert result == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert not popen_called
     assert (
         "shutdown launcher setup raised OSError: exact listener setup failure"
@@ -138,7 +138,7 @@ def test_launcher_popen_failure_is_exact(
         popen_factory=fail_popen,
     )
 
-    assert result == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert (
         "shutdown launcher GUI child launch raised OSError: exact GUI Popen failure"
         in capsys.readouterr().err
@@ -182,7 +182,7 @@ def test_external_launcher_alone_kills_a_gil_holding_child(tmp_path: Path) -> No
     record = _read_json(record_path)
     deadline = float(record["deadline"])
     assert record["arm_error"] is None
-    assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert deadline - 0.03 <= result.completed_at < deadline + 0.75
     assert result.elapsed < 2.0
     _assert_supervised_processes_gone(result)
@@ -260,7 +260,7 @@ def test_forced_shutdown_terminates_the_complete_contained_process_tree(
             timeout=3.0,
         )
 
-        assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+        assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
         assert result.child_pid != result.related_pids[0]
         assert sentinel.pid not in (result.child_pid, *result.related_pids)
         assert sentinel.poll() is None
@@ -371,7 +371,7 @@ def test_forced_shutdown_reaps_a_real_stuck_trusted_live_helper_and_preserves_wa
         record = _read_json(record_path)
         hard_deadline = float(record["hard_deadline"])
         helper_pid = int(record["helper_pid"])
-        assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+        assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
         assert result.related_pids == (helper_pid,)
         assert hard_deadline - 0.03 <= result.completed_at < hard_deadline + 0.75
         # Completion is not merely app/event-loop return: every contained OS
@@ -431,7 +431,7 @@ def test_never_hello_gil_holding_child_is_boundedly_terminated(
         timeout=3.0,
     )
 
-    assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert result.elapsed < 2.0
     assert "shutdown launcher child readiness" in result.stderr
     _assert_supervised_processes_gone(result)
@@ -479,7 +479,7 @@ def test_slow_hello_authentication_cannot_commit_ready_after_startup_deadline(
     )
 
     print(f"Startup deadline=1.0s elapsed={result.elapsed:.6f}s exit={result.returncode}", result.stderr)
-    assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert result.elapsed < 2.25
     assert "deadline expired before READY" in result.stderr
     _assert_supervised_processes_gone(result)
@@ -657,7 +657,7 @@ def test_post_arm_traffic_cannot_cancel_or_extend_first_deadline(
     record = _read_json(record_path)
     first_deadline = float(record["first_deadline"])
     later_deadline = float(record["later_deadline"])
-    assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert first_deadline - 0.03 <= result.completed_at < first_deadline + 0.75
     assert result.completed_at < later_deadline
     _assert_supervised_processes_gone(result)
@@ -687,7 +687,7 @@ def test_already_expired_arm_kills_before_acknowledgement(tmp_path: Path) -> Non
         environment_updates={"_QPLOT_TEST_ACK_MARKER": os.fspath(ack_marker)},
     )
 
-    assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert not ack_marker.exists()
     _assert_supervised_processes_gone(result)
 
@@ -750,7 +750,7 @@ def test_arm_ack_failure_remains_armed_for_the_original_deadline(
     )
 
     deadline = float(_read_json(record_path)["deadline"])
-    assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert deadline - 0.03 <= result.completed_at < deadline + 0.75
     assert expected_diagnostic in result.stderr
     _assert_supervised_processes_gone(result)

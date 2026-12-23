@@ -42,7 +42,7 @@ def test_unavailable_supervisor_uses_original_deadline_local_fallback() -> None:
     assert startup_diagnostic == "exact shutdown launcher startup failure"
     assert not forced.wait(0.1)
     assert forced.wait(1.5)
-    assert forced_codes == [FORCED_SHUTDOWN_EXIT_CODE]
+    assert forced_codes == [70]
     assert persistence_recorded.wait(1.5)
     assert "exact shutdown launcher startup failure" in persisted[-1]["diagnostics"]
     assert "final resource_cleanup_pending=True" in persisted[-1]["diagnostics"]

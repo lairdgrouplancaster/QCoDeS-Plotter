@@ -15,6 +15,7 @@ from qplot.diagnostics import log_exception
 from ._csv_batch_review import CsvFilenameReview
 from ._export_names import suggested_export_filename
 from ._export_tasks import ExportBatchRow, export_task_manager, start_export_task
+from ._run_selection import measurement_number
 
 
 def run_export_request(window):
@@ -43,17 +44,11 @@ def run_export_request(window):
     if not guid:
         window.show_status(f"Run {run_id} is not available in the loaded database.", 5000)
         return None
-    selection = window.measurementBox.text().strip()
-    if selection in ("", "*"):
-        selector = None
-    else:
-        try:
-            selector = int(selection)
-            if selector < 1:
-                raise ValueError
-        except ValueError:
-            window.show_status("Measurement must be a positive number or *.", 5000)
-            return None
+    try:
+        selector = measurement_number(window.measurementBox.text())
+    except (ValueError, IndexError):
+        window.show_status("Measurement must be a positive number or *.", 5000)
+        return None
     return window._current_dataset_key(str(guid)), selector, run_id
 
 

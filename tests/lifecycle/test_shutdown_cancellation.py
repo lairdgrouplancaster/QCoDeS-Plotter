@@ -81,7 +81,7 @@ def test_first_posix_tree_kill_or_reap_interruption_is_retried(
     )
 
     fault_counts = _read_json(fault_record_path)
-    assert result.returncode == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result.returncode == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert int(fault_counts[counter_name]) >= 2
     assert expected_diagnostic in result.stderr
     _assert_supervised_processes_gone(result)
