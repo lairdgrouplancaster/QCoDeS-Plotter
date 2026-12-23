@@ -5,10 +5,12 @@ from dataclasses import replace
 import numpy as np
 import pyqtgraph as pg
 import pytest
-from PyQt6 import QtCore
+from PyQt6 import QtCore, QtWidgets
 
 from qplot.windows._native_averaging import NativePlotItem
 from tests.support.windows.merged_trace_metadata import assert_samples, merge
+from tests.support.windows.mixed_plot_drops import _added, _drop
+from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 from tests.support.windows.native_averaging import (
     assert_average as assert_average,
 )
@@ -267,3 +269,56 @@ def test_recorded_gap_remains_in_trace_and_mean(fft_plots, no_callback_errors):
     merge(window, host, source, x_axis="Bottom", y_axis="Left")
     click_average(host)
     assert_average(host, x, y, 2)
+
+
+@pytest.mark.parametrize("fft_plots", [RUNS], indirect=True)
+def test_restored_axis_pair_restores_the_physical_mean(fft_plots, no_callback_errors):
+    window, (host, source), x, y = fft_plots
+    key, _ = merge(window, host, source, y_axis="Left")
+    click_average(host)
+    original = host.trace_style(key)
+    host.set_trace_style(key, replace(original, y_axis="Right"))
+    assert not host.plot.avgCurves and "axes" in host.plot.average_error
+    host.set_trace_style(key, original)
+    assert_average(host, x, (3 * y + 3) / 2, 2)
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_mixed_host_respects_trace_units_and_heatmap_visibility(mixed_plot, no_callback_errors, monkeypatch):
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", lambda box: QtWidgets.QMessageBox.StandardButton.Ok)
+    _, host, runs = mixed_plot
+    for name in ("other_line", "line"):
+        _drop(host, runs[name])
+        trace = _added(host, runs[name])
+        key = next(k for k, item in host.lines.items() if item is trace)
+        host.set_trace_style(key, replace(host.trace_style(key), x_axis="Bottom", y_axis="Left"))
+        if name == "other_line":
+            grid = host.heatmap_keys[0]
+            initial = host.heatmap_style(grid)
+            for hidden in (dict(visible=False), dict(opacity=0.)):
+                host.set_heatmap_style(grid, replace(initial, **hidden))
+                assert host.plot.getAxis("left").labelUnits == "Hz"
+                host.set_heatmap_style(grid, initial)
+    click_average(host)
+    assert not host.plot.avgCurves and "units" in host.plot.average_error
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_mixed_host_excludes_incompatible_transforms(mixed_plot, no_callback_errors):
+    _, host, runs = mixed_plot
+    _drop(host, runs["other_line"])
+    trace = _added(host, runs["other_line"])
+    click_control(host, "fftCheck")
+    assert trace.opts["fftMode"]
+    click_control(host, "derivativeCheck")
+    assert trace.opts["derivativeMode"] and not trace.opts["fftMode"]
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_mixed_host_identifies_resampling_beside_a_map(mixed_plot, no_callback_errors):
+    _, host, runs = mixed_plot
+    _drop(host, runs["line"])
+    trace = _added(host, runs["line"])
+    trace.setData(x=np.array([0., 1., 2.1, 3.]), y=np.arange(4.))
+    click_control(host, "fftCheck")
+    assert "linear resampling" in host.plot.getAxis("left").labelText

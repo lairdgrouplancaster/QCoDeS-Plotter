@@ -374,6 +374,10 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
 
         run_id, vertical, horizontal, tooltip = self._coordinate_context_parts(label)
         message = f"Run {run_id}: {vertical} vs {horizontal}"
+        # Keep a primary sample available for precision changes on leave,
+        # but retire a secondary sample before restoring the primary caption.
+        if label is None and self._inspecting_secondary_trace():
+            self._retire_cursor_values()
         trace_label.setText(message)
         trace_label.setToolTip(tooltip)
         trace_label.updateGeometry()

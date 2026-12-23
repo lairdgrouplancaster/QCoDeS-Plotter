@@ -210,32 +210,33 @@ class NativePlotDataItem(pg.PlotDataItem):
     def _get_coordinate_safe_display_dataset(self) -> PlotDataset | None:
         """Use native viewport slicing only for ordered mapped coordinates."""
         clipping = self.opts["clipToView"]
+        subsample = (self.opts["downsampleMethod"] == "subsample"
+                     and (self.opts["downsample"] > 1 or self.opts["autoDownsample"]))
         if self._datasetMapped is None:
             dataset = super()._getDisplayDataset()
-            if not clipping or self._datasetMapped is None:
+            if self._datasetMapped is None or not (clipping or subsample):
                 return dataset
         mapped = self._datasetMapped
-        if clipping:
-            if getattr(self, "_qplot_clip_dataset", None) is not mapped:
+        if clipping or subsample:
+            if self._qplot_clip_dataset is not mapped:
                 x = mapped.x
-                self._qplot_clip_ordered = bool(
-                    np.all(numeric_isfinite(x)) and np.all(x[1:] >= x[:-1])
-                )
+                finite_x = bool(np.all(numeric_isfinite(x)))
+                self._qplot_clip_ordered = finite_x and bool(np.all(x[1:] >= x[:-1]))
+                self._qplot_has_gaps = not finite_x or not np.all(numeric_isfinite(mapped.y))
                 self._qplot_clip_dataset = mapped
-                if not self._qplot_clip_ordered:
-                    # Upstream may have just mapped and sliced a new dataset.
-                    # Discard that slice before it reaches the curve renderer.
+                if (clipping and not self._qplot_clip_ordered) or (subsample and self._qplot_has_gaps):
                     self._datasetDisplay = None
-            if not self._qplot_clip_ordered:
-                # PyQtGraph bisects X assuming increasing order. Descending
-                # sweeps and phase maps must retain their acquisition order,
-                # including every branch. Keep the requested control intact
-                # and still allow native downsampling and range limiting.
-                self.opts["clipToView"] = False
-                try:
-                    return super()._getDisplayDataset()
-                finally:
-                    self.opts["clipToView"] = clipping
+            # PyQtGraph bisects X assuming increasing order. Subsampling
+            # every nth point can omit an entire break between two strokes.
+            downsample, auto = self.opts["downsample"], self.opts["autoDownsample"]
+            try:
+                self.opts["clipToView"] = clipping and self._qplot_clip_ordered
+                if subsample and self._qplot_has_gaps:
+                    self.opts["downsample"], self.opts["autoDownsample"] = 1, False
+                return super()._getDisplayDataset()
+            finally:
+                self.opts["clipToView"] = clipping
+                self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
         return super()._getDisplayDataset()
 
     def _get_mapped_display_dataset(self) -> PlotDataset | None:

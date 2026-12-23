@@ -33,6 +33,8 @@ if TYPE_CHECKING:
     class _MixedPlotBase(PlotAxisScalingMixin):
         operation_kind: str
 
+        def _init_native_transform_labels(self) -> None: ...
+
 else:
     class _MixedPlotBase(PlotHost):
         pass
@@ -50,6 +52,11 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     _appearance_closing: bool = False
     _plot_item_order: tuple[PlotEntry, ...] = ()
     _plot_appearance_dialog: PlotAppearanceDialog | None = None
+
+    def _init_native_transform_labels(self):
+        self.plot.average_units = self._average_units
+        self.plot.sourceVisibilityChanged.connect(self._sync_trace_axis_labels)
+        super()._init_native_transform_labels()
 
     def initMenu(self):
         self._ensure_colorbar_scale_action()
@@ -386,7 +393,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     def _set_layer_visibility(self, layer, visible):
         super()._set_layer_visibility(layer, visible)
         self._sync_colorbar_axis_scaling()
-        self._update_plot_annotation()
+        self._sync_mixed_axis_labels()
 
     def _set_layer_opacity(self, layer, opacity):
         before = self.heatmap_contributes(layer)
@@ -394,7 +401,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         if before != self.heatmap_contributes(layer):
             self._sync_heatmap_colorbar_items(rescale=True)
             self._sync_colorbar_axis_scaling()
-        self._update_plot_annotation()
+        self._sync_mixed_axis_labels()
 
     def can_swap_plot_axes(self):
         mixin = Plot1DTraceMixin if self.operation_kind == "plot1d" else Plot2DLayerMixin
@@ -433,7 +440,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             parameters.setdefault(side, []).append(AxisQuantity.from_parameter(parameter))
         for spec in AXIS_SPECS:
             side = spec.assignment_side
-            parameter = AxisQuantity.shared(parameters.get(side, []))
+            parameter = AxisQuantity.shared(parameters.get(side, []), combine_labels=True)
             axis = plot.getAxis(side.lower())
             axis.setStyle(showValues=side in parameters)
             label = getattr(parameter, "label", None) or getattr(parameter, "name", "")

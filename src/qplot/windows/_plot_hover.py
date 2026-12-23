@@ -313,10 +313,10 @@ class PlotHoverHighlight:
         self._warning_effects.clear()
         for badge in self.warning_badges.values():
             if not sip.isdeleted(badge):
-                badge.setParentItem(None)
-                scene = badge.scene()
-                if scene is not None:
-                    scene.removeItem(badge)
+                # A pending scene repaint may still reference this axis
+                # child. Leave Qt ownership intact until deferred deletion.
+                badge.hide()
+                badge.deleteLater()
         self.warning_badges.clear()
         if self.outline is not None and not sip.isdeleted(self.outline):
             self.outline.setParentItem(None)

@@ -141,3 +141,14 @@ def test_cut_keeps_a_break_at_missing_cells(heatmap_cut):
     # No stroke crosses the central missing interval.
     path = cut.line.curve.getPath()
     assert path.toSubpathPolygons() and len(path.toSubpathPolygons()) == 2
+
+
+@pytest.mark.parametrize("mode", ["subsample", "mean", "peak"])
+def test_downsampling_preserves_a_single_recorded_gap(heatmap_cut, mode):
+    _, cut = heatmap_cut
+    x = np.arange(12.)
+    y = x.copy()
+    y[5] = np.nan
+    cut.line.setData(x=x, y=y)
+    cut.plot.setDownsampling(ds=2, auto=False, mode=mode)
+    assert len(cut.line.curve.getPath().toSubpathPolygons()) == 2

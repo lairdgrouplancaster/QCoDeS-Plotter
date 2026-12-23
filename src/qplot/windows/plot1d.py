@@ -59,8 +59,6 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
 
         """
         
-        self.plot.average_units = self._average_units
-        self.plot.sourceVisibilityChanged.connect(self._sync_trace_axis_labels)
         self.line = NativePlotDataItem(connect="finite")
         self.plot.addItem(self.line)
         self._register_main_line()

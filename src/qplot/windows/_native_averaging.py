@@ -11,6 +11,7 @@ from qplot.tools.plot_csv import TransformedTrace
 from qplot.tools.trace_average import physical_average
 
 from ._native_transforms import NativePlotDataItem
+from ._plot_data_viewbox import coordinate_viewbox
 from ._plot_transform_labels import displays_spectrum
 
 
@@ -154,7 +155,7 @@ class NativePlotItem(pg.PlotItem):
 
     def _remove_averages(self):
         for _count, average in self.avgCurves.values():
-            view = average.getViewBox()
+            view = coordinate_viewbox(average.getViewBox())
             if view is not None:
                 view.removeItem(average)
         self.avgCurves = {}
@@ -189,7 +190,7 @@ class NativePlotItem(pg.PlotItem):
                 average.setZValue(100)
                 # Register only with the drawing view. Generated curves must
                 # never displace measurements under Max Traces or enter CSV.
-                view = curves[0].getViewBox()
+                view = coordinate_viewbox(curves[0].getViewBox())
                 (view if isinstance(view, pg.ViewBox) else self.vb).addItem(average)
                 opts = curves[0].opts
                 average.setDynamicRangeLimit(opts["dynamicRangeLimit"])
@@ -210,7 +211,7 @@ class NativePlotItem(pg.PlotItem):
         for curve in curves:
             if self.average_units(curve) != units:
                 raise ValueError("X and Y units must match across all visible traces.")
-            if curve.getViewBox() is not first.getViewBox():
+            if coordinate_viewbox(curve.getViewBox()) is not coordinate_viewbox(first.getViewBox()):
                 raise ValueError("Assign the visible traces to the same pair of axes.")
             x, y = curve.getOriginalDataset()
             opts = curve.opts

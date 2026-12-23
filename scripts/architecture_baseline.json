@@ -172,7 +172,7 @@
   },
   "src/qplot/windows/_native_transforms.py": {
     "cross-package-private-import": 8,
-    "self-getattr-default": 6,
+    "self-getattr-default": 5,
     "self-hasattr": 1
   },
   "src/qplot/windows/_plot1d_snap.py": {
@@ -208,7 +208,7 @@
   "src/qplot/windows/_plotWin.py": {
     "cross-package-private-import": 3,
     "foreign-private-access": 4,
-    "self-dict-get": 20,
+    "self-dict-get": 19,
     "self-getattr-default": 25,
     "self-hasattr": 4
   },
@@ -237,7 +237,7 @@
   },
   "src/qplot/windows/_plot_cursor_hover.py": {
     "foreign-private-access": 3,
-    "self-dict-get": 12,
+    "self-dict-get": 10,
     "self-getattr-default": 3
   },
   "src/qplot/windows/_plot_drop_axes.py": {

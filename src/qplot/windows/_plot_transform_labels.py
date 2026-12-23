@@ -63,8 +63,8 @@ def native_axis_quantities(
     """Mirror native mapping order, including mappings that reset to input.
 
     PyQtGraph 0.14 subtracts the mean, then computes abs(rfft(y)/N).
-    Derivative mode replaces Y with diff(input Y)/diff(input X), retaining
-    the current X. Phase-map mode replaces both coordinates with input Y
+    Derivative mode uses diff(input Y)/diff(input X) at the left-hand
+    input coordinates. Phase-map mode replaces both coordinates with input Y
     and its derivative. Log ticking still describes these physical quantities.
     """
     input_x = AxisQuantity.from_parameter(x_parameter)

@@ -619,9 +619,6 @@ class plotWidget(
         self._qplot_native_transform_update = False
         for name, slot in native_slots.items():
             control = getattr(self.plot.ctrl, name)
-            if self.__dict__.get("line") is None:
-                control.toggled.connect(self._native_transform_labels_changed)
-                continue
             # PlotItem connected these first. A later label/validation slot is
             # too late: its native setters synchronously rebuild curve data.
             control.toggled.disconnect(slot)
@@ -660,6 +657,7 @@ class plotWidget(
             self._qplot_native_transform_update = False
         if "pos_labels" in self.__dict__:
             self._clear_cursor_hover()
+            self._retire_cursor_values()
         self._native_transform_labels_changed()
         if error:
             self._qplot_native_fft_error_text = error

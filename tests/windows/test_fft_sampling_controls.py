@@ -168,13 +168,20 @@ def test_each_quantity_keeps_its_own_resampling_label(fft_plots, no_callback_err
 @pytest.mark.parametrize("fft_plots", [dict(
     x=np.arange(16.), y=np.arange(16.), other_x=np.arange(16.), other_y=np.arange(16.) + 50.,
 )], indirect=True)
-def test_secondary_sample_is_retired_on_leave(fft_plots, no_callback_errors):
+@pytest.mark.parametrize("event", ["leave", "transparent", "hidden", "no_ink"])
+def test_secondary_sample_is_retired_on_leave(fft_plots, no_callback_errors, event):
     window, (plot, other), _, _ = fft_plots
     key, secondary = merge(window, plot, other, y_axis="Left")
     x, y = secondary.getData()
     owner = secondary.getViewBox()
     set_sample_range(owner, x, y, 2, 10)
     assert_snap(plot, owner, key, x, y, x, y, 6)
-    plot.plot.scene().sigMouseMoved.emit(QtCore.QPointF(-10., -10.))
+    if event == "leave":
+        plot.plot.scene().sigMouseMoved.emit(QtCore.QPointF(-10., -10.))
+    else:
+        changes = {"transparent": dict(opacity=0.), "hidden": dict(visible=False),
+                   "no_ink": dict(line_enabled=False, markers_enabled=False)}
+        plot.set_trace_style(key, replace(plot.trace_style(key), **changes[event]))
+    QtWidgets.QApplication.processEvents()
     for role in ("index", "x", "y"):
         assert not plot.pos_labels[role].text().strip()
