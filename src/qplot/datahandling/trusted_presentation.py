@@ -468,7 +468,7 @@ class _PresentationNormalizer:
                 available=full_value_id is not None,
             )
         else:
-            value_text, _value_cell_truncated = _truncate_utf8(
+            value_text, _value_cell_truncated = truncate_utf8(
                 value, TRUSTED_PRESENTATION_MAX_VALUE_BYTES
             )
         if key_shortened or value_shortened:
@@ -497,12 +497,12 @@ class _PresentationNormalizer:
                         "The complete value was not retained at the bounded detail "
                         "limit."
                     )
-            tooltip_text, _tooltip_truncated = _truncate_utf8(
+            tooltip_text, _tooltip_truncated = truncate_utf8(
                 f"Shortened for display ({'; '.join(parts)}). {' '.join(actions)}",
                 TRUSTED_PRESENTATION_MAX_TOOLTIP_BYTES,
             )
         else:
-            tooltip_text, _tooltip_truncated = _truncate_utf8(
+            tooltip_text, _tooltip_truncated = truncate_utf8(
                 tooltip, TRUSTED_PRESENTATION_MAX_TOOLTIP_BYTES
             )
 
@@ -574,11 +574,11 @@ class _PresentationNormalizer:
     def _append_display_summary(self) -> None:
         if len(self.nodes) >= TRUSTED_PRESENTATION_MAX_RENDERED_NODES:
             return
-        message, _ = _truncate_utf8(
+        message, _ = truncate_utf8(
             self._display_summary_text(),
             TRUSTED_PRESENTATION_MAX_VALUE_BYTES,
         )
-        tooltip, _ = _truncate_utf8(message, _TOOLTIP_RESERVE_BYTES)
+        tooltip, _ = truncate_utf8(message, _TOOLTIP_RESERVE_BYTES)
         self.nodes.append(
             _NodeBuilder(
                 _DISPLAY_KEY,
@@ -597,11 +597,11 @@ class _PresentationNormalizer:
         if len(self.nodes) >= TRUSTED_PRESENTATION_MAX_RENDERED_NODES:
             return
         message = " ".join(dict.fromkeys(self.reasons))
-        message, _ = _truncate_utf8(
+        message, _ = truncate_utf8(
             message,
             TRUSTED_PRESENTATION_MAX_VALUE_BYTES,
         )
-        tooltip, _ = _truncate_utf8(message, _TOOLTIP_RESERVE_BYTES)
+        tooltip, _ = truncate_utf8(message, _TOOLTIP_RESERVE_BYTES)
         self.nodes.append(
             _NodeBuilder(
                 _TRUNCATION_KEY,
@@ -659,7 +659,7 @@ def _path_segment(value: object) -> str:
     if len(encoded) <= TRUSTED_PRESENTATION_MAX_KEY_BYTES:
         return text
     digest = hashlib.sha256(encoded).hexdigest()[:16]
-    prefix, _ = _truncate_utf8(
+    prefix, _ = truncate_utf8(
         text,
         TRUSTED_PRESENTATION_MAX_KEY_BYTES - len(digest) - 2,
     )
@@ -673,7 +673,7 @@ def _bounded_path(prefix: str, segments: Sequence[str]) -> str:
     if len(encoded) <= TRUSTED_PRESENTATION_MAX_PATH_BYTES:
         return path
     digest = hashlib.sha256(encoded).hexdigest()
-    retained, _ = _truncate_utf8(
+    retained, _ = truncate_utf8(
         path,
         TRUSTED_PRESENTATION_MAX_PATH_BYTES - len(digest) - 2,
     )
@@ -705,21 +705,21 @@ def _shortened_value_text(
     suffix = _VIEW_FULL_SUFFIX if available else " ... [complete value unavailable]"
     suffix_bytes = len(suffix.encode("utf-8"))
     if suffix_bytes >= limit:
-        return _truncate_utf8(suffix, limit)[0]
+        return truncate_utf8(suffix, limit)[0]
     body_limit = limit - suffix_bytes
     if not head_and_tail:
-        prefix, _ = _truncate_utf8(text, body_limit)
+        prefix, _ = truncate_utf8(text, body_limit)
         return f"{prefix}{suffix}"
 
     separator = " ... "
     separator_bytes = len(separator.encode("utf-8"))
     if separator_bytes >= body_limit:
-        prefix, _ = _truncate_utf8(text, body_limit)
+        prefix, _ = truncate_utf8(text, body_limit)
         return f"{prefix}{suffix}"
     remaining = body_limit - separator_bytes
     head_limit = max(1, remaining // 3)
     tail_limit = remaining - head_limit
-    head, _ = _truncate_utf8(text, head_limit)
+    head, _ = truncate_utf8(text, head_limit)
     if head.endswith("..."):
         head = head[:-3]
     tail = _utf8_tail(text, tail_limit)
@@ -730,37 +730,29 @@ def _shortened_key_text(text: str, limit: int, *, available: bool) -> str:
     suffix = _VIEW_FULL_KEY_SUFFIX if available else " ... [complete key unavailable]"
     suffix_bytes = len(suffix.encode("utf-8"))
     if suffix_bytes >= limit:
-        return _truncate_utf8(suffix, limit)[0]
-    prefix, _ = _truncate_utf8(text, limit - suffix_bytes)
+        return truncate_utf8(suffix, limit)[0]
+    prefix, _ = truncate_utf8(text, limit - suffix_bytes)
     if prefix.endswith("..."):
         prefix = prefix[:-3]
     return f"{prefix}{suffix}"
 
 
-def _truncate_utf8(text: str, limit: int) -> tuple[str, bool]:
+def truncate_utf8(text: str, limit: int) -> tuple[str, bool]:
     encoded = text.encode("utf-8", errors="replace")
     if len(encoded) <= limit:
         return text, False
     if limit <= 0:
         return "", True
-    marker = b"..." if limit >= 3 else b""
-    prefix = encoded[: max(0, limit - len(marker))]
-    while prefix:
-        try:
-            decoded = prefix.decode("utf-8")
-            break
-        except UnicodeDecodeError as error:
-            prefix = prefix[: error.start]
-    else:
-        decoded = ""
-    return decoded + marker.decode("ascii"), True
+    marker = "..." if limit >= 3 else ""
+    # Encoding produced valid UTF-8, so only the final character can be partial.
+    return encoded[:limit - len(marker)].decode("utf-8", errors="ignore") + marker, True
 
 
 def _bounded_field_value(value: object) -> tuple[PresentationValue, bool]:
     if value is None or isinstance(value, (bool, int, float)):
         return value, False
     if isinstance(value, str):
-        return _truncate_utf8(value, TRUSTED_PRESENTATION_MAX_FIELD_VALUE_BYTES)
+        return truncate_utf8(value, TRUSTED_PRESENTATION_MAX_FIELD_VALUE_BYTES)
     if isinstance(value, bytes):
         return f"[binary value omitted: {len(value)} bytes]", True
     if isinstance(value, (list, tuple)):
@@ -770,7 +762,7 @@ def _bounded_field_value(value: object) -> tuple[PresentationValue, bool]:
             if item is None or isinstance(item, (bool, int, float)):
                 output.append(item)
             elif isinstance(item, str):
-                bounded, was_truncated = _truncate_utf8(
+                bounded, was_truncated = truncate_utf8(
                     item, TRUSTED_PRESENTATION_MAX_FIELD_VALUE_BYTES
                 )
                 output.append(bounded)
@@ -796,7 +788,7 @@ def bounded_presentation_text(
         return f"[binary value omitted: {len(value)} bytes]", True
     if not isinstance(value, str):
         value = "" if value is None else str(value)
-    return _truncate_utf8(value, limit)
+    return truncate_utf8(value, limit)
 
 
 def bounded_presentation_scalar(
@@ -809,7 +801,7 @@ def bounded_presentation_scalar(
     if isinstance(value, bytes):
         return f"[binary value omitted: {len(value)} bytes]", True
     if isinstance(value, str):
-        return _truncate_utf8(value, TRUSTED_PRESENTATION_MAX_FIELD_VALUE_BYTES)
+        return truncate_utf8(value, TRUSTED_PRESENTATION_MAX_FIELD_VALUE_BYTES)
     return f"[{type(value).__name__} value unavailable]", True
 
 
@@ -840,7 +832,7 @@ def bounded_presentation_error(value: object) -> str:
         message = f"{type(value).__name__} details are unavailable."
     if not message:
         message = "Run details are unavailable."
-    bounded, _truncated = _truncate_utf8(
+    bounded, _truncated = truncate_utf8(
         message,
         TRUSTED_PRESENTATION_MAX_ERROR_BYTES,
     )
@@ -856,12 +848,12 @@ def _bounded_measurement_exception(text: str) -> tuple[str, bool]:
     header = exception_header(text, limit + 1)
     diagnostic = final_diagnostic_line(text, limit + 1)
     if diagnostic == header:
-        return _truncate_utf8(header, limit)[0], True
+        return truncate_utf8(header, limit)[0], True
     # A long multiline instrument message can end with the precise cause. Keep
     # its final line separate from the terminal type used to classify the run.
-    name = _truncate_utf8(header.partition(":")[0], limit // 2)[0]
+    name = truncate_utf8(header.partition(":")[0], limit // 2)[0]
     remaining = limit - len(name.encode("utf-8", errors="replace")) - 1
-    return name + "\n" + _truncate_utf8(diagnostic, remaining)[0], True
+    return name + "\n" + truncate_utf8(diagnostic, remaining)[0], True
 
 
 def bounded_selected_run_fields(
@@ -914,7 +906,7 @@ def bounded_metadata_fields(
     for index, (name, value) in enumerate(fields.items()):
         if index >= TRUSTED_PRESENTATION_MAX_METADATA_FIELDS:
             break
-        bounded_name, key_truncated = _truncate_utf8(
+        bounded_name, key_truncated = truncate_utf8(
             _key_text(name), TRUSTED_PRESENTATION_MAX_KEY_BYTES
         )
         if bounded_name in seen_keys:
@@ -1094,4 +1086,5 @@ __all__ = [
     "bounded_selected_run_fields",
     "build_selected_run_presentation",
     "normalize_presentation_tree",
+    "truncate_utf8",
 ]

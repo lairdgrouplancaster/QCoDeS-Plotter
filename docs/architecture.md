@@ -772,6 +772,13 @@ nor determines what a reader may query.
 `src/qplot/datahandling/readSQL.py` contains the cursor-based snapshot query
 path. Snapshot callers still use its dynamic cursor and QCoDeS-compatible
 operations; the trusted reader is not presented as a DB-API connection.
+`trusted_presentation.py` bounds UTF-8 prefixes and preserves complete characters
+for both selected-run fields and snapshot nodes. Each caller supplies its own
+byte budget and any additional text for opening a full value. Basic rows and
+parameter views use `run_metadata.bounded_dependency_names` for the same
+one-entry overflow probe and ordered deduplication after shortening. These
+labels have no role in constructing SQL identifiers.
+
 `run_metadata.py` owns shared bounded parameter/shape interpretation and derived
 run fields. Both readers use its observed-setpoint publication rules; trusted
 queries no longer import the snapshot reader to materialize primitive results.

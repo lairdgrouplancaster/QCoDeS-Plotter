@@ -7,6 +7,7 @@ from qcodes import Station
 from qcodes.parameters import ManualParameter
 from qcodes.utils.json_utils import NumpyJSONEncoder
 
+from qplot.datahandling.trusted_presentation import bounded_presentation_text
 from qplot.datahandling.trusted_snapshot import (
     TRUSTED_SNAPSHOT_LOAD_MORE_TEXT,
     TRUSTED_SNAPSHOT_MAX_DEPTH,
@@ -569,3 +570,13 @@ def test_handles_are_source_bound_and_page_and_value_work_are_cancellable() -> N
         first.source.page(first.root_handle, None, cancel_check=cancelled)
     with pytest.raises(InterruptedError, match="cancelled"):
         first.source.full_value(value_handle, cancel_check=cancelled)
+
+@pytest.mark.parametrize("over", [False, True])
+def test_snapshot_and_table_preserve_complete_utf8_characters_at_the_key_limit(over):
+    limit = TRUSTED_SNAPSHOT_MAX_NODE_KEY_BYTES
+    prefix = "k" * (limit - 4)
+    key = prefix + "\u20ac!" + ("!" if over else "")
+    view = normalize_trusted_snapshot(json.dumps({key: 1}))
+    expected = prefix + "..." if over else key
+    assert view.nodes[0].key == expected
+    assert bounded_presentation_text(key, limit=limit) == (expected, over)
