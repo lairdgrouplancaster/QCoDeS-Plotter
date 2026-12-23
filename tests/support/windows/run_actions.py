@@ -1,9 +1,10 @@
 """Idle database host for focused plot and control tests without a loader."""
 
 from qplot.windows._database_actions import DatabaseActionsMixin
+from tests._database_load_fakes import AvailabilityRecorder
 
 
-class RunActionHost:
+class RunActionHost(AvailabilityRecorder):
     _database_access_mode = None
     _loaded_database_instance = None
     _shutdown_started = False

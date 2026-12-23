@@ -278,8 +278,8 @@ file protection, cleanup and writer checkpoint progress after termination.
 
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 203 of the 234 application
-modules. The other 31 have individual reasons in `[tool.qplot.typing.deferred]`.
+The explicit mypy targets in `pyproject.toml` cover 209 of the 235 application
+modules. The other 26 have individual reasons in `[tool.qplot.typing.deferred]`.
 `follow_imports = "silent"` allows mypy to use imported types while suppressing
 diagnostics from modules outside the explicit targets; this is partial coverage,
 not a claim that every function is fully annotated.
@@ -573,7 +573,7 @@ check each controller's own policy.
 `test_run_selection.py` checks each operation of the main window's selected run
 and the invariants it keeps, without Qt. Window tests seed a selection with
 `seed_run_selection` from `tests/support/windows/run_selection.py`, which
-restores the named fields without closing a dataset or moving the fence, and
+restores the named fields and advances the fence without closing a dataset, and
 read it back through `window.run_selection`.
 
 Database-loading lifecycle tests have two boundaries:

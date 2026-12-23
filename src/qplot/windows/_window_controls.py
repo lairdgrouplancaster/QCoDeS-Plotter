@@ -29,7 +29,7 @@ def sync_close_all_plots_actions(window):
         action = getattr(window, name, None)
         if action is not None:
             action.setEnabled(enabled)
-    sync_controls = getattr(window, "_sync_database_generation_controls", None)
+    sync_controls = getattr(window, "sync_database_actions", None)
     if callable(sync_controls):
         sync_controls()
 

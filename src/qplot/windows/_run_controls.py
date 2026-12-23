@@ -74,10 +74,10 @@ if TYPE_CHECKING:
         exportDatabaseAction: QtGui.QAction
         exportSelectedRunsAction: QtGui.QAction
         exportSelectedDatabaseAction: QtGui.QAction
+        generateTestDatabaseAction: QtGui.QAction
 
-        def _sync_database_generation_controls(self) -> None: ...
+        def sync_database_actions(self) -> None: ...
         def updateSelected(self, guid: str) -> None: ...
-        def _database_generation_transaction_blocks_path(self, database_path: str | None = ...) -> bool: ...
         def refreshMain(self, automatic: bool = ..., *, retry_preview: bool = ...) -> None: ...
         def closeAll(self) -> None: ...
 else:
@@ -251,9 +251,9 @@ class RunControlsMixin(_RunControlsBase):
         self.RunList = RunList(config=self.config)
         self.RunList.selected.connect(self.updateSelected)
         self.RunList.nonSingleSelection.connect(self.clear_non_single_run_selection)
-        self.RunList.itemSelectionChanged.connect(self._sync_database_generation_controls)
-        self.run_idBox.textChanged.connect(self._sync_database_generation_controls)
-        self.measurementBox.textChanged.connect(self._sync_database_generation_controls)
+        self.RunList.itemSelectionChanged.connect(self.sync_database_actions)
+        self.run_idBox.textChanged.connect(self.sync_database_actions)
+        self.measurementBox.textChanged.connect(self.sync_database_actions)
         self.RunList.plot.connect(self.openPlot)
         self.RunList.previewPlotRequested.connect(self.open_run_preview_plot)
         self.RunList.previewExportRequested.connect(self.export_run_preview_csv)
@@ -313,7 +313,7 @@ class RunControlsMixin(_RunControlsBase):
         for button in buttons:
             button.setFixedWidth(width)
 
-    def _sync_available_actions(self, reads_enabled: bool) -> None:
+    def apply_database_availability(self, *, reads_enabled: bool, generation_enabled: bool) -> None:
         """Enable commands only when their database or run target is available."""
         has_database = self._committed_refresh_database_instance() is not None
         database_ready = reads_enabled and has_database
@@ -351,6 +351,7 @@ class RunControlsMixin(_RunControlsBase):
                 else:
                     control.setEnabled(enabled)
 
+        enable(generation_enabled, self.generateTestDatabaseAction)
         enable(database_ready, self.RunList, self.copyDatabasePathButton, self.databaseInfoButton,
                self.openDatabaseFolderButton, self.openDatabaseFolderAction, self.exportDatabaseAction,
                self.autoPlotBox)
@@ -455,7 +456,7 @@ class RunControlsMixin(_RunControlsBase):
         Show the empty prompt while no runs are available.
 
         """
-        self._sync_database_generation_controls()
+        self.sync_database_actions()
         frame = getattr(self, "emptyStateFrame", None)
         if frame is None:
             return
@@ -821,7 +822,7 @@ class RunControlsMixin(_RunControlsBase):
 
 
     def _run_table_view_changed(self):
-        if self._database_generation_transaction_blocks_path():
+        if not self.database_generation_read_allowed(notify=False):
             return
         prioritize_details = getattr(self, "_prioritize_database_detail_runs", None)
         if callable(prioritize_details):
@@ -830,7 +831,7 @@ class RunControlsMixin(_RunControlsBase):
 
 
     def _prioritize_preview_runs(self, run_ids=None):
-        if self._database_generation_transaction_blocks_path():
+        if not self.database_generation_read_allowed(notify=False):
             return
         if self._database_access_mode == TRUSTED_LIVE_MODE:
             derived_bridge = getattr(self, "_trusted_derived_bridge", None)

@@ -43,7 +43,7 @@ from qplot.windows._reader_retirement import ReaderRetirement
 from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
 from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows._widgets import treeWidgets
-from tests._database_load_fakes import seed_load
+from tests._database_load_fakes import AvailabilityRecorder, seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.fences import advance_to
 from tests.support.windows.dataset_registry import registry_for
@@ -108,7 +108,7 @@ class _RefreshPublicationSource:
         self.rejections.append(error)
 
 
-class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
+class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin, AvailabilityRecorder):
     def __init__(self, accepted_instance=None) -> None:
         seed_refresh(self, generation=7)
         seed_refresh(self, active=True)
@@ -643,7 +643,7 @@ class _SelectionBridge:
         pass
 
 
-class _SelectionHarness(database_actions.DatabaseActionsMixin):
+class _SelectionHarness(database_actions.DatabaseActionsMixin, AvailabilityRecorder):
     _shutdown_started = False
     _shutdown_ready = False
 
@@ -1396,7 +1396,7 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
             channel.active = True
             channel.instance = accepted if worker_instance_bound else None
 
-        def _apply_database_detail_batch(self, runs) -> None:
+        def apply_database_detail_batch(self, runs) -> None:
             self.applied.append(dict(runs))
             self.RunList.visible = dict(runs)
             replacement_wal.replace(wal_path)
@@ -1787,7 +1787,7 @@ def test_trusted_service_accepts_exact_shm_appearing_during_open():
     service = _FakeService(pre_open)
     harness = _LifecycleHarness(post_open, service)
 
-    assert harness._active_trusted_service_for_instance(post_open) is service
+    assert harness.active_trusted_service_for_instance(post_open) is service
 
 
 def test_pending_load_accepts_shm_then_wal_appearing_during_publication():

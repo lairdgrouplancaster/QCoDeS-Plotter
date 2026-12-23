@@ -10,9 +10,11 @@ widgets, configuration, worker pool and error/status presentation as well.
 import os
 import stat
 import threading
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from time import monotonic
+from typing import TYPE_CHECKING
 
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
@@ -201,7 +203,16 @@ class TestDatabaseGenerationWorker(QtCore.QRunnable):
                     break
 
 
-class SyntheticDatabaseActionsMixin:
+if TYPE_CHECKING:
+    from ._database_actions import DatabaseActionsMixin
+
+    class _SyntheticDatabaseBase(DatabaseActionsMixin):
+        testDatabaseGenerationThreadPool: QtCore.QThreadPool
+else:
+    _SyntheticDatabaseBase = object
+
+
+class SyntheticDatabaseActionsMixin(_SyntheticDatabaseBase):
     """User-requested synthetic generation composed into the main window."""
 
     database_generation: DatabaseGeneration
@@ -215,9 +226,10 @@ class SyntheticDatabaseActionsMixin:
     def open_bundled_test_database_csv_folder(self):
         """Open the installed CSV templates for inspection in the file manager."""
         try:
-            directory = os.fspath(
-                resources.files("qplot").joinpath("resources", "testdata")
-            )
+            templates = resources.files("qplot").joinpath("resources", "testdata")
+            if not isinstance(templates, os.PathLike):
+                raise FileNotFoundError(str(templates))
+            directory = os.fspath(templates)
             if not os.path.isdir(directory):
                 raise FileNotFoundError(directory)
             if not QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(directory)):
@@ -336,9 +348,7 @@ class SyntheticDatabaseActionsMixin:
             ):
                 write_export_atomically(
                     destination,
-                    lambda temporary, data=content: _write_export_bytes(
-                        temporary, data
-                    ),
+                    partial(_write_export_bytes, content=content),
                 )
             output_paths = tuple(
                 Path(destination.filename) for destination in destinations
@@ -427,7 +437,7 @@ class SyntheticDatabaseActionsMixin:
             service for service in self.reader_retirement.services
             if service.database_instance.resolved_path == resolved_path
         )
-        self._sync_database_generation_controls()
+        self.sync_database_actions()
         if not self.database_generation.is_current(token):
             return
         worker = TestDatabaseGenerationWorker(
@@ -579,7 +589,7 @@ class SyntheticDatabaseActionsMixin:
         if view is not None:
             self._resume_test_database_generation_recovery()
         elif guarded or not current_matches or self._database_load_active:
-            self._sync_database_generation_controls()
+            self.sync_database_actions()
         elif replaced:
             self._reload_replaced_database(database_path)
         else:

@@ -233,6 +233,8 @@ files = [
     "src/qplot/windows/_reader_retirement.py",
     "src/qplot/windows/_database_generation.py",
     "src/qplot/windows/_database_load_state.py",
+    "src/qplot/windows/_database_actions.py",
+    "src/qplot/windows/_test_database.py",
     "src/qplot/windows/_database_load_controller.py",
     "src/qplot/windows/_database_load_ui.py",
     "src/qplot/windows/_database_refresh_controller.py",
@@ -396,7 +398,6 @@ disable_error_code = ["method-assign"]
 "src/qplot/windows/_appearance_feedback.py" = "Appearance mixin requires a typed widget host before checking dynamic attributes."
 "src/qplot/windows/_appearance_layout.py" = "Appearance layout mixin requires a typed widget host before checking dynamic attributes."
 "src/qplot/windows/_csv_filenames.py" = "CSV naming consumes loosely typed dataset metadata; define its metadata input contract."
-"src/qplot/windows/_database_actions.py" = "Main-window database mixin still needs host contracts for detail scheduling and source replacement."
 "src/qplot/windows/_database_export.py" = "Export UI needs a typed host coordinated with database export worker contracts."
 "src/qplot/windows/_dataset_statistics.py" = "Statistics UI consumes heterogeneous worker results; type the statistics payload and host together."
 "src/qplot/windows/_display_precision.py" = "Precision mixin requires typed plot-axis and settings attributes on its host."
@@ -409,5 +410,4 @@ disable_error_code = ["method-assign"]
 "src/qplot/windows/_plot_status.py" = "Status mixin needs a typed host for current dataset and Qt status widgets."
 "src/qplot/windows/_plot_tiling.py" = "Tiling needs typed MDI window and geometry collections."
 "src/qplot/windows/_status.py" = "Main-window status mixin needs typed widget and lifecycle state attributes."
-"src/qplot/windows/_test_database.py" = "Generation UI needs a typed host covering generation jobs, settings and publication callbacks."
 "src/qplot/windows/_trace_snap_geometry.py" = "Trace snapping needs explicit numerical geometry and curve input types."

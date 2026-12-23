@@ -12,7 +12,15 @@ class PreviewPublicationGate:
         return previous
 
 
-class LoadObservations:
+class AvailabilityRecorder:
+    """Record control state for lifecycle doubles with no command widgets."""
+
+    def apply_database_availability(self, *, reads_enabled, generation_enabled):
+        self.reads_enabled = reads_enabled
+        self.generation_enabled = generation_enabled
+
+
+class LoadObservations(AvailabilityRecorder):
     """Expose the same read-only load observations on focused window doubles."""
 
     from qplot.windows._database_actions import DatabaseActionsMixin as _Actions

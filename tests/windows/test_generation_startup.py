@@ -86,7 +86,7 @@ def test_generation_start_failure_restores_loaded_view(tmp_path, monkeypatch, fa
         assert not replacement_wal_is_quarantined(database_path)
         assert not window.database_generation.active
         assert window.database_generation.worker is None
-        assert not window._database_generation_transaction_blocks_path(database_path)
+        assert window.database_generation_read_allowed(database_path, notify=False)
         assert window.generateTestDatabaseAction.isEnabled()
         assert window.monitor.isActive()
         assert window.monitor.interval() == 2400

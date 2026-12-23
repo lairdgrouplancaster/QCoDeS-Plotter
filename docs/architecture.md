@@ -145,6 +145,10 @@ gate. The same generation admission decision controls the command and its
 checks before and after review. The accepted `DatabaseInstance` is the sole
 source of the loaded main file identity.
 
+Refresh and detail adapters call the window's typed publication methods.
+They do not select a mixin implementation or reach through a controller to
+change its state.
+
 `windows/_file_manager.py` owns file revelation in Finder or the platform file
 manager. Both generation and diagnostic-log actions use it, so Help no longer
 imports the database controller to reveal a log file.
@@ -296,6 +300,9 @@ operations where a pending load alone need not prevent access. Controls,
 shortcuts, deferred launches and export submissions use the same admission
 decision. Approval dialogs can change the active source, so export repeats
 admission after the dialog and retains independent source validation.
+`sync_database_actions` supplies read and generation decisions to
+`RunControlsMixin.apply_database_availability`. Only the controls combine
+those decisions with the current target to enable buttons and commands.
 
 `RunList.item_for_run_id` and `metadata_for_id` resolve one loaded row for the
 typed run, its controls, plots and raw exports. A selected launch keeps the

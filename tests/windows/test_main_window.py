@@ -1683,7 +1683,7 @@ class OptionsMenuTestCase(unittest.TestCase):
 
     class Harness(qtw.QMainWindow):
         initMenu = main_window.MainWindow.initMenu
-        _sync_database_generation_controls = main_window.MainWindow._sync_database_generation_controls
+        sync_database_actions = main_window.MainWindow.sync_database_actions
 
         def __init__(self):
             super().__init__()
@@ -2930,6 +2930,10 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             return self.values[key]
 
     class Harness(database_actions.DatabaseActionsMixin, RunActionHost, QtCore.QObject):
+        def apply_database_availability(self, *, reads_enabled, generation_enabled):
+            for button in (self.refreshDatabaseButton, self.databaseInfoButton):
+                button.setEnabled(reads_enabled)
+
         _sync_empty_state = main_window.MainWindow._sync_empty_state
         _sync_no_database_empty_state = (
             main_window.MainWindow._sync_no_database_empty_state

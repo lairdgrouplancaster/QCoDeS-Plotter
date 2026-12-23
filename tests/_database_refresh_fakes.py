@@ -2,9 +2,10 @@
 
 
 from qplot.windows._database_actions import DatabaseActionsMixin
+from tests._database_load_fakes import AvailabilityRecorder
 
 
-class RefreshObservations(DatabaseActionsMixin):
+class RefreshObservations(DatabaseActionsMixin, AvailabilityRecorder):
     """Use the real publication methods and observations on focused doubles."""
 
     _shutdown_started = False

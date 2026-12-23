@@ -58,6 +58,9 @@ class GuiHarness(DatabaseActionsMixin, SyntheticDatabaseActionsMixin, qtw.QWidge
         self.testDatabaseGenerationThreadPool = ImmediateThreadPool()
         self.generateTestDatabaseAction = QtGui.QAction(self)
 
+    def apply_database_availability(self, *, reads_enabled, generation_enabled):
+        self.generateTestDatabaseAction.setEnabled(generation_enabled)
+
     def _prepare_test_database_replacement(self, path):
         self.releases.append(path)
         self.database_generation.release(
@@ -403,7 +406,7 @@ def test_generation_start_failure_recovers_controller_and_preserves_files(
                 str(database_path), force=True, generation_recovery=True,
             )
             assert harness.database_generation.replacement.outcome == "recovering-original"
-            assert harness._database_generation_transaction_blocks_path(database_path)
+            assert not harness.database_generation_read_allowed(database_path, notify=False)
         else:
             harness.load_file.assert_not_called()
             assert harness.generateTestDatabaseAction.isEnabled()

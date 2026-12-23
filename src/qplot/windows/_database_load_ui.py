@@ -14,13 +14,13 @@ from ._database_load_state import DatabaseLoadSession
 if TYPE_CHECKING:
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 
-    from .main import MainWindow
+    from ._database_actions import DatabaseActionsMixin
 
 
 class DatabaseLoadUi:
     """All widget access and Qt signal connections stay on the GUI side."""
 
-    def __init__(self, window: MainWindow) -> None:
+    def __init__(self, window: DatabaseActionsMixin) -> None:
         self.window = window
 
     def create_worker(self, generation: int, session: DatabaseLoadSession) -> DatabaseLoadWorker:

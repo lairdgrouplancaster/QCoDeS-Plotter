@@ -94,7 +94,7 @@ class DatabaseDetailUi:
         set_run_metadata_loading(self.window, guids, columns=columns, run_ids=run_ids, loading=loading)
 
     def can_publish(self, path: str) -> bool:
-        from ._database_actions import DatabaseActionsMixin, _database_paths_equal
+        from ._database_actions import _database_paths_equal
 
         window = self.window
         return bool(
@@ -102,20 +102,18 @@ class DatabaseDetailUi:
             and not getattr(window, "_shutdown_ready", False)
             and getattr(window, "_database_access_mode", None) != TRUSTED_LIVE_MODE
             and _database_paths_equal(path, window.fileTextbox.text())
-            and not DatabaseActionsMixin._database_generation_transaction_blocks_path(window, path)
+            and window.database_generation_read_allowed(path, notify=False)
         )
 
     def source_current(
         self, path: str, instance: DatabaseInstance | None, *, after_publication: bool = False,
     ) -> bool:
-        from ._database_actions import DatabaseActionsMixin
-
-        return not DatabaseActionsMixin._reload_if_worker_database_instance_changed(
-            self.window, path, instance, discard_stale_publication=after_publication,
+        return not self.window.reload_if_worker_database_instance_changed(
+            path, instance, discard_stale_publication=after_publication,
         )
 
     def publish(self, runs: RunMetadata) -> None:
-        self.window._apply_database_detail_batch(runs)
+        self.window.apply_database_detail_batch(runs)
 
     def show_status(self, message: str, timeout: int) -> None:
         self.window.show_status(message, timeout)

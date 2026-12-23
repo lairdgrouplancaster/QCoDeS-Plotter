@@ -220,7 +220,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
     _shutdown_started = False
     _shutdown_ready = False
 
-    def _sync_available_actions(self, reads_enabled):
+    def apply_database_availability(self, *, reads_enabled, generation_enabled):
         for control in (self.refreshDatabaseButton, self.databaseInfoButton, self.RunList, self.infoBox):
             control.setEnabled(reads_enabled)
 

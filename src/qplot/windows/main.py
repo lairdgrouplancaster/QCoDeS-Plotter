@@ -164,8 +164,8 @@ class DatabasePathLineEdit(qtw.QLineEdit):
 
 
 class MainWindow(
-    DatabaseActionsMixin,
     SyntheticDatabaseActionsMixin,
+    DatabaseActionsMixin,
     RunControlsMixin,
     PlotActionsMixin,
     qtw.QMainWindow,
@@ -261,7 +261,6 @@ class MainWindow(
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setInterval(25)
         self._shutdown_timer.timeout.connect(self._finish_deferred_shutdown)
-        self.localLastFile = None
         self.startup_database_path = startup_database_path
         
         # Set GUI color and style from user choice in qplot.configuration.themes
@@ -285,7 +284,7 @@ class MainWindow(
         ))
         self._trusted_derived_bridge = TrustedDerivedQtBridge(self)
         self.initShortcuts()
-        self.startupDatabaseTimer = QtCore.QTimer(self)
+        self.startupDatabaseTimer: QtCore.QTimer = QtCore.QTimer(self)
         self.startupDatabaseTimer.setSingleShot(True)
         self.startupDatabaseTimer.timeout.connect(self.load_startup_database)
         
@@ -380,7 +379,7 @@ class MainWindow(
         export_database_action.triggered.connect(lambda: export_database(self))
         fileMenu.addAction(export_database_action)
         self.exportDatabaseAction = export_database_action
-        fileMenu.aboutToShow.connect(self._sync_database_generation_controls)
+        fileMenu.aboutToShow.connect(self.sync_database_actions)
         exports_progress = create_action("exports.show", self)
         exports_progress.triggered.connect(self.show_csv_exports)
         fileMenu.addAction(exports_progress)

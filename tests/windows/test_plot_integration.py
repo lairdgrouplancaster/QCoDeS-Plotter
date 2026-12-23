@@ -2980,7 +2980,7 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         )
         assert window.generate_test_database_from_csv()
         wait_for(worker_entered.is_set)
-        assert window._database_generation_transaction_blocks_path(database_path)
+        assert not window.database_generation_read_allowed(database_path, notify=False)
         assert window.testDatabaseGenerationThreadPool.activeThreadCount() == 1
         assert_same_path_generation_consumers_released(window)
 
@@ -3181,8 +3181,8 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         wait_for(lambda: not window.database_generation.active)
         assert window.fileTextbox.text() == str(owned_path)
         assert window.database_generation.replacement.outcome == "replacement"
-        assert window._database_generation_transaction_blocks_path(owned_path)
-        assert not window._database_generation_transaction_blocks_path(unrelated_path)
+        assert not window.database_generation_read_allowed(owned_path, notify=False)
+        assert window.database_generation_read_allowed(unrelated_path, notify=False)
 
         release_load_pool.set()
         wait_for(
@@ -3204,8 +3204,8 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         )
         unrelated_metadata = next(iter(window.RunList.all_run_metadata().values()))
         assert unrelated_metadata["result_count"] == 3
-        assert not window._database_generation_transaction_blocks_path(owned_path)
-        assert not window._database_generation_transaction_blocks_path(unrelated_path)
+        assert window.database_generation_read_allowed(owned_path, notify=False)
+        assert window.database_generation_read_allowed(unrelated_path, notify=False)
         assert window.refreshDatabaseButton.isEnabled()
         assert window.databaseInfoButton.isEnabled()
         assert window.RunList.isEnabled()

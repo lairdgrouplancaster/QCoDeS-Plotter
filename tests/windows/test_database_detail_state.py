@@ -25,7 +25,7 @@ class DetailWindow(DatabaseActionsMixin, QtCore.QObject):
         self.RunList = run_list
         self.databaseLoadThreadPool = SimpleNamespace(start=submit)
 
-    def _apply_database_detail_batch(self, runs):
+    def apply_database_detail_batch(self, runs):
         self.RunList.updateRuns(runs)
 
     def show_status(self, *_args):

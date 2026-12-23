@@ -24,7 +24,7 @@ from ._database_load_controller import AcceptedDatabaseLoad
 from ._signal_blocking import blocked_signals
 
 if TYPE_CHECKING:
-    from .main import MainWindow
+    from ._database_actions import DatabaseActionsMixin
 
 
 class _PublicationAborted(RuntimeError):
@@ -43,7 +43,7 @@ class DatabaseLoadPublication:
 
     def __init__(
         self,
-        window: MainWindow,
+        window: DatabaseActionsMixin,
         result: AcceptedDatabaseLoad,
         *,
         observe_instance: Callable[[str], DatabaseInstance],
@@ -104,7 +104,7 @@ class DatabaseLoadPublication:
                 else:
                     self.state = PublicationState.ABORTED
         finally:
-            self.window._sync_database_generation_controls()
+            self.window.sync_database_actions()
 
     def _run_view_transaction(self) -> None:
         window = self.window
@@ -120,7 +120,7 @@ class DatabaseLoadPublication:
             window._cancel_database_info()
             if self.derived_bridge is not None:
                 self.derived_bridge.suspend_publications()
-            window._sync_database_generation_controls()
+            window.sync_database_actions()
             try:
                 self._stage_and_commit()
             except _PublicationAborted:

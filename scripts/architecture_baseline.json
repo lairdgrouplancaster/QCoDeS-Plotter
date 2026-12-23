@@ -125,26 +125,26 @@
   },
   "src/qplot/windows/_database_actions.py": {
     "foreign-private-access": 1,
-    "self-getattr-default": 32,
+    "self-getattr-default": 29,
     "self-hasattr": 5
   },
   "src/qplot/windows/_database_detail_state.py": {
     "foreign-private-access": 1
   },
   "src/qplot/windows/_database_detail_ui.py": {
-    "foreign-private-access": 7
+    "foreign-private-access": 4
   },
   "src/qplot/windows/_database_export.py": {
     "foreign-private-access": 5
   },
   "src/qplot/windows/_database_load_publication.py": {
-    "foreign-private-access": 15
+    "foreign-private-access": 13
   },
   "src/qplot/windows/_database_load_ui.py": {
     "foreign-private-access": 14
   },
   "src/qplot/windows/_database_refresh_ui.py": {
-    "foreign-private-access": 12
+    "foreign-private-access": 6
   },
   "src/qplot/windows/_dataset_statistics.py": {
     "cross-package-private-import": 1
@@ -357,7 +357,7 @@
     "foreign-private-access": 5
   },
   "src/qplot/windows/_window_controls.py": {
-    "foreign-private-access": 13
+    "foreign-private-access": 12
   },
   "src/qplot/windows/main.py": {
     "cross-package-private-import": 2,
