@@ -500,3 +500,14 @@ def test_large_record_keeps_gui_responsive_through_whole_measurement_statistics(
         assert ticks
         assert rows["Data"] == "300000 finite values of 300000 recorded samples"
         assert rows["Average"] == plot.formatNum(149999.5)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32, np.int64])
+def test_signed_adc_rail_in_both_ranges(dtype):
+    limits = np.iinfo(dtype)
+    for low in (limits.min, limits.min + 1):
+        values = np.array([low, -1, 1, limits.max], dtype=dtype)
+        text = dataset_statistics_text({"x": values, "signal": values}, "signal", setpoint_names=("x",))
+        expected = f"{low:.2e}" if low <= -1000 else str(low)
+        assert text.count(f"{expected} to ") == 2
+        assert f"Min: {expected}" in text

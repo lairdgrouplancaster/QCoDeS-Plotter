@@ -2423,3 +2423,10 @@ class RunListTooltipTestCase(unittest.TestCase):
             self.assertTrue(run_list.isSortingEnabled())
         finally:
             treeWidgets.isfile = old_isfile
+
+
+def test_planned_trace_shows_count_even_when_shape_duplicates_plan():
+    for acquired in (0, 3, 13):
+        metadata = dict(setpoint_shape=[4], setpoint_count=4, setpoint_shape_source="planned",
+                        read_setpoint_count=acquired)
+        assert treeWidgets.format_point_count(metadata) == f"{acquired} acquired / 4 planned"

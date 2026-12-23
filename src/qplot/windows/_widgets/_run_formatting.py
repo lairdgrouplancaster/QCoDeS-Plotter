@@ -354,9 +354,6 @@ def format_point_count(metadata):
             shape_parts = ""
 
         duplicate_count = one_dimensional_duplicate_point_count(metadata, shape_values)
-        if duplicate_count is not None:
-            return duplicate_count
-
         if (
             acquired is not None
             and expected
@@ -364,9 +361,13 @@ def format_point_count(metadata):
             and acquired != expected
         ):
             try:
+                if duplicate_count is not None:
+                    return f"{int(acquired):,} acquired / {duplicate_count} planned"
                 return f"{int(acquired):,} / {int(expected):,} = {shape_parts}"
             except (TypeError, ValueError):
                 pass
+        if duplicate_count is not None:
+            return duplicate_count
         if expected:
             return f"{int(expected):,} = {shape_parts}"
         if shape_parts:
