@@ -68,7 +68,7 @@ def test_coordinate_precision_check_remains_cancellable(tmp_path, monkeypatch):
         original_check = worker.processing._check_cancelled
         monkeypatch.setattr(worker.processing, "_check_cancelled", cancel_after_unique)
         with pytest.raises(worker_module.PlotWorkCancelled):
-            worker.processing._float_heatmap_coordinates(np.array([2**53, 2**53 + 4]), "fast")
+            worker.processing.checked_coordinates(np.array([2**53, 2**53 + 4]), "fast")
 
 
 @pytest.mark.parametrize("unsigned", [False, True])
@@ -120,7 +120,7 @@ def test_numpy_object_scalar_comparison_cannot_hide_coordinate_collision(tmp_pat
         worker = coordinate_worker(dataset)
         values = np.array([np.int64(2**53 + 1), np.float64(2**53)], dtype=object)
         with pytest.raises(ValueError, match="coordinate precision"):
-            worker.processing._float_heatmap_coordinates(values, "fast")
+            worker.processing.checked_coordinates(values, "fast")
 
 
 @pytest.mark.parametrize("route", ["buffered", "grouped", "trusted"])

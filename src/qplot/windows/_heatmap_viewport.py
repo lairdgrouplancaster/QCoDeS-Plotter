@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from math import isfinite
 from sys import float_info
 from typing import Protocol
+
+from qplot.tools.heatmap_geometry import full_axis_ranges
 
 from ._plot_publication import PublicationOutcome, RefreshPublication
 
@@ -21,18 +22,11 @@ class AxisRanges:
 
     @classmethod
     def normalise(cls, ranges: Mapping[str, tuple[float, float]] | None) -> AxisRanges | None:
-        if ranges is None:
+        try:
+            bounds = full_axis_ranges(ranges)
+        except OverflowError:
             return None
-        axes = []
-        for axis in ("x", "y"):
-            try:
-                low, high = sorted(float(value) for value in ranges[axis])
-            except (KeyError, TypeError, ValueError, OverflowError):
-                return None
-            if not (isfinite(low) and isfinite(high)) or low == high:
-                return None
-            axes.append((low, high))
-        return cls(*axes)
+        return cls(**bounds) if bounds is not None else None
 
     def as_dict(self) -> dict[str, tuple[float, float]]:
         return {"x": self.x, "y": self.y}

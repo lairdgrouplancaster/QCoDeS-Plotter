@@ -121,8 +121,8 @@ def test_both_infinity_signs_do_not_erase_valid_signal_samples(tmp_path, monkeyp
             worker = make_worker(dataset, max_full_heatmap_points=2, heatmap_axis_ranges=ranges)
             run_worker(worker)
             np.testing.assert_array_equal(worker.dataGrid, [[3, np.nan], [np.nan, 6]])
-            assert worker._heatmap_aggregated_source_rows == 3
-            assert worker._heatmap_source_info["estimated_range_rows"] == 3
+            assert worker.processing.heatmap_read.aggregated == 3
+            assert worker.processing.heatmap_read.matching == 3
             assert worker.loaded_point_count == 2
 
 
@@ -142,7 +142,7 @@ def test_sql_finite_predicate_includes_float64_extrema(tmp_path, monkeypatch, co
         assert worker._sql_connection is None
         expected = [[-extrema, np.nan], [np.nan, extrema]] if column == "signal" else [[2, np.nan], [np.nan, 4]]
         np.testing.assert_array_equal(worker.dataGrid, expected)
-        assert worker._heatmap_aggregated_source_rows == 2
+        assert worker.processing.heatmap_read.aggregated == 2
         for axis, name in worker.axes_dict.items():
             np.testing.assert_array_equal(worker.axis_data[axis], [-extrema, extrema] if name == column else [0, 1])
 
@@ -191,15 +191,16 @@ def test_nonfinite_samples_are_excluded_before_sql_means_and_bounds(
             run_worker(worker)
             assert worker.aggregated_heatmap_source == (mode != "raw")
             assert worker.total_point_count_estimate == 18
-            assert worker._heatmap_source_info["row_count"] == 18
-            assert worker._heatmap_source_info["estimated_range_rows"] == 12
+            assert worker.processing.heatmap_read.rows == 18
+            assert worker.processing.heatmap_read.matching == 12
             np.testing.assert_array_equal(worker.dataGrid, expected)
             for axis in ("x", "y"):
                 np.testing.assert_array_equal(worker.axis_data[axis], [0.5, 2.5] if binned else np.arange(4))
             assert worker.loaded_point_count == (3 if binned else 11 if mode != "raw" else 12)
             if mode != "raw":
-                assert worker._heatmap_aggregated_source_rows == 12
-                assert worker._spatial_heatmap_source_unique_counts == (4, 4)
+                assert worker.processing.heatmap_read.aggregated == 12
+                info = worker.heatmap_downsample_info
+                assert (info["unique_x_count"], info["unique_y_count"]) == (4, 4)
                 if binned:
                     assert worker.heatmap_downsample_info["empty_bins_filled"] is False
         np.testing.assert_array_equal(workers[0].dataGrid, workers[1].dataGrid)

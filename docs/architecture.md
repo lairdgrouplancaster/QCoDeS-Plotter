@@ -1486,6 +1486,20 @@ captures parameter metadata and numerical limits; `PlotProcessingInput` carries
 acquired arrays, write counts and planned shape. A cancellation callback keeps
 the numerical component independently executable and testable.
 
+`HeatmapRead` distinguishes acquired, matching and averaged counts.
+`SpatialHeatmap` carries the axes, occupied cell indices, cardinalities,
+their exactness and the observed bounds together. Grouped SQLite reads,
+trusted pages and streamed arrays pass these to `PlotProcessor`. It owns
+the singleton widths, source extent, gridding and final resolution report.
+The processor also resets complex cursor storage and its byte count together
+at each new pass. Workers never need its private containers.
+
+`heatmap_geometry.axis_bounds` orders and validates each constrained axis.
+A crop can supply just one axis. Both the viewport and the full extent use
+`full_axis_ranges` to require a complete pair. A conversion overflow rejects
+a viewport observation and propagates from a requested read, so the reader
+cannot silently expand an unrepresentable crop.
+
 The worker feeds streamed heatmap chunks through the same numerical helpers,
 retaining ownership of cursor iteration and bounded read transactions. Volume
 workers also use the processor for shared coordinate and transform calculations.

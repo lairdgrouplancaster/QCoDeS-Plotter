@@ -106,7 +106,7 @@ def test_arrays_from_values_rejects_the_named_complex_coordinate(complex_axis):
     coordinates["slow" if complex_axis == "fast" else "fast"] = np.arange(3)
 
     with pytest.raises(ValueError, match=complex_axis):
-        worker.processing._arrays_from_values(
+        worker.processing.heatmap_samples(
             coordinates["fast"],
             coordinates["slow"],
             np.arange(3),

@@ -62,17 +62,18 @@ def test_oversized_legacy_budget_cannot_allocate_an_unbounded_grid():
     from qplot.tools.operation_registry import OperationExecutionError
 
     worker = narrow_worker(max_heatmap_grid_cells=2_000_000_000)
-    assert worker.processing._bounded_grid_shape(2000, 100) == (2000, 100)
+    assert worker.processing.bounded_heatmap_shape(2000, 100) == (2000, 100)
     with pytest.raises(OperationExecutionError, match="aggregation memory budget"):
-        worker.processing._bounded_grid_shape(100000, 100000)
+        worker.processing.bounded_heatmap_shape(100000, 100000)
 
 
 @pytest.mark.parametrize("grid_budget, expected", [(4, True), (25, False)])
 def test_grid_report_distinguishes_display_budget_from_a_smaller_point_cap(grid_budget, expected):
     worker = narrow_worker(max_heatmap_grid_cells=grid_budget)
     axis = np.arange(5, dtype=float)
-    worker.processing._heatmap_grid_from_arrays(axis, axis, axis, max_cells=4)
-    info = worker.processing._heatmap_downsample_info()
+    worker.processing.grid_heatmap(axis, axis, axis, max_cells=4)
+    worker.processing.finish_heatmap_read()
+    info = worker.heatmap_downsample_info
     assert info["grid_binned"]
     assert info["grid_cell_limit_reached"] is expected
 
@@ -90,7 +91,7 @@ def test_narrow_heatmap_keeps_coordinates_and_values(streaming, monkeypatch):
         monkeypatch.setattr(worker, "_array_heatmap_chunks",
                             lambda conn: (chunk for chunk in [(values.size, arrays)]))
         arrays = worker._read_array_heatmap_arrays(None)
-    xa, ya, grid = worker.processing._heatmap_grid_from_arrays(*arrays)
+    xa, ya, grid = worker.processing.grid_heatmap(*arrays)
     np.testing.assert_array_equal(xa, x[0])
     np.testing.assert_array_equal(ya, y[:, 0])
     np.testing.assert_array_equal(grid, values)
@@ -106,12 +107,14 @@ def test_streaming_coordinate_tracking_has_its_own_bound(monkeypatch):
     monkeypatch.setattr(worker, "_array_heatmap_chunks",
                         lambda conn: (chunk for chunk in [(2000, arrays)]))
     grouped = worker._read_array_heatmap_arrays(None)
-    assert worker._array_heatmap_cardinality_exact == (False, True)
-    assert worker._spatial_heatmap_axes[0].size == 5
     # The lower bound on the coordinate count equals the displayed width,
     # but the axis contains spatial bins rather than recorded coordinates.
-    worker.processing._heatmap_grid_from_arrays(*grouped)
-    assert worker.processing._heatmap_downsample_info()["grid_binned"]
+    x_axis, _, _ = worker.processing.grid_heatmap(*grouped)
+    assert x_axis.size == 5
+    worker.processing.finish_heatmap_read()
+    info = worker.heatmap_downsample_info
+    assert info["unique_x_count"] is None and info["unique_y_count"] == 1
+    assert info["grid_binned"]
 
 
 @pytest.mark.parametrize("transpose", [False, True])

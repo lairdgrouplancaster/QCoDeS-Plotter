@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from qplot.datahandling.complex_data import (
     ComplexSamples,
@@ -30,17 +31,19 @@ from qplot.tools.general import data2matrix
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
     MAX_AGGREGATED_HEATMAP_CELLS,
+    axis_bounds,
     canonicalize_heatmap_data,
+    full_axis_ranges,
     spatial_singleton_spans,
 )
 from qplot.tools.heatmap_gridding import (
+    BinMeans,
     PlannedAxisGrouping,
     PlannedAxisGroups,
     bin_means,
     binned_grid,
     choose_bin_shape,
     planned_axis_groupings,
-    spatial_bin_indices,
     unique_coordinate_grid,
 )
 from qplot.tools.operation_registry import (
@@ -105,6 +108,28 @@ class PlotProcessingResult:
     # Per-axis outcome of binning read-back coordinates to the planned shape,
     # present only when an axis had more distinct coordinates than planned.
     heatmap_planned_binning: dict[str, Any] | None = None
+    aggregated_source_rows: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SpatialHeatmap:
+    """Geometry and occupied cell addresses from the same grouped read, in X/Y order."""
+
+    axes: tuple[np.ndarray, np.ndarray]
+    indices: tuple[np.ndarray, np.ndarray]
+    unique_counts: tuple[int, int]
+    bounds: tuple[tuple[float, float], tuple[float, float]]
+    cardinality_exact: tuple[bool, bool] = (True, True)
+
+
+@dataclass(frozen=True, slots=True)
+class HeatmapRead:
+    """Acquired, matching and averaged observations can have different counts."""
+
+    rows: int | None = None
+    matching: int | None = None
+    aggregated: int | None = None
+    sample_limit: int | None = None
 
 
 class PlotProcessor:
@@ -113,9 +138,6 @@ class PlotProcessor:
     axis_data: dict[str, np.ndarray]
     axis_param: dict[str, Any]
     dataGrid: np.ndarray
-    _spatial_heatmap_axes: tuple[np.ndarray, np.ndarray]
-    _spatial_heatmap_indices: tuple[np.ndarray, np.ndarray]
-    _spatial_heatmap_source_unique_counts: tuple[int, int]
 
     def __init__(
         self, spec: PlotProcessingSpec, *, cancelled: Callable[[], bool]
@@ -146,12 +168,31 @@ class PlotProcessor:
         self.heatmap_source_axis_ranges: dict | None = None
         self.heatmap_singleton_spans = DEFAULT_SINGLETON_SPANS
         self.heatmap_planned_binning: dict[str, Any] | None = None
-        self._heatmap_aggregated_source_rows: int | None = None
+        self._spatial: SpatialHeatmap | None = None
+        self._read = HeatmapRead()
         # Group counts that a SQL or streamed reader formed from the planned shape.
         self.streamed_planned_groups: tuple[int | None, int | None] | None = None
-        self._heatmap_source_info: dict[str, Any] = {}
         self._heatmap_grid_info: dict[str, Any] = {}
-        self._array_heatmap_cardinality_exact: tuple[bool, bool] = (True, True)
+
+    @property
+    def heatmap_read(self) -> HeatmapRead:
+        return self._read
+
+    def record_heatmap_read(self, read: HeatmapRead, *, spatial: SpatialHeatmap | None = None) -> None:
+        """Accept a buffered or grouped SQL read before assembling the display grid."""
+        self._read = read
+        self._spatial = spatial
+        self.sampled_heatmap_source = False
+        self.aggregated_heatmap_source = spatial is not None
+        if spatial is None:
+            return
+        self.heatmap_singleton_spans = spatial_singleton_spans(
+            spatial.axes, spatial.unique_counts, spatial.bounds,
+        )
+        full = full_axis_ranges(self.heatmap_full_axis_ranges)
+        if full is None and self.heatmap_axis_ranges is None and read.matching:
+            full = dict(zip(("x", "y"), spatial.bounds, strict=True))
+        self.heatmap_source_axis_ranges = full
 
     def _check_cancelled(self) -> None:
         if self.is_cancelled():
@@ -222,7 +263,7 @@ class PlotProcessor:
             and not self.sampled_heatmap_source
             and not self.aggregated_heatmap_source
         )
-        parts = getattr(self, "_complex_parts", None)
+        parts = self._complex_parts
         if parts:
             xs, ys, values = (
                 concatenate_record_samples([part[i] for part in parts])
@@ -234,7 +275,7 @@ class PlotProcessor:
                 values,
                 self.complex_mode,
             )
-            self._complex_parts = []
+            self.reset_complex_chunks()
         if (
             self.complex_samples is not None
             and len(self.complex_samples.coordinates) == 2
@@ -242,7 +283,7 @@ class PlotProcessor:
             self.complex_samples = self.complex_samples.bind_grid(
                 self.axis_data["x"],
                 self.axis_data["y"],
-                bounds=(self._grid_axis_bounds("x"), self._grid_axis_bounds("y")),
+                bounds=(axis_bounds(self.heatmap_axis_ranges, "x"), axis_bounds(self.heatmap_axis_ranges, "y")),
                 singleton_spans=self.heatmap_singleton_spans,
                 check=self._check_cancelled,
             )
@@ -256,6 +297,7 @@ class PlotProcessor:
             dataGrid=getattr(self, "dataGrid", None),
             display_param=self.display_param,
             loaded_point_count=self.loaded_point_count,
+            aggregated_source_rows=self._read.aggregated,
             sampled_heatmap_source=self.sampled_heatmap_source,
             aggregated_heatmap_source=self.aggregated_heatmap_source,
             heatmap_full_resolution=self.heatmap_full_resolution,
@@ -379,7 +421,7 @@ class PlotProcessor:
             ]
         self._check_cancelled()
         if heatmap:
-            self._requires_bounded_heatmap(total)
+            self.requires_bounded_heatmap(total)
         normalised = {
             name: np.empty(total, dtype=dtype)
             for name, dtype in zip(names, dtypes, strict=True)
@@ -425,22 +467,12 @@ class PlotProcessor:
         self.axis_data["y"] = y_data
         self.dataGrid = data_grid
 
-    def _requires_bounded_heatmap(self, point_count):
+    def requires_bounded_heatmap(self, point_count: int) -> bool:
         """Reject full-resolution operations before allocating a large grid."""
-
         self._check_cancelled()
-        limit = max(
-            1,
-            int(
-                getattr(
-                    self,
-                    "max_full_heatmap_points",
-                    MAX_FULL_HEATMAP_POINTS,
-                )
-            ),
-        )
+        limit = max(1, int(self.max_full_heatmap_points))
         requires_bounded_load = point_count > limit
-        if requires_bounded_load and getattr(self, "operations", None):
+        if requires_bounded_load and self.operations:
             raise OperationExecutionError(
                 f"This heatmap requires {point_count:,} full-resolution points, "
                 f"which exceeds the full-resolution operation limit of {limit:,}. "
@@ -457,13 +489,20 @@ class PlotProcessor:
             f"parameter '{parameter_name}' contains {detail}."
         )
 
-    def _validate_heatmap_parameter_types(self):
-        """Reject declared complex columns before any SQLite arithmetic."""
-
-        for axis in ("x", "y"):
-            name = self.axes_dict[axis]
+    def validate_coordinate_types(self) -> None:
+        """Reject declared complex coordinates before reading or reducing rows."""
+        line = len(self.param.depends_on_) == 1
+        names = self.param.depends_on_ if line else (self.axes_dict["x"], self.axes_dict["y"])
+        for name in names:
             if getattr(self.param_dict[name], "type", None) == "complex":
+                if line:
+                    self._reject_complex_line(name)
                 self._reject_complex_heatmap(name, coordinate=True)
+
+    def validate_array_type(self, name: str, dtype: np.dtype) -> None:
+        """Check a decoded array header before expanding or reading its samples."""
+        if dtype.kind == "c" and name != self.param.name:
+            self._reject_complex_heatmap(name, coordinate=True)
 
     def _real_heatmap_values(self, values, parameter_name, *, coordinate=False):
         """Return an array only when conversion to float cannot lose phase."""
@@ -487,7 +526,10 @@ class PlotProcessor:
             )(result)
         return result
 
-    def _arrays_from_values(self, x_values, y_values, z_values):
+    def heatmap_samples(
+        self, x_values: npt.ArrayLike, y_values: npt.ArrayLike, z_values: npt.ArrayLike,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Broadcast one record and keep only complete finite observations."""
         self._check_cancelled()
         x_values = self._real_heatmap_values(
             x_values,
@@ -530,7 +572,12 @@ class PlotProcessor:
 
         return x_data[finite], y_data[finite], z_data[finite]
 
-    def record_complex_chunk(self, xs, ys, zs):
+    def reset_complex_chunks(self) -> None:
+        """Start a new acquisition pass with its full cursor storage budget."""
+        self._complex_parts.clear()
+        self._complex_parts_bytes = 0
+
+    def record_complex_chunk(self, xs: np.ndarray, ys: np.ndarray, zs: np.ndarray) -> None:
         """Keep decoded SQL samples for the cursor once per acquisition pass."""
         size = self._complex_parts_bytes + xs.nbytes + ys.nbytes + zs.nbytes
         if size > self.max_decode_bytes:
@@ -542,7 +589,7 @@ class PlotProcessor:
         self.display_param = complex_parameter(self.param, self.complex_mode)
 
     @staticmethod
-    def _coordinate_conversion_may_round(values):
+    def coordinate_conversion_may_round(values: np.ndarray) -> bool:
         if values.dtype.kind == "O" or values.dtype.itemsize > 8:
             return True
         if values.dtype.kind in "iu" and values.dtype.itemsize == 8:
@@ -552,7 +599,7 @@ class PlotProcessor:
             )
         return False
 
-    def _float_heatmap_coordinates(self, values, parameter_name):
+    def checked_coordinates(self, values: np.ndarray, parameter_name: str) -> np.ndarray:
         """Reject loss of recorded coordinates before grouping or operations."""
         self._check_cancelled()
         values = np.asarray(values)
@@ -578,7 +625,7 @@ class PlotProcessor:
             self._check_cancelled()
             return converted
         converted = np.asarray(values, dtype=float)
-        if self._coordinate_conversion_may_round(values):
+        if self.coordinate_conversion_may_round(values):
             unique = np.unique(values[numeric_isfinite(values)])
             self._check_cancelled()
             displayed = np.asarray(unique, dtype=float)
@@ -607,32 +654,18 @@ class PlotProcessor:
         self._check_cancelled()
         return converted
 
-    def _heatmap_grid_from_arrays(
-        self,
-        x_data,
-        y_data,
-        z_data,
-        *,
-        max_cells=None,
-        planned=True,
-    ):
+    def grid_heatmap(
+        self, x_data: np.ndarray, y_data: np.ndarray, z_data: np.ndarray, *,
+        max_cells: int | None = None, planned: bool = True,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Build the bounded grid and its resolution facts from paired samples."""
         self._check_cancelled()
-        axes = getattr(self, "axes_dict", {})
-        x_data = self._float_heatmap_coordinates(x_data, axes.get("x", "x"))
-        y_data = self._float_heatmap_coordinates(y_data, axes.get("y", "y"))
+        x_data = self.checked_coordinates(x_data, self.axes_dict.get("x", "x"))
+        y_data = self.checked_coordinates(y_data, self.axes_dict.get("y", "y"))
         # Keep recorded values through accumulation and any exact replay.
         # The bounded display means become floats only after division.
         z_data = np.asarray(z_data)
-        display_limit = max(
-            1,
-            int(
-                getattr(
-                    self,
-                    "max_heatmap_grid_cells",
-                    MAX_SQL_HEATMAP_GRID_CELLS,
-                )
-            ),
-        )
+        display_limit = max(1, int(self.max_heatmap_grid_cells))
         max_cells = (
             display_limit
             if max_cells is None
@@ -657,31 +690,15 @@ class PlotProcessor:
                 np.empty((0, 0), dtype=float),
             )
 
+        if self._spatial is not None and planned:
+            return self.spatial_grid(z_data)
         unique_x = np.unique(x_data)
         self._check_cancelled()
         unique_y = np.unique(y_data)
         self._check_cancelled()
         exact_cells = unique_x.size * unique_y.size
-        source_grid_shape = getattr(self, "heatmap_source_grid_shape", None)
-        if source_grid_shape is None:
-            if getattr(self, "aggregated_heatmap_source", False):
-                source_x_count, source_y_count = (
-                    self._spatial_heatmap_source_unique_counts
-                )
-                source_grid_rows = int(source_y_count)
-                source_grid_columns = int(source_x_count)
-            else:
-                source_grid_rows = int(unique_y.size)
-                source_grid_columns = int(unique_x.size)
-        else:
-            source_grid_rows, source_grid_columns = source_grid_shape
+        source_grid_rows, source_grid_columns = self.heatmap_source_grid_shape or (int(unique_y.size), int(unique_x.size))
         source_grid_cell_count = int(source_grid_rows * source_grid_columns)
-        if getattr(self, "aggregated_heatmap_source", False):
-            return self._spatial_aggregation_grid(
-                z_data,
-                source_grid_rows,
-                source_grid_columns,
-            )
 
         groups: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] = (None, None)
         if planned:
@@ -690,7 +707,7 @@ class PlotProcessor:
                 cropped=bool(self.selected_heatmap_ranges()),
             )
             groups = (groupings[0].groups, groupings[1].groups)
-        bins = self._bounded_grid_shape(
+        bins = self.bounded_heatmap_shape(
             unique_x.size,
             unique_y.size,
             max_cells=max_cells,
@@ -755,15 +772,15 @@ class PlotProcessor:
         self._record_planned_groups(groups)
         return x_axis, y_axis, data_grid
 
-    def _spatial_aggregation_grid(
-        self,
-        z_data,
-        source_grid_rows,
-        source_grid_columns,
-    ):
+    def spatial_grid(self, z_data: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Place one mean per occupied cell without filling missing samples."""
         self._check_cancelled()
-        x_axis, y_axis = self._spatial_heatmap_axes
-        x_indices, y_indices = self._spatial_heatmap_indices
+        spatial = self._spatial
+        if spatial is None:
+            raise ValueError("Missing geometry for a grouped heatmap read.")
+        x_axis, y_axis = spatial.axes
+        x_indices, y_indices = spatial.indices
+        source_grid_rows, source_grid_columns = self.heatmap_source_grid_shape or spatial.unique_counts[::-1]
         data_grid = np.full(
             (y_axis.size, x_axis.size),
             np.nan,
@@ -772,10 +789,10 @@ class PlotProcessor:
         data_grid[y_indices, x_indices] = z_data
         self._check_cancelled()
 
-        source_x_count, source_y_count = self._spatial_heatmap_source_unique_counts
+        source_x_count, source_y_count = spatial.unique_counts
         source_grid_cell_count = int(source_grid_rows * source_grid_columns)
-        display_limit = getattr(self, "max_heatmap_grid_cells", MAX_SQL_HEATMAP_GRID_CELLS)
-        cardinality_exact = self._array_heatmap_cardinality_exact
+        display_limit = self.max_heatmap_grid_cells
+        cardinality_exact = spatial.cardinality_exact
         binned = (
             not all(cardinality_exact)
             or x_axis.size < source_x_count or y_axis.size < source_y_count
@@ -824,21 +841,26 @@ class PlotProcessor:
                     self._heatmap_grid_info["source_grid_cell_count"] = None
         return x_axis, y_axis, data_grid
 
-    def _heatmap_downsample_info(self):
-        source_info = getattr(self, "_heatmap_source_info", None) or {}
-        grid_info = getattr(self, "_heatmap_grid_info", None) or {}
-        source_sampled = bool(source_info.get("sampled", False))
-        source_aggregated = bool(source_info.get("aggregated", False))
+    def finish_heatmap_read(self) -> None:
+        """Reconcile a completed read with the cells that survived gridding."""
+        self.heatmap_downsample_info = self._heatmap_report(self.selected_heatmap_ranges())
+
+    def _heatmap_report(
+        self, ranges: dict[str, tuple[float, float]] | None, strategy: str = "spatial mean",
+    ) -> dict[str, Any] | None:
+        read = self._read
+        grid_info = self._heatmap_grid_info
+        source_sampled = self.sampled_heatmap_source
+        source_aggregated = read.aggregated is not None
         grid_reduced = bool(grid_info.get("grid_binned", False))
         source_grid_columns = grid_info.get("source_grid_columns")
         source_grid_rows = grid_info.get("source_grid_rows")
         grid_columns = grid_info.get("grid_columns")
         grid_rows = grid_info.get("grid_rows")
-        aggregated_rows = self._heatmap_aggregated_source_rows
-        aggregation_strategy = source_info.get("strategy")
-        cropped = bool(source_info.get("axis_ranges"))
+        aggregated_rows = read.aggregated
+        cropped = bool(ranges)
         occupied = grid_info.get("occupied_cells")
-        matching = source_info.get("estimated_range_rows")
+        matching = read.matching
         if (
             cropped and not source_sampled and not grid_reduced
             and occupied is not None and matching is not None
@@ -848,7 +870,7 @@ class PlotProcessor:
             source_aggregated = matching > occupied
             aggregated_rows = matching
             if source_aggregated:
-                aggregation_strategy = "repeated coordinates"
+                strategy = "repeated coordinates"
             else:
                 # The status line and fallback report also use this flag.
                 self.aggregated_heatmap_source = False
@@ -870,19 +892,17 @@ class PlotProcessor:
             return None
 
         return {
-            "source_row_count": source_info.get("row_count"),
-            "estimated_range_rows": source_info.get("estimated_range_rows"),
-            "loaded_point_count": getattr(self, "loaded_point_count", None),
+            "source_row_count": read.rows,
+            "estimated_range_rows": read.matching,
+            "loaded_point_count": self.loaded_point_count,
             "source_sampled": source_sampled,
             "source_aggregated": source_aggregated,
             "aggregated_source_row_count": aggregated_rows,
-            "source_sample_limit": source_info.get("sample_limit"),
-            "source_sample_stride": source_info.get("sample_stride"),
-            "source_sample_strategy": (
-                source_info.get("strategy") if source_sampled else None
-            ),
-            "source_aggregation_strategy": aggregation_strategy if source_aggregated else None,
-            "axis_ranges": source_info.get("axis_ranges"),
+            "source_sample_limit": read.sample_limit,
+            "source_sample_stride": None,
+            "source_sample_strategy": None,
+            "source_aggregation_strategy": strategy if source_aggregated else None,
+            "axis_ranges": ranges,
             "unique_x_count": grid_info.get("unique_x_count"),
             "unique_y_count": grid_info.get("unique_y_count"),
             "exact_cell_count": grid_info.get("exact_cell_count"),
@@ -890,7 +910,7 @@ class PlotProcessor:
             "source_grid_rows": source_grid_rows,
             "source_grid_cell_count": grid_info.get("source_grid_cell_count"),
             "source_dimensions_limited": (
-                not all(getattr(self, "_array_heatmap_cardinality_exact", (True, True)))
+                self._spatial is not None and not all(self._spatial.cardinality_exact)
                 and (source_grid_columns is None or source_grid_rows is None)
             ),
             "grid_columns": grid_info.get("grid_columns"),
@@ -899,11 +919,7 @@ class PlotProcessor:
             "grid_binned": grid_reduced,
             "grid_cell_limit": grid_info.get("grid_cell_limit"),
             "grid_cell_limit_reached": grid_info.get("grid_cell_limit_reached", False),
-            "full_resolution_point_limit": getattr(
-                self,
-                "max_full_heatmap_points",
-                MAX_FULL_HEATMAP_POINTS,
-            ),
+            "full_resolution_point_limit": self.max_full_heatmap_points,
             "empty_bins_filled": bool(grid_info.get("empty_bins_filled", False)),
             # Only planned binning adds these keys.
             **{key: grid_info[key] for key in ("planned_group_columns", "planned_group_rows")
@@ -912,7 +928,7 @@ class PlotProcessor:
 
     def planned_axis_counts(self) -> tuple[int, int] | None:
         """Return the planned ``(x_count, y_count)``, following any axis swap."""
-        shape = self._heatmap_source_grid_shape_from_metadata()
+        shape = self.planned_grid_shape()
         return None if shape is None else (int(shape[1]), int(shape[0]))
 
     def planned_axis_groupings(
@@ -954,12 +970,9 @@ class PlotProcessor:
         self._heatmap_grid_info["planned_group_rows"] = (
             groups[1].count if groups[1] is not None else None)
 
-    def _heatmap_source_grid_shape_from_metadata(self):
-        try:
-            shape = self.planned_shape
-        except (AttributeError, TypeError, ValueError):
-            return None
-
+    def planned_grid_shape(self) -> tuple[int, int] | None:
+        """Return the planned row and column counts in display order."""
+        shape = self.planned_shape
         if shape is None:
             return None
 
@@ -996,7 +1009,9 @@ class PlotProcessor:
             "complex_mode": self.complex_mode,
         }
 
-    def heatmap_bin_means(self, shape, dtype):
+    def heatmap_bin_means(self, shape: tuple[int, int], dtype: np.dtype | None = None) -> BinMeans:
+        if dtype is None:
+            dtype = self._complex_parts[0][2].dtype if self._complex_parts else np.dtype(float)
         return bin_means(
             shape, dtype, check_cancelled=self._check_cancelled, complex_mode=self.complex_mode,
         )
@@ -1009,7 +1024,7 @@ class PlotProcessor:
         valid = np.ones(z_data.size, dtype=bool)
         for axis, values in (("x", x_data), ("y", y_data)):
             self._check_cancelled()
-            bounds = self._grid_axis_bounds(axis)
+            bounds = axis_bounds(self.heatmap_axis_ranges, axis)
             if bounds is not None:
                 valid &= (values >= bounds[0]) & (values <= bounds[1])
         self._check_cancelled()
@@ -1020,30 +1035,15 @@ class PlotProcessor:
     def selected_heatmap_ranges(self) -> dict[str, tuple[float, float]] | None:
         """Return the validated data selection, including a single constrained axis."""
         return {axis: bounds for axis in ("x", "y")
-                if (bounds := self._grid_axis_bounds(axis)) is not None} or None
+                if (bounds := axis_bounds(self.heatmap_axis_ranges, axis)) is not None} or None
 
-    def _grid_axis_bounds(self, axis):
-        ranges = getattr(self, "heatmap_axis_ranges", None) or {}
-        axis_range = ranges.get(axis)
-        if axis_range is None:
-            return None
-
-        try:
-            low, high = sorted(float(value) for value in axis_range)
-        except (TypeError, ValueError):
-            return None
-
-        if not (np.isfinite(low) and np.isfinite(high)) or low == high:
-            return None
-
-        return low, high
-
-    def _bounded_grid_shape(self, x_count, y_count, max_cells=None, *, exact=(True, True), planned=None):
-        max_cells = (
-            getattr(self, "max_heatmap_grid_cells", MAX_SQL_HEATMAP_GRID_CELLS)
-            if max_cells is None
-            else int(max_cells)
-        )
+    def bounded_heatmap_shape(
+        self, x_count: int, y_count: int, max_cells: int | None = None, *,
+        exact: tuple[bool, bool] = (True, True),
+        planned: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] | None = None,
+    ) -> tuple[int, int]:
+        """Apply the plot budget and independent allocation guard to every read path."""
+        max_cells = self.max_heatmap_grid_cells if max_cells is None else int(max_cells)
         shape = choose_bin_shape((x_count, y_count), max_cells=max_cells, exact=exact, planned=planned)
         if shape[0] * shape[1] > MAX_AGGREGATED_HEATMAP_CELLS:
             raise OperationExecutionError(
@@ -1051,12 +1051,6 @@ class PlotProcessor:
                 f"Reduce Maximum heatmap grid cells to at most {MAX_AGGREGATED_HEATMAP_CELLS:,}."
             )
         return shape
-
-    def _scaled_axis_indices(self, values, bin_count, bounds, *, source_count):
-        """Use the same half-cell edges and binary scaling as grouped SQL."""
-        return spatial_bin_indices(
-            values, bounds, source_count, bin_count, check_cancelled=self._check_cancelled,
-        )
 
     def _reject_complex_line(self, parameter_name):
         detail = (
@@ -1208,7 +1202,7 @@ class PlotProcessor:
                 if param_data.dtype.kind in "iuO":
                     param_data = param_data.astype(object)
                 param_data = np.where(acquired, param_data, np.nan)
-            param_data = self._float_heatmap_coordinates(param_data, name)
+            param_data = self.checked_coordinates(param_data, name)
             dimension = self._shaped_axis_dimension(name, param_data, depvarData)
             shaped_axes_are_rectilinear &= self._shaped_axis_is_rectilinear(
                 param_data,
@@ -1226,7 +1220,7 @@ class PlotProcessor:
         if (
             not shaped_axes_are_rectilinear
             or axis_dimension["x"] == axis_dimension["y"]
-            or self._requires_bounded_heatmap(
+            or self.requires_bounded_heatmap(
                 int(axis_data["x"].size) * int(axis_data["y"].size)
             )
             or any(
@@ -1359,13 +1353,13 @@ class PlotProcessor:
             axis_data[axis] = data[name][valid_rows]
             axis_param[axis] = param
 
-        x_data, y_data, z_data = self._arrays_from_values(
+        x_data, y_data, z_data = self.heatmap_samples(
             axis_data["x"],
             axis_data["y"],
             depvarData[valid_rows],
         )
-        x_data = self._float_heatmap_coordinates(x_data, self.axes_dict["x"])
-        y_data = self._float_heatmap_coordinates(y_data, self.axes_dict["y"])
+        x_data = self.checked_coordinates(x_data, self.axes_dict["x"])
+        y_data = self.checked_coordinates(y_data, self.axes_dict["y"])
         # Source rows and planned shapes do not bound a pivot: even a short
         # diagonal scan creates unique-X * unique-Y cells. Count only paired,
         # valid samples, including when a shaped scan falls back to this path.
@@ -1383,7 +1377,7 @@ class PlotProcessor:
         cells = 1
         for axis_groups, count in zip(groups, (x_count, y_count), strict=True):
             cells *= axis_groups.count if axis_groups is not None else count
-        if self._requires_bounded_heatmap(cells):
+        if self.requires_bounded_heatmap(cells):
             self.heatmap_source_grid_shape = (y_count, x_count)
             self.heatmap_source_axis_ranges = {
                 "x": (float(np.min(x_data)), float(np.max(x_data))),
@@ -1396,27 +1390,15 @@ class PlotProcessor:
             # include off-screen samples in the displayed means.
             source_count = int(z_data.size)
             x_data, y_data, z_data = self.visible_heatmap_values((x_data, y_data, z_data))
-            x_axis, y_axis, data_grid = self._heatmap_grid_from_arrays(
+            x_axis, y_axis, data_grid = self.grid_heatmap(
                 x_data,
                 y_data,
                 z_data,
-                max_cells=getattr(
-                    self,
-                    "max_full_heatmap_points",
-                    MAX_FULL_HEATMAP_POINTS,
-                ),
+                max_cells=self.max_full_heatmap_points,
             )
             self.loaded_point_count = int(z_data.size)
-            self._heatmap_aggregated_source_rows = int(z_data.size)
-            self._heatmap_source_info = {
-                "row_count": source_count,
-                "estimated_range_rows": int(z_data.size),
-                "sampled": False,
-                "aggregated": True,
-                "strategy": "spatial mean",
-                "axis_ranges": self.selected_heatmap_ranges(),
-            }
-            self.heatmap_downsample_info = self._heatmap_downsample_info()
+            self._read = HeatmapRead(source_count, int(z_data.size), int(z_data.size))
+            self.finish_heatmap_read()
             return {"x": x_axis, "y": y_axis}, axis_param, data_grid
 
         if groups != (None, None):
@@ -1463,14 +1445,7 @@ class PlotProcessor:
             ((unique_x[0], unique_x[-1]), (unique_y[0], unique_y[-1])),
         )
         exact_cells = int(unique_x.size) * int(unique_y.size)
-        self._heatmap_source_info = {
-            "row_count": int(z_data.size),
-            "estimated_range_rows": int(z_data.size),
-            "sampled": False,
-            "aggregated": False,
-            "strategy": "all",
-            "axis_ranges": None,
-        }
+        self._read = HeatmapRead(int(z_data.size), int(z_data.size))
         self._heatmap_grid_info = {
             "unique_x_count": int(unique_x.size),
             "unique_y_count": int(unique_y.size),
@@ -1487,7 +1462,7 @@ class PlotProcessor:
             "empty_bins_filled": False,
         }
         self._record_planned_groups(groups)
-        self.heatmap_downsample_info = self._heatmap_downsample_info()
+        self.heatmap_downsample_info = self._heatmap_report(None)
         return {"x": grid.x, "y": grid.y}, axis_param, grid.values
 
     def do_operations(self):
@@ -1576,16 +1551,9 @@ class PlotProcessor:
         y_data = y_data[finite]
         z_data = z_data[finite]
 
-        max_cells = min(
-            self.max_full_heatmap_points,
-            getattr(
-                self,
-                "max_heatmap_grid_cells",
-                MAX_SQL_HEATMAP_GRID_CELLS,
-            ),
-        )
+        max_cells = min(self.max_full_heatmap_points, self.max_heatmap_grid_cells)
         # Operations can replace coordinates, so the plan no longer applies.
-        x_axis, y_axis, data_grid = self._heatmap_grid_from_arrays(
+        x_axis, y_axis, data_grid = self.grid_heatmap(
             x_data,
             y_data,
             z_data,
@@ -1600,19 +1568,11 @@ class PlotProcessor:
                 if groups is not None:
                     self._heatmap_grid_info[key] = groups
         source_count = int(source_rows * source_columns)
-        self._heatmap_aggregated_source_rows = int(z_data.size)
-        self._heatmap_source_info = {
-            "row_count": source_count,
-            "estimated_range_rows": source_count,
-            "sampled": False,
-            "aggregated": True,
-            "sample_limit": None,
-            "sample_stride": None,
-            "strategy": "operations, then spatial mean",
-            "axis_ranges": self.heatmap_source_axis_ranges,
-        }
+        self._read = HeatmapRead(source_count, source_count, int(z_data.size))
         self.axis_data["x"] = x_axis
         self.axis_data["y"] = y_axis
         self.dataGrid = data_grid
         self.loaded_point_count = int(data_grid.size)
-        self.heatmap_downsample_info = self._heatmap_downsample_info()
+        self.heatmap_downsample_info = self._heatmap_report(
+            self.heatmap_source_axis_ranges, "operations, then spatial mean",
+        )

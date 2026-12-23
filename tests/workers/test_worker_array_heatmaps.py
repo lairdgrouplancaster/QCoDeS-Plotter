@@ -133,7 +133,7 @@ def test_multidimensional_array_decoder_is_bounded_readonly_and_cancellable(
     with multidimensional_heatmap_dataset(tmp_path) as dataset:
         worker = make_worker(dataset)
         connect = worker_module.sqlite_read_only_connection
-        chunks = worker.processing._arrays_from_values
+        chunks = worker.processing.heatmap_samples
         decoded = []
         blobs = []
 
@@ -179,7 +179,7 @@ def test_multidimensional_array_decoder_is_bounded_readonly_and_cancellable(
             return result
 
         monkeypatch.setattr(worker_module, "sqlite_read_only_connection", Connection)
-        monkeypatch.setattr(worker.processing, "_arrays_from_values", record_chunk)
+        monkeypatch.setattr(worker.processing, "heatmap_samples", record_chunk)
         monkeypatch.setattr(worker_module, "load_param_data_from_db",
                             lambda *args, **kwargs: pytest.fail("QCoDeS array decoder used"))
         finished, errors = [], []
@@ -672,13 +672,13 @@ def test_array_heatmap_aggregates_every_paired_sample_in_bounded_chunks(tmp_path
     with heatmap_dataset(tmp_path, shaped=False, records=records) as dataset:
         worker = make_worker(dataset, max_full_heatmap_points=4)
         sizes = []
-        original = worker.processing._arrays_from_values
+        original = worker.processing.heatmap_samples
 
         def record_chunks(x, y, z):
             sizes.append(np.asarray(z).size)
             return original(x, y, z)
 
-        monkeypatch.setattr(worker.processing, "_arrays_from_values", record_chunks)
+        monkeypatch.setattr(worker.processing, "heatmap_samples", record_chunks)
         monkeypatch.setattr(worker_module, "load_param_data_from_db",
                             lambda *args, **kwargs: pytest.fail("Unbounded cache read"))
         run_worker(worker)

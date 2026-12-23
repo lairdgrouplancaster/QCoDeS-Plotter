@@ -8,7 +8,7 @@ centres, while the derived edges are pixel boundaries.
 import math
 import operator
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +19,32 @@ _DEFAULT_SINGLETON_SPAN = 1.0
 DEFAULT_SINGLETON_SPANS = (_DEFAULT_SINGLETON_SPAN, _DEFAULT_SINGLETON_SPAN)
 _DEFAULT_UNIFORM_REL_TOL = 1e-9
 MAX_AGGREGATED_HEATMAP_CELLS = 2_000_000
+
+
+def axis_bounds(
+    ranges: Mapping[str, Iterable[float]] | None, axis: str,
+) -> tuple[float, float] | None:
+    """Order one finite, non-degenerate axis. Propagate conversion overflow to readers."""
+    if not ranges:
+        return None
+    try:
+        low, high = sorted(float(value) for value in ranges[axis])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (math.isfinite(low) and math.isfinite(high)) or low == high:
+        return None
+    return low, high
+
+
+def full_axis_ranges(
+    ranges: Mapping[str, Iterable[float]] | None,
+) -> dict[str, tuple[float, float]] | None:
+    """A viewport or full extent requires two valid axes, unlike a data crop."""
+    x = axis_bounds(ranges, "x")
+    if x is None:
+        return None
+    y = axis_bounds(ranges, "y")
+    return None if y is None else {"x": x, "y": y}
 
 
 def bounded_grid_shape(x_count, y_count, *, max_cells, exact=(True, True)):

@@ -145,7 +145,7 @@ def test_bounded_gridding_obeys_configured_cells(worker, requested_cells):
     worker.max_heatmap_grid_cells = max_cells
     x, y = np.meshgrid(np.arange(4, dtype=float), np.arange(3, dtype=float))
     with patch.object(processing_module, "unique_coordinate_grid") as exact_grid:
-        _x_axis, _y_axis, grid = worker.processing._heatmap_grid_from_arrays(
+        _x_axis, _y_axis, grid = worker.processing.grid_heatmap(
             x.ravel(), y.ravel(), (x + y).ravel(), max_cells=requested_cells,
         )
         exact_grid.assert_not_called()
@@ -164,7 +164,7 @@ def test_cancellation_during_cardinality_check_prevents_gridding(worker):
     with (
         patch.object(worker_module.np, "unique", side_effect=cancel_after_unique),
         patch.object(processing_module, "data2matrix") as pivot,
-        patch.object(worker.processing, "_heatmap_grid_from_arrays") as bounded_grid,
+        patch.object(worker.processing, "grid_heatmap") as bounded_grid,
     ):
         with pytest.raises(worker_module.PlotWorkCancelled):
             worker.processing.for_unshaped_2d(

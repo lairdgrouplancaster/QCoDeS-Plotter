@@ -84,21 +84,20 @@
     "foreign-private-access": 3
   },
   "src/qplot/tools/plot_processing.py": {
-    "self-getattr-default": 21,
+    "self-getattr-default": 3,
     "self-hasattr": 3
   },
   "src/qplot/tools/plot_result.py": {
-    "foreign-private-access": 5
+    "foreign-private-access": 2
   },
   "src/qplot/tools/volume_worker.py": {
     "cross-package-private-import": 2,
-    "foreign-private-access": 1,
     "self-getattr-default": 2
   },
   "src/qplot/tools/worker.py": {
     "cross-package-private-import": 2,
-    "foreign-private-access": 43,
-    "self-getattr-default": 17,
+    "foreign-private-access": 3,
+    "self-getattr-default": 14,
     "self-hasattr": 3
   },
   "src/qplot/windows/_appearance_layout.py": {
@@ -574,7 +573,7 @@
     "test-private-write": 4
   },
   "tests/tools/test_tools.py": {
-    "test-private-write": 13
+    "test-private-write": 9
   },
   "tests/widgets/test_plot_preview_reuse.py": {
     "test-private-write": 7
@@ -915,7 +914,7 @@
     "test-private-write": 3
   },
   "tests/workers/test_worker_array_heatmaps.py": {
-    "test-private-monkeypatch": 6
+    "test-private-monkeypatch": 4
   },
   "tests/workers/test_worker_complex_heatmaps.py": {
     "test-private-monkeypatch": 1
@@ -924,7 +923,7 @@
     "test-private-monkeypatch": 1
   },
   "tests/workers/test_worker_heatmap_limits.py": {
-    "test-private-monkeypatch": 3
+    "test-private-monkeypatch": 2
   },
   "tests/workers/test_worker_shaped_coordinate_validity.py": {
     "test-private-monkeypatch": 1
