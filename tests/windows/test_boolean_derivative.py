@@ -153,7 +153,7 @@ def test_boolean_object_derivatives_keep_exact_other_samples(boolean, reverse, c
     expected = _oracle(x, y)
     if case == "missing":
         y[2] = np.nan
-        expected[[1, 3]] = np.nan
+        expected[1:4] = np.nan  # Missing centre and its two adjacent stencils.
     original_x, original_y = x.copy(), y.copy()
     observed = differentiate("x", {"x": x, "y": y, "z": None})["y"]
     np.testing.assert_array_equal(observed, expected)

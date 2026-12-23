@@ -185,8 +185,10 @@ def test_chooser_counts_groups_and_bins_beyond_them_spatially():
     np.testing.assert_array_equal(centres, groups.centres)
     # Fewer bins than groups: spatial bins sized by the group count.
     centres, indices, edges = axis_cell_indices(values, values, 50, groups=groups)
-    assert len(edges) == 49
     assert centres.size == 50
+    assert len(edges) == centres.size + 1
+    assert edges[0] < values.min() and values.max() < edges[-1]
+    assert np.all((edges[:-1] < centres) & (centres < edges[1:]))
     np.testing.assert_array_equal(np.bincount(indices), np.full(50, 2 * 23))
 
 
