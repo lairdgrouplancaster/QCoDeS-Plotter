@@ -184,15 +184,20 @@ class PlotProcessor:
         self._spatial = spatial
         self.sampled_heatmap_source = False
         self.aggregated_heatmap_source = spatial is not None
+        # A cropped read knows only its selection. Only an overview may
+        # replace the navigation limits with newly observed extrema.
+        self.heatmap_source_axis_ranges = full_axis_ranges(self.heatmap_full_axis_ranges)
         if spatial is None:
             return
         self.heatmap_singleton_spans = spatial_singleton_spans(
             spatial.axes, spatial.unique_counts, spatial.bounds,
         )
-        full = full_axis_ranges(self.heatmap_full_axis_ranges)
-        if full is None and self.heatmap_axis_ranges is None and read.matching:
-            full = dict(zip(("x", "y"), spatial.bounds, strict=True))
-        self.heatmap_source_axis_ranges = full
+        if all(axis.size for axis in spatial.axes):
+            self._record_overview_bounds(spatial.bounds)
+
+    def _record_overview_bounds(self, bounds: tuple[tuple[float, float], tuple[float, float]]) -> None:
+        if not self.heatmap_axis_ranges:
+            self.heatmap_source_axis_ranges = dict(zip(("x", "y"), bounds, strict=True))
 
     def _check_cancelled(self) -> None:
         if self.is_cancelled():
@@ -705,6 +710,8 @@ class PlotProcessor:
         self._check_cancelled()
         unique_y = np.unique(y_data)
         self._check_cancelled()
+        bounds = ((float(unique_x[0]), float(unique_x[-1])), (float(unique_y[0]), float(unique_y[-1])))
+        self._record_overview_bounds(bounds)
         exact_cells = unique_x.size * unique_y.size
         source_grid_rows, source_grid_columns = self.heatmap_source_grid_shape or (int(unique_y.size), int(unique_x.size))
         source_grid_cell_count = int(source_grid_rows * source_grid_columns)
@@ -755,7 +762,7 @@ class PlotProcessor:
         x_axis, y_axis, data_grid = grid.x, grid.y, grid.values
         self.heatmap_singleton_spans = spatial_singleton_spans(
             (x_axis, y_axis), (unique_x.size, unique_y.size),
-            ((unique_x[0], unique_x[-1]), (unique_y[0], unique_y[-1])),
+            bounds,
         )
         effective_cells = int(np.prod([
             axis_groups.count if axis_groups is not None else unique.size

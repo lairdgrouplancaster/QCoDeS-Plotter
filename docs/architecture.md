@@ -1699,6 +1699,9 @@ the numerical component independently executable and testable.
 their exactness and the observed bounds together. Grouped SQLite reads,
 trusted pages and streamed arrays pass these to `PlotProcessor`. It owns
 the singleton widths, source extent, gridding and final resolution report.
+Buffered overviews take their extent from the sorted source coordinates
+before grouping or spatial reduction. Grouped reads supply the same extrema
+directly. A cropped read retains the overview extent for future navigation.
 The processor also resets complex cursor storage and its byte count together
 at each new pass. Workers never need its private containers.
 
