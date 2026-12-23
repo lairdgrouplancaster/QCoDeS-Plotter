@@ -1245,11 +1245,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if paused is not None and (endpoint := paused.endpoint()) is not None:
             target_view, target_axis = endpoint
             widget = target_view.getViewWidget()
-            window = widget.window() if widget is not None else None
-            title = window.windowTitle() if window is not None else target_view.name
+            target_window = widget.window() if widget is not None else None
+            title = target_window.windowTitle() if target_window is not None else target_view.name
             label = f"Paused — {title} · {AXIS_BY_NAME[target_axis].assignment_side}"
-            if isinstance(window, PlotAxisScalingMixin):
-                label += f" · {_axis_quantity_text(window.plot, target_axis)}"
+            if isinstance(target_window, PlotAxisScalingMixin):
+                label += f" · {_axis_quantity_text(target_window.plot, target_axis)}"
             ui.linkCombo.addItem(label, paused)
             index = ui.linkCombo.count() - 1
             tooltip = (f"{label}\nThe link resumes when the axes have the same orientation "
