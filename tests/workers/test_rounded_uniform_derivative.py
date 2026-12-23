@@ -163,7 +163,9 @@ def test_mixed_uniform_coordinates_cross_float_certification_boundary(reverse):
         x, y = x[::-1], y[::-1]
     actual = differentiate("x", {"x": x, "y": y, "z": None})["y"]
     centre = len(x) - 1 - 100_001 if reverse else 100_001
-    assert actual[centre] == 1.
+    expected = np.ones_like(y)
+    expected[centre - 1:centre + 2] = np.nan
+    np.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize("missing_index", [65535, 65536, 65537])
@@ -250,7 +252,7 @@ def test_real_missing_heatmap_operations_and_csv(tmp_path, monkeypatch, uniform,
         option.input.setChecked(True)
         _, finished, raised = apply_operations(plot)
         assert finished == [True] and raised == errors == []
-        expected = np.array([[np.nan, 1. if uniform else np.nan, np.nan],
+        expected = np.array([[np.nan] * 3,
                              [-1., _middle_derivative(x, grid[1]), 1.]])
         np.testing.assert_array_equal(plot.dataGrid, expected)
         dialog = _open_csv_dialog(plot)

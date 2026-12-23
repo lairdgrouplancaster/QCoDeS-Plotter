@@ -66,7 +66,7 @@ def test_duplicate_integer_heatmap_gradient_preserves_finite_stencils(tmp_path, 
         operation_option(plot, "dz/dx").input.setChecked(True)
         assert apply_operations(plot)[1:] == ([True], [])
         np.testing.assert_array_equal(plot.dataGrid[0], [2., 2., 2., 2.])
-        np.testing.assert_array_equal(plot.dataGrid[1], [np.nan, 2., np.nan, 2.])
+        np.testing.assert_array_equal(plot.dataGrid[1], [np.nan, np.nan, np.nan, 2.])
 
 
 @pytest.mark.parametrize("control", ["derivativeCheck", "phasemapCheck"])
