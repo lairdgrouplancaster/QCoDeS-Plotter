@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from qplot import testdata as testdata_module
+from qplot.datahandling.sqlite_format import SQLITE_SIDECAR_SUFFIXES
 
 __all__ = [
     'complete_artifact_state',
@@ -32,7 +33,7 @@ def complete_artifact_state(database_path):
     # Preserve content, identity, permissions and modification/change checks;
     # access time is not evidence of a database write.
     artifacts = {}
-    for suffix in ("", *testdata_module._SQLITE_SIDECAR_SUFFIXES):
+    for suffix in ("", *SQLITE_SIDECAR_SUFFIXES):
         artifact_path = Path(f"{database_path}{suffix}")
         try:
             contents = artifact_path.read_bytes()

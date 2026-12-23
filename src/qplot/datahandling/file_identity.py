@@ -9,6 +9,9 @@ from typing import TypeAlias
 from qplot.datahandling._sqlite_identifiers import (
     quote_identifier as _quote_sqlite_identifier,
 )
+from qplot.datahandling.sqlite_format import (
+    SQLITE_SIDECAR_SUFFIXES as SQLITE_SIDECAR_SUFFIXES,
+)
 
 DatabaseFileIdentity: TypeAlias = (
     tuple[int, int] | tuple[str, int, int] | tuple[str, str, int]
@@ -30,7 +33,6 @@ QPLOT_GENERATION_LINEAGE_NONCE_BYTES = 32
 QPLOT_GENERATION_LINEAGE_WINDOW = 65_536
 QPLOT_GENERATION_PROVENANCE_TRIGGER_PREFIX = "qplot_provenance_v2_"
 _SQLITE_APPLICATION_ID_OFFSET = 68
-SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 MAX_DATABASE_SIDECAR_IDENTITIES = 2 * len(SQLITE_SIDECAR_SUFFIXES)
 
 

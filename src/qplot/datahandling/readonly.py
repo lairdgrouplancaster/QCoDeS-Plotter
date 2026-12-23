@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from qplot.datahandling import sqlite_format
 from qplot.datahandling.file_identity import (
     QPLOT_GENERATED_DATABASE_APPLICATION_ID,
     QPLOT_GENERATION_LINEAGE_FORMAT_VERSION,
@@ -105,13 +106,10 @@ SEPARATE_RAW_DATA_STORAGE_MESSAGE = (
     "backend yet; its measurement files have not been opened."
 )
 WAL_SNAPSHOT_ATTEMPTS = 5
-_ROLLBACK_JOURNAL_MAGIC = b"\xd9\xd5\x05\xf9 \xa1c\xd7"
 _ROLLBACK_JOURNAL_PREFIX_BYTES = 4096
 _WAL_HEADER_BYTES = 32
 _WAL_FRAME_HEADER_BYTES = 24
 _WAL_FORMAT_VERSION = 3_007_000
-_WAL_MAGIC_LITTLE_ENDIAN_CHECKSUMS = 0x377F0682
-_WAL_MAGIC_BIG_ENDIAN_CHECKSUMS = 0x377F0683
 _SQLITE_PENDING_BYTE = 0x40000000
 _SQLITE_SHARED_FIRST = _SQLITE_PENDING_BYTE + 2
 _SQLITE_SHARED_SIZE = 510
@@ -685,7 +683,7 @@ class _RollbackJournalObservation:
     def potentially_hot(self):
         return (
             self.file_signature[2] > 512
-            and self.prefix.startswith(_ROLLBACK_JOURNAL_MAGIC)
+            and self.prefix.startswith(sqlite_format.ROLLBACK_JOURNAL_MAGIC)
         )
 
 
@@ -1445,11 +1443,11 @@ def _qcodes_uri_path(database_path, *, immutable):
 
 
 def _wal_path(database_path):
-    return Path(f"{database_path}-wal")
+    return Path(f"{database_path}{sqlite_format.WAL_SUFFIX}")
 
 
 def _journal_path(database_path):
-    return Path(f"{database_path}-journal")
+    return Path(f"{database_path}{sqlite_format.JOURNAL_SUFFIX}")
 
 
 def replacement_wal_is_quarantined(database_path):
@@ -1678,7 +1676,7 @@ def _source_signature(
     ) = (
         _file_prefix_observation(
             database_path,
-            100,
+            sqlite_format.MAIN_HEADER_BYTES,
             cancelled_callback=cancelled_callback,
             deadline=deadline,
         )
@@ -1788,7 +1786,7 @@ def _source_read_policy(
         ignore_wal=ignore_wal,
         include_wal=include_wal,
         database_is_wal_format=(
-            signature.database_header[18:20] == b"\x02\x02"
+            signature.database_header[sqlite_format.JOURNAL_VERSIONS] == sqlite_format.WAL_VERSIONS
         ),
     )
 
@@ -1943,10 +1941,10 @@ def _committed_wal_transaction_pages(
         _raise_if_read_interrupted(cancelled_callback, deadline)
         if len(header) != _WAL_HEADER_BYTES:
             raise ValueError("missing or truncated WAL header")
-        magic = int.from_bytes(header[:4], "big")
-        if magic == _WAL_MAGIC_LITTLE_ENDIAN_CHECKSUMS:
+        magic = header[:4]
+        if magic == sqlite_format.WAL_MAGIC_LITTLE_ENDIAN_CHECKSUMS:
             checksum_byte_order = "<"
-        elif magic == _WAL_MAGIC_BIG_ENDIAN_CHECKSUMS:
+        elif magic == sqlite_format.WAL_MAGIC_BIG_ENDIAN_CHECKSUMS:
             checksum_byte_order = ">"
         else:
             raise ValueError("invalid WAL magic")
@@ -2290,7 +2288,7 @@ def _journal_names_super_journal(journal):
     """Reject recovery that could follow a path outside the private snapshot."""
     if not journal.potentially_hot or len(journal.trailer) != 16:
         return False
-    if journal.trailer[-8:] != _ROLLBACK_JOURNAL_MAGIC:
+    if journal.trailer[-8:] != sqlite_format.ROLLBACK_JOURNAL_MAGIC:
         return False
     name_length = int.from_bytes(journal.trailer[:4], "big")
     journal_size = journal.file_signature[2]

@@ -153,6 +153,15 @@ a snapshot. Both transfers run even if cancellation or cleanup raises. A cleanup
 failure is reported separately so the committed view can still select its run
 and start progressive reads, provided its generation is current.
 
+`datahandling/sqlite_format.py` defines the SQLite family names, signatures
+and journal version bytes. Its `destination_conflict` checks unselected files
+and reserved sidecar names for auxiliary writes and exports. Each caller
+supplies its own bounded read and retains its path and identity checks. Export
+repeats protection at staging and publication. Desktop removal also rejects
+orphan sidecar names. Readers and generation use the same format facts but
+keep their own checks for journal state, provenance and safe replacement.
+Source activity considers the main and WAL only.
+
 `datahandling/file_identity.py` owns source comparisons. Each observation
 captures the logical path, resolved path, main identity and a set of sidecar
 identities. The comparison depends on what the caller has already accepted.

@@ -52,6 +52,7 @@ from qplot._testdata_specifications import (
 from qplot._testdata_specifications import (
     read_specifications as read_specifications,
 )
+from qplot.datahandling import sqlite_format
 from qplot.datahandling._sqlite_identifiers import (
     quote_identifier as _quote_sqlite_identifier,
 )
@@ -85,9 +86,6 @@ INSTRUCTION_FILE_NAMES = (
 _RESULT_CHUNK_POINTS = 10_000
 _TEMPORARY_DATABASE_PREFIX = ".qplot-testdata-"
 _PROVENANCE_WRITER_ENABLED_ATTRIBUTE = "_qplot_provenance_writer_enabled"
-_SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
-_SQLITE_HEADER = b"SQLite format 3\x00"
-_SQLITE_ROLLBACK_JOURNAL_VERSIONS = b"\x01\x01"
 _REPLACEMENT_BUSY_ERRNOS = frozenset(
     value
     for value in (
@@ -557,7 +555,7 @@ def enable_generation_provenance_for_writer(connection):
         lineage = _require_generation_provenance_for_writer(connection)
         journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0].lower()
         if journal_mode == "wal":
-            wal_path = Path(f"{connection.path_to_dbfile}-wal")
+            wal_path = Path(f"{connection.path_to_dbfile}{sqlite_format.WAL_SUFFIX}")
             try:
                 wal_size = wal_path.stat().st_size
             except FileNotFoundError:
@@ -612,7 +610,7 @@ def enable_generation_provenance_for_writer(connection):
 def _owned_temporary_artifacts(temporary_path, *, include_database=True):
     if include_database:
         yield temporary_path
-    for suffix in _SQLITE_SIDECAR_SUFFIXES:
+    for suffix in sqlite_format.SQLITE_SIDECAR_SUFFIXES:
         yield Path(f"{temporary_path}{suffix}")
 
 
@@ -680,7 +678,7 @@ def generation_destination_state(
 def _destination_sidecars(database_path):
     """Return every existing sidecar entry without following symlinks."""
     sidecars = []
-    for suffix in _SQLITE_SIDECAR_SUFFIXES:
+    for suffix in sqlite_format.SQLITE_SIDECAR_SUFFIXES:
         sidecar_path = Path(f"{database_path}{suffix}")
         try:
             sidecar_path.lstat()
@@ -841,12 +839,12 @@ def _require_rollback_journal_database(database_path):
         if not stat.S_ISREG(status.st_mode):
             raise _unsafe_publication_error(database_path)
         with database_path.open("rb") as handle:
-            header = handle.read(20)
+            header = handle.read(sqlite_format.JOURNAL_VERSIONS.stop)
     except OSError as error:
         raise _destination_access_error(database_path, error, "read") from error
     if (
-            not header.startswith(_SQLITE_HEADER)
-            or header[18:20] != _SQLITE_ROLLBACK_JOURNAL_VERSIONS
+            not header.startswith(sqlite_format.MAIN_MAGIC)
+            or header[sqlite_format.JOURNAL_VERSIONS] != sqlite_format.ROLLBACK_VERSIONS
             ):
         # A persistent WAL-mode main can have no sidecars while quiescent, but
         # BEGIN EXCLUSIVE would create its WAL/SHM. Rejecting it is the only

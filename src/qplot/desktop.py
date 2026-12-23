@@ -27,6 +27,7 @@ from qplot._desktop_sidecars import (
 )
 from qplot._icons import icon_path
 from qplot._windows_launcher import create_windows_executable
+from qplot.datahandling.sqlite_format import sidecar_main_path
 
 _MARKER = "qplot-desktop-launcher-v1"
 _DOCUMENT_ICONS = ("qplot-database", "sqlite-wal", "sqlite-shm")
@@ -337,7 +338,7 @@ def remove(destination: Path) -> None:
     for entry in destination.rglob("*"):
         if entry.is_symlink():
             raise ValueError("Refusing to remove a launcher containing symlinks.")
-        if entry.name.casefold().endswith(("-wal", "-journal", "-shm")):
+        if sidecar_main_path(entry.name) is not None:
             raise ValueError("Refusing to remove a launcher containing a database sidecar.")
         if entry.is_file():
             ensure_safe_auxiliary_path(entry)

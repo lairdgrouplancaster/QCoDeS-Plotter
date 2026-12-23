@@ -127,6 +127,7 @@ files = [
     "src/qplot/windows/_volume_cut.py",
     "src/qplot/__init__.py",
     "src/qplot/__main__.py",
+    "src/qplot/_auxiliary_paths.py",
     "src/qplot/_icons.py",
     "src/qplot/_macos_identity.py",
     "src/qplot/_macos_window.py",
@@ -168,6 +169,8 @@ files = [
     "src/qplot/datahandling/qcodes_cache.py",
     "src/qplot/datahandling/readSQL.py",
     "src/qplot/datahandling/run_metadata.py",
+    "src/qplot/datahandling/source_activity.py",
+    "src/qplot/datahandling/sqlite_format.py",
     "src/qplot/datahandling/_sqlite_identifiers.py",
     "src/qplot/datahandling/_numeric_arrays.py",
     "src/qplot/datahandling/numeric_samples.py",
@@ -368,13 +371,11 @@ disable_error_code = ["method-assign"]
 
 # Temporary module-level deferrals. New modules must be checked or explained here.
 [tool.qplot.typing.deferred]
-"src/qplot/_auxiliary_paths.py" = "Filesystem helpers need typed path and file-identity collections across settings and export callers."
 "src/qplot/configuration/fonts.py" = "Font discovery exposes dynamic Qt font-database values; define its public return types first."
 "src/qplot/configuration/trace.py" = "Trace settings combine JSON values and plot objects; establish the current settings value types."
 "src/qplot/datahandling/database_export.py" = "Export combines SQLite callbacks and worker signals; type the export job and publication boundary together."
 "src/qplot/datahandling/parameter_data.py" = "Parameter arrays need explicit scalar and array result types shared with plot acquisition."
 "src/qplot/datahandling/plot_progress.py" = "Progress helpers consume heterogeneous acquisition records; define the worker progress payload first."
-"src/qplot/datahandling/source_activity.py" = "Source activity combines filesystem observations and SQLite state; type its observation records together."
 "src/qplot/datahandling/trusted_array_preview.py" = "Preview reshaping needs array and bounded-result annotations shared with trusted plot acquisition."
 "src/qplot/datahandling/trusted_heatmap.py" = "Heatmap accumulation needs typed array shapes and aggregation results shared with the plot worker."
 "src/qplot/datahandling/trusted_plot.py" = "Trusted acquisition combines multiple result variants; type the acquisition boundary during the plot-worker split."

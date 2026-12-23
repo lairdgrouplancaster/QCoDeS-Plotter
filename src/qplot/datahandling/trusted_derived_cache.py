@@ -49,6 +49,10 @@ from qplot.datahandling._trusted_cache_codec import (
     trusted_cache_filename as trusted_cache_filename,
 )
 from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.sqlite_format import (
+    SQLITE_FAMILY_SUFFIXES,
+    SQLITE_SIDECAR_SUFFIXES,
+)
 from qplot.datahandling.trusted_derived_rendering import (
     DerivedPayload,
     TrustedDerivedRenderingError,
@@ -285,7 +289,7 @@ class TrustedDerivedDiskCache:
         database_path = Path(database_instance.resolved_path)
         protected_family = frozenset(
             Path(f"{database_path}{suffix}")
-            for suffix in ("", "-wal", "-journal", "-shm")
+            for suffix in SQLITE_FAMILY_SUFFIXES
         )
         try:
             root = self.root.resolve(strict=False)
@@ -863,7 +867,7 @@ class TrustedDerivedDiskCache:
         # Ownership of the main inventory cannot establish ownership of its
         # SQLite sidecars. Even an unrelated database may occupy these names.
         # Decline crash recovery and continue without disk caching instead.
-        for suffix in ("-journal", "-wal", "-shm"):
+        for suffix in SQLITE_SIDECAR_SUFFIXES:
             try:
                 Path(f"{index_path}{suffix}").stat(follow_symlinks=False)
             except FileNotFoundError:
