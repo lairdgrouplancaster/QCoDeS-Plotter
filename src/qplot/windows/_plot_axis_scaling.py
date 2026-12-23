@@ -952,6 +952,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         widget = target.getViewWidget()
         owner = widget.window() if widget is not None else None
         if isinstance(owner, PlotAxisScalingMixin):
+            # A retained overlay can expose an explicitly registered native
+            # view after its plot has retired. Unregistered references still
+            # belong to the retired plot and must fail endpoint resolution.
+            if not owner.axis_links_available and pg.ViewBox.NamedViews.get(target.name) is target:
+                return RangeLink(ref(target), axis)
             for spec, view in owner.range_link_views():
                 if spec.dimension == AXIS_BY_NAME[axis].dimension and view is target:
                     return owner.axis_link(spec.name)
