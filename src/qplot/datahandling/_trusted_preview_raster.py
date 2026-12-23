@@ -51,6 +51,8 @@ def _render_1d(
 ) -> tuple[bytearray, int]:
     indexes = {name: index for index, name in enumerate(observation.sample_columns)}
     points: list[tuple[int | float | Fraction | None, int | float | Fraction | None]] = []
+    peers = [indexes[name] for name in observation.dependent_parameters
+             if name != y_name and name in indexes]
     for index, row in enumerate(observation.sample_rows):
         if index % 128 == 0:
             cancel_check()
@@ -58,6 +60,10 @@ def _render_1d(
             raise _UnsupportedNumericData(
                 "The bounded numeric sample has inconsistent vector lengths."
             )
+        # QCoDeS can interleave rows from independent dependents. A NULL
+        # slot on another trace's row is not a break in this acquisition.
+        if row[indexes[y_name]] is None and any(row[column] is not None for column in peers):
+            continue
         x = _finite_number(row[indexes[x_name]])
         y = _finite_number(row[indexes[y_name]])
         points.append((x, y))
