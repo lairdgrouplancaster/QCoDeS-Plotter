@@ -280,7 +280,7 @@
   },
   "src/qplot/windows/_plot_refresh.py": {
     "foreign-private-access": 1,
-    "self-dict-get": 15,
+    "self-dict-get": 14,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_plot_refresh_ui.py": {

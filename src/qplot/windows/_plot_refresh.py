@@ -406,10 +406,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if display is DisplaySync.PENDING:
             return True
         cache = getattr(dataset, "cache", None)
-        param = self.__dict__.get("param")
-        if cache is None or param is None:
-            return False
-        return not display.current(cache, param.name)
+        # Both committed paths required a bound parameter at publication.
+        return cache is not None and not display.current(cache, self.param.name)
 
     def _ensure_refresh_monitor(self) -> None:
         """Restart polling when a terminal worker/display remains pending."""
