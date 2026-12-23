@@ -282,13 +282,15 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _record_refresh_cache_publication(self, worker: Any) -> None:
         self._publication_owner().record_cache(worker)
 
-    def _rollback_refresh_publication(self, worker: Any) -> None:
+    def _rollback_refresh_publication(self, worker: Any, *, replaced: bool = False) -> None:
         # A label or cursor callback may abort after the new units have
         # reached Qt, even before the concrete renderer starts drawing.
         owner = self._publication_owner()
         publication = owner.for_worker(worker)
-        if (publication is not None and owner.rollback(worker, self._refresh_controller().worker, self.__dict__)
-                and publication.restore_renderer is not None):
+        if publication is None:
+            return
+        rolled_back = owner.rollback(worker, self._refresh_controller().worker, self.__dict__, restore=not replaced)
+        if replaced and rolled_back and publication.restore_renderer is not None:
             try:
                 owner.restore_display(self._restore_display_labels)
             except Exception as error:
@@ -309,9 +311,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
         controller = self._refresh_controller()
         if not controller.current_worker(worker) or getattr(worker, "is_cancelled", lambda: False)():
             self._rollback_refresh_publication(worker)
-            # A replacement may already own the visible graphics.
-            if worker is controller.worker and clear_display is not None:
-                clear_display()
+            # The owner has restored the last accepted renderer or a
+            # replacement already owns it. Neither may be cleared here.
             if controller.current_worker(worker):
                 controller.record_display_outcome(worker, committed=False)
                 self.show_plot_state("Plot load cancelled")
@@ -319,7 +320,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         if self._source_database_matches_key():
             return True
-        self._rollback_refresh_publication(worker)
+        self._rollback_refresh_publication(worker, replaced=True)
         if worker is controller.worker and callable(clear_display):
             clear_display()
         if worker is controller.worker:

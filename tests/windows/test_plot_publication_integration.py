@@ -119,16 +119,17 @@ def test_cancel_during_drawing_cannot_commit_or_publish_a_preview(tmp_path, monk
             fault.setattr(plot, stage, cancel)
             assert plot.load_data()
             wait_for_plot_load(window, plot)
-        assert records[0].outcome is PublicationOutcome.ROLLED_BACK
+        assert records[0].outcome is PublicationOutcome.RESTORED
         assert plot.axis_data is previous_axes
         assert plot._refresh_publication is None
         assert plot.worker.is_cancelled()
         assert not plot._refresh_controller().busy
         assert not previews
         if heatmap:
-            assert plot._heatmap_geometry() is None
+            assert plot.heatmap_geometry is not None
+            np.testing.assert_array_equal(plot.image.image, plot.dataGrid)
         else:
-            assert plot.line.xData is None or not plot.line.xData.size
+            np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], previous_axes["y"])
         assert plot.load_data()
         wait_for_plot_load(window, plot)
         assert len(previews) == 1

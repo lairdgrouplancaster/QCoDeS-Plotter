@@ -29,11 +29,13 @@ class PublicationOutcome(Enum):
     PENDING = auto()
     COMMITTED = auto()
     ROLLED_BACK = auto()
+    RESTORED = auto()
     RENDER_FAILED = auto()
     DISCARDED = auto()
 
 
-# A heatmap clears its image on either failure. Volume and cut snapshots
+# A cancelled publication can restore its accepted renderer. A rejected
+# source or failed render clears the heatmap. Volume and cut snapshots
 # retain their accepted record on rollback, unless their renderer is cleared.
 CLEARED_HEATMAP_OUTCOMES = frozenset({PublicationOutcome.RENDER_FAILED, PublicationOutcome.ROLLED_BACK})
 
@@ -289,7 +291,8 @@ class PlotPublicationOwner:
         self._current = None
         return True
 
-    def rollback(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any]) -> bool:
+    def rollback(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any], *,
+                 restore: bool = False) -> bool:
         publication = self.for_worker(worker)
         if publication is None:
             return False
@@ -304,6 +307,9 @@ class PlotPublicationOwner:
         publication.plot.install(state)
         publication.outcome = PublicationOutcome.ROLLED_BACK
         self._current = None
+        if restore and publication.restore_renderer is not None:
+            self.restore_display(publication.restore_renderer)
+            publication.outcome = PublicationOutcome.RESTORED
         return True
 
     def render_failed(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any]) -> bool:

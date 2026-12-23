@@ -366,3 +366,34 @@ def test_nested_refresh_updates_each_dependent_view_once(tmp_path, monkeypatch, 
         wait_for(lambda: len(calls) == 2 and loaded(plot))
         assert calls[0] is not calls[1]
         assert updates == completed == [calls[1]]
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_cancellation_from_render_signal_restores_samples_before_return(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (_, open_plot):
+        plot = open_plot("signal_a")
+        snapshots = []
+        accepted = (plot.dataGrid if heatmap else plot.axis_data["y"]).copy()
+
+        def inspect():
+            plot.require_stable_display()
+            if heatmap:
+                return plot.image.image.copy(), plot._capture_heatmap_csv().grid.copy()
+            return (plot.line.getOriginalDataset()[1].copy(),
+                    plot._capture_line_csv(CSVExporter(plot.plot)).columns[1].copy())
+
+        def cancel(*args):
+            if not snapshots:
+                snapshots.append(None)
+                plot.cancel_plot_refresh()
+                snapshots.append(inspect())
+
+        signal = plot.image.sigImageChanged if heatmap else plot.line.sigPlotChanged
+        signal.connect(cancel)
+        op = OperationEntry("row_mean", None) if heatmap else OperationEntry("limit_maximum", "2")
+        plot.oper_widget.restore_state(OperationsState((op,), 1))
+        plot.refresh_plot_data()
+        wait_for(lambda: bool(snapshots) and not plot.worker.running)
+        assert len(snapshots) == 2
+        for actual in (*snapshots[1], *inspect()):
+            np.testing.assert_array_equal(actual, accepted)
