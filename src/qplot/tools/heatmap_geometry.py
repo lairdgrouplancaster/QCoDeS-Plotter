@@ -229,17 +229,14 @@ class AxisGeometry:
 
         if not all(math.isfinite(edge) for edge in derived_edges):
             raise ValueError("Derived heatmap axis edges must all be finite.")
-        if any(
-                right <= left
-                for left, right in zip(
-                    derived_edges[:-1],
-                    derived_edges[1:],
-                    strict=True,
-                    )
-                ):
+        # Each centre must lie strictly inside its painted cell. A rounded
+        # midpoint can coincide with a centre even with strictly ordered edges.
+        if any(not left < centre < right for left, centre, right in zip(
+                derived_edges[:-1], values, derived_edges[1:], strict=True)):
             raise ValueError(
-                "Heatmap cell edges collapse at floating-point precision."
-                )
+                "Heatmap cell boundaries cannot separate the centres at display precision. "
+                "Use coordinates relative to a nearby origin."
+            )
 
         uniform = len(deltas) <= 1 or all(
             math.isclose(

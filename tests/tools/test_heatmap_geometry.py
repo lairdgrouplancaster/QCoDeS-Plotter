@@ -205,3 +205,11 @@ class TestHeatmapGeometry:
         )
 
         assert not geometry.is_uniform
+
+
+@pytest.mark.parametrize("offset", [64, 65])
+def test_interior_clock_ticks_need_a_representable_mesh_boundary(offset):
+    epoch = 1_700_000_000.
+    ticks = [epoch + i * math.ulp(epoch) for i in (0, offset, offset + 1, 128)]
+    with pytest.raises(ValueError, match="precision"):
+        AxisGeometry(ticks)

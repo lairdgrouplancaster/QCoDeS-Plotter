@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from sys import float_info
 from typing import Protocol
 
 from qplot.tools.heatmap_geometry import full_axis_ranges
@@ -36,15 +35,9 @@ class AxisRanges:
         return {"x": self.x, "y": self.y}
 
     def matches(self, other: AxisRanges | None) -> bool:
-        if other is None:
-            return False
-        for (low, high), (other_low, other_high) in zip((self.x, self.y), (other.x, other.y), strict=True):
-            width = max(abs(high - low), abs(other_high - other_low))
-            scale = max(abs(low), abs(high), abs(other_low), abs(other_high), 1.)
-            tolerance = max(width * 0.01, float_info.epsilon * scale * 16)
-            if abs(low - other_low) > tolerance or abs(high - other_high) > tolerance:
-                return False
-        return True
+        # Even a sub-pixel change can cross a measured setpoint. Coalesce
+        # interaction events with the timer, never by widening a data query.
+        return self == other
 
     def visible_within(self, full: AxisRanges) -> AxisRanges | None:
         clamped = []
