@@ -689,7 +689,7 @@
     "test-private-write": 39
   },
   "tests/windows/test_plot2d.py": {
-    "test-private-write": 62
+    "test-private-write": 61
   },
   "tests/windows/test_plot2d_layers.py": {
     "test-private-write": 5
