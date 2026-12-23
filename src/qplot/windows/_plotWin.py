@@ -561,6 +561,18 @@ class plotWidget(
             viewport.setAcceptDrops(False)
 
 
+    def _restore_line_display(self, has_data: bool) -> None:
+        # Unpublished samples must not reach trace consumers. The local
+        # generated average normally follows the suppressed change signal.
+        with blocked_signals(self.line):
+            if has_data:
+                self.line.setData(**self.axis_data)
+                self._restore_display_labels()
+            else:
+                self.line.setData([], [])
+        self.plot.recomputeAverages()
+
+
     def _set_param_axis_label(self, axis, param):
         self.plot.setLabel(axis=axis, text=param.label, units=param.unit)
 

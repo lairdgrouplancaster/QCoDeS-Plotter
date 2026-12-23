@@ -187,6 +187,12 @@ class plot2d(
 
     def _reset_refresh_views(self) -> None:
         controller = self.__dict__.get("_heatmap_viewport_controller")
+        if self._refresh_publication is not None:
+            # Cancelling an in-flight publication will restore the old image.
+            # Retain its accepted extent and resolution until it is retired.
+            if controller is not None:
+                controller.cancel_pending()
+            return
         if controller is not None:
             controller.reset()
         state = self.__dict__.get("_heatmap_resolution_state")

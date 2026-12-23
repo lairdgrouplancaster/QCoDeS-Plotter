@@ -305,11 +305,14 @@ class PlotPublicationOwner:
                 publication.prior_cache, publication.published_cache,
             )
         publication.plot.install(state)
-        publication.outcome = PublicationOutcome.ROLLED_BACK
         self._current = None
         if restore and publication.restore_renderer is not None:
-            self.restore_display(publication.restore_renderer)
+            # A renderer callback may already ask which viewport or warning
+            # survived. Capture stays blocked until restoration succeeds.
             publication.outcome = PublicationOutcome.RESTORED
+            self.restore_display(publication.restore_renderer)
+        else:
+            publication.outcome = PublicationOutcome.ROLLED_BACK
         return True
 
     def render_failed(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any]) -> bool:

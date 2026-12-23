@@ -19,6 +19,7 @@ from qplot.windows._heatmap_viewport import AxisRanges
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
+from tests.support.windows.native_averaging import click_average
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
     configure_temp_qplot,
@@ -262,3 +263,51 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
             assert axis.labelUnits == plot.display_param.unit == requested_units
             np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], retry)
             plot.oper_widget.restore_state(OperationsState((), 0))
+
+
+def test_cancel_from_average_source_restores_the_generated_curve(tmp_path, monkeypatch):
+    with live_measurement(tmp_path, monkeypatch, [(x, 0) for x in range(8)], heatmap=False) as (_, plot, _):
+        click_average(plot)
+        seen = []
+
+        def mean():
+            plot.require_stable_display()
+            count, curve = next(iter(plot.plot.avgCurves.values()))
+            assert count == 1 and curve.isVisible()
+            return curve.getOriginalDataset()[1].copy()
+
+        def cancel(*args):
+            if not seen:
+                seen.append(None)
+                plot.cancel_plot_refresh()
+                seen.append(mean())
+
+        plot.oper_widget.restore_state(OperationsState((OperationEntry("line_derivative", None),), 1))
+        plot.line.sigPlotChanged.connect(cancel)
+        plot.refresh_plot_data()
+        wait_for(lambda: seen and not plot.worker.running)
+        for actual in (seen[1], mean()):
+            np.testing.assert_array_equal(actual, 20 + 3 * np.arange(8))
+
+
+def test_cancel_reduced_map_preserves_resolution_warning(tmp_path, monkeypatch):
+    points = [(x, y) for y in range(12) for x in range(12)]
+    with live_measurement(tmp_path, monkeypatch, points, heatmap=True, budget=36) as (_, plot, append):
+        warning = plot.heatmap_downsample_button
+        assert warning.isVisible()
+        previous = plot.dataGrid.copy()
+        assert previous.shape == (6, 6)
+        append([(x, y) for y in (12, 13) for x in range(12)], finish=True)
+        seen = []
+
+        def cancel(*args):
+            if not seen:
+                seen.append(None)
+                plot.cancel_plot_refresh()
+                seen.append(warning.isVisible())
+
+        plot.image.sigImageChanged.connect(cancel)
+        plot.refresh_plot_data()
+        wait_for(lambda: seen and not plot.worker.running)
+        np.testing.assert_array_equal(plot.image.image, previous)
+        assert seen[1] and warning.isVisible()
