@@ -7,7 +7,11 @@ from PyQt6 import QtWidgets as qtw
 from qplot.windows._plot_csv_selection import csv_measurements
 from qplot.windows._plot_drop_axes import plan_drop_axes
 from tests.support.windows import mixed_plot_drops as mixed_helpers
+from tests.support.windows.appearance_numeric_keyboard import (
+    selection_modifier as _selection_modifier,
+)
 
+selection_modifier = _selection_modifier
 mixed_plot = mixed_helpers.mixed_plot
 _wait_for = mixed_helpers._wait_for
 
@@ -58,26 +62,31 @@ def test_add_matching_open_cut_from_datasets(mixed_plot):
 
 
 @pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
-def test_primary_removal_with_only_surviving_cut_is_disabled(mixed_plot):
+def test_primary_removal_with_only_surviving_cut_is_disabled(mixed_plot, selection_modifier):
     main, target, _runs = mixed_plot
     cut = _add_cut(main, target)
     entries = target.plot_item_order
     users = {key: handle.users for key, handle in main.dataset_holder.items()}
-    selected = [("heatmap", target._primary_heatmap_key)]
-    target.open_plot_appearance_dialog()
-    dialog = target._plot_appearance_dialog
-    dialog.table.selectRow(next(row for row in range(2) if dialog._row_entry(row) == selected[0]))
+    primary, = (entry for entry in entries if target.is_primary(*entry))
+    assert primary[0] == "heatmap"
+    dialog = target.open_plot_appearance_dialog()
+    selection_modifier()
+    assert dialog.select_heatmap(primary[1])
+    assert len(dialog.table.selectionModel().selectedRows()) == 1
     assert not dialog.remove_item_button.isEnabled()
     assert "cuts cannot be its primary source" in dialog.remove_item_button.toolTip()
-    dialog._remove_items()
-    assert target.remove_plot_items(selected) is target
+    # Exercise the command guard even though Qt blocks clicks on disabled buttons.
+    dialog.remove_item_button.clicked.emit(False)
+    assert dialog.table.rowCount() == 2
+    assert target.remove_plot_items([primary]) is target
     assert target.plot_item_order == entries
     assert {key: handle.users for key, handle in main.dataset_holder.items()} == users
-    assert not target._closed
+    assert target in main.windows and target.isVisible()
     # The cut can still be removed, and its own window retains the dataset.
-    target.remove_plot_items([("trace", cut._trace_key)])
+    cut_entry, = (entry for entry in entries if target.plot_source(*entry) is cut)
+    target.remove_plot_items([cut_entry])
     assert cut._merged_trace_users == 0
-    assert target.plot_item_order == tuple(selected)
+    assert target.plot_item_order == (primary,)
 
 
 @pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
