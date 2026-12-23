@@ -1287,6 +1287,11 @@ qPlot can display running QCoDeS experiments. **Refresh every** in the main
 window sets one interval for checking the run table and updating all live plots.
 New plots and cuts inherit this interval; frozen snapshots remain unchanged.
 
+A zoom into a growing heatmap can cross the previous edge of the scan.
+When acquisition finishes, qPlot checks the final extent and updates the
+visible region, including newly acquired rows or columns inside the view.
+Wait for this update before exporting the final grid.
+
 In the database window, the refresh button and **File → Refresh runs and live plots**
 refresh the run table and all live plots once. In a plot window, **View → Refresh plot**
 refreshes that plot's sources. Set the main interval to `0.0 s` for manual refresh only.

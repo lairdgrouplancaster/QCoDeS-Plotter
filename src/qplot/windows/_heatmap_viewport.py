@@ -58,6 +58,8 @@ class HeatmapViewportState:
     full: AxisRanges | None = None
     full_view: AxisRanges | None = None
     displayed: AxisRanges | None = None
+    # The finality of the full scan bounds survives subsequent detail reads.
+    full_completed: bool = False
 
 
 @dataclass(frozen=True)

@@ -571,6 +571,10 @@ cancelled callbacks cannot load a later source or consume a newer zoom request.
 Busy publications retain pending intent, including an explicit return to the
 full view. Hidden overlay sources remain usable until their final consumer
 releases them. Window observations of viewport state are read-only.
+The accepted viewport records whether its full extent came from a completed
+scan. A detail read that first sees completion must rediscover that extent
+and reapply the current view before publication. This also covers a final
+append between a monitor's overview and its detail read.
 
 `tools/heatmap_resolution.py` converts processing metadata into an immutable
 `HeatmapResolutionReport` and formats its summary and details. Source rows,

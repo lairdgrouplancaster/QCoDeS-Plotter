@@ -498,6 +498,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
     def test_large_heatmap_state_keeps_source_and_outer_view_ranges(self):
         class Worker:
             loaded_from_sql_heatmap = True
+            dataset_completed = False
             heatmap_axis_ranges = None
             heatmap_source_axis_ranges = {
                 "x": (0.0, 39.0),
@@ -515,6 +516,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
 
         stage_viewport(window, Worker())
 
+        self.assertFalse(window._viewport_state.full_completed)
         self.assertEqual(
             window._heatmap_full_axis_ranges,
             {"x": (0.0, 39.0), "y": (0.0, 29.0)},
@@ -531,6 +533,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
     def test_full_sql_refresh_invalidates_previously_loaded_visible_range(self):
         class Worker:
             loaded_from_sql_heatmap = True
+            dataset_completed = True
             heatmap_axis_ranges = None
             heatmap_source_axis_ranges = {
                 "x": (0.0, 39.0),
@@ -554,6 +557,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
 
         stage_viewport(window, Worker())
 
+        self.assertTrue(window._viewport_state.full_completed)
         self.assertIsNone(window._heatmap_last_view_ranges)
 
     def test_full_resolution_refresh_clears_large_heatmap_sql_state(self):

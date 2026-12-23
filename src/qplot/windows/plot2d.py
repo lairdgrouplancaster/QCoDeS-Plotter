@@ -403,7 +403,7 @@ class plot2d(
             is not ran.
         """
         plot_worker = worker if worker is not None else self.worker
-        if finished and self._viewport_state.displayed is not None and self._refine_heatmap_refresh(plot_worker):
+        if finished and self._viewport_state.enabled and self._refine_heatmap_refresh(plot_worker):
             return
         if not super().refreshPlot(finished, worker=worker):
             return
@@ -588,8 +588,8 @@ class plot2d(
 
         Monitor ticks must rediscover the full extent of a growing scan. Do
         not expose that intermediate grid to the renderer, cuts or CSV export.
-        Explicit viewport requests (including Zoom all) already specify the
-        desired display and must not be redirected.
+        A direct zoom can be the first read to see completion. Its limits
+        were clipped before the read, possibly against a shorter live scan.
         """
         controller = self._refresh_controller()
         session = controller.session
@@ -601,14 +601,15 @@ class plot2d(
         if result is None or not result.loaded_from_sql_heatmap:
             return False
         overview = request.heatmap_overview
-        if overview is not None:
-            # The final append may land between the two reads. Recheck the
-            # completed extent before this plot stops polling permanently.
-            if result.dataset_completed and not overview.completed:
+        if result.heatmap_axis_ranges is not None:
+            # Both a monitor refinement and a direct zoom must use an extent
+            # observed after completion before this plot can stop polling.
+            final_bounds = overview.completed if overview is not None else self._viewport_state.full_completed
+            if result.dataset_completed and not final_bounds:
                 controller.start(PlotRefreshRequest(request.operations, automatic=request.automatic))
                 return True
             return False
-        if request.force_sql_heatmap or result.heatmap_axis_ranges is not None:
+        if request.force_sql_heatmap:  # Explicit return to the full scan.
             return False
         if any(result.axis_param[k].name != self.axis_param[k].name for k in ("x", "y")):
             return False
@@ -649,18 +650,21 @@ class plot2d(
             displayed = AxisRanges.normalise(getattr(worker, "heatmap_axis_ranges", None))
             accepted = controller.accepted
             full, full_view = accepted.full, accepted.full_view
+            full_completed = accepted.full_completed
             session = self._refresh_controller().session
             request = session.request if session is not None else None
             overview = request.heatmap_overview if request is not None else None
             if displayed is not None and overview is not None:
                 full, full_view = overview.full, overview.full_view
+                full_completed = overview.completed
             elif displayed is None or full is None:
+                full_completed = displayed is None and bool(worker.dataset_completed)
                 full = (AxisRanges.normalise(getattr(worker, "heatmap_source_axis_ranges", None))
                         or AxisRanges.normalise(self._axis_ranges_from_data(self.axis_data)))
                 spans = getattr(worker, "heatmap_singleton_spans", DEFAULT_SINGLETON_SPANS)
                 edges = getattr(worker, "heatmap_spatial_edges", NO_SPATIAL_EDGES)
                 full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans, self.axis_data, edges))
-            state = HeatmapViewportState(True, full, full_view, displayed)
+            state = HeatmapViewportState(True, full, full_view, displayed, full_completed)
         controller.stage(publication, state)
 
 
