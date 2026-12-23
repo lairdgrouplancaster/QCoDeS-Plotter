@@ -301,7 +301,7 @@ def test_new_data_is_on_top_before_dialog_opens_and_after_removal(mixed_plot, mo
     assert target.plot_item_order == order
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
-    assert [dialog._row_entry(row) for row in range(4)] == order
+    assert tuple(dialog._row_entry(row) for row in range(4)) == order
     dialog.accept()
     key = order[0][1]
     removed_items = target._heatmap_render_items(target.heatmaps[key])

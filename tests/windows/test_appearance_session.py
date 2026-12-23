@@ -125,12 +125,12 @@ def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
     editor = plot._plot_appearance_dialog
     add(editor, foreign, "heatmap" if plot.operation_kind == "plot1d" else "trace")
     _added(plot, foreign)
-    before = tuple(plot.plot_item_order)
+    before = plot.plot_item_order
     table = editor.table
     table.setFocus()
     table.clearSelection()
     QtTest.QTest.keyClick(table, QtCore.Qt.Key.Key_Up, QtCore.Qt.KeyboardModifier.AltModifier)
-    assert tuple(plot.plot_item_order) == before
+    assert plot.plot_item_order == before
     table.selectRow(1)
     for key, expected_order in (
         (QtCore.Qt.Key.Key_Down, before),
@@ -139,7 +139,7 @@ def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
         (QtCore.Qt.Key.Key_Down, before),
     ):
         QtTest.QTest.keyClick(table, key, QtCore.Qt.KeyboardModifier.AltModifier)
-        assert tuple(plot.plot_item_order) == expected_order
+        assert plot.plot_item_order == expected_order
         assert editor._selected_entries() == [before[1]]
     table.selectAll()
     assert editor.controls_stack.currentWidget() is editor.trace_controls_panel
