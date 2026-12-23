@@ -280,6 +280,7 @@ files = [
     "src/qplot/windows/_plot_host.py",
     "src/qplot/windows/_plot_chrome.py",
     "src/qplot/windows/_plot_title.py",
+    "src/qplot/windows/_plot_transform_labels.py",
     "src/qplot/windows/_shared_refresh.py",
     "src/qplot/windows/_source_consumer.py",
     "src/qplot/windows/_plot_marquee.py",
@@ -324,7 +325,15 @@ sqlite_cache = false
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = "qplot.datahandling.file_identity"
+module = [
+    "qplot._auxiliary_paths",
+    "qplot.datahandling.file_identity",
+    "qplot.datahandling.source_activity",
+    "qplot.datahandling.sqlite_format",
+    "qplot.tools.operation_registry",
+    "qplot.windows._plot_transform_labels",
+    "qplot.windows._widgets.operations",
+]
 disallow_untyped_defs = true
 
 # Qt's Python stubs describe several runtime-composed widget attributes as
@@ -347,10 +356,7 @@ module = "qplot.windows._plot2d_layers"
 disable_error_code = ["assignment", "attr-defined", "misc", "union-attr"]
 
 [[tool.mypy.overrides]]
-module = [
-    "qplot.windows._widgets.operations",
-    "qplot.windows._widgets.treeWidgets",
-]
+module = "qplot.windows._widgets.treeWidgets"
 disable_error_code = ["union-attr"]
 
 [[tool.mypy.overrides]]
@@ -398,7 +404,6 @@ disable_error_code = ["method-assign"]
 "src/qplot/windows/_plot_hover.py" = "Hover handling needs typed pyqtgraph events and dimensional plot variants."
 "src/qplot/windows/_plot_status.py" = "Status mixin needs a typed host for current dataset and Qt status widgets."
 "src/qplot/windows/_plot_tiling.py" = "Tiling needs typed MDI window and geometry collections."
-"src/qplot/windows/_plot_transform_labels.py" = "Transform labels need shared operation metadata and plot host types."
 "src/qplot/windows/_run_controls.py" = "Run controls need a typed main-window host for selection, details and plot actions."
 "src/qplot/windows/_status.py" = "Main-window status mixin needs typed widget and lifecycle state attributes."
 "src/qplot/windows/_test_database.py" = "Generation UI needs a typed host covering generation jobs, settings and publication callbacks."

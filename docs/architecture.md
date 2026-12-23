@@ -1736,7 +1736,15 @@ sample counts.
 `src/qplot/tools/general.py` and `plot_tools.py` contain small data helpers and
 plot operation functions. `src/qplot/tools/operation_registry.py` maps those
 operation functions to the plot-window surfaces and input controls that expose
-them. Its `execute_operations` runs an ordered sequence on private arrays and
+them. The read-only registry builds reciprocal transposition pairs together
+and uses the same derivative axis for execution and metadata. An
+`OperationSpec` converts inputs, applies defaults and binds a call independently
+of its display label. `windows/_widgets/operations.py` retains Qt syntax checks,
+draft text and order, and updates slice labels without exposing rows to the
+volume window. Source promotion can query enabled rows without validating
+unfinished edits or applying a cut.
+
+`execute_operations` runs an ordered sequence on private arrays and
 checks cancellation before consuming each returned mapping. Lines pass
 `z=None`. Heatmaps and projected volume planes pass a grid. After success,
 `operated_parameter` derives the label and unit of a copied display parameter.

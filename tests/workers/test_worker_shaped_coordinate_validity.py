@@ -15,7 +15,7 @@ from qcodes.dataset import (
 
 from qplot.datahandling.qcodes_cache import update_cache_parameter_data
 from qplot.datahandling.readonly import load_by_id_read_only
-from qplot.tools.operation_registry import PLOT_OPERATION_SPECS, OperationCall
+from qplot.tools.operation_registry import PLOT_OPERATION_SPECS
 from qplot.tools.worker import PlotWorkCancelled, loader
 from tests._plot_worker import make_plot_worker
 
@@ -73,8 +73,8 @@ def test_real_qcodes_coordinate_validity_agrees_across_loading_paths(
     if row_mean:
         expected = expected - np.nanmean(expected, axis=1, keepdims=True)
     spec = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"]
-                if spec.name == "Subtract Row Mean")
-    operations = [OperationCall(spec.name, spec.func, cooperative=True)] if row_mean else []
+                if spec.key == "row_mean")
+    operations = [spec.bind(None, label=spec.name)] if row_mean else []
     axes = {"x": "slow", "y": "fast"} if swapped else {"x": "fast", "y": "slow"}
 
     for shaped, run_id in zip((False, True), run_ids, strict=True):

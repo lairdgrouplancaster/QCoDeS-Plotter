@@ -100,14 +100,7 @@ class plot3d(plot2d):
         self._update_operation_labels()
 
     def _update_operation_labels(self):
-        axes = self.axis_options
-        for index in range(self.oper_widget.list_options.count()):
-            option = self.oper_widget.list_options.item(index)
-            row = option.operation_row
-            axis = row.spec.derivative_axis
-            label = (f"d({self.param.label or self.param.name})/d({axes[axis]})"
-                     if axis in axes else row.spec.name)
-            option.set_label(label)
+        self.oper_widget.set_derivative_labels(self.param.label or self.param.name, self.axis_options)
 
     def initFrame(self):
         super().initFrame()

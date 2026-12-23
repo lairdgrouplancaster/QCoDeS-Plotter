@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import qplot.tools.plot_tools as plot_tools
-from qplot.tools.operation_registry import PLOT_OPERATION_SPECS, OperationCall
+from qplot.tools.operation_registry import PLOT_OPERATION_SPECS
 from tests.support.workers.worker_array_heatmaps import heatmap_dataset, make_worker
 
 
@@ -69,10 +69,8 @@ def test_fill_preserves_gap_limits_and_edges_across_poll_boundary(direction, obj
 
 def test_real_worker_fill_cancel_keeps_unmodified_grid(tmp_path, monkeypatch, qapplication):
     values = np.arange(8192, dtype=np.int64)
-    specification = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"] if spec.name == "Fill Right")
-    operation = OperationCall(specification.name,
-                              lambda data, cancelled_callback=None: specification.func(
-                                  10, data, cancelled_callback=cancelled_callback), cooperative=True)
+    specification = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"] if spec.key == "fill_right")
+    operation = specification.bind("", label=specification.name)
     with heatmap_dataset(tmp_path, shaped=False, records=[(0, values, values)]) as dataset:
         worker = make_worker(dataset, operations=[operation])
         scanned = 0

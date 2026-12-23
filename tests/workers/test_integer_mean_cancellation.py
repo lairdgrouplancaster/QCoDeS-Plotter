@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import qplot.tools.plot_tools as plot_tools
-from qplot.tools.operation_registry import PLOT_OPERATION_SPECS, OperationCall
+from qplot.tools.operation_registry import PLOT_OPERATION_SPECS
 from tests.support.workers.worker_array_heatmaps import heatmap_dataset, make_worker
 
 
@@ -67,9 +67,9 @@ def test_chunked_exact_mean_preserves_results_and_holes(axis, objects):
 
 def test_real_worker_cancel_during_exact_mean_does_not_publish(tmp_path, monkeypatch, qapplication):
     values = np.arange(8192, dtype=np.int64)
-    mean = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"] if spec.name == "Subtract Row Mean")
+    mean = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"] if spec.key == "row_mean")
     with heatmap_dataset(tmp_path, shaped=False, records=[(0, values, values)]) as dataset:
-        worker = make_worker(dataset, operations=[OperationCall(mean.name, mean.func, cooperative=True)])
+        worker = make_worker(dataset, operations=[mean.bind(None, label=mean.name)])
         converted = 0
         original_fraction = plot_tools.sample_fraction
 

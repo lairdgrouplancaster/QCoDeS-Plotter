@@ -7,7 +7,7 @@ descriptions never replace measurement or operation metadata.
 from dataclasses import dataclass
 from typing import Any
 
-from qplot.tools.operation_registry import quotient_unit
+from qplot.tools.operation_registry import derivative_label, quotient_unit
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ def statistics_row(text: str) -> str:
     return " ".join(text.splitlines())
 
 
-def quantity_text(parameter):
+def quantity_text(parameter: object) -> str:
     name = getattr(parameter, "name", "")
     label = getattr(parameter, "label", "") or name
     if name and name != label:
@@ -58,7 +58,7 @@ def native_axis_quantities(
         y = AxisQuantity(f"FFT magnitude of {fft_input}", y.unit)
     if options.get("derivativeMode") or options.get("phasemapMode"):
         y = AxisQuantity(
-            f"d({input_y.label})/d({input_x.label})",
+            derivative_label(input_y.label, input_x.label),
             quotient_unit(input_y.unit, input_x.unit),
         )
     if options.get("phasemapMode"):
