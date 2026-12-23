@@ -788,6 +788,9 @@ failed sweep can therefore appear as a blank band. Only finite readings
 contribute to an average. A cell with none stays empty unless a plot operation
 supplies a value. qPlot does not infer the coordinates of unwritten samples.
 
+When a line contains a gap, qPlot can skip subsampling to avoid drawing
+a continuous segment across that gap. This can increase drawing time.
+
 The **Operations** derivatives for traces, grids, slices and cuts leave a
 gap at a missing reading, even on a uniform axis where the slope could be
 calculated from its two neighbours. Adjacent derivatives that need that
@@ -817,7 +820,13 @@ For spatial averaging, qPlot extends each end of a reduced axis by half
 the nominal spacing between source positions and divides that extent into
 equal bins. A reading exactly on an interior boundary belongs to the bin
 at the higher coordinate. Hover and cuts use those same boundaries.
-The displayed and exported positions are bin centres.
+The displayed and exported positions are bin centres. Above 262,144
+distinct positions on an axis, the nominal spacing uses the measured
+span divided by 262,144. This keeps the same edges for a given grid size
+even when a reader knows only a lower bound on the number of positions.
+The spacing describes the display grid, not the acquisition interval.
+For a single isolated sample, a narrower viewport can limit its drawn
+width. Do not interpret this width as a measured interval.
 
 Some instruments record a slightly different value each time they return to
 a setpoint. A 100 ? 100 scan can then look like sparse stripes. If the run
@@ -1114,7 +1123,7 @@ can reduce amplitudes and create spurious peaks, especially near the
 Nyquist frequency `1 / (2 h)`. Strongly alternating intervals can even produce
 a dominant peak at the wrong frequency. Verify peaks against the original
 timestamps and use a faster, steadier acquisition when possible. Changing
-a transform clears the previous cursor sample. Move the pointer to read
+a transform or leaving a secondary trace clears its cursor sample. Move the pointer to read
 a new bin. The index refers to the plotted array, which omits DC on a
 logarithmic frequency axis. qPlot refuses
 FFT if any interval is at most `h / 2` or at least `3 h / 2`. Such an interval

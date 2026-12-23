@@ -729,7 +729,8 @@ and colour bar. A deliberate reorder installs both renderer registries in the
 new order. New overlays append to the registries, so their label priority
 can differ from the drawing order. Cancel restores both priorities and
 promotion keeps the order in which the replacement rebuilt the sources.
-The first heatmap supplies the shared colour unit on a line plot.
+The first heatmap provides a stable compatibility reference on a line plot.
+Drawn layers supply the current colour caption and scale.
 The axis owner groups traces and heatmaps together for automatic limits,
 using the same side definitions that control which axes can be edited.
 `_plot_appearance.py` shares row movement and permutation validation with
@@ -1908,7 +1909,11 @@ Paths:
   limit. Only the two coordinates are requested. The trusted reader yields
   between pages and checks cancellation before each query.
 - Across readers, a proposal can have at most 1,024 groups per grouped axis
-  and needs at most 262,144 distinct coordinates per axis.
+  and needs at most 262,144 distinct coordinates per axis. Beyond that
+  budget, the nominal exterior half-step for spatial reduction uses the
+  common lower bound on cardinality. A full count remains available for
+  reporting where known. Different resolutions can still be chosen when
+  the reader has only partial information about the grid shape.
 - SQL readers assign groups with a bound binary `CASE` expression
   (`heatmap_reduction.planned_group`). It has at most 1,023 thresholds and
   96 KiB of SQL per axis, to stay within one trusted query's 4,096 bindings and
