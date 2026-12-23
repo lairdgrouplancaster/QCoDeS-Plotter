@@ -190,6 +190,29 @@ def test_axis_link_none_unlinks_without_confusing_a_view_name(axis_window, axis,
         target.deleteLater()
 
 
+def test_registered_view_without_a_window_can_pause_and_resume(axis_window, qapplication):
+    target = pg.ViewBox(name="External view")
+    try:
+        target.setLogMode("x", True)
+        axis_window.open_axis_scale_dialog("x")
+        qapplication.processEvents()
+        dialog = next(w for w in qapplication.topLevelWidgets()
+                      if w.isVisible() and w.findChild(qtw.QCheckBox, "axisScaleLogCheck"))
+        combo = next(c for c in dialog.findChildren(qtw.QComboBox)
+                     if c.isVisible() and c.accessibleName() == "Link range to")
+        log = next(c for c in dialog.findChildren(qtw.QCheckBox, "axisScaleLogCheck") if c.isVisible())
+        combo.setCurrentIndex(combo.findData(target.name))
+        assert "Paused" in combo.currentText() and target.name in combo.currentText()
+        assert axis_window.vb.linkedView(0) is None
+        log.click()
+        assert axis_window.vb.linkedView(0) is target
+        combo.setCurrentIndex(combo.findData(""))
+        assert axis_window.vb.linkedView(0) is None
+    finally:
+        target.unregister()
+        target.deleteLater()
+
+
 def test_axis_tabs_track_quantity_without_changing_range_units(axis_window):
     axis_window.plot.setLabel("bottom", "Gate <b>voltage</b>", units="V")
     axis_window.vb.setXRange(0.001, 0.002, padding=0)

@@ -55,8 +55,13 @@ class RangeLink:
             return None
         if isinstance(owner, PlotAxisScalingMixin):
             return owner.link_endpoint(self.axis)
-        if owner.getViewWidget() is None:
-            return None
+        # A native view can be registered without a window or belong to
+        # a retired overlay. Registration may lapse while a link is paused.
+        widget = owner.getViewWidget()
+        plot = widget.window() if widget is not None else None
+        if plot is None or (isinstance(plot, PlotAxisScalingMixin) and not plot.axis_links_available):
+            if pg.ViewBox.NamedViews.get(owner.name) is not owner:
+                return None
         return owner, self.axis
 
 
@@ -951,12 +956,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _link_for_view(self, axis: AxisName, target: pg.ViewBox) -> RangeLink:
         widget = target.getViewWidget()
         owner = widget.window() if widget is not None else None
-        if isinstance(owner, PlotAxisScalingMixin):
-            # A retained overlay can expose an explicitly registered native
-            # view after its plot has retired. Unregistered references still
-            # belong to the retired plot and must fail endpoint resolution.
-            if not owner.axis_links_available and pg.ViewBox.NamedViews.get(target.name) is target:
-                return RangeLink(ref(target), axis)
+        if isinstance(owner, PlotAxisScalingMixin) and owner.axis_links_available:
             for spec, view in owner.range_link_views():
                 if spec.dimension == AXIS_BY_NAME[axis].dimension and view is target:
                     return owner.axis_link(spec.name)
@@ -1244,8 +1244,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         tooltip = _LINK_TOOLTIP
         if paused is not None and (endpoint := paused.endpoint()) is not None:
             target_view, target_axis = endpoint
-            window = target_view.getViewWidget().window()
-            label = f"Paused — {window.windowTitle()} · {AXIS_BY_NAME[target_axis].assignment_side}"
+            widget = target_view.getViewWidget()
+            window = widget.window() if widget is not None else None
+            title = window.windowTitle() if window is not None else target_view.name
+            label = f"Paused — {title} · {AXIS_BY_NAME[target_axis].assignment_side}"
             if isinstance(window, PlotAxisScalingMixin):
                 label += f" · {_axis_quantity_text(window.plot, target_axis)}"
             ui.linkCombo.addItem(label, paused)
