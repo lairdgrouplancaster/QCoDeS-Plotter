@@ -21,7 +21,7 @@ def test_csv_suggestions_use_captured_id_for_qcodes(style, tmp_path):
         config=cfg,
         fileTextbox=SimpleNamespace(text=lambda: str(tmp_path / "data.db")),
         RunList=SimpleNamespace(
-            _item_for_guid=lambda guid: SimpleNamespace(run_metadata=metadata),
+            metadata_for_guid=lambda guid: dict(metadata),
             run_id_for_guid=lambda guid: 7,
         ),
         _safe_filename=lambda name: name,

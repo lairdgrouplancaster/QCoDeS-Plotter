@@ -2728,7 +2728,7 @@ class DatabaseActionsMixin:
                 if not guid or not isinstance(instance, DatabaseInstance):
                     break
 
-                metadata = self._run_metadata_for_guid(guid)
+                metadata = self.RunList.metadata_for_guid(guid)
                 metadata.setdefault("guid", str(guid))
                 metadata.setdefault("run_id", run_id)
                 access_mode = getattr(self, "_database_access_mode", None)
@@ -2776,7 +2776,7 @@ class DatabaseActionsMixin:
             run_id = int(self.RunList.run_id_for_guid(guid))
         except (TypeError, ValueError, OverflowError):
             return False
-        metadata = self._run_metadata_for_guid(guid)
+        metadata = self.RunList.metadata_for_guid(guid)
         metadata.setdefault("run_id", run_id)
         metadata.setdefault("guid", str(guid))
         if not selection.is_current(before):

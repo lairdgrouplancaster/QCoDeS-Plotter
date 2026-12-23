@@ -321,6 +321,14 @@ class _RunList(QtWidgets.QTreeWidget):
     def _item_for_guid(self, guid):
         return self._items.get(str(guid))
 
+    def metadata_for_guid(self, guid):
+        item = self._item_for_guid(guid)
+        return {} if item is None else dict(item.run_metadata)
+
+    def run_id_for_guid(self, guid):
+        item = self._item_for_guid(guid)
+        return None if item is None else self._item_run_id(item)
+
     def set_metadata_loading(self, guids, *, loading=True):
         if loading:
             self.metadata_loading.update(guids)
@@ -443,6 +451,13 @@ class _InfoBox:
         self.snapshot_rejections: list[tuple[object, int]] = []
         self.accept_snapshot_pages = True
         self.accept_snapshot_values = True
+
+    def clear(self) -> None:
+        self.active_detail = None
+        self.preview.clear_current_run()
+
+    def update_live_run_details(self, run) -> None:
+        self.live_run = dict(run)
 
     def invalidate_trusted_full_values(self) -> None:
         self.full_value_invalidations += 1

@@ -577,8 +577,8 @@ class _SelectionRunList:
         self.updated = []
         self.cleared = False
 
-    def _item_for_guid(self, guid: str):
-        return self.item if guid == self.guid else None
+    def metadata_for_guid(self, guid: str):
+        return dict(self.item.run_metadata) if guid == self.guid else {}
 
     def run_id_for_guid(self, guid: str):
         return self.run_id if guid == self.guid else None
@@ -709,10 +709,6 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
 
     def _reload_replaced_database(self, database_path: str) -> None:
         self.reloads.append(database_path)
-
-    def _run_metadata_for_guid(self, guid: str):
-        item = self.RunList._item_for_guid(guid)
-        return dict(item.run_metadata) if item is not None else {}
 
     @staticmethod
     def _run_point_count(metadata):
@@ -914,6 +910,9 @@ class _ActionRunList:
 
     def all_run_metadata(self):
         return dict(self.runs)
+
+    def metadata_for_guid(self, guid: str):
+        return dict(self.runs.get(self.run_id_for_guid(guid), {}))
 
     def run_id_for_guid(self, guid: str):
         for run_id, metadata in self.runs.items():
@@ -1205,12 +1204,11 @@ def test_snapshot_basic_only_publication_restores_reentrant_selection():
             }
             self.updated = []
 
-        def _item_for_guid(self, guid):
-            return self.items.get(guid)
+        def metadata_for_guid(self, guid):
+            return dict(self.items[guid].run_metadata) if guid in self.items else {}
 
         def run_id_for_guid(self, guid):
-            item = self._item_for_guid(guid)
-            return item.run_metadata["run_id"] if item is not None else None
+            return self.metadata_for_guid(guid).get("run_id")
 
         def updateRuns(self, runs):
             self.updated.append(dict(runs))

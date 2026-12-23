@@ -11,7 +11,9 @@ from __future__ import annotations
 import hashlib
 import threading
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from PyQt6 import QtCore, QtGui, sip
 
@@ -75,6 +77,92 @@ _VIEWPORT_EVENTS = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class DerivedRunMetadata:
+    """One accepted, immutable metadata payload and its decoded views."""
+
+    fields: Mapping[str, object]
+    parameters: tuple[TrustedParameterView, ...]
+    summaries: tuple[TrustedSetpointSummary, ...]
+
+
+def _pairs(value: object) -> dict[object, object]:
+    if not isinstance(value, tuple):
+        return {}
+    output: dict[object, object] = {}
+    for item in value:
+        if not isinstance(item, tuple) or len(item) != 2:
+            return {}
+        output[item[0]] = item[1]
+    return output
+
+
+def decode_trusted_previews(
+    measured: Sequence[TrustedParameterView],
+    payload: Mapping[str, object],
+) -> tuple[list[dict[str, object]], str | None]:
+    """Decode bounded images and keep placeholders for unrendered quantities."""
+    previews: list[dict[str, object]] = []
+    parameters = {
+        parameter.name: parameter
+        for parameter in measured
+    }
+    images = payload.get("images")
+    if not isinstance(images, tuple):
+        return previews, "The derived image collection is invalid."
+    for raw in images:
+        image_fields = _pairs(raw)
+        encoded = image_fields.get("bytes")
+        width = image_fields.get("width")
+        height = image_fields.get("height")
+        dependent = image_fields.get("dependent")
+        if (
+            not isinstance(encoded, bytes)
+            or type(width) is not int
+            or type(height) is not int
+            or not isinstance(dependent, str)
+        ):
+            return [], "A derived image descriptor is invalid."
+        image = QtGui.QImage.fromData(encoded, "PNG")
+        if image.isNull() or image.width() != width or image.height() != height:
+            return [], "A derived PNG could not be decoded safely."
+        parameter = parameters.get(dependent)
+        axes = list(parameter.depends_on) if parameter is not None else []
+        title = preview_title(dependent, axes)
+        previews.append(
+            {
+                "parameter": dependent,
+                "axes": axes,
+                "dimension_count": len(axes),
+                "title": title,
+                "image": image,
+                "complex": image_fields.get("complex_mode") is not None,
+                "complex_mode": image_fields.get("complex_mode"),
+            }
+        )
+    # Missing images do not imply unsupported plots. Keep every measured
+    # quantity available, including quantities omitted from a partial or
+    # bounded payload.
+    rendered = {preview["parameter"] for preview in previews}
+    for parameter in parameters.values():
+        axes = list(parameter.depends_on)
+        if axes and parameter.name not in rendered:
+            title = preview_title(parameter.name, axes)
+            if len(axes) == 3:
+                title = "Open the 3D slice viewer"
+            elif len(axes) > MAX_SUPPORTED_PLOT_DIMENSIONS:
+                title = unsupported_plot_message(parameter.name, axes)
+            previews.append({
+                "parameter": parameter.name,
+                "axes": axes,
+                "dimension_count": len(axes),
+                "title": title,
+                "unsupported": True,
+                "complex": parameter.paramtype == "complex",
+            })
+    return previews, None
+
+
 class TrustedDerivedQtBridge(QtCore.QObject):
     """Own one active coordinator and transactionally publish into MainWindow."""
 
@@ -100,10 +188,8 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         self._run_guids: list[str] = []
         self._index_by_guid: dict[str, int] = {}
         self._index_by_run_id: dict[int, int] = {}
-        self._metadata_by_guid: dict[str, dict[str, Any]] = {}
+        self._metadata_by_guid: dict[str, DerivedRunMetadata] = {}
         self._pending_metadata_guids: set[str] = set()
-        self._parameters_by_guid: dict[str, tuple[TrustedParameterView, ...]] = {}
-        self._summaries_by_guid: dict[str, tuple[TrustedSetpointSummary, ...]] = {}
         self._selected_guid = ""
         self._selected_detail_publication: TrustedSelectedDetailPublication | None = (
             None
@@ -177,6 +263,10 @@ class TrustedDerivedQtBridge(QtCore.QObject):
     @property
     def accepting_publications(self) -> bool:
         return self._accepting_publications
+
+    def derived_metadata(self, guid: str) -> DerivedRunMetadata | None:
+        """Observe the accepted result without exposing or populating the cache."""
+        return self._metadata_by_guid.get(guid)
 
     def _window_selected_guid(self) -> str | None:
         return self._window.run_selection.guid
@@ -324,8 +414,6 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             run_id: index for index, run_id in enumerate(self._run_ids)
         }
         self._metadata_by_guid = {}
-        self._parameters_by_guid = {}
-        self._summaries_by_guid = {}
         self._selected_guid = ""
         self._selected_detail_publication = None
         self._detail_display_guid = ""
@@ -404,6 +492,18 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if not self._accepting_publications:
             return
         exact_guid = str(guid or "")
+        binding = self._binding_serial
+        selection = self._window.run_selection
+        generation = selection.generation
+
+        def current() -> bool:
+            return (
+                self._accepting_publications
+                and binding == self._binding_serial
+                and selection.is_current(generation)
+                and exact_guid == self._selected_guid
+            )
+
         selection_changed = exact_guid != self._selected_guid
         if selection_changed:
             self._selected_detail_attempt = None
@@ -411,6 +511,8 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             self._selected_detail_publication = None
             self._detail_display_guid = ""
             self._invalidate_selected_detail_viewer()
+            if not current():
+                return
         coordinator = self._coordinator
         selected_index = self._index_by_guid.get(exact_guid)
         if coordinator is not None:
@@ -418,39 +520,61 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                 selected_index,
                 self._visible_stable_indices(),
             )
+            if not current():
+                return
         preview = self._window.infoBox.preview
         if not exact_guid or selected_index is None:
             preview.clear_current_run()
+            if not current():
+                self._restore_selected_detail_after_reentry()
+                return
             self.request_priority_update()
             return
-        item = self._window.RunList._item_for_guid(exact_guid)
-        run_metadata = dict(getattr(item, "run_metadata", {}) or {})
-        metadata = self._metadata_by_guid.get(exact_guid)
-        if self._detail_display_guid == exact_guid:
-            update_live = getattr(
-                self._window.infoBox,
-                "update_live_run_details",
-                None,
-            )
-            if callable(update_live):
-                update_live(run_metadata)
-            preview.set_current_guid(exact_guid)
-        elif metadata is not None:
-            self._window.infoBox.set_trusted_derived_metadata(
-                run_metadata,
-                self._parameters_by_guid.get(exact_guid, ()),
-                self._summaries_by_guid.get(exact_guid, ()),
-                metadata,
-            )
-        else:
-            self._window.infoBox.set_trusted_run_loading(run_metadata)
-            preview.set_current_guid(exact_guid)
-        if metadata is not None and self._detail_display_guid != exact_guid:
-            preview.set_current_guid(exact_guid)
+        if not self._render_selected_overview(exact_guid):
+            return
         needs_replay = getattr(preview, "trusted_preview_needs_replay", None)
         if callable(needs_replay) and needs_replay(exact_guid):
             self._request_completed_work(exact_guid, TrustedWorkKind.PREVIEW)
         self.request_priority_update()
+
+    def _render_selected_overview(self, guid: str, *, error: str | None = None) -> bool:
+        """Patch rich detail or render current basics without reviving a stale row."""
+        selection = self._window.run_selection
+        generation = selection.generation
+        binding = self._binding_serial
+        attempt = self._selected_detail_attempt
+        metadata = self._metadata_by_guid.get(guid)
+
+        def current() -> bool:
+            if not self._accepting_publications:
+                return False
+            if (
+                binding == self._binding_serial
+                and selection.is_current(generation)
+                and attempt is self._selected_detail_attempt
+                and metadata is self._metadata_by_guid.get(guid)
+            ):
+                return True
+            self._restore_selected_detail_after_reentry()
+            return False
+
+        info = self._window.infoBox
+        run = self._window.RunList.metadata_for_guid(guid)
+        if self._detail_display_guid == guid:
+            if error is None:
+                info.update_live_run_details(run)
+        elif error is not None:
+            info.set_trusted_run_error(error, run)
+        elif metadata is not None:
+            info.set_trusted_derived_metadata(
+                run, metadata.parameters, metadata.summaries, metadata.fields,
+            )
+        else:
+            info.set_trusted_run_loading(run)
+        if not current():
+            return False
+        info.preview.set_current_guid(guid)
+        return current()
 
     def source_changed(self, run_ids: Sequence[int]) -> None:
         """Coalesce live appends/completion changes through Stage 5B invalidation."""
@@ -555,8 +679,6 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         self._index_by_guid = {}
         self._index_by_run_id = {}
         self._metadata_by_guid = {}
-        self._parameters_by_guid = {}
-        self._summaries_by_guid = {}
         self._selected_guid = ""
         self._selected_detail_publication = None
         self._detail_display_guid = ""
@@ -712,7 +834,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         kind = publication.key.kind
         if payload.get("kind") != kind.name.lower():
             return
-        source = self._pairs(payload.get("source"))
+        source = _pairs(payload.get("source"))
         guid = publication.key.run_guid
         index = self._index_by_guid.get(guid)
         if index is None:
@@ -751,13 +873,15 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             accepts = getattr(self._window.RunList, "accepts_run_preview", None)
             if callable(accepts) and not accepts(guid):
                 return
-        previews, decode_error = self._decode_images(guid, payload)
+        accepted = self.derived_metadata(guid)
+        parameters = accepted.parameters if accepted is not None else ()
+        previews, decode_error = decode_trusted_previews(parameters, payload)
         if decode_error is not None:
-            previews = [self._unavailable_preview(guid, decode_error)]
+            previews = [self._unavailable_preview(parameters, decode_error)]
         status = str(payload.get("status") or "error")
         description = str(payload.get("description") or "Derived result unavailable.")
         if status not in {"ok", "empty"} and not previews:
-            previews = [self._unavailable_preview(guid, description)]
+            previews = [self._unavailable_preview(parameters, description)]
         if kind is TrustedWorkKind.THUMBNAIL:
             fill = getattr(self._window.infoBox.preview, "fill_plot_placeholders", None)
             if callable(fill):
@@ -833,8 +957,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             self._restore_selected_detail_after_reentry()
             return False
 
-        item = self._window.RunList._item_for_guid(publication.run_guid)
-        current_run = dict(getattr(item, "run_metadata", {}) or {})
+        current_run = self._window.RunList.metadata_for_guid(publication.run_guid)
         detail_run = detail.run.as_dict()
         detail_run["run_id"] = publication.run_id
         detail_run["guid"] = publication.run_guid
@@ -858,13 +981,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         self._window.infoBox.set_snapshot_run_detail(detail)
         if not current():
             return
-        update_live = getattr(
-            self._window.infoBox,
-            "update_live_run_details",
-            None,
-        )
-        if callable(update_live):
-            update_live(merged_run)
+        self._window.infoBox.update_live_run_details(merged_run)
         if not current():
             return
         # Detail rendering and later overview patches must never detach the
@@ -878,18 +995,24 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if self._restoring_selected_detail:
             return
         self._restoring_selected_detail = True
+        selection = self._window.run_selection
         try:
             for _ in range(4):
                 if self._shutting_down or not self._accepting_publications:
                     return
                 attempt = self._selected_detail_attempt
+                generation = selection.generation
                 guid = self._selected_guid
                 publication = self._selected_detail_publication
 
                 def current(
-                    attempt=attempt, guid=guid, publication=publication,
+                    attempt=attempt, guid=guid, publication=publication, generation=generation,
                 ) -> bool:
-                    if attempt is not self._selected_detail_attempt or guid != self._selected_guid:
+                    if (
+                        attempt is not self._selected_detail_attempt
+                        or guid != self._selected_guid
+                        or not selection.is_current(generation)
+                    ):
                         return False
                     if publication is not None and not self._selected_detail_is_current(publication):
                         if self._selected_detail_publication is publication:
@@ -900,8 +1023,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                     return True
 
                 if publication is not None and current():
-                    item = self._window.RunList._item_for_guid(guid)
-                    observed = dict(getattr(item, "run_metadata", {}) or {})
+                    observed = self._window.RunList.metadata_for_guid(guid)
                     run = publication.detail.run.as_dict()
                     run["run_id"] = publication.run_id
                     run["guid"] = publication.run_guid
@@ -913,11 +1035,8 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                     self._window.infoBox.set_snapshot_run_detail(publication.detail)
                     if not current():
                         continue
-                    item = self._window.RunList._item_for_guid(guid)
-                    metadata = dict(getattr(item, "run_metadata", {}) or {})
-                    update_live = getattr(self._window.infoBox, "update_live_run_details", None)
-                    if callable(update_live):
-                        update_live(metadata)
+                    metadata = self._window.RunList.metadata_for_guid(guid)
+                    self._window.infoBox.update_live_run_details(metadata)
                     if not current():
                         continue
                     self._window.infoBox.preview.set_current_guid(guid)
@@ -927,16 +1046,17 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                     if not self._accepting_publications:
                         return
                     self._detail_display_guid = ""
-                    self.select_run(guid)
+                    if guid:
+                        self.select_run(guid)
+                    else:
+                        self._window.infoBox.clear()
                     if not current():
                         continue
                 return
             # Pathological repeated reentry must not leave the last stale setter
             # visible. A newer snapshot session remains owned by its publication.
             self._detail_display_guid = ""
-            clear = getattr(self._window.infoBox, "clear", None)
-            if callable(clear):
-                clear()
+            self._window.infoBox.clear()
         finally:
             self._restoring_selected_detail = False
 
@@ -987,21 +1107,17 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if status != "ok":
             self._set_metadata_loading((guid,), loading=False)
             if guid == self._window_selected_guid():
-                item = self._window.RunList._item_for_guid(guid)
-                run = dict(getattr(item, "run_metadata", {}) or {})
-                if self._detail_display_guid != guid:
-                    self._window.infoBox.set_trusted_run_error(description, run)
-                self._window.infoBox.preview.set_current_guid(guid)
+                self._render_selected_overview(guid, error=description)
             return
         metadata = {
             str(name): value
-            for name, value in self._pairs(payload.get("metadata")).items()
+            for name, value in _pairs(payload.get("metadata")).items()
             if isinstance(name, str)
         }
         if metadata.get("run_id") != run_id or metadata.get("guid") != guid:
             self._set_metadata_loading((guid,), loading=False)
             return
-        raw_run_fields = self._pairs(metadata.get("run_fields"))
+        raw_run_fields = _pairs(metadata.get("run_fields"))
         run_fields: dict[str, object] = {
             str(name): self._thaw_payload_value(value)
             for name, value in raw_run_fields.items()
@@ -1010,8 +1126,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         # invalidates earlier evidence (including acquired counts and shapes).
         run_fields["run_id"] = run_id
         run_fields["guid"] = guid
-        item = self._window.RunList._item_for_guid(guid)
-        current_run = dict(getattr(item, "run_metadata", {}) or {})
+        current_run = self._window.RunList.metadata_for_guid(guid)
         run_fields = self._preserve_newer_live_facts(current_run, run_fields)
         parameters = self._parameter_views(metadata.get("parameters"))
         dimensions = {
@@ -1026,9 +1141,9 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             for name in measured_parameters
         ]
         summaries = self._setpoint_summaries(metadata.get("setpoint_summaries"))
-        self._metadata_by_guid[guid] = dict(metadata)
-        self._parameters_by_guid[guid] = parameters
-        self._summaries_by_guid[guid] = summaries
+        self._metadata_by_guid[guid] = DerivedRunMetadata(
+            MappingProxyType(metadata), parameters, summaries,
+        )
         self._window.RunList.updateRuns({run_id: run_fields})
         if not self._publication_is_current(publication):
             return
@@ -1037,8 +1152,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         # PreviewTab replaces each run record, while RunList merges patches.
         # Give both consumers the same accepted facts, including omitted fields
         # retained by RunList and explicit clears from this publication.
-        item = self._window.RunList._item_for_guid(guid)
-        current_run = dict(getattr(item, "run_metadata", {}) or run_fields)
+        current_run = self._window.RunList.metadata_for_guid(guid) or run_fields
         self._window.infoBox.preview.add_trusted_derived_runs({run_id: current_run})
         if guid != self._window_selected_guid():
             return
@@ -1046,24 +1160,8 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if retained is not None and retained.key != publication.key:
             self._selected_detail_publication = None
             self._invalidate_selected_detail_viewer()
-        item = self._window.RunList._item_for_guid(guid)
-        current_run = dict(getattr(item, "run_metadata", {}) or run_fields)
-        if self._detail_display_guid == guid:
-            update_live = getattr(
-                self._window.infoBox,
-                "update_live_run_details",
-                None,
-            )
-            if callable(update_live):
-                update_live(current_run)
-            self._window.infoBox.preview.set_current_guid(guid)
-            return
-        self._window.infoBox.set_trusted_derived_metadata(
-            current_run,
-            parameters,
-            summaries,
-            metadata,
-        )
+        if guid == self._window_selected_guid() and self._publication_is_current(publication):
+            self._render_selected_overview(guid)
 
     @staticmethod
     def _preserve_newer_live_facts(
@@ -1126,9 +1224,8 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if advance_database_observation(self._database_instance, current) is None:
             self._queue_replacement_reload()
             return False
-        item = window.RunList._item_for_guid(publication.key.run_guid)
         index = self._index_by_guid.get(publication.key.run_guid)
-        if item is None or index is None:
+        if index is None:
             return False
         runs = self._coordinator.runs
         if (
@@ -1138,7 +1235,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         ):
             return False
         try:
-            item_run_id = int(window.RunList._item_run_id(item))
+            item_run_id = int(window.RunList.run_id_for_guid(publication.key.run_guid))
         except (TypeError, ValueError):
             return False
         return item_run_id == self._run_ids[index]
@@ -1351,73 +1448,10 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             return
         self._last_errors[(work.key.run_guid, work.key.kind)] = error.message
 
-    def _decode_images(
-        self,
-        guid: str,
-        payload: Mapping[str, object],
-    ) -> tuple[list[dict[str, object]], str | None]:
-        previews: list[dict[str, object]] = []
-        parameters = {
-            parameter.name: parameter
-            for parameter in self._parameters_by_guid.get(guid, ())
-        }
-        images = payload.get("images")
-        if not isinstance(images, tuple):
-            return previews, "The derived image collection is invalid."
-        for raw in images:
-            image_fields = self._pairs(raw)
-            encoded = image_fields.get("bytes")
-            width = image_fields.get("width")
-            height = image_fields.get("height")
-            dependent = image_fields.get("dependent")
-            if (
-                not isinstance(encoded, bytes)
-                or type(width) is not int
-                or type(height) is not int
-                or not isinstance(dependent, str)
-            ):
-                return [], "A derived image descriptor is invalid."
-            image = QtGui.QImage.fromData(encoded, "PNG")
-            if image.isNull() or image.width() != width or image.height() != height:
-                return [], "A derived PNG could not be decoded safely."
-            parameter = parameters.get(dependent)
-            axes = list(parameter.depends_on) if parameter is not None else []
-            title = preview_title(dependent, axes)
-            previews.append(
-                {
-                    "parameter": dependent,
-                    "axes": axes,
-                    "dimension_count": len(axes),
-                    "title": title,
-                    "image": image,
-                    "complex": image_fields.get("complex_mode") is not None,
-                    "complex_mode": image_fields.get("complex_mode"),
-                }
-            )
-        # Missing images do not imply unsupported plots. Keep every measured
-        # quantity available, including quantities omitted from a partial or
-        # bounded payload.
-        rendered = {preview["parameter"] for preview in previews}
-        for parameter in parameters.values():
-            axes = list(parameter.depends_on)
-            if axes and parameter.name not in rendered:
-                title = preview_title(parameter.name, axes)
-                if len(axes) == 3:
-                    title = "Open the 3D slice viewer"
-                elif len(axes) > MAX_SUPPORTED_PLOT_DIMENSIONS:
-                    title = unsupported_plot_message(parameter.name, axes)
-                previews.append({
-                    "parameter": parameter.name,
-                    "axes": axes,
-                    "dimension_count": len(axes),
-                    "title": title,
-                    "unsupported": True,
-                    "complex": parameter.paramtype == "complex",
-                })
-        return previews, None
-
-    def _unavailable_preview(self, guid: str, description: str) -> dict[str, object]:
-        parameters = self._parameters_by_guid.get(guid, ())
+    @staticmethod
+    def _unavailable_preview(
+        parameters: Sequence[TrustedParameterView], description: str,
+    ) -> dict[str, object]:
         parameter = next((item for item in parameters if item.depends_on), None)
         axes = list(parameter.depends_on) if parameter is not None else []
         return {
@@ -1427,17 +1461,6 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             "title": description,
             "unsupported": True,
         }
-
-    @staticmethod
-    def _pairs(value: object) -> dict[object, object]:
-        if not isinstance(value, tuple):
-            return {}
-        output: dict[object, object] = {}
-        for item in value:
-            if not isinstance(item, tuple) or len(item) != 2:
-                return {}
-            output[item[0]] = item[1]
-        return output
 
     @staticmethod
     def _thaw_payload_value(value: object) -> object:

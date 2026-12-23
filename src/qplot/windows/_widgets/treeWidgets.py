@@ -1416,6 +1416,11 @@ class RunList(qtw.QTreeWidget):
                     run_ids.append(run_id)
         return run_ids
 
+    def metadata_for_guid(self, guid: str) -> dict[str, object]:
+        """Copy the row's current fields without exposing a mutable tree item."""
+        item = self._item_for_guid(guid)
+        return {} if item is None else dict(item.run_metadata)
+
     def run_id_for_guid(self, guid):
         item = self._item_for_guid(guid)
         if item is None:

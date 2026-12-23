@@ -2092,7 +2092,7 @@ def test_large_run_list_discards_hidden_decoded_thumbnails(tmp_path) -> None:
     bridge.bind_database(instance, runs, service)
     coordinator = _FakeCoordinator.created[-1]
 
-    with patch.object(bridge, "_decode_images", wraps=bridge._decode_images) as decode:
+    with patch.object(bridge_module, "decode_trusted_previews", wraps=bridge_module.decode_trusted_previews) as decode:
         for index in runs:
             bridge._publish(
                 _image_publication(
@@ -2143,6 +2143,75 @@ def test_selecting_evicted_preview_requests_one_preview_only_replay(
     assert window.infoBox.preview.displayed is not None
     assert window.infoBox.preview.threads[-1] == owner
     assert not window.infoBox.preview.__dict__.get("_workers", {})
+
+
+def test_derived_metadata_replaced_as_one_read_only_result(bound_bridge):
+    _window, bridge, coordinator, _runs = bound_bridge
+    guid = "guid-1"
+    assert bridge.derived_metadata(guid) is None
+    publication = _publication(bridge, coordinator, guid, TrustedWorkKind.METADATA)
+    coordinator.on_publish(publication)
+    first = bridge.derived_metadata(guid)
+    assert first.fields["guid"] == guid
+    assert first.parameters
+    with pytest.raises(TypeError):
+        first.fields["guid"] = "different"
+    coordinator.on_publish(publication)
+    assert bridge.derived_metadata(guid) is not first
+    bridge.clear_database()
+    assert bridge.derived_metadata(guid) is None
+    assert first.fields["guid"] == guid
+
+
+@pytest.mark.parametrize("boundary", ["loading", "preview"])
+def test_immediate_selection_cannot_overwrite_a_newer_row(bound_bridge, monkeypatch, boundary):
+    window, bridge, _coordinator, _runs = bound_bridge
+    info = window.infoBox
+    target, name = ((info, "set_trusted_run_loading") if boundary == "loading"
+                    else (info.preview, "set_current_guid"))
+    setter = getattr(target, name)
+    nested = False
+
+    def late_setter(value):
+        nonlocal nested
+        if not nested:
+            nested = True
+            window.run_selection.select_run(2, "guid-2")
+            bridge.select_run("guid-2")
+        setter(value)
+
+    monkeypatch.setattr(target, name, late_setter)
+    window.run_selection.select_run(1, "guid-1")
+    bridge.select_run("guid-1")
+
+    assert nested
+    assert window.run_selection.guid == "guid-2"
+    assert info.preview.current_guid == "guid-2"
+    assert info.loading[-1][0]["guid"] == "guid-2"
+
+
+@pytest.mark.parametrize("status", ["ok", "error"])
+def test_delayed_metadata_cannot_reselect_a_superseded_run(bound_bridge, monkeypatch, status):
+    window, bridge, coordinator, _runs = bound_bridge
+    window.run_selection.select_run(1, "guid-1")
+    bridge.select_run("guid-1")
+    info = window.infoBox
+    name = "set_trusted_derived_metadata" if status == "ok" else "set_trusted_run_error"
+    setter = getattr(info, name)
+
+    def late_setter(*args):
+        window.run_selection.select_run(2, "guid-2")
+        bridge.select_run("guid-2")
+        setter(*args)
+
+    monkeypatch.setattr(info, name, late_setter)
+    coordinator.on_publish(_publication(
+        bridge, coordinator, "guid-1", TrustedWorkKind.METADATA, status=status,
+    ))
+
+    assert window.run_selection.guid == "guid-2"
+    assert info.preview.current_guid == "guid-2"
+    assert info.loading[-1][0]["guid"] == "guid-2"
 
 
 @pytest.mark.parametrize("boundary", ["rows", "details"])

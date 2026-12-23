@@ -115,7 +115,7 @@ def test_real_wal_mixed_size_tiers_do_not_starve_selected_images(
     def record_metadata(bridge, publication, run_id, guid, payload):
         result = original_metadata(bridge, publication, run_id, guid, payload)
         marker = ("metadata", str(guid))
-        if guid in bridge._metadata_by_guid and not any(
+        if bridge.derived_metadata(guid) is not None and not any(
             (kind, published_guid) == marker
             for kind, published_guid, _payload in events
         ):
@@ -278,7 +278,7 @@ def test_real_wal_mixed_size_tiers_do_not_starve_selected_images(
 
             _process_until(
                 lambda: (
-                    small_guid in bridge._metadata_by_guid
+                    bridge.derived_metadata(small_guid) is not None
                     and any(
                         kind == "detail" and guid == small_guid
                         for kind, guid, _payload in events
@@ -293,7 +293,7 @@ def test_real_wal_mixed_size_tiers_do_not_starve_selected_images(
             background_metadata_ready = {
                 guid
                 for guid in (visible_guid, remaining_guid)
-                if guid in bridge._metadata_by_guid
+                if bridge.derived_metadata(guid) is not None
             }
             assert background_metadata_ready == set(), [
                 (kind, guid) for kind, guid, _payload in events

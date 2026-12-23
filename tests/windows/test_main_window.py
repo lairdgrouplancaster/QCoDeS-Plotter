@@ -101,7 +101,7 @@ class _CsvTaskHarness(qtw.QMainWindow, PlotActionsMixin):
     def __init__(self, database_path):
         super().__init__()
         self.fileTextbox = qtw.QLineEdit(str(database_path), self)
-        self.RunList = SimpleNamespace(run_id_for_guid=lambda _guid: 3)
+        self.RunList = SimpleNamespace(run_id_for_guid=lambda _guid: 3, metadata_for_guid=lambda _guid: {})
         self.threadPool = QtCore.QThreadPool(self)
         self.status_messages = []
         self.error_messages = []

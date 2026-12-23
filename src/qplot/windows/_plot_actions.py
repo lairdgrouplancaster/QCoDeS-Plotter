@@ -880,17 +880,6 @@ class PlotActionsMixin:
         )
 
 
-    def _run_metadata_for_guid(self, guid):
-        run_list = getattr(self, "RunList", None)
-        if run_list is None or not hasattr(run_list, "_item_for_guid"):
-            return {}
-
-        item = run_list._item_for_guid(guid)
-        if item is None:
-            return {}
-        return dict(getattr(item, "run_metadata", {}) or {})
-
-
     def _run_point_count(self, metadata):
         for key in ("result_count", "setpoint_count", "expected_results"):
             value = metadata.get(key)
@@ -2162,7 +2151,7 @@ class PlotActionsMixin:
         filename = self._safe_filename(
             f"run_{run_identifier}_{measurement}.csv"
         )
-        metadata = PlotActionsMixin._run_metadata_for_guid(self, dataset_key.guid)
+        metadata = self.RunList.metadata_for_guid(dataset_key.guid)
         filename = csv_filename(
             getattr(self, "config", None), filename,
             guid=dataset_key.guid, captured_run_id=metadata.get("captured_run_id"),
@@ -2188,7 +2177,7 @@ class PlotActionsMixin:
         filename = self._safe_filename(
             f"run_{run_identifier}_{parameter_name}.csv",
         )
-        metadata = PlotActionsMixin._run_metadata_for_guid(self, dataset_key.guid)
+        metadata = self.RunList.metadata_for_guid(dataset_key.guid)
         filename = csv_filename(
             getattr(self, "config", None), filename,
             guid=dataset_key.guid, captured_run_id=metadata.get("captured_run_id"),

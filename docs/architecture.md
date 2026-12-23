@@ -681,6 +681,9 @@ heatmaps. Keep plot-type-specific interaction details in `plot1d.py` or
 
 `src/qplot/windows/_widgets/treeWidgets.py` contains the run table, run details
 tabs, copyable metadata tables, and delegates used by the main window.
+Use `RunList.metadata_for_guid` to read a copy of the row fields for selection,
+preview and CSV suggestions. The row ID comes from `run_id_for_guid`. Neither
+operation opens the database or gives callers a tree item.
 
 `src/qplot/windows/_widgets/run_list_items.py` contains run-table support
 widgets and items: measurement preview cells, setpoint-count delegates, and the
@@ -1053,6 +1056,15 @@ filtered viewport feed stable scheduler indices through one coalescing Qt
 timer; neither scrolling nor selection rebuilds the coordinator. A committed
 cheap run-list baseline is installed before coordinator binding, cache access,
 derived extraction, rendering, or image decoding begins.
+
+The bridge publishes the fields, parameters and setpoint summaries together
+as one `DerivedRunMetadata` per GUID. Its read-only `derived_metadata` lookup
+also serves the distribution checks. Immediate selection, delayed metadata
+and metadata errors share the overview renderer. A nested selection or
+publication can supersede a widget setter. On return the bridge replays the
+current detail or overview, subject to the same bounded repair as a late
+rich-detail setter. Run-table patches and background cache entries do not
+themselves select a run.
 
 The bridge does not retain decoded images. `PreviewTab` is the sole retained
 owner of full trusted previews and enforces independent 512-entry and 128 MiB
