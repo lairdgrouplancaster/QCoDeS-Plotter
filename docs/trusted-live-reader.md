@@ -36,13 +36,33 @@ checks after every step. Snapshot sources use the existing protected snapshot
 reader. The export never falls back from an accepted trusted source to an
 unprotected SQLite connection.
 
+The command checks the loaded main and accepted sidecars before and after
+choosing the filename. Each worker binds any additions before passing the
+source to the next reader. The trusted branch also compares the reader's
+preflight observation with this baseline before copying any pages. A replaced
+WAL already present at preflight could otherwise pass a check of the current
+handles alone. The snapshot branch retains its private copy and provenance
+checks. Both branches recheck the pre-open baseline after closing the source,
+so a sidecar created only for the reader need not outlive it. The child
+returns that final observation. The parent checks it against its own baseline
+and the source after a clean child exit, then checks again after writing the
+private stage. Before publication, the GUI checks this updated baseline and
+the current view against one observation, as well as the load generation. These checks
+permit commits and new sidecars. Losing or replacing an accepted sidecar
+requires reopening the database, even after an ordinary writer restart.
+
 Only parent-owned scratch databases are writable. Their journal mode is
 normalised to DELETE before a standalone integrity check, then the completed
 file is copied into the shared export framework's private stage. GUI-owned
 publication rechecks the source, selected database generation and destination.
-Only a new destination without SQLite sidecars is permitted. Cancellation,
-failure or a source change prevents publication. The export task owns child
-termination and temporary-file cleanup; its overall deadline is 30 minutes.
+Only a new destination without SQLite sidecars is permitted. Cancellation or
+a source change detected before publication discards the private stage.
+The main filename is published without replacement. Since that operation cannot
+exclude concurrent sidecar creation, qPlot checks the published file's identity
+and sidecar names again. If verification fails, the export fails and qPlot
+leaves the public files untouched. Retry with a different filename.
+The export task owns child termination and temporary-file cleanup. Its overall
+deadline is 30 minutes.
 The child watchdog also exits on parent loss or a stalled operation, with a
 ten-second hard limit between backup steps and sixty seconds for preparation
 or final validation. All reader scratch directories are inside the parent's

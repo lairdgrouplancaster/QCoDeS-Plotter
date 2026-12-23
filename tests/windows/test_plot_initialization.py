@@ -1,5 +1,6 @@
 """Plot setup belongs to the owner, after all constructors have returned."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,7 @@ from qplot.windows.main import MainWindow
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot2d import plot2d
 from tests._window_lifecycle import close_main_window
+from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
     build_line_database,
@@ -85,19 +87,39 @@ def test_constructor_defers_controls_and_reading_until_explicit_setup(
         sip.delete(window)
 
 
+def test_observing_a_dataset_does_not_take_ownership_or_reload(construction_inputs):
+    key, dataset, parameter, settings, pool = construction_inputs
+    timer = QtCore.QTimer()
+    timer.start(60_000)
+    holder = {key: DatasetHandle(dataset, users=0, delete_timer=timer)}
+    window = plot1d(key, parameter, settings, pool, holder, show=False)
+    reloads = []
+    window.make_ds.connect(reloads.append)
+    try:
+        assert window.ds is dataset
+        assert timer.isActive()
+        holder.clear()
+        with pytest.raises(KeyError):
+            _ = window.ds
+        assert not reloads
+    finally:
+        timer.stop()
+        sip.delete(window)
+
+
 def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
     construction_inputs, monkeypatch,
 ):
     key, dataset, parameter, settings, pool = construction_inputs
     delete_timer = QtCore.QTimer()
     delete_timer.start(60_000)
-    handle = DatasetHandle(dataset, users=0, delete_timer=delete_timer)
 
     class Owner(PlotActionsMixin):
         def __init__(self):
             self.config = settings
             self.threadPool = pool
-            self.dataset_holder = {key: handle}
+            self.dataset_holder = registry_for(self, {key: dataset}, timer_factory=lambda: delete_timer)
+            self.dataset_holder.release(key, lambda: 60)
             self.windows = []
             self.spinBox = RefreshIntervalSpinBox()
             set_refresh_interval(
@@ -120,9 +142,8 @@ def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
         assert entered[0]._closed
         assert not entered[0].monitor.isActive()
         assert owner.windows == []
-        assert owner.dataset_holder == {key: handle}
-        assert handle.users == 0
-        assert handle.delete_timer is delete_timer
+        assert owner.dataset_holder[key].dataset is dataset
+        assert owner.dataset_holder[key].users == 0
         assert delete_timer.isActive()
     finally:
         delete_timer.stop()
@@ -133,6 +154,12 @@ def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
 
 @pytest.fixture(params=[False, True], ids=["hidden", "visible"])
 def ready_plot(tmp_path, monkeypatch, request):
+    with opened_plot(tmp_path, monkeypatch, visible=request.param) as plot:
+        yield plot
+
+
+@contextmanager
+def opened_plot(tmp_path, monkeypatch, *, visible):
     configure_temp_qplot(monkeypatch, tmp_path)
     path = tmp_path / "setup.db"
     _, guid, _ = build_line_database(path, 5)
@@ -162,7 +189,7 @@ def ready_plot(tmp_path, monkeypatch, request):
         database_loaded = owner.load_file(str(path))
         assert database_loaded
         wait_for(lambda: not owner._database_load_active)
-        owner.openPlot(guid=guid, show=request.param)
+        owner.openPlot(guid=guid, show=visible)
         wait_for(lambda: len(owner.windows) == 1)
         source = owner.windows[0]
         wait_for(lambda: "axis_data" in source.__dict__ and not source.worker.running)
@@ -170,8 +197,40 @@ def ready_plot(tmp_path, monkeypatch, request):
         assert reads and reads[0] is source
         yield owner, source, reads
     finally:
+        try:
+            close_main_window(owner)
+        finally:
+            assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+def test_window_cleanup_reports_a_skipped_plot_close(tmp_path, monkeypatch):
+    with pytest.raises(AssertionError, match="plot windows still registered"):
+        with opened_plot(tmp_path, monkeypatch, visible=False) as (owner, source, _):
+            monkeypatch.setattr(owner, "close_plot_windows", lambda **kwargs: True)
+    assert sip.isdeleted(source)
+    assert sip.isdeleted(owner)
+
+
+def test_window_cleanup_uses_close_event_and_leaves_sibling_open(tmp_path, monkeypatch):
+    configure_temp_qplot(monkeypatch, tmp_path)
+    events = []
+
+    class Observer(QtCore.QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QtCore.QEvent.Type.Close:
+                events.append(watched)
+            return False
+
+    owner, sibling = MainWindow(), MainWindow()
+    observer = Observer()
+    owner.installEventFilter(observer)
+    try:
         close_main_window(owner)
-        assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+        assert events and events[0] is owner
+        assert sip.isdeleted(owner)
+        assert sibling.isVisible()
+    finally:
+        close_main_window(sibling)
 
 
 def test_successful_setup_cannot_be_repeated_or_replace_renderers(ready_plot):

@@ -159,6 +159,8 @@ files = [
     "src/qplot/datahandling/database.py",
     "src/qplot/datahandling/file_identity.py",
     "src/qplot/datahandling/heatmap_reduction.py",
+    "src/qplot/datahandling/snapshot_heatmap.py",
+    "src/qplot/datahandling/snapshot_preview.py",
     "src/qplot/datahandling/LoadFromDB.py",
     "src/qplot/datahandling/measurement_exception.py",
     "src/qplot/datahandling/dimensions.py",
@@ -203,6 +205,7 @@ files = [
     "src/qplot/tools/operation_registry.py",
     "src/qplot/tools/native_transform_math.py",
     "src/qplot/tools/plot_tools.py",
+    "src/qplot/tools/preview_gridding.py",
     "src/qplot/tools/preview_raster.py",
     "src/qplot/tools/plot_csv.py",
     "src/qplot/tools/plot_result.py",
@@ -213,6 +216,8 @@ files = [
     "src/qplot/_testdata_samples.py",
     "src/qplot/windows/__init__.py",
     "src/qplot/windows/_commands.py",
+    "src/qplot/windows/_export_paths.py",
+    "src/qplot/windows/_export_sources.py",
     "src/qplot/windows/_export_tasks.py",
     "src/qplot/windows/_run_csv_export.py",
     "src/qplot/windows/_statistics_task.py",
@@ -231,7 +236,6 @@ files = [
     "src/qplot/windows/_database_detail_controller.py",
     "src/qplot/windows/_database_detail_ui.py",
     "src/qplot/windows/_database_load_publication.py",
-    "src/qplot/windows/_database_observation.py",
     "src/qplot/windows/_trusted_derived_qt.py",
     "src/qplot/windows/_snapshot_session.py",
     "src/qplot/windows/main.py",
@@ -385,7 +389,6 @@ disable_error_code = ["method-assign"]
 "src/qplot/windows/_dataset_statistics.py" = "Statistics UI consumes heterogeneous worker results; type the statistics payload and host together."
 "src/qplot/windows/_display_precision.py" = "Precision mixin requires typed plot-axis and settings attributes on its host."
 "src/qplot/windows/_drawing_controls.py" = "Drawing controls need a typed host for dynamically composed Qt controls."
-"src/qplot/windows/_export_paths.py" = "Export paths depend on dynamic window and dataset attributes; define the export host."
 "src/qplot/windows/_file_manager.py" = "File-manager integration needs typed platform callbacks and window host attributes."
 "src/qplot/windows/_plotWin.py" = "Shared plot window composes numerous mixins; extend PlotHost coverage before checking the full class."
 "src/qplot/windows/_plot_actions.py" = "Plot actions require a host contract for dataset selection and plot construction."

@@ -7,7 +7,7 @@ import pytest
 from PyQt6 import QtWidgets
 
 from qplot.datahandling.complex_data import COMPLEX_1D_KEY
-from qplot.windows import _plot_refresh_ui
+from qplot.windows import _plot_refresh, _plot_refresh_ui
 from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows._plot_refresh_ui import PlotRefreshUi
 from qplot.windows._refresh_interval import (
@@ -230,3 +230,72 @@ def test_failed_live_plot_waits_for_explicit_refresh(tmp_path, monkeypatch, stag
         assert plot.plot_state_overlay.title_label.text() != fault.title
         # A successful explicit retry resumes live polling.
         assert plot.monitor.isActive()
+
+
+@pytest.mark.parametrize("exception", [AttributeError, RuntimeError])
+@pytest.mark.parametrize("stage", ["preparation", "feedback", "before_render", "render", "completion"])
+def test_current_display_fault_pauses_live_refresh(tmp_path, monkeypatch, exception, stage):
+    with live_view(tmp_path, monkeypatch, INTERVAL) as (window, open_plot_live):
+        plot = open_plot_live("signal_a")
+        previous = plot.axis_data
+        attempts = []
+        overlay = plot.plot_state_overlay
+        original = plot.show_status
+
+        def fail(*args, **kwargs):
+            if stage == "feedback" and not args[0].startswith("Loaded "):
+                return original(*args, **kwargs)
+            attempts.append(True)
+            raise exception("persistent display fault")
+
+        target, method = {
+            "preparation": (_plot_refresh, "sync_complex_axes"),
+            "feedback": (plot, "show_status"),
+            "before_render": (overlay, "rendering"),
+            "render": (plot, "refresh_secondary_lines"),
+            "completion": (overlay, "finish"),
+        }[stage]
+        with monkeypatch.context() as fault:
+            fault.setattr(target, method, fail)
+            plot.refresh_plot_data()
+            wait_for_plot_load(window, plot)
+            run_refresh_intervals(plot, count=3)
+            assert plot.plot_retry_required
+            assert not plot.monitor.isActive()
+            assert overlay.title_label.text() == "Plot display failed"
+            assert RETRY_HINT in overlay.detail_label.text()
+            assert len(attempts) == 1
+            assert not plot.load_data(automatic=True)
+            if stage in ("preparation", "feedback", "before_render"):
+                assert plot.axis_data is previous
+                np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], [1., 2., 3., 4.])
+
+        plot.refresh_plot_data()
+        wait_for_plot_load(window, plot)
+        assert not plot.plot_retry_required
+        assert plot.monitor.isActive()
+        np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], [1., 2., 3., 4.])
+
+
+def test_lost_cache_race_keeps_display_and_schedules_another_read(tmp_path, monkeypatch):
+    with live_view(tmp_path, monkeypatch, 60.) as (window, open_plot_live):
+        plot = open_plot_live("signal_a")
+        previous = plot.axis_data
+        update = _plot_refresh.update_cache_parameter_data
+        observations = []
+
+        def race(*args, **kwargs):
+            observations.append((plot.axis_data, plot.plot_retry_required, plot.worker))
+            if len(observations) == 1:
+                return False
+            return update(*args, **kwargs)
+
+        monkeypatch.setattr(_plot_refresh, "update_cache_parameter_data", race)
+        plot.refresh_plot_data()
+        wait_for(lambda: len(observations) >= 2)
+        wait_for_plot_load(window, plot)
+        assert observations[1][0] is previous
+        assert not observations[1][1]
+        assert observations[1][2] is not observations[0][2]
+        assert plot.monitor.isActive()
+        np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], [1., 2., 3., 4.])

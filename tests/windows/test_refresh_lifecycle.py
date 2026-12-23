@@ -78,6 +78,7 @@ class _RefreshHarness(qtw.QMainWindow):
     )
     _automatic_refresh_should_run = RunControlsMixin._automatic_refresh_should_run
     _stop_automatic_refresh_timer = RunControlsMixin._stop_automatic_refresh_timer
+    shutdown_automatic_refresh = RunControlsMixin.shutdown_automatic_refresh
     _update_automatic_refresh_timer = RunControlsMixin._update_automatic_refresh_timer
     _automatic_refresh_timeout = RunControlsMixin._automatic_refresh_timeout
 
@@ -268,7 +269,7 @@ class RefreshTimerLifecycleTestCase(unittest.TestCase):
             self.window._loaded_database_instance = instance_a
             self.window._database_load_generation += 1
             self.window._apply_refresh_interval(0.1)
-            self.window._automatic_refresh_shutdown = True
+            self.window.shutdown_automatic_refresh()
             self.window.monitor.timeout.emit()
 
         self.assertEqual(self.window.automatic_refreshes, [])

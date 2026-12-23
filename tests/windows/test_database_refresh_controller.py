@@ -44,6 +44,7 @@ class Host:
     def create_worker(self, session):
         self.hook("create")
         worker = Worker()
+        worker.database_instance = session.instance
         self.workers.append(worker)
         return worker
 
@@ -101,6 +102,17 @@ def refresh():
             controller.generation, "refresh.db", {}, {}, None, **kwargs,
         ),
     )
+
+
+def test_refresh_protects_both_initial_and_promoted_worker_sources(refresh):
+    from dataclasses import replace
+
+    assert refresh.start()
+    refresh.host.workers[0].database_instance = replace(refresh.instance, sidecar_identities=frozenset({(1, 2)}))
+    observations = refresh.controller.protected_database_instances()
+    refresh.finish()
+    assert refresh.controller.protected_database_instances() == ()
+    assert [instance.sidecar_identities for instance in observations] == [set(), {(1, 2)}]
 
 
 def fail():

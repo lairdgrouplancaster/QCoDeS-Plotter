@@ -146,9 +146,29 @@ closes the view. The action mixin handles restoration feedback and restarting
 progressive work after the transaction has released its gates. Completion
 exceptions are reported through the normal error UI; a failure after commit does
 not retire the newly committed reader or reverse a completed ownership transfer.
-`_database_observation.py` shares the directional source check: newly created
-WAL/SHM files are allowed, but an already accepted sidecar cannot disappear or be
-replaced. These comparisons use `DatabaseInstance` throughout.
+Before cancelling consumers, the publication schedules retirement of the
+previous reader and any unused trusted reader from a load that fell back to
+a snapshot. Both transfers run even if cancellation or cleanup raises. A cleanup
+failure is reported separately so the committed view can still select its run
+and start progressive reads, provided its generation is current.
+
+`datahandling/file_identity.py` owns source comparisons. Each observation
+captures the logical path, resolved path, main identity and a set of sidecar
+identities. The comparison depends on what the caller has already accepted.
+
+| Consumer | Continuity required |
+| --- | --- |
+| Reader selection, service matching, raw CSV prefix acquisition and `DatabaseInstance` equality | `database_instances_differ` compares the two paths and main identity. SQLite may create sidecars after preflight. The native reader independently verifies its actual open handles. |
+| Metadata workers, snapshot previews and the loaded view | `advance_database_observation` permits additions and returns the new baseline. Load and refresh publication check the worker's latest observation as well as the GUI baseline. Losing or replacing an accepted identity invalidates the observation. |
+| Pending loads and rollback | `database_observation_invalidated` applies that directional rule when both samples exist. Optional samples cannot by themselves prove replacement. |
+| Trusted derived publication | The bridge checks the current source against its accepted baseline without changing the coordinator binding. |
+| Database copies | The backup process returns its accepted observation after closing the reader. The parent advances it after staging. Before publication the GUI checks that observation and the current view against one filesystem observation. |
+| Plot binding | A transient key may adopt additions while opening a dataset. A retained key and its worker require exact sidecar identities. An existing file with unknown main identity cannot back a plot. |
+
+`DatasetKey.database_instance` returns the frozen observation already held by
+the key. It never reopens or resolves the path. Equality and hashing of both
+keys and instances exclude sidecars. Use the explicit checks above for every
+decision that depends on them.
 
 `_database_detail_state.py` groups generation, worker, source instance, and
 activity for the basic and expensive snapshot-detail channels. Their callbacks
@@ -190,6 +210,17 @@ database publication keeps the dataset until it commits or rolls back, and a
 replaced database's dataset is released with the run ID while the GUID remains
 until the replacement reload clears the selection. The module has no Qt
 dependency.
+
+Each target change returns its generation and installs its complete target
+before releasing the previous dataset. Callers use `is_current` to guard
+callbacks. Staging and shutdown can invalidate work before changing the target.
+Rollback restores the selected fields with a fresh generation. Trusted and
+snapshot selections share the source and row checks in
+`_prepare_selected_run_state` and retain their separate detail policies.
+Deferred plot requests capture `target_generation`, which survives a metadata
+update for the same run. Changing rows and returning to the same run or
+explicitly invalidating the selection cancels that request. A plot requested
+by an explicit GUID remains independent of row selection.
 
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
@@ -234,6 +265,17 @@ the phase, fixed deadlines, cleanup escalation, and diagnostic snapshots.
 properties for existing publication guards. The process fail-safe and launcher
 remain independent owners of termination at the process boundary.
 
+The coordinator enters the waiting phase before calling any owners, so a
+nested close or queued publication cannot restart shutdown or reset its deadline.
+Each cancellation and invalidation runs independently. The generation action
+releases its own worker and replacement gate, and run controls stop and fence
+the refresh timer. Cancellation diagnostics survive later liveness polls.
+Only the live inventory can establish quiescence. An incomplete inventory or
+failed export poll keeps the window pending under the original deadline.
+The trusted derived bridge transfers each coordinator to its retirement list
+before calling the UI or requesting closure. Failed cleanup therefore remains
+visible to the zero-wait reaper and escalation.
+
 `_shutdown_resources.py` is the background-resource inventory. Pools register
 when created, and cancellation resolves the current worker for each registered
 binding. Liveness and escalation share that inventory. Reader membership is
@@ -245,7 +287,12 @@ teardown also uses this inventory instead of maintaining another pool list.
 `src/qplot/windows/_commands.py` is the shared command and shortcut registry.
 Use it when adding menu actions, context-menu actions, keyboard shortcuts, or
 shortcut-help rows so labels, status tips, tooltips, and in-app shortcut help
-stay in sync.
+stay in sync. Configured actions carry their command ID in the Qt property
+`qplotCommandId`. Plot docks and toolbars bind their existing toggle actions
+by ID when created. Building a menu only lists those actions, so renaming a
+panel cannot change shortcut assignment. `CUT_MOVEMENTS` defines the arrow
+commands and the axis and step for each one. Heatmap and volume canvases
+share these shortcuts, which apply only when the canvas or a child has focus.
 
 ## Plot Windows
 
@@ -272,8 +319,11 @@ job without replacing the displayed data. This includes a rejected trusted
 read request and a pool rejection after the trusted read finishes.
 
 The controller sets `retry_required` before reporting either a startup failure
-or an exception while displaying the result. The UI stops the timer and shows
-the error with a retry hint. Every new start clears the flag. Users can retry
+or an exception while displaying the result. Its `allows_refresh` policy gates
+automatic starts before the generation advances, including queued refreshes,
+viewport reloads and updates from a volume to its cuts. A queued explicit
+refresh survives a failure. The UI stops the timer and shows the error with a
+retry hint. Only an explicit start clears the flag. Users can retry
 by refreshing the plot or all plots, reapplying settings or operations, or
 reopening the plot. Errors reported by a running worker follow the separate
 **Plot load failed** path.
@@ -293,13 +343,30 @@ refresh usable while overlays retain it; final consumer release and shutdown
 cancel through the controller. Pool-registration cleanup also survives window
 destruction.
 
-`windows/_plot_refresh.py` retains refresh admission, source identity checks and
-Qt presentation. Numerical processing remains in `tools/plot_processing.py` and
-database acquisition stays in the worker.
+`windows/_plot_refresh.py` retains window lifetime and source identity checks
+and Qt presentation. A pre-render `RefreshSkipped` restores the previous display
+and owned cache entries without pausing updates. A competing cache publication
+uses this outcome and queues a fresh read. Unexpected exceptions, including
+`AttributeError`, take the controller's display failure path if the worker and
+source are still current. Numerical processing remains in
+`tools/plot_processing.py` and database acquisition stays in the worker.
 
 `windows/_plot_publication.py` owns the current `RefreshPublication`, its
-generation and explicit terminal outcome. Its `PlotSnapshot` retains exact
-array references and distinguishes absent fields from fields containing `None`.
+generation and explicit terminal outcome. The `DisplaySamples` record installs
+the worker's axes, grid, parameters and complex samples. Its `PlotSnapshot`
+subclass also captures progress fields whose updates occur at separate points
+during publication. The same typed fields drive capture and installation,
+retaining exact array references and distinguishing absence from `None`.
+An admitted replacement restores the last accepted plot fields before
+constructing its worker. During drawing the renderer registers a restoration
+callback with the publication. Superseding that publication retires it before
+redrawing the accepted line or heatmap and restoring linked controls. Even a
+cancelled replacement therefore leaves the visible samples and CSV in agreement.
+Linked heatmap cuts also settle their axis change on worker start failure.
+The superseded job's valid shared cache entries remain available.
+Volume and frozen snapshots extend the record with colour state and frozen
+operation metadata respectively. Volume mode controls and the replacement
+range scan follow a committed change of units.
 Source rejection restores the plot fields and conditionally restores shared
 cache slots, preserving any newer cache publication. Rendering failure instead
 retains valid shared cache data, restores plot fields and leaves the display
@@ -307,11 +374,21 @@ retryable. The Qt adapter clears the incomplete renderer and presents the error.
 A nested newer publication replaces the record; older callbacks cannot commit,
 restore or discard it. Window observations of this state are read-only.
 
-The concrete renderers share a publication scope with separate successful and
-exceptional exits. Lines publish their data before updating overlays; heatmaps
-rotate cut markers before installing geometry and restoring interactions.
+Loading feedback runs before candidate samples and units replace the previous
+display. Concrete renderers share a publication scope with separate successful
+and exceptional exits. Lines and heatmaps notify overlay consumers only after
+the current publication commits, including empty or unsupported-data results.
+Heatmaps rotate cut markers before installing geometry and restoring interactions.
 Volume annotations, navigation feedback and cut coverage metadata finish
-inside that scope. `windows/_volume_publication.py` associates the displayed
+inside that scope. `StagedDisplay` in `windows/_plot_publication.py` makes
+the candidate available to the renderer and promotes it only on commit.
+A skipped refresh retains the accepted record. A cleared failed renderer
+loses that record. `DisplayedCut` combines the cut selection, operation
+metadata, depth navigation and coverage buffers in one record, so the
+coverage dialogue and CSV always use the same selection. During drawing,
+Qt can signal a change to the samples before the matching metadata commits.
+Line and heatmap CSV capture decline that interval and resume on commit.
+`windows/_volume_publication.py` associates the displayed
 plane with the refresh generation, worker result, geometry, projection,
 operations and depth parameter. A requested depth belongs to navigation
 until rendering succeeds. A skipped render keeps the accepted plane, while
@@ -370,10 +447,15 @@ and coordinates publication; reporting does not acquire data or query a database
 `src/qplot/windows/_dataset_handle.py` defines the small `DatasetHandle`
 structure used by the main window and plot windows to track an open dataset,
 its active plot-window user count, and any delayed-release timer.
-`_dataset_registry.py` owns retained-handle creation, release, eviction, and
-unowned connection cleanup. It resolves the current selected dataset at each
-close boundary, including after database-view rollback; action methods retain
-source identity validation and selection/UI changes. A plot looks up its
+The dataset registry owns binding, lookup, retention, release and eviction.
+Its mapping exposes read-only observations. A plot receives a view of its own
+entry during construction. It gains a user only after initialisation, signal
+connections and source checks succeed. A nested selection change or grace
+timeout cannot close the borrowed dataset during setup. Failure releases
+only newly acquired or otherwise unowned resources. Eviction invalidates the
+view even if a later plot reuses the key. Reading a plot's dataset never loads
+one or alters a timer. Action methods still decide when to check the source
+and when to request recovery. A plot looks up its
 dataset by key. `DatasetKey` equality ignores SQLite sidecars, but an open
 plot remains bound to the exact sidecars it accepted. Neither a lookup nor
 binding a selected run may discard or rebind a handle that a plot still uses.
@@ -478,6 +560,14 @@ heatmap colour bar mixin.
 owns horizontal and vertical cut creation, cut-line cursor behaviour, keyboard
 movement, grouped dragging, and synchronisation with 1D sweep windows.
 
+`windows/_subplots/subplot2d.py` publishes an ordinary heatmap cut through
+the same render scope as its parent. Its `_SweepSnapshot` keeps the exact grid
+and row references, fixed coordinate, axis selection and CSV grid description.
+The separate axis request saves only the controls and queued intent it changes
+before a worker starts. If drawing fails, the cut rebuilds its line, title and
+slider from the restored state. Only a committed cut updates its parent's
+marker and notifies overlays.
+
 `src/qplot/windows/_colorbar.py` contains the heatmap colour-map catalogue,
 filtering helpers, preview rendering, and colour bar table items used by
 `_plot2d_colorbar.py`.
@@ -510,9 +600,18 @@ be tested without constructing Qt widgets.
 `src/qplot/windows/_widgets/preview.py` creates and renders run preview
 thumbnails. It also handles preview selection and drag payloads. Trusted
 sessions receive decoded Stage 5C images from the bridge; retained compatibility
-paths may still use the bounded legacy preview queue. For heatmaps it keeps the
-SQL access, cell formation and QImage assembly; the display policy is in
-`tools/preview_raster.py` (see [Heatmap preview semantics](#heatmap-preview-semantics)).
+paths may still use the bounded legacy preview queue. The widget checks its
+source binding before and after the read and assembles each QImage.
+`datahandling/snapshot_preview.py` opens a protected snapshot, resolves each
+measurement's axes and column types, and delivers one bounded result at a time.
+Its cancellation signal and deadline cover snapshot acquisition and queries.
+`datahandling/snapshot_heatmap.py` builds one spatial plan. If SQLite cannot
+execute the grouped query within its limits, the streamed reduction uses the
+same plan. Interruptions and other failures propagate.
+`tools/preview_gridding.py` owns the sampled
+grid, row and cell budgets and spatial grid dimensions. `tools/preview_raster.py`
+owns precision-preserving conversion and display policy (see
+[Heatmap preview semantics](#heatmap-preview-semantics)).
 
 `_widgets/_preview_controller.py` owns that snapshot preview queue, priorities,
 worker sessions, generation changes and deferred starts. Widget observations of
@@ -532,8 +631,10 @@ and the trusted derived-data bridge remain separate from this ownership change.
 
 `src/qplot/windows/_widgets/operations.py` defines the operation panel widgets
 that collect user-selected data operations before refresh processing. Operation
-identity and heatmap transposition pairs live in `tools/operation_registry.py`;
-promotion copies ordered panel state through `capture_state`/`restore_state`,
+identity, input types, help, defaults and heatmap transposition pairs live in
+`tools/operation_registry.py`. The editor uses the specification even when the
+display label or placeholder changes. Its validated value is bound on Apply.
+Promotion copies ordered panel state through `capture_state`/`restore_state`,
 including exact editor text and Apply generation, without using display labels
 as operation identifiers. This state is transient, not a settings format.
 Each operation row owns explicit read, reset, and validation methods. The panel
@@ -586,11 +687,62 @@ including measurements sharing the optional QCoDeS run-based filename format.
 `windows/_export_tasks.py` owns one bounded serialisation pool and a nonmodal
 progress window. Writers receive only frozen inputs, cancellation, progress,
 and the owned stage path. `StagedExport` in `_export_paths.py` separates worker
-serialisation from GUI-thread publication: source, destination, and active
-database protections are revalidated before the atomic replace. Cancellation
+serialisation from GUI-thread publication. It revalidates the source, destination
+and active database protections before publishing the file. Cancellation
 discards the stage and retains an existing destination. Shutdown counts tasks
 until GUI cleanup finishes, including cancelled queued tasks; completed history
 releases callbacks and Qt/data owners.
+
+`windows/_export_sources.py` defines the `DatabaseSourceOwner` contract.
+The main window, plots and export manager register weakly with
+`_export_paths.py`. Each provides a tuple of frozen `DatabaseInstance` values
+on the GUI thread. An explicit export owner can also provide this contract.
+Visibility has no bearing on protection. Deleted Qt owners, finished main
+windows and closed plots without retained traces contribute no stale identities.
+
+* The main window combines the committed view, selection, generation and
+  replacement sources, information worker, load, refresh and detail controllers,
+  preview and trusted bridge, retained datasets and outstanding plot workers.
+  A completing load keeps its session protected until nested callbacks return.
+  Pending and retired services remain protected until ownership transfers or
+  the zero-wait reaper confirms shutdown.
+* A plot contributes its key, worker and retained handles, including hidden
+  sources. The registry preserves a handle's own observations when they differ
+  from its key, including during delayed eviction.
+* The export manager retains each queued or active request's source observations
+  until GUI cleanup. Completed history has no claim on a database identity.
+
+Collection preserves every captured main and sidecar identity before combining
+paths. Equality of two main files alone would discard distinct sidecar sets.
+Each GUI validation expands both logical and resolved paths to include the
+three SQLite sidecar names, even when absent, and unions current evidence with
+the original approval. The writer uses only the frozen approval. The independent
+header, alias and file identity checks also protect files outside these owners.
+
+Both database-copy commands in `windows/_database_export.py` request a
+`standalone_database` destination. The command checks the selected source and
+load generation. `ExportDestinationTransaction` requires a new main file and
+absent SQLite sidecars at approval, before staging and before publication,
+including after the final stage verification consults active owners. Checks
+use directory-relative metadata where available and treat inspection errors
+as failures. Existing-file format validators still run only for replacements.
+
+The Windows rename or POSIX hard link atomically refuses an occupied main
+filename. It cannot reserve the three sibling names in the same operation.
+After private stage cleanup, `StagedExport` checks the folder, the main file's
+identity against the stage and the absence of sidecars before reporting success.
+These observations cannot prevent another process changing the files later.
+If verification fails, the export history records a failure and offers no
+action to open the file. qPlot leaves all public entries in place. Another
+process may already be using the new main, and a pathname unlink could remove
+a different file even after an identity check.
+
+For the [database-copy source checks](trusted-live-reader.md#explicit-database-copy-export),
+the backup process compares its pre-open baseline with the trusted reader's
+observation. This rejects a different set of already accepted sidecars even
+when the main file still matches. Native proof of SQLite's open handles and
+the separate snapshot reader's consistency and WAL provenance checks remain
+mandatory on their respective paths.
 
 Plot CSV captures copies of loaded arrays and operation flags on the GUI thread.
 `tools/plot_csv.py` transforms and serialises those detached values in the worker.
@@ -1337,8 +1489,10 @@ capture writes to the measurement source.
 
 Plot workers use cooperative cancellation:
 shutdown marks every registered worker as cancelled, interrupts its active
-read-only SQLite connection, clears work that has not started, and keeps the Qt
-event loop alive until running workers unwind. Built-in operations receive a
+read-only SQLite connection and keeps the Qt event loop alive while workers
+unwind. Queued jobs must observe cancellation and deliver completion to release
+callbacks and plot references. Clearing the plot pool would skip that step.
+Built-in operations receive a
 cancellation callback and long Python loops check it periodically. Existing
 third-party operation callables remain compatible with the one-argument
 ``operation(data_dict)`` contract; a callable that does not cooperate cannot be
@@ -1373,7 +1527,7 @@ projecting them. Results are a frozen `HeatmapGrid` of centres, values and
 source counts. Empty cells stay NaN; the module never interpolates. Plot processing adds its cell budget,
 memory guard and resolution metadata. The legacy snapshot preview uses the same
 assignment and means, including the exact-axis rule for its density bins, but
-keeps its own policy: bin counts from sample density in `preview.py`, and
+keeps its own policy: bin counts from sample density in `tools/preview_gridding.py`, and
 planned-shape framing and display in `tools/preview_raster.py`. The trusted
 thumbnail renderer does not use it. The trusted live heatmap reader in
 `datahandling` takes its bin shape and planned-setpoint groups from it, but
@@ -1475,8 +1629,13 @@ Paths:
   Setpoints that fit the preview retain their centres for rendering,
   including an exact companion axis. Where a grouped axis exceeds the pixel
   budget, SQL reduces whole group indices to pixels after assignment.
-  Both SQL and streaming means use the same assignments. Without an accepted
-  proposal the original spatial bins and framing apply.
+  `datahandling/snapshot_heatmap.py` prepares one plan containing the bound
+  query, offsets, shape and available centres. Both SQL and streamed means
+  reuse that plan. Streaming runs only when SQLite cannot start the grouped
+  query because the result has too many columns or temporary storage is full.
+  Planning errors, interruptions and failed exact replay propagate to the
+  worker. Without an accepted proposal the original spatial bins and framing
+  apply.
 
 Each attempted axis's outcome (planned count, observed count, and groups or
 the fallback reason) is kept in `heatmap_planned_binning`. The resolution
@@ -1523,7 +1682,13 @@ sample counts.
 `src/qplot/tools/general.py` and `plot_tools.py` contain small data helpers and
 plot operation functions. `src/qplot/tools/operation_registry.py` maps those
 operation functions to the plot-window surfaces and input controls that expose
-them.
+them. Its `execute_operations` runs an ordered sequence on private arrays and
+checks cancellation before consuming each returned mapping. Lines pass
+`z=None`. Heatmaps and projected volume planes pass a grid. After success,
+`operated_parameter` derives the label and unit of a copied display parameter.
+`PlotProcessor.apply_operations` installs samples and metadata together for
+plots, frozen planes and cut lines. The volume worker owns complex projection
+and the cut loader owns the mapping from physical inputs to displayed axes.
 
 `datahandling/numeric_samples.py` shares precision-preserving dtype selection,
 concatenation, and missing-value classification without importing QCoDeS.
@@ -1550,19 +1715,21 @@ They share these rules:
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.
-  The snapshot preview takes each axis's direction from the sign of its latest
-  acquired value minus its first, so one noisy early step (read-back flicker)
-  cannot reverse it and a sweep that turns back mid-run keeps its overall
-  direction. With fewer than three distinct values, or when the latest value
-  equals the first, the direction is unknown: no future space is reserved on
-  that axis and only the acquired extent is shown. On the SQL path the
-  existing distinct count decides first; only an incomplete axis with at least
-  three values reads its first and latest rows, with `ORDER BY id` and
+  Both snapshot routes use `preview_raster.direction_from_ends` to compare
+  each axis's first and latest acquired positions before reducing to pixels.
+  An accepted group counts as one position, even when its first and last
+  read-backs differ. Ungrouped axes use exact coordinates. One noisy early step
+  cannot reverse the framing and a sweep that turns back mid-run keeps its overall
+  direction. With fewer than three positions, or when the latest position
+  equals the first, the direction is unknown and only the acquired extent is
+  shown. Only an incomplete SQL axis with at least three positions reads
+  its first and latest rows, with `ORDER BY id` and
   `ORDER BY id DESC` reads that each stop at the first eligible row.
   Unmeasured cells have no coordinates, so a reserved axis is drawn in index
-  order. Axes, framing and direction come from every row with finite
-  setpoints; the signal filter applies only to the cell means, so a row whose
-  signal is entirely non-finite stays in its own place as a missing row.
+  order. Axes, framing and direction come from finite setpoints for the
+  selected signal. In shared result tables the snapshot reader excludes
+  rows with a NULL for that output. Recorded non-finite signals still
+  locate cells but contribute nothing to the mean.
 * **Physical axis widths.** Where cell coordinates are known, a non-uniform
   axis is drawn in proportion, as in the plot. Uniform axes, and axes binned
   spatially, look exactly as they would in index order. The snapshot and
@@ -1573,6 +1740,10 @@ They share these rules:
 * **One colour scale.** `tools/preview_raster.py` owns the 256-entry Viridis
   table, min–max normalisation over finite cells, and the missing colour.
   Equal normalised values have identical colours in every renderer.
+  Grouped snapshot previews compare the range of the cell means with the
+  spacing of representable numbers. If rounding could lose a colour step,
+  the reader recomputes the means exactly before normalising. Constant cells
+  retain their original value. Plot means keep their physical units.
 
 The aggregation differs by path. The snapshot preview averages every row it
 reads into its cells: with grouped SQL spatial means above its row and cell

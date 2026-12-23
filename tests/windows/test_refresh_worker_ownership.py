@@ -1,12 +1,55 @@
 """Refresh scheduling must yield while another worker owns the plot."""
 
+from threading import Event
 from types import SimpleNamespace
 
+import pytest
 from PyQt6 import QtCore, QtWidgets, sip
 
 from qplot.windows._plot_refresh import PlotRefreshMixin
 from qplot.windows._shutdown_resources import ShutdownResources
 from tests.support.plot_refresh import set_plot_worker
+from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.refresh_interval_precision import live_view
+
+
+def test_cancel_queued_refresh_releases_callbacks_and_plot(tmp_path, monkeypatch):
+    with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
+        plot = open_plot("signal_a")
+        pool = window.threadPool
+        pool.setMaxThreadCount(1)
+        entered, release = Event(), Event()
+
+        def occupy():
+            entered.set()
+            release.wait(12)
+
+        pool.start(occupy)
+        submitted = []
+        start = pool.start
+
+        def observe(job, *args):
+            submitted.append(job)
+            start(job, *args)
+
+        try:
+            assert entered.wait(4)
+            monkeypatch.setattr(pool, "start", observe)
+            plot.refresh_plot_data()
+            worker = plot.worker
+            wait_for(lambda: worker in submitted)
+            ShutdownResources(window).cancel_plot_work()
+            plot.close()
+        finally:
+            release.set()
+        assert pool.waitForDone(4000)
+        wait_for(lambda: worker not in window._plot_workers, timeout=3)
+
+        def retired():
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+            return sip.isdeleted(plot)
+
+        wait_for(retired, timeout=3)
 
 
 class _RefreshHarness(PlotRefreshMixin, QtWidgets.QMainWindow):
@@ -25,6 +68,22 @@ class _RefreshHarness(PlotRefreshMixin, QtWidgets.QMainWindow):
 
     def refreshWindow(self, force=False):
         self.refreshes.append(force)
+
+
+def test_fixture_replacement_cancels_previous_work_through_real_admission(qapplication):
+    window = _RefreshHarness()
+    calls = []
+    try:
+        set_plot_worker(window, SimpleNamespace(running=True, cancel=lambda: calls.append("cancel")))
+        successor = SimpleNamespace(running=False)
+        set_plot_worker(window, successor)
+        assert calls == ["cancel"]
+        assert window.worker is successor
+        set_plot_worker(window, None)
+        with pytest.raises(AttributeError):
+            _ = window.worker
+    finally:
+        window.deleteLater()
 
 
 def test_queued_refresh_waits_for_replacement_worker_without_busy_polling(qapplication):

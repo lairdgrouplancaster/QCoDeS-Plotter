@@ -31,11 +31,7 @@ from qplot.datahandling.qcodes_cache import (
     snapshot_cache_parameter_state,
 )
 from qplot.datahandling.volume import VolumeStore
-from qplot.tools.operation_registry import (
-    OperationCall,
-    OperationExecutionError,
-    quotient_unit,
-)
+from qplot.tools.operation_registry import execute_operations, operated_parameter
 from qplot.tools.plot_result import capture_plot_result
 from qplot.tools.worker import PlotWorkCancelled, loader
 
@@ -44,7 +40,6 @@ def processed_plane(frame, operations, param, axis_params, *, check=lambda: None
                     cancelled=lambda: False, complex_mode="magnitude"):
     """The same plane pipeline backs images, all cuts, and colour statistics."""
     check()
-    display_param = copy(param)
     if complex_mode is not None and (frame.recorded_complex is not None or contains_complex(frame.values)):
         if np.iscomplexobj(frame.values):
             projected = project_complex(frame.values, complex_mode)
@@ -62,24 +57,13 @@ def processed_plane(frame, operations, param, axis_params, *, check=lambda: None
                 raise ValueError(f"Unknown complex display mode: {complex_mode}")
             projected[~numeric_isfinite(frame.values)] = np.nan
         frame = replace(frame, values=projected)
-        display_param = complex_parameter(param, complex_mode)
+        param = complex_parameter(param, complex_mode)
     if not operations or not frame.values.size:
-        return frame, display_param
+        return frame, copy(param)
     data = {"x": frame.x.copy(), "y": frame.y.copy(), "z": frame.values.copy()}
-    for operation in operations:
-        check()
-        try:
-            result = (operation.execute(data, cancelled) if isinstance(operation, OperationCall)
-                      else operation(data))
-            data.update(result)
-        except Exception as error:
-            check()
-            raise OperationExecutionError(f"Operation {getattr(operation, 'name', '')} failed: {error}") from error
-        axis = getattr(operation, "derivative_axis", None)
-        if axis in axis_params:
-            coordinate = axis_params[axis]
-            display_param.label = f"d({display_param.label or display_param.name})/d({coordinate.label or coordinate.name})"
-            display_param.unit = quotient_unit(display_param.unit, coordinate.unit)
+    operations = tuple(operations)
+    execute_operations(operations, data, check=check, cancelled=cancelled)
+    display_param = operated_parameter(param, axis_params, operations)
     check()
     return replace(frame, x=data["x"], y=data["y"], values=data["z"]), display_param
 
@@ -271,6 +255,10 @@ def _scalar_columns(rows):
 
 class VolumeTask(QtCore.QRunnable):
     """Secondary analysis with bounded lifetime and no source database handle."""
+
+    def protected_database_instances(self) -> tuple[()]:
+        """The scan and prefetch tasks read the private in-memory volume only."""
+        return ()
 
     def __init__(self, function):
         super().__init__()

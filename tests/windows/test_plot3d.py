@@ -15,6 +15,12 @@ from qcodes.dataset import (
 )
 
 from qplot.datahandling.volume import VolumeStore
+from qplot.windows._commands import command_spec
+from qplot.windows._export_paths import (
+    UnsafeExportDestinationError,
+    inspect_export_destination,
+)
+from qplot.windows._plot_publication import RefreshSkipped
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from qplot.windows.plot3d import plot3d
 from tests.support.windows.color_scale_locale import enter_colour_value
@@ -53,12 +59,13 @@ def test_skipped_refresh_keeps_export_on_the_rendered_plane(tmp_path, main, monk
     shown = plot.image.image.copy()
 
     def interrupt(_worker):
-        raise AttributeError("interrupted immediately before display")
+        raise RefreshSkipped("interrupted immediately before display")
 
     with monkeypatch.context() as patch:
         patch.setattr(plot.plot_state_overlay, "rendering", interrupt)
         plot.select_slice(2)
         wait_for(lambda: plot.plot_state_overlay.title_label.text() == "Refresh skipped")
+    assert not plot.plot_retry_required
     captured = plot._capture_heatmap_csv()
     np.testing.assert_array_equal(plot.image.image, shown)
     np.testing.assert_array_equal(captured.grid, shown)
@@ -144,6 +151,11 @@ def test_reselecting_volume_restarts_a_stopped_colour_scan(tmp_path, main):
     # for worker exit before changing scope to exercise a retired scan.
     plot.autoscale_color()
     stopped = plot._range_task
+    # Before the completion callback runs the scan still participates in
+    # shutdown, but an in-memory task contributes no database of its own.
+    inspect_export_destination(window, str(tmp_path / "independent.csv"))
+    with pytest.raises(UnsafeExportDestinationError):
+        inspect_export_destination(window, str(path))
     plot.stop_range.trigger()
     wait_for(lambda: not stopped.running)
     assert "Provisional" in plot.range_status.text()
@@ -192,6 +204,20 @@ def test_slice_operations_menus_share_the_panel_shortcut(tmp_path, main, qapplic
     assert toggle in panels.actions() and toggle.isCheckable()
     assert toggle.shortcut().toString() == "Ctrl+Alt+O"
     assert not toggle.isChecked()
+
+    # Rebuilding the menu must not give a second widget the same shortcut.
+    plot.oper_dock.setWindowTitle("Plane processing")
+    unrelated = qtw.QDockWidget("Slice operations", plot)
+    plot.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, unrelated)
+    menu = plot.createPopupMenu()
+    assert unrelated.toggleViewAction() in menu.actions()
+    assert not unrelated.toggleViewAction().shortcuts()
+    for widget, command in ((plot.oper_dock, "toolbar.operations"), (plot.toolbarCo_ord, "toolbar.coordinates")):
+        action = widget.toggleViewAction()
+        assert action in menu.actions()
+        assert action.property("qplotCommandId") == command
+        assert action.shortcuts() == command_spec(command).resolved_shortcuts()
+        assert action.shortcutContext() == QtCore.Qt.ShortcutContext.WindowShortcut
 
     toggle.trigger()
     assert plot.oper_dock.isVisible() and toggle.isChecked()
@@ -496,6 +522,9 @@ def test_keyboard_cycles_visible_volume_probes_and_moves_selected_probe(tmp_path
         wait_for(lambda: loaded(cuts[-1]) or bool(errors))
         assert not errors
     first, second, vertical, depth, mean = cuts
+    cut_control = first.cut_toolbar.toggleViewAction()
+    assert cut_control.property("qplotCommandId") == "toolbar.axis_control"
+    assert cut_control.shortcuts() == command_spec("toolbar.axis_control").resolved_shortcuts()
     assert mean.marker is None
     assert plot._active_volume_cut is depth
     assert depth.marker.pen.widthF() == 3.
@@ -1237,7 +1266,6 @@ def test_snapshot_fallback_array_volume_and_region_coverage(tmp_path, main, monk
     assert not errors
     cut = window.windows[1]
     wait_for(lambda: loaded(cut))
-    np.testing.assert_array_equal(cut._coverage_counts, [2, 2, 2])
     np.testing.assert_allclose(cut.axis_data["y"], [102, 252, 402])
     cut.show_coverage()
     coverage = next(dialog for dialog in cut.findChildren(qtw.QDialog)

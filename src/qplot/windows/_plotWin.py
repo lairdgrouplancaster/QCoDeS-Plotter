@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from math import gcd, isfinite
 from os import path
 from typing import TYPE_CHECKING, cast, final
@@ -11,16 +12,17 @@ from qplot._number_formatting import (
     format_cursor_number,
     format_number,
 )
+from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.tools import (
     unpack_param,
 )
 
 from ._axis_ticks import _configure_major_ticks
 from ._commands import (
+    bind_panel_toggle,
     command_spec,
     command_with_status,
     create_action,
-    toolbar_toggle_command_spec,
 )
 from ._complex_plots import (
     apply_complex_preference,
@@ -28,10 +30,13 @@ from ._complex_plots import (
     set_cursor_value,
 )
 from ._dataset_handle import DatasetKey, TraceKey
+from ._dataset_registry import DatasetView, retained_database_instances
 from ._dragdrop import (
     preview_drop_is_compatible,
     run_preview_payloads_from_mime,
 )
+from ._export_paths import register_database_source_owner
+from ._export_sources import database_observations
 from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._native_averaging import NativePlotItem, is_native_source_curve
@@ -331,7 +336,7 @@ class plotWidget(
                  param : "qcodes.dataset.ParamSpec",
                  config : "qplot.configuration.config.config",
                  threadPool : "QtCore.QThreadPool",
-                 dataset_holder : dict,
+                 dataset_holder: Mapping[DatasetKey, DatasetView],
                  refrate : float=None,
                  show : bool=True
                  ):
@@ -349,8 +354,8 @@ class plotWidget(
             Holds configuration data, mainly theme and window size.
         threadPool : PyQt6.QtCore.QThreadPool
             A pool of threads for the refresh worker to be placed in.
-        dataset_holder : dict[DatasetKey, DatasetHandle]
-            Shared map of dataset identities to open-dataset ownership handles.
+        dataset_holder : Mapping[DatasetKey, DatasetView]
+            Read-only dataset observations during setup and after retention.
         refrate : float, optional
             Initial shared refresh interval. None uses the configured value.
         show : bool, optional
@@ -388,6 +393,15 @@ class plotWidget(
         self._plot_setup_complete = False
         self._refresh_controller()
         self._publication_owner()
+        register_database_source_owner(self)
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        if self._closed and self._merged_trace_users <= 0:
+            return ()
+        return (
+            *database_observations(self._dataset_key, self._refresh_controller().worker),
+            *retained_database_instances(self._dataset_holder),
+        )
 
     @final
     def add_source_warning(self, warning: qtw.QLabel) -> None:
@@ -823,27 +837,9 @@ class plotWidget(
     
     @property
     def ds(self):
-        """
-        Returns the window's dataset from the dictionary of stored datasets
+        """Observe a retained dataset without acquiring a user or changing its lifetime."""
+        return self._dataset_holder[self._dataset_key].dataset
 
-        Returns
-        -------
-        qcodes.dataset.data_set.dataset
-
-        """
-        # Check dataset exists, produce new one if needed.
-        handle = self._dataset_holder.get(self._dataset_key)
-        if handle is None:
-            self.show_status(f"Dataset {self._guid} not found. Reloading...", 5000)
-            self.make_ds.emit(self._dataset_key)
-            handle = self._dataset_holder[self._dataset_key]
-        
-        # Check a deletion timer is not active and stop
-        else:
-            handle.cancel_delete_timer()
-            
-        return handle.dataset
-        
 ###############################################################################
 # Init functions   
     
@@ -884,7 +880,8 @@ class plotWidget(
         Sets up bottom toolbar which displays cursor point.
 
         """
-        self.toolbarCo_ord = qtw.QToolBar("Coordinates")
+        self.toolbarCo_ord = qtw.QToolBar(self)
+        bind_panel_toggle(self, self.toolbarCo_ord, "toolbar.coordinates")
         self.addToolBar(QtCore.Qt.ToolBarArea.BottomToolBarArea, self.toolbarCo_ord)
         
         self.pos_labels = {}
@@ -1311,7 +1308,8 @@ class plotWidget(
             qplot.tools.plot_tools for functions
 
         """
-        self.oper_dock = QDock_context("Data operations", self)
+        self.oper_dock = QDock_context(self)
+        bind_panel_toggle(self, self.oper_dock, "toolbar.operations")
         self.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, self.oper_dock)
         self.oper_dock.setVisible(False)# Large window so toggle off by default
         
@@ -1710,12 +1708,6 @@ class plotWidget(
         for widget in widgets:
             action = widget.toggleViewAction()
             if isinstance(action, QtGui.QAction):
-                command = toolbar_toggle_command_spec(widget.windowTitle())
-                if command is not None:
-                    self.register_shortcut(
-                        action,
-                        command,
-                        )
                 menu.addAction(action)
     
         return menu

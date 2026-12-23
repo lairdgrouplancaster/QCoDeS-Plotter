@@ -290,7 +290,8 @@ COMPREHENSIVE_PATHS = (
     "src/qplot/datahandling/cloud_files.py", "src/qplot/datahandling/qcodes_cache.py",
     # Choosing which files qPlot may write.
     "src/qplot/_auxiliary_paths.py", "src/qplot/windows/_database_export.py",
-    "src/qplot/windows/_export_paths.py", "src/qplot/windows/_test_database.py", "src/qplot/testdata.py",
+    "src/qplot/windows/_export_paths.py", "src/qplot/windows/_export_sources.py",
+    "src/qplot/windows/_test_database.py", "src/qplot/testdata.py",
     # Process supervision and startup.
     "src/qplot/__main__.py", "src/qplot/_shutdown_supervisor.py", "src/qplot/_process_shutdown.py",
     "src/qplot/_shutdown_protocol.py", "src/qplot/_windows_shutdown_job.py",
@@ -331,7 +332,16 @@ def test_malformed_or_empty_diff_never_reduces_coverage(monkeypatch, diff):
 
 def test_intermediate_allowlists_name_existing_files_and_do_not_overlap_routine():
     root = SCRIPT.parents[2]
-    for path in plan.INTERMEDIATE_MODULES | plan.INTERMEDIATE_FILES:
+    classified = plan.INTERMEDIATE_MODULES | plan.INTERMEDIATE_FILES
+    if (root / ".git").exists():
+        # A generated file in a developer checkout can conceal a stale entry.
+        # The Windows test account runs with an isolated home in a runner-owned checkout.
+        tracked = subprocess.check_output(
+            ["git", "-c", f"safe.directory={root.as_posix()}", "ls-files", "-z"], cwd=root,
+        )
+        untracked = classified.difference(os.fsdecode(tracked).split("\0"))
+        assert not untracked, f"Untracked paths in the CI classification: {sorted(untracked)}"
+    for path in classified:
         assert (root / path).is_file(), f"Remove or rename the stale CI classification: {path}"
         assert not plan.routine_path(path)
 

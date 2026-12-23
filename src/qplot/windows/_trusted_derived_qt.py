@@ -22,6 +22,7 @@ from qplot.datahandling.dimensions import (
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
+    advance_database_observation,
     database_instance,
     database_instances_differ,
 )
@@ -50,6 +51,8 @@ from qplot.datahandling.trusted_work_scheduler import (
 
 from ._auto_plot import update_auto_plot
 from ._database_detail_state import set_run_metadata_loading
+from ._export_sources import database_observations
+from ._shutdown_resources import shutdown_step
 from ._snapshot_session import (
     SnapshotRequestFence,
     SnapshotSession,
@@ -537,8 +540,12 @@ class TrustedDerivedQtBridge(QtCore.QObject):
 
         self._require_owner()
         self.suspend_publications()
-        self._set_metadata_loading(self._run_guids, loading=False)
+        guids = self._run_guids
         coordinator = self._coordinator
+        # Transfer ownership before calling Qt or requesting cancellation.
+        # A failed close must remain visible to the reaper and escalation.
+        if coordinator is not None:
+            self._retiring.append(coordinator)
         self._coordinator = None
         self._coordinator_generation = None
         self._database_instance = None
@@ -555,32 +562,45 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         self._detail_display_guid = ""
         self._last_errors = {}
         self._replacement_reload_queued = False
-        self._invalidate_selected_detail_viewer()
         if coordinator is not None:
-            coordinator.close_async()
-            self._retiring.append(coordinator)
             self._retire_timer.start()
+            coordinator.close_async()
+        self._set_metadata_loading(guids, loading=False)
+        self._invalidate_selected_detail_viewer()
 
     def shutdown(self) -> None:
         self._require_owner()
         if self._shutting_down:
             return
         self._shutting_down = True
-        self._priority_timer.stop()
-        self.clear_database()
-        self._snapshot_session.shutdown()
-        with self._wakeup_lock:
-            self._accepting_wakeups = False
+        try:
+            self.clear_database()
+        finally:
+            with self._wakeup_lock:
+                self._accepting_wakeups = False
+            self._snapshot_session.shutdown()
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return database_observations(
+            self._database_instance, self._service,
+            *(coordinator.scheduler for coordinator in self._retiring),
+        )
 
     def background_active(self) -> bool:
         self._require_owner()
         self._reap_retiring()
-        return bool(self._retiring) or any(self._snapshot_session.pending_counts())
+        return (
+            bool(self._retiring)
+            or (self._shutting_down and self._coordinator is not None)
+            or any(self._snapshot_session.pending_counts())
+        )
 
     def shutdown_diagnostic(self) -> str | None:
         self._require_owner()
         snapshot_work, snapshot_futures = self._snapshot_session.pending_counts()
         parts: list[str] = []
+        if self._shutting_down and self._coordinator is not None:
+            parts.append("trusted_derived_coordinator_still_attached")
         if self._retiring:
             parts.append(f"trusted_derived_coordinators_retiring={len(self._retiring)}")
         if snapshot_work or snapshot_futures:
@@ -590,16 +610,27 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             )
         return ",".join(parts) or None
 
-    def escalate_cleanup(self) -> None:
+    def escalate_cleanup(self) -> tuple[str, ...]:
         self._require_owner()
-        self._snapshot_session.cancel()
-        if self._shutting_down:
-            self._snapshot_session.shutdown()
-        if self._coordinator is not None:
-            self._coordinator.close_async()
-        for coordinator in self._retiring:
-            coordinator.close_async()
-        self._reap_retiring()
+        diagnostics: list[str] = []
+        with shutdown_step(diagnostics, "snapshot cleanup"):
+            if self._shutting_down:
+                self._snapshot_session.shutdown()
+            else:
+                self._snapshot_session.cancel()
+        retiring = tuple(self._retiring)
+        with shutdown_step(diagnostics, "active coordinator cleanup"):
+            if self._coordinator is not None:
+                if self._shutting_down:
+                    self.clear_database()
+                else:
+                    self._coordinator.close_async()
+        for coordinator in retiring:
+            with shutdown_step(diagnostics, "retiring coordinator cleanup"):
+                coordinator.close_async()
+        with shutdown_step(diagnostics, "coordinator reap"):
+            self._reap_retiring()
+        return tuple(diagnostics)
 
     @QtCore.pyqtSlot()
     def _poll(self) -> None:
@@ -1092,11 +1123,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if database_instances_differ(self._database_instance, loaded):
             return False
         current = database_instance(self._database_instance.logical_path)
-        if database_instances_differ(
-            self._database_instance, current
-        ) or not self._database_instance.sidecar_identities.issubset(
-            current.sidecar_identities
-        ):
+        if advance_database_observation(self._database_instance, current) is None:
             self._queue_replacement_reload()
             return False
         item = window.RunList._item_for_guid(publication.key.run_guid)

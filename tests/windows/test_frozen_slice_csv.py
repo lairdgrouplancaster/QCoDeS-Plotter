@@ -13,7 +13,6 @@ from qcodes.dataset import (
     load_or_create_experiment,
 )
 
-from qplot.windows._dataset_handle import TraceKey
 from qplot.windows._plot_drop_axes import DropAxisPlan
 from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
 from tests.support.windows.plot3d import main as main
@@ -240,20 +239,37 @@ def test_equal_frozen_cuts_export_both_fixed_coordinates(slices, tmp_path, monke
         assert {"frozen_operations", "cut_operations"}.isdisjoint(frozen_rows[0])
 
 
-def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(slices, tmp_path, monkeypatch):
-    window, _live, frozen, _guid = slices
-    frozen.show_hover_pixel_outline(0, 1)
-    cut = next_plot(window, menu_action(frozen, "Vertical cut").trigger)
-    reference = cut.plot.plot(BIASES, [30., 35., 50.], name="reference")
-    monkeypatch.setitem(cut.lines, TraceKey(cut._dataset_key, "reference"), reference)
+def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(main, tmp_path, monkeypatch):
+    window, errors = main
+    path = tmp_path / "comparison.db"
+    first = write_volume(path)
+    other = write_volume(path, names=("field", "bias", "delay", "reference"))
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+
+    def vertical_cut(guid, column):
+        live = next_plot(window, lambda: window.openPlot(guid))
+        frozen = next_plot(window, live.freeze_slice)
+        frozen.show_hover_pixel_outline(column, 1)
+        return next_plot(window, menu_action(frozen, "Vertical cut").trigger)
+
+    cut = vertical_cut(first, 0)
+    reference = vertical_cut(other, 1)
+    assert cut.add_preview_trace(reference, axis_plan=None)
 
     rows = export_csv(cut, tmp_path / "both-traces.csv", monkeypatch)
     columns = list(rows[0])
-    assert "reference" in columns[2] and "reference" in columns[3]
+    assert len(columns) == 4
+    assert all("Run 1" in name for name in columns[:2])
+    assert all("Run 2" in name for name in columns[2:])
+    assert "bias" in columns[2] and "reference" in columns[3]
     assert {"field (T)", "delay (s)", "run_guid", "value_unit"}.isdisjoint(columns)
     np.testing.assert_allclose([[float(r[key]) for key in columns] for r in rows], [
-        [bias, signal(2., bias, -3.), bias, ref] for bias, ref in zip(BIASES, (30., 35., 50.), strict=True)
+        [bias, signal(2., bias, -3.), bias, signal(2., bias, 0.)] for bias in BIASES
     ])
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+    assert not errors
 
 
 @pytest.mark.parametrize("kind", ["frozen-plane", "frozen-cut", "mean-cut"])

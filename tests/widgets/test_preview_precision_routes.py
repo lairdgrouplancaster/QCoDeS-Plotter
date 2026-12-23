@@ -12,15 +12,30 @@ from qcodes.dataset import (
 )
 from qcodes.dataset.sqlite.database import connect
 
+from qplot.datahandling import snapshot_heatmap
+from qplot.datahandling.heatmap_reduction import GroupedQueryUnavailable
 from qplot.datahandling.readonly import sqlite_read_only_connection
 from qplot.windows._widgets import preview
 from tests.support.workers.worker_array_heatmaps import heatmap_dataset
 
 
-@pytest.mark.parametrize("route", ["grouped", "stream"])
+@pytest.fixture(params=["grouped", "stream"])
+def spatial_grid(monkeypatch, request):
+    if request.param == "stream":
+        def unavailable(*args, **kwargs):
+            raise GroupedQueryUnavailable("GROUP BY unavailable")
+
+        monkeypatch.setattr(snapshot_heatmap, "grouped_means", unavailable)
+
+    def read(*args, **kwargs):
+        return snapshot_heatmap.spatial_preview(*args, **kwargs).values
+
+    return read
+
+
 @pytest.mark.parametrize("axis", ["signal", "fast"])
 @pytest.mark.parametrize("offset", [2**60, -(2**60)])
-def test_spatial_overview_keeps_counter_steps(tmp_path, route, axis, offset):
+def test_spatial_overview_keeps_counter_steps(tmp_path, spatial_grid, axis, offset):
     # The second sweep reverses direction. Leave an entire final row unmeasured;
     # three acquired rows fix the slow direction (two could be flicker).
     path = tmp_path / "counters.db"
@@ -38,12 +53,10 @@ def test_spatial_overview_keeps_counter_steps(tmp_path, route, axis, offset):
                                  ("fast", positions + (offset if axis == "fast" else 0)),
                                  ("signal", 3 * slow + positions + (offset if axis == "signal" else 0)))
             table = saver.dataset.table_name
-    reduce = (preview._spatial_mean_preview_grid if route == "grouped"
-              else preview._streaming_spatial_mean_preview_grid)
     with closing(sqlite_read_only_connection(path)) as source:
         stored = [row[0] for row in source.execute(f'SELECT "{axis}" FROM "{table}"')]
         assert sorted(set(stored)) == list(range(offset, offset + (3 if axis == "fast" else 9)))
-        grid = reduce(source.cursor(), table, "signal", x_axis="fast", y_axis="slow",
+        grid = spatial_grid(source.cursor(), table, "signal", x_axis="fast", y_axis="slow",
                       grid_shape=(4, 3), size=60)
     assert np.isnan(grid[3]).all()
     assert np.isfinite(grid[:3]).all()
@@ -53,29 +66,23 @@ def test_spatial_overview_keeps_counter_steps(tmp_path, route, axis, offset):
     for row in range(4):
         for col in range(3):
             x, y = 10 + 20 * col, 52 - 15 * row
-            assert actual.pixel(x, y) == expected.pixel(x, y), (route, axis, row, col, grid)
+            assert actual.pixel(x, y) == expected.pixel(x, y), (axis, row, col, grid)
 
 
-@pytest.mark.parametrize("route", ["grouped", "stream"])
 @pytest.mark.parametrize("step", [1e-320, 1e308])
-def test_extreme_spatial_overview_uses_same_centred_bins(tmp_path, route, step):
+def test_extreme_spatial_overview_uses_same_centred_bins(tmp_path, spatial_grid, step):
     records = [(0, [-step, 0., step], [1., 3., 5.]), (1, [-step, 0., step], [2., 4., 6.])]
-    reduce = (preview._spatial_mean_preview_grid if route == "grouped"
-              else preview._streaming_spatial_mean_preview_grid)
     with heatmap_dataset(tmp_path, arrays=False, records=records) as ds:
-        grid = reduce(ds.conn.cursor(), ds.table_name, "signal", x_axis="fast", y_axis="slow",
+        grid = spatial_grid(ds.conn.cursor(), ds.table_name, "signal", x_axis="fast", y_axis="slow",
                       grid_shape=(2, 3), size=2)
     np.testing.assert_array_equal(grid, [[1., 4.], [2., 5.]])
 
 
-@pytest.mark.parametrize("route", ["grouped", "stream"])
-def test_spatial_overview_retains_cancellation_residual(tmp_path, route):
+def test_spatial_overview_retains_cancellation_residual(tmp_path, spatial_grid):
     values = [1e308, 1., -1e308]
     records = [(0, [0, 0, 0], values), (0, [1, 1], [1e308, 1e308])]
-    reduce = (preview._spatial_mean_preview_grid if route == "grouped"
-              else preview._streaming_spatial_mean_preview_grid)
     with heatmap_dataset(tmp_path, arrays=False, records=records, shaped=False) as ds:
-        grid = reduce(ds.conn.cursor(), ds.table_name, "signal", x_axis="fast", y_axis="slow",
+        grid = spatial_grid(ds.conn.cursor(), ds.table_name, "signal", x_axis="fast", y_axis="slow",
                       grid_shape=None, size=3)
     np.testing.assert_array_equal(grid, [[1/3, 1e308]])
 
@@ -107,15 +114,12 @@ def test_sampled_preview_uses_the_mean_for_revisited_cells(shape):
         ) == expected
 
 
-@pytest.mark.parametrize("route", ["grouped", "stream"])
-def test_exact_mean_colour_between_adjacent_floats(tmp_path, route):
+def test_exact_mean_colour_between_adjacent_floats(tmp_path, spatial_grid):
     base = 2**51
     records = [(0, [0, 1, 1, 2], [base, base, base + .5, base + .5])]
-    reduce = (preview._spatial_mean_preview_grid if route == "grouped"
-              else preview._streaming_spatial_mean_preview_grid)
     with heatmap_dataset(tmp_path, arrays=False, shaped=False, records=records) as ds:
         with closing(sqlite_read_only_connection(tmp_path / "array_heatmap.db")) as source:
-            grid = reduce(source.cursor(), ds.table_name, "signal", x_axis="fast", y_axis="slow",
+            grid = spatial_grid(source.cursor(), ds.table_name, "signal", x_axis="fast", y_axis="slow",
                           grid_shape=None, size=30)
     expected = preview.render_heatmap_grid_preview([[0, .5, 1]], size=30)
     assert preview.render_heatmap_grid_preview(grid, size=30) == expected

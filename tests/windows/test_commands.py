@@ -6,11 +6,11 @@ from PyQt6 import QtWidgets as qtw
 from qplot.windows._commands import (
     COMMANDS,
     SHORTCUT_HELP_SECTIONS,
+    bind_panel_toggle,
     command_spec,
     create_action,
     plot_measurement_command_spec,
     shortcut_help_html,
-    toolbar_toggle_command_spec,
 )
 
 
@@ -72,13 +72,25 @@ class CommandRegistryTestCase(unittest.TestCase):
         self.assertEqual(spec.resolved_shortcuts()[0].toString(), "Ctrl+3")
         self.assertEqual(spec.status_tip, "Plot measurement 3 in the selected run")
 
-    def test_toolbar_toggle_lookup_uses_registered_shortcuts(self):
-        spec = toolbar_toggle_command_spec("Data operations")
-
-        self.assertIsNotNone(spec)
-        self.assertEqual(spec.resolved_shortcuts()[0].toString(), "Ctrl+Alt+O")
-        self.assertIs(spec, toolbar_toggle_command_spec("Slice operations"))
-        self.assertIn("Slice operations", spec.help_row()[1])
+    def test_panel_commands_are_bound_before_menus_and_survive_renaming(self):
+        window = qtw.QMainWindow()
+        self.addCleanup(window.deleteLater)
+        for command, widget in (
+            ("toolbar.operations", qtw.QDockWidget(window)),
+            ("toolbar.axis_control", qtw.QDockWidget(window)),
+            ("toolbar.coordinates", qtw.QToolBar(window)),
+        ):
+            with self.subTest(command=command):
+                bind_panel_toggle(window, widget, command)
+                widget.setWindowTitle("Renamed panel")
+                action = widget.toggleViewAction()
+                spec = command_spec(command)
+                self.assertEqual(action.text(), "Renamed panel")
+                self.assertEqual(action.property("qplotCommandId"), command)
+                self.assertEqual(action.shortcuts(), spec.resolved_shortcuts())
+                self.assertEqual(action.shortcutContext(), QtCore.Qt.ShortcutContext.WindowShortcut)
+                self.assertEqual(window.actions().count(action), 1)
+                self.assertIn(spec.shortcut_display_text(), shortcut_help_html())
 
     def test_operations_panel_has_one_canonical_shortcut(self):
         self.assertEqual(

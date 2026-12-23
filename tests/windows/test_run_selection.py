@@ -47,8 +47,8 @@ def test_a_new_selection_is_empty_and_its_fields_are_read_only():
     selection, closer = _selection()
 
     assert _state(selection) == (None, None, None, None)
-    assert selection.fence.generation == 0
-    for name in ("run_id", "guid", "dataset", "dataset_key", "fence"):
+    assert selection.generation == 0
+    for name in ("run_id", "guid", "dataset", "dataset_key", "generation", "fence"):
         with pytest.raises(AttributeError):
             setattr(selection, name, None)
     with pytest.raises(AttributeError):
@@ -93,6 +93,24 @@ def test_clearing_releases_the_dataset_and_forgets_the_run():
 
     assert _state(selection) == (None, None, None, None)
     assert closer.calls[-1] == (dataset, SELECTED_DATASET_CLEANUP, None, None)
+
+
+@pytest.mark.parametrize("action", ["typed", "replacement"])
+def test_selection_during_cleanup_wins_over_the_earlier_target(action):
+    previous = object()
+
+    def close(dataset, *, context):
+        if dataset is previous:
+            selection.select_run(3, "nested")
+
+    selection = RunSelection(close)
+    selection.select_run(1, "previous")
+    selection.attach_dataset(previous, _key("previous"))
+    if action == "typed":
+        selection.enter_run_id(2)
+    else:
+        selection.release_replaced_dataset()
+    assert _state(selection) == (3, "nested", None, None)
 
 
 def test_attaching_adopts_the_key_guid_and_closes_only_a_different_previous_dataset():
@@ -189,7 +207,7 @@ def test_detaching_without_a_selected_dataset_keeps_a_typed_run_id():
     assert len(closer.calls) == calls
 
 
-def test_a_snapshot_restores_verbatim_without_closing_or_moving_the_fence():
+def test_a_snapshot_restores_verbatim_without_closing_or_reviving_staged_publications():
     selection, closer = _selection()
     dataset, key = object(), _key("guid-a")
     selection.select_run(1, "guid-a")
@@ -200,22 +218,24 @@ def test_a_snapshot_restores_verbatim_without_closing_or_moving_the_fence():
         snapshot.run_id = 2
 
     selection.forget_run_identity()
-    selection.fence.advance()
+    staged = selection.generation
     calls = len(closer.calls)
     selection.restore(snapshot)
 
     assert _state(selection) == (1, "guid-a", dataset, key)
-    assert selection.fence.generation == 1
+    assert not selection.is_current(staged)
     assert len(closer.calls) == calls
 
 
-def test_the_fence_moves_forward_independently_of_the_selected_fields():
+def test_every_target_transition_invalidates_earlier_publications():
     selection, _closer = _selection()
-    token = selection.fence.generation
-
-    selection.select_run(1, "guid-a")
-    selection.clear()
-    assert selection.fence.current(token)
-
-    assert selection.fence.advance() == token + 1
-    assert not selection.fence.current(token)
+    for change in (
+        lambda: selection.select_run(1, "guid-a"),
+        lambda: selection.enter_run_id(2),
+        selection.clear,
+        selection.invalidate_publication,
+    ):
+        token = selection.generation
+        assert change() == selection.generation
+        assert not selection.is_current(token)
+        assert selection.is_current(selection.generation)

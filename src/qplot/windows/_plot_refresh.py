@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
@@ -23,17 +23,27 @@ from qplot.tools.plot_result import PlotLoadResult
 from ._complex_plots import configured_complex_mode, sync_complex_axes
 from ._dataset_handle import DatasetKey, dataset_key_matches_current_source
 from ._plot_host import PlotHost
-from ._plot_publication import PlotPublicationOwner, RefreshPublication
+from ._plot_publication import (
+    DisplaySamples,
+    PlotPublicationOwner,
+    PlotSnapshot,
+    PublicationOutcome,
+    RefreshPublication,
+    RefreshSkipped,
+)
 from ._plot_refresh_controller import PlotRefreshController, PlotRefreshRequest
 from ._refresh_interval import refresh_interval_value
 
 if TYPE_CHECKING:
+    from qplot.datahandling.complex_data import ComplexSamples
+
     class _PlotRefreshBase(PlotHost, qtw.QMainWindow):
         _last_error_text: str | None
         _requested_complex_mode: Any
         _live: bool
         axis_data: dict[str, Any]
         axis_param: dict[str, Any]
+        complex_samples: ComplexSamples | None
         config: Any
         dataGrid: Any
         display_param: Any
@@ -74,6 +84,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
     Worker-backed plot refresh orchestration shared by plot windows.
 
     """
+
+    _display_snapshot: type[PlotSnapshot] = PlotSnapshot
 
     def _publication_owner(self) -> PlotPublicationOwner:
         owner = self.__dict__.get("_plot_publication_owner")
@@ -153,7 +165,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         dataset_holder = self.__dict__.get("_dataset_holder")
         dataset_key = self.__dict__.get("_dataset_key")
-        if not isinstance(dataset_holder, dict) or dataset_key is None:
+        if not isinstance(dataset_holder, Mapping) or dataset_key is None:
             return False
 
         handle = dataset_holder.get(dataset_key)
@@ -204,9 +216,26 @@ class PlotRefreshMixin(_PlotRefreshBase):
         self._publication_owner().begin(
             worker, self.__dict__, cache=getattr(self.ds, "cache", None),
             parameter_name=self.param.name,
-            extra_fields=tuple(getattr(self, "_extra_publication_fields", ())),
+            snapshot=self._display_snapshot,
         )
         worker._qplot_source_rejected = False
+
+    def supersede_pending_display(self) -> None:
+        self._publication_owner().supersede(self.__dict__)
+
+    def refresh_settled(self, worker: Any) -> None:
+        """Finish dependent transactions even if admission failed after startup."""
+
+    def require_stable_display(self) -> None:
+        publication = self._refresh_publication
+        if publication is not None and publication.restore_renderer is not None:
+            raise ValueError("Wait for the plot to finish drawing before exporting CSV.")
+
+    def _restore_display_labels(self) -> None:
+        if "axis_param" in self.__dict__:
+            self._set_param_axis_labels()
+        if "complex_samples" in self.__dict__ and self.complex_samples is not None:
+            sync_complex_axes(self)
 
     def _record_refresh_cache_publication(self, worker: Any) -> None:
         self._publication_owner().record_cache(worker)
@@ -272,9 +301,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
         if not self._publication_owner().commit(publication, getattr(self, "worker", None)):
             return
-        overlay = self.__dict__.get("plot_state_overlay")
-        if overlay is not None:
-            overlay.finish(worker)
         publish_preview = self.__dict__.get("_plot_preview_sink")
         result = getattr(worker, "result", None)
         if (
@@ -306,18 +332,30 @@ class PlotRefreshMixin(_PlotRefreshBase):
         """Renderer-specific dependent views finish before the publication commits."""
 
     @contextmanager
-    def _render_publication(self, worker: Any, clear_display: Callable[[], None]) -> Iterator[None]:
+    def _render_publication(
+            self, worker: Any, clear_display: Callable[[], None], notify: Callable[[], None],
+            *, restore_renderer: Callable[[], None],
+            ) -> Iterator[None]:
         """Separate accepted display outcomes from interrupted rendering.
 
         A normal early return may display an empty or unsupported-data message.
         An exception must not commit that partial renderer. Source rejection
         keeps its stronger cache rollback and replacement-recovery behaviour.
         """
+        publication = self._refresh_publication_for(worker)
+        if publication is not None:
+            publication.restore_renderer = restore_renderer
         try:
             yield
             if self._refresh_publication_for(worker) is not None:
                 if self._refresh_publication_source_is_current(worker, clear_display=clear_display):
                     self._commit_refresh_publication(worker, clear_display=clear_display)
+            # Overlays can synchronously export a cut or start another refresh.
+            # Only announce a fully committed, still current display.
+            if (publication is not None and publication.outcome is PublicationOutcome.COMMITTED
+                    and self._qplot_publication_generation == publication.generation
+                    and self._refresh_publication_source_is_current(worker)):
+                notify()
         except Exception:
             if self._refresh_publication_source_is_current(worker, clear_display=clear_display):
                 if self._publication_owner().render_failed(worker, getattr(self, "worker", None), self.__dict__):
@@ -325,6 +363,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     clear_display()
             raise
         finally:
+            if publication is not None:
+                publication.restore_renderer = None
             overlay = self.__dict__.get("plot_state_overlay")
             if overlay is not None:
                 overlay.finish(worker)
@@ -336,7 +376,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
         """Keep polling until this plot has committed its terminal display."""
 
         # A running measurement must also wait for an explicit retry.
-        if self._refresh_controller().retry_required:
+        if not self._refresh_controller().allows_refresh(automatic=True):
             return False
         if dataset is None:
             dataset = self.ds
@@ -521,7 +561,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not self._source_database_is_current():
             return
 
-        if not force and self.plot_retry_required:
+        if not self._refresh_controller().allows_refresh(automatic=not force):
             return
 
         retry = False
@@ -660,18 +700,13 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
             result: PlotLoadResult | None = worker.result
             if result is None:
-                raise AttributeError("The completed plot worker has no result.")
+                raise RuntimeError("The completed plot worker has no result.")
             if (result.complex_samples is not None
                     and "_frozen_result" not in self.__dict__
                     and worker.complex_mode != configured_complex_mode(self)):
                 self._queue_pending_refresh(force=True)
                 return False
             self._begin_refresh_publication(worker)
-            prepare_publication = getattr(self, "_prepare_plot_publication", None)
-            if callable(prepare_publication):
-                prepare_publication(worker, result)
-                if not self._refresh_publication_source_is_current(worker):
-                    return False
             # Update qcodes dataset variables if db read happened
             cache_update = result.cache_update
             if cache_update is not None:
@@ -687,13 +722,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     dataset_completed=result.dataset_completed,
                     )
                 if not cache_updated:
-                    self._discard_refresh_publication(worker)
                     self._queue_pending_refresh()
-                    self.show_status(
-                        "A newer refresh finished first; synchronising this plot...",
-                        5000,
-                        )
-                    return False
+                    raise RefreshSkipped("A newer refresh finished first. Synchronising this plot...")
 
                 self._record_refresh_cache_publication(worker)
                 if not self._refresh_publication_source_is_current(worker):
@@ -714,40 +744,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     True,
                     )
 
-            # set data to be called by plot<1/2>d.refreshPlot()
-            self.axis_data = {
-                "x": result.axis_data["x"],
-                "y": result.axis_data["y"],
-                }
-            self.axis_param = {
-                "x": result.axis_param["x"],
-                "y": result.axis_param["y"],
-                }
-            self.display_param = result.display_param if result.display_param is not None else self.param
-            self.complex_samples = result.complex_samples
-
-            # For 2d plots
-            if result.dataGrid is not None:
-                self.dataGrid = result.dataGrid
-
-            # I didnt want to make this a dedicated callback for the few times
-            # it is used, as the performace hit is neglible
-            # Update text
-            self._set_param_axis_labels()
-            if not self._refresh_publication_source_is_current(worker):
-                return False
-            update_coordinate_context = getattr(
-                self,
-                "_update_coordinate_context",
-                None,
-                )
-            if callable(update_coordinate_context):
-                update_coordinate_context()
-                if not self._refresh_publication_source_is_current(worker):
-                    return False
-            sync_complex_axes(self)
-            if not self._refresh_publication_source_is_current(worker):
-                return False
             elapsed = perf_counter() - worker.started_at
 
             binning_status = planned_binning_status(
@@ -804,6 +800,35 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 self.hide_plot_state()
             if not self._refresh_publication_source_is_current(worker):
                 return False
+            # Loading feedback can export the displayed plot or decline a
+            # candidate. Keep the previous samples and units together until
+            # those callbacks have returned.
+            prepare_publication = getattr(self, "_prepare_plot_publication", None)
+            if callable(prepare_publication):
+                prepare_publication(worker, result)
+                if not self._refresh_publication_source_is_current(worker):
+                    return False
+            DisplaySamples.from_result(result, self.param).install(self.__dict__)
+            # Label changes can synchronously export or start another read
+            # before a concrete renderer has even touched the graphics item.
+            publication = self._refresh_publication_for(worker)
+            if publication is not None:
+                publication.restore_renderer = self._restore_display_labels
+            self._set_param_axis_labels()
+            if not self._refresh_publication_source_is_current(worker):
+                return False
+            update_coordinate_context = getattr(
+                self,
+                "_update_coordinate_context",
+                None,
+                )
+            if callable(update_coordinate_context):
+                update_coordinate_context()
+                if not self._refresh_publication_source_is_current(worker):
+                    return False
+            sync_complex_axes(self)
+            if not self._refresh_publication_source_is_current(worker):
+                return False
             if (
                     result.loaded_from_sql_heatmap
                     and result.dataset_completed is True
@@ -827,24 +852,18 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 return False
             return True
 
-        except AttributeError as err:
-            # If worker starts too quickly, overwrites data and spits out error.
-            # This should no longer be possible so making error soft error.
-            # Keep the publication snapshot until the accepted source and this
-            # worker's ownership have both been revalidated.  In particular,
-            # an AttributeError after cache/axis mutation must not turn a
-            # simultaneous database replacement into a committed stale view.
+        except RefreshSkipped as err:
+            # Retire the candidate before feedback can trigger a nested refresh.
             if not self._refresh_publication_source_is_current(worker):
                 return False
-            self.show_status(f"Refresh skipped: {err}", 10_000)
-            self.show_plot_state("Refresh skipped", str(err), kind="error")
-            if not self._refresh_publication_source_is_current(worker):
-                return False
-            # The renderer still shows the previous samples. Restore the
-            # matching export fields and cache without rejecting the source
-            # or suppressing the next scheduled refresh.
-            self._publication_owner().rollback(worker, getattr(self, "worker", None), self.__dict__)
+            self._publication_owner().rollback(worker, self._refresh_controller().worker, self.__dict__)
             worker._qplot_display_commit_ready = False
+            self.show_status(f"Refresh skipped: {err}", 10_000)
+            if not self._refresh_publication_source_is_current(worker):
+                return False
+            self.show_plot_state("Refresh skipped", str(err), kind="info")
+            if not self._refresh_publication_source_is_current(worker):
+                return False
             return None
 
         except Exception:
@@ -853,8 +872,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
             # a source mismatch performs the same rollback and recovery inside
             # the guard, while lost ownership leaves the newer callback alone.
             if self._refresh_publication_for(worker) is not None:
-                if self._refresh_publication_source_is_current(worker):
-                    self._rollback_refresh_publication(worker)
+                if not self._refresh_publication_source_is_current(worker):
+                    return False
+                self._rollback_refresh_publication(worker)
             if (worker is getattr(self, "worker", None)
                     and not self._refresh_controller().publishing(worker)):
                 self.show_plot_state("Plot display failed", kind="error")

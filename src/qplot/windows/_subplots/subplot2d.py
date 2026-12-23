@@ -1,5 +1,3 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -7,26 +5,31 @@ import numpy as np
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows._commands import bind_panel_toggle
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._native_transforms import NativePlotDataItem
 from qplot.windows._plot1d_snap import Plot1DSnapMixin
+from qplot.windows._plot_publication import Absent, PlotSnapshot
 from qplot.windows._plot_title import update_plot_title
 from qplot.windows._plotWin import plotWidget
+from qplot.windows._signal_blocking import blocked_signals
 from qplot.windows._widgets import (
     expandingComboBox,
     picker_1d,
 )
 
 
-@contextmanager
-def _blocked_signals(widget: Any) -> Iterator[None]:
-    """Block one widget only for the duration of a synchronous update."""
+@dataclass(frozen=True, eq=False)
+class _SweepSnapshot(PlotSnapshot):
+    """The fixed coordinate and provenance describe the same accepted row."""
 
-    signals_were_blocked = widget.blockSignals(True)
-    try:
-        yield
-    finally:
-        widget.blockSignals(bool(signals_were_blocked))
+    sweep_indep: str
+    fixed_indep: str
+    _axis_selection: dict[str, str] | Absent
+    fixed_index: int
+    fixed_value: float
+    fixed_indep_data: np.ndarray | Absent
+    _cut_grid: str
 
 
 @dataclass(frozen=True)
@@ -40,26 +43,14 @@ class _OverlayState:
 
 @dataclass(frozen=True)
 class _CutAxisState:
-    """One coherent, committed cut-axis UI and display snapshot."""
+    """Controls changed on request, before a publication has started."""
 
-    sweep_indep: str
-    fixed_indep: str
-    axis_selection: dict[str, str]
     slider_range: tuple[int, int]
     slider_index: int
     slider_enabled: bool
     text: str
-    fixed_index: int
-    fixed_value: float
-    fixed_data: np.ndarray
-    axis_data: dict[str, np.ndarray]
-    axis_param: dict[str, Any]
-    data_grid: np.ndarray
-    display_param: Any
     overlay: _OverlayState | None
-    refresh_pending: bool
-    refresh_pending_force: bool
-    complex_samples: Any = None
+    pending: bool | None
 
 
 @dataclass
@@ -86,6 +77,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
     their counterpart.
     """
     operation_kind = "sweeper"
+    _display_snapshot = _SweepSnapshot
     _initial_load_message = "Cut plot ready; loading data..."
     sweep_moved = QtCore.pyqtSignal([int, str, str, float, object])
     merge_compatibility_changed = QtCore.pyqtSignal()
@@ -155,16 +147,16 @@ class sweeper(Plot1DSnapMixin, plotWidget):
 
         # Got back to default before line picker
         super().initAxes()
-        self.axes_dock.setWindowTitle("Cut controls")
+        bind_panel_toggle(self, self.axes_dock, "toolbar.axis_control")
         
         # Set correct display on axis picker
-        with _blocked_signals(self.axis_dropdown["x"]):
+        with blocked_signals(self.axis_dropdown["x"]):
             self.axis_dropdown["x"].setCurrentIndex(
                 self.axis_dropdown["x"].findText(self.sweep_indep)
                 )
         
         # Disable y axis box, for display only
-        with _blocked_signals(self.axis_dropdown["y"]):
+        with blocked_signals(self.axis_dropdown["y"]):
             self.axis_dropdown["y"].setEditable(True)
             y_axis_line_edit = self.axis_dropdown["y"].lineEdit()
             if y_axis_line_edit is not None:
@@ -218,13 +210,12 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             self.trace_updated.emit()
         # Selectors may already describe a pending axis request. The existing
         # trace and its marker still belong to the last committed axis pair.
+        self._announce_marker()
+
+    def _announce_marker(self) -> None:
         self.sweep_moved.emit(
-            self.sweep_id,
-            self.sweep_indep,
-            self.fixed_indep,
-            self.fixed_value,
-            self.line.opts["pen"],
-            )
+            self.sweep_id, self.sweep_indep, self.fixed_indep, self.fixed_value, self.line.opts["pen"],
+        )
 
 
     def initFrame(self):
@@ -251,48 +242,19 @@ class sweeper(Plot1DSnapMixin, plotWidget):
 
     def _capture_axis_state(self) -> _CutAxisState:
         slider = self.picker.slider
-        axis_data = {
-            key: np.array(value, copy=True)
-            for key, value in self.__dict__.get("axis_data", {}).items()
-            }
         return _CutAxisState(
-            sweep_indep=self.sweep_indep,
-            fixed_indep=self.fixed_indep,
-            axis_selection=dict(
-                self.__dict__.get(
-                    "_axis_selection",
-                    {"x": self.sweep_indep, "y": self.fixed_indep},
-                    )
-                ),
             slider_range=(slider.minimum(), slider.maximum()),
             slider_index=slider.value(),
             slider_enabled=slider.isEnabled(),
             text=self.picker.text_box.text(),
-            fixed_index=self.fixed_index,
-            fixed_value=float(self.fixed_value),
-            fixed_data=np.array(
-                self.__dict__.get("fixed_indep_data", np.asarray([])),
-                copy=True,
-                ),
-            axis_data=axis_data,
-            axis_param=dict(self.__dict__.get("axis_param", {})),
-            data_grid=np.array(
-                self.__dict__.get("dataGrid", np.empty((0, 0))),
-                copy=True,
-                ),
-            display_param=self.__dict__.get("display_param"),
             overlay=self._capture_overlay_state(),
-            refresh_pending=bool(getattr(self, "_refresh_pending", False)),
-            refresh_pending_force=bool(
-                getattr(self, "_refresh_pending_force", False)
-                ),
-            complex_samples=self.__dict__.get("complex_samples"),
+            pending=self._refresh_controller().pending,
             )
 
 
     @staticmethod
     def _set_combo_text(combo: Any, text: str) -> None:
-        with _blocked_signals(combo):
+        with blocked_signals(combo):
             index = combo.findText(text)
             if index >= 0:
                 combo.setCurrentIndex(index)
@@ -312,7 +274,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             enabled: bool,
             ) -> None:
         slider = self.picker.slider
-        with _blocked_signals(slider):
+        with blocked_signals(slider):
             slider.setRange(*slider_range)
             set_value = getattr(slider, "setValue", None)
             if callable(set_value):
@@ -344,21 +306,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             preserve_overlay: bool,
             ) -> None:
         state = transaction.prior
-        self._set_axis_controls(state.sweep_indep, state.fixed_indep)
-        self.sweep_indep = state.sweep_indep
-        self.fixed_indep = state.fixed_indep
-        self._axis_selection = dict(state.axis_selection)
-        self.fixed_index = state.fixed_index
-        self.fixed_value = state.fixed_value
-        self.fixed_indep_data = np.array(state.fixed_data, copy=True)
-        self.axis_data = {
-            key: np.array(value, copy=True)
-            for key, value in state.axis_data.items()
-            }
-        self.axis_param = dict(state.axis_param)
-        self.dataGrid = np.array(state.data_grid, copy=True)
-        self.complex_samples = state.complex_samples
-        self.display_param = state.display_param
+        self._set_axis_controls(self.sweep_indep, self.fixed_indep)
         self._set_slider_state(
             state.slider_range,
             state.slider_index,
@@ -366,20 +314,11 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             )
         self.picker.text_box.setText(state.text)
 
-        line = self.__dict__.get("line")
-        if line is not None:
-            line.setData(
-                x=self.axis_data.get("x", np.asarray([])),
-                y=self.axis_data.get("y", np.asarray([])),
-                )
-        set_labels = getattr(self, "_set_param_axis_labels", None)
-        if callable(set_labels) and {"x", "y"}.issubset(self.axis_param):
-            set_labels()
         if not preserve_overlay:
             self._restore_overlay_state(state.overlay)
 
         if transaction.owns_pending_refresh and transaction.worker is None:
-            self._refresh_controller().restore_pending(state.refresh_pending, state.refresh_pending_force)
+            self._refresh_controller().restore_pending(state.pending is not None, state.pending is True)
 
 
     def _commit_axis_controls(self, transaction: _AxisChangeTransaction) -> None:
@@ -395,47 +334,46 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             }
 
 
-    def _commit_loaded_cut(self, transaction: _AxisChangeTransaction) -> None:
-        x_data = np.asarray(self.axis_data.get("x", []))
-        fixed_data = np.asarray(self.axis_data.get("y", []))
-        data_grid = np.asarray(self.dataGrid)
-        row_count = min(fixed_data.size, data_grid.shape[0])
-        column_count = min(x_data.size, data_grid.shape[1])
+    def _draw_cut(self, transaction: _AxisChangeTransaction | None, worker: Any) -> bool:
+        """Select a row from the candidate grid without announcing it yet."""
+        x_data = np.asarray(self.axis_data["x"])
+        fixed_data = np.asarray(self.axis_data["y"])
+        grid = np.asarray(self.dataGrid)
+        rows = min(fixed_data.size, grid.shape[0]) if grid.ndim == 2 else 0
+        columns = min(x_data.size, grid.shape[1]) if grid.ndim == 2 else 0
+        if transaction is not None:
+            self._commit_axis_controls(transaction)
+        self.axis_param["y"] = self.display_param
+        if not rows or not columns:
+            self.fixed_indep_data = np.asarray([])
+            self.axis_data = {"x": np.asarray([]), "y": np.asarray([])}
+            self.dataGrid = np.empty((0, 0))
+            self.fixed_index = 0
+            if transaction is not None:
+                self.fixed_value = 0.
+            self._set_slider_state((0, 0), 0, False)
+            self.picker.text_box.setText("")
+            self.line.setData([], [])
+            self._publication_step(worker, self._set_param_axis_labels)
+            return False
 
-        self._commit_axis_controls(transaction)
-        self.fixed_indep_data = fixed_data[:row_count]
-        self.axis_data["x"] = x_data[:column_count]
-        self.dataGrid = data_grid[:row_count, :column_count]
-        self.fixed_index = min(transaction.requested_index, row_count - 1)
-        self.fixed_value = float(self.fixed_indep_data[self.fixed_index])
-        self.axis_param["y"] = getattr(self, "display_param", self.param)
-        self._set_slider_state((0, row_count - 1), self.fixed_index, True)
-        self.picker.text_box.setText(
-            self.formatNum(self.fixed_indep_data[self.fixed_index])
-            )
+        self.fixed_indep_data = fixed_data[:rows]
+        self.dataGrid = grid[:rows, :columns]
+        self.fixed_index = (min(transaction.requested_index, rows - 1) if transaction is not None
+                            else self._fixed_index_for_value(self.fixed_value))
+        self._draw_row(x_data[:columns])
+        if not self._refresh_publication_source_is_current(worker):
+            return False
+        self._set_slider_state((0, rows - 1), self.fixed_index, True)
+        self.picker.text_box.setText(self.formatNum(self.fixed_value))
         self._set_param_axis_labels()
-        # Consumers clear obsolete samples when compatibility changes, before
-        # update_sweep publishes the newly committed cut through trace_updated.
-        self.merge_compatibility_changed.emit()
-        self.update_sweep()
+        return True
 
 
-    def _commit_empty_cut(self, transaction: _AxisChangeTransaction) -> None:
-        self._commit_axis_controls(transaction)
-        self.fixed_indep_data = np.asarray([])
-        self.axis_data = {"x": np.asarray([]), "y": np.asarray([])}
-        self.dataGrid = np.empty((0, 0))
-        self.fixed_index = 0
-        self.fixed_value = 0.0
-        if "y" in self.axis_param:
-            self.axis_param["y"] = getattr(self, "display_param", self.param)
-        self._set_slider_state((0, 0), 0, False)
-        self.picker.text_box.setText("")
-        self.line.setData([], [])
-        if {"x", "y"}.issubset(self.axis_param):
-            self._set_param_axis_labels()
-        self.trace_updated.emit()
-        self.merge_compatibility_changed.emit()
+    def _draw_row(self, x_data: np.ndarray) -> None:
+        self.fixed_value = float(self.fixed_indep_data[self.fixed_index])
+        self.axis_data = {"x": x_data, "y": self.dataGrid[self.fixed_index, :]}
+        self.line.setData(**self.axis_data)
 
 
     def _finalize_axis_change(
@@ -454,23 +392,8 @@ class sweeper(Plot1DSnapMixin, plotWidget):
 
         transaction.finalized = True
         self._axis_change_transaction = None
-        try:
-            if outcome == "success":
-                self._commit_loaded_cut(transaction)
-            elif outcome == "empty":
-                self._commit_empty_cut(transaction)
-            else:
-                self._restore_axis_state(
-                    transaction,
-                    preserve_overlay=preserve_overlay,
-                    )
-        except Exception:
-            if outcome in {"success", "empty"}:
-                self._restore_axis_state(transaction, preserve_overlay=False)
-            raise
-        finally:
-            # No transaction is allowed to own a blocked slider after returning.
-            self.picker.slider.blockSignals(False)
+        if outcome == "failure":
+            self._restore_axis_state(transaction, preserve_overlay=preserve_overlay)
         return True
 
 
@@ -483,6 +406,17 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             return None
         return transaction
 
+
+    def refresh_settled(self, worker: Any) -> None:
+        transaction = self._active_transaction_for_worker(worker)
+        if transaction is not None:
+            self._finalize_axis_change(transaction, "failure", preserve_overlay=True)
+
+    def supersede_pending_display(self) -> None:
+        super().supersede_pending_display()
+        transaction = self._axis_change_transaction
+        if transaction is not None and transaction.worker is not None:
+            self._finalize_axis_change(transaction, "failure")
 
     def _refresh_worker_will_start(self, worker: Any) -> None:
         transaction = self.__dict__.get("_axis_change_transaction")
@@ -582,61 +516,53 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                     )
             return
 
-        try:
-            x_data = np.asarray(self.axis_data.get("x", []))
-            fixed_data = np.asarray(self.axis_data.get("y", []))
-            data_grid = np.asarray(self.dataGrid)
-            has_cut_data = (
-                x_data.size > 0
-                and fixed_data.size > 0
-                and data_grid.ndim == 2
-                and data_grid.shape[0] > 0
-                and data_grid.shape[1] > 0
-                )
+        previous_title = self.windowTitle()
+
+        def restore_cut() -> None:
+            # The publication owner has already restored the accepted row and
+            # fixed coordinate. Rebuild the cut controls without new signals.
             if transaction is not None:
-                outcome = "success" if has_cut_data else "empty"
-                self._finalize_axis_change(transaction, outcome)
-            elif not has_cut_data:
-                self.fixed_indep_data = np.asarray([])
-                self.axis_data = {"x": np.asarray([]), "y": np.asarray([])}
-                self.dataGrid = np.empty((0, 0))
-                self.fixed_index = 0
+                self._finalize_axis_change(transaction, "failure")
+            elif "fixed_indep_data" in self.__dict__ and self.fixed_indep_data.size:
+                self._set_slider_state((0, self.fixed_indep_data.size - 1), self.fixed_index, True)
+                self.picker.text_box.setText(self.formatNum(self.fixed_value))
+            else:
                 self._set_slider_state((0, 0), 0, False)
                 self.picker.text_box.setText("")
-                self.line.setData([], [])
-                self.trace_updated.emit()
-            else:
-                row_count = min(fixed_data.size, data_grid.shape[0])
-                column_count = min(x_data.size, data_grid.shape[1])
-                self.fixed_indep_data = fixed_data[:row_count]
-                self.axis_data["x"] = x_data[:column_count]
-                self.dataGrid = data_grid[:row_count, :column_count]
-                self.fixed_index = self._fixed_index_for_value(self.fixed_value)
-                self.fixed_value = float(self.fixed_indep_data[self.fixed_index])
-                self.axis_param["y"] = getattr(self, "display_param", self.param)
-                self._set_slider_state(
-                    (0, row_count - 1),
-                    self.fixed_index,
-                    True,
-                    )
-                self.picker.text_box.setText(
-                    self.formatNum(self.fixed_indep_data[self.fixed_index])
-                    )
-                self._set_param_axis_labels()
-                self.update_sweep()
+            self.setWindowTitle(previous_title)
+            with blocked_signals(self.line):
+                if "axis_data" in self.__dict__ and {"x", "y"}.issubset(self.axis_data):
+                    self.line.setData(**self.axis_data)
+                    self._restore_display_labels()
+                else:
+                    self.line.setData([], [])
 
+        def notify() -> None:
+            if transaction is not None:
+                if not self._finalize_axis_change(transaction, "success"):
+                    return
+                if not self._publication_step(plot_worker, self.merge_compatibility_changed.emit):
+                    return
+            if self._publication_step(plot_worker, self.trace_updated.emit) and has_cut_data:
+                self._announce_marker()
+
+        with self._render_publication(plot_worker, restore_cut, notify, restore_renderer=restore_cut):
+            if not self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
+                return
+            has_cut_data = self._draw_cut(transaction, plot_worker)
+            if not self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
+                return
             if not has_cut_data:
-                self.show_status(
-                    f"Waiting for plottable data for {self.param.name}...",
-                    5000,
-                    )
+                self.show_status(f"Waiting for plottable data for {self.param.name}...", 5000)
                 self.show_plot_state(
                     "Waiting for plottable cut data",
                     f"{self.param.name} has no cut data yet.",
                     kind="empty",
-                    )
-            result = getattr(plot_worker, "result", None)
-            info = getattr(result, "heatmap_downsample_info", None) or {}
+                )
+                if not self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
+                    return
+
+            info = plot_worker.result.heatmap_downsample_info or {}
             labels = []
             if self.__dict__.get("_cut_region"):
                 labels.append("Zoomed")
@@ -646,21 +572,10 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 labels.append("Sampled")
             self._cut_grid = ", ".join(labels)
             update_plot_title(self)
-            self._mark_display_synchronized(plot_worker)
-        except Exception:
-            active = self._active_transaction_for_worker(plot_worker)
-            if active is not None:
-                self._finalize_axis_change(active, "failure")
-            raise
-        finally:
-            overlay = self.__dict__.get("plot_state_overlay")
-            if overlay is not None:
-                overlay.finish(plot_worker)
-            plot_worker.running = False
-            self.picker.slider.blockSignals(False)
-            self._ensure_refresh_monitor()
-        
-        
+            if self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
+                self._mark_display_synchronized(plot_worker)
+
+
     @property
     def axis_options(self) -> dict:
         """
@@ -688,11 +603,8 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         transaction = self.__dict__.get("_axis_change_transaction")
         if transaction is not None:
             self._finalize_axis_change(transaction, "failure")
-        try:
-            super().closeEvent(event)
-            self.remove_sweep.emit(self.sweep_id)
-        finally:
-            self.picker.slider.blockSignals(False)
+        super().closeEvent(event)
+        self.remove_sweep.emit(self.sweep_id)
         
 ###############################################################################
 # Events/Slots
@@ -707,29 +619,10 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             Whether to emit a signal to parent 2d plot. The default is True.
 
         """
-        # Get correct row for y data
-        fixed_values = np.asarray(getattr(self, "fixed_indep_data", []))
-        if fixed_values.size > self.fixed_index:
-            self.fixed_value = float(fixed_values[self.fixed_index])
-        elif not hasattr(self, "fixed_value"):
-            self.fixed_value = float(self.fixed_index)
-        self.axis_data["y"] = self.dataGrid[self.fixed_index, :]
-        
-        # update line
-        self.line.setData(
-            x=self.axis_data["x"], 
-            y=self.axis_data["y"],
-            )
+        self._draw_row(self.axis_data["x"])
         self.trace_updated.emit()
-        
         if emit:
-            # Tell source graph to update scan line on source graph
-            self.sweep_moved.emit(
-                self.sweep_id,
-                *self.axis_options.values(),
-                self.fixed_value,
-                self.line.opts['pen']
-                )
+            self._announce_marker()
 
 
     @QtCore.pyqtSlot(int)
@@ -751,7 +644,6 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         
         # Update plot
         self.fixed_index = index
-        self.fixed_value = float(self.fixed_indep_data[index])
         self.update_sweep()
         
         self._set_param_axis_labels()
@@ -781,12 +673,13 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             requested_sweep: str,
             requested_fixed: str,
             ) -> None:
+        if self._refresh_publication is not None:
+            self.supersede_pending_display()
         self._supersede_axis_change()
         try:
             prior = self._capture_axis_state()
         except Exception:
             self._set_axis_controls(self.sweep_indep, self.fixed_indep)
-            self.picker.slider.blockSignals(False)
             raise
         self._axis_change_serial += 1
         transaction = _AxisChangeTransaction(
@@ -798,9 +691,8 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         self._axis_change_transaction = transaction
         try:
             self._set_axis_controls(requested_sweep, requested_fixed)
-            with _blocked_signals(self.picker.slider):
+            with blocked_signals(self.picker.slider):
                 self.picker.slider.setEnabled(False)
-            self.picker.slider.blockSignals(False)
             self.show_plot_state(
                 "Updating cut axes",
                 f"Loading {requested_sweep} at fixed {requested_fixed}.",
@@ -816,8 +708,8 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             return
         if transaction.worker is not None:
             return
-        if getattr(self, "_refresh_pending", False):
-            transaction.owns_pending_refresh = not prior.refresh_pending
+        if self._refresh_pending:
+            transaction.owns_pending_refresh = prior.pending is None
             return
         self._finalize_axis_change(transaction, "failure")
             
@@ -902,13 +794,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             # The cut slider is disabled while its axes load, but the parent
             # heatmap can still move the marker. Restore its committed position
             # without publishing old samples against the requested selectors.
-            self.sweep_moved.emit(
-                self.sweep_id,
-                self.sweep_indep,
-                self.fixed_indep,
-                self.fixed_value,
-                self.line.opts["pen"],
-                )
+            self._announce_marker()
             return
 
         self.fixed_value = float(fixed_value)
@@ -916,7 +802,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             return
         self.fixed_index = self._fixed_index_for_value(self.fixed_value)
         
-        with _blocked_signals(self.picker.slider):
+        with blocked_signals(self.picker.slider):
             self.picker.slider.setValue(self.fixed_index)
         self.picker.text_box.setText(
             self.formatNum(self.fixed_indep_data[self.fixed_index])

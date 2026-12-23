@@ -64,25 +64,37 @@ def shutdown(monkeypatch):
     clock = [100.0]
     persisted = []
     closed = []
-    window = SimpleNamespace(
-        config=SimpleNamespace(get=lambda _key: False),
-        _database_load_generation=7,
-        _shutdown_timer=Timer(),
-        startupDatabaseTimer=Timer(),
-        monitor=Timer(),
-        hide=lambda: None,
-        close_plot_windows=lambda **_kwargs: None,
-        close_database=lambda **_kwargs: None,
-    )
-    seed_load(window, generation=7)
-    run_selection(window)
-    window._shutdown = ShutdownCoordinator(
-        window,
-        timeout_seconds=15.0,
-        diagnostic_grace_seconds=0.25,
-        persist_diagnostics=lambda **kwargs: persisted.append(kwargs),
-        clock=lambda: clock[0],
-    )
+
+    class Window:
+        def __init__(self):
+            self.config = SimpleNamespace(get=lambda _key: False)
+            self._shutdown_timer = Timer()
+            self.startupDatabaseTimer = Timer()
+            self.monitor = Timer()
+            self.hide = lambda: None
+            self.close_plot_windows = lambda **_kwargs: None
+            self.finish_database_shutdown = lambda: None
+            seed_load(self, generation=7)
+            run_selection(self)
+            self._shutdown = ShutdownCoordinator(
+                self,
+                timeout_seconds=15.0,
+                diagnostic_grace_seconds=0.25,
+                persist_diagnostics=lambda **kwargs: persisted.append(kwargs),
+                clock=lambda: clock[0],
+            )
+
+        @property
+        def coordinator(self):
+            return self._shutdown
+
+        def install_exports(self, manager):
+            self._export_task_manager = manager
+
+        def install_readers(self, *readers):
+            self._retired_trusted_read_services = set(readers)
+
+    window = Window()
     monkeypatch.setattr(qtw.QApplication, "closeAllWindows", lambda: closed.append(True))
     return window, clock, persisted, closed
 
@@ -90,7 +102,7 @@ def shutdown(monkeypatch):
 def test_registered_pool_keeps_close_pending_and_is_escalated_once(shutdown):
     window, clock, persisted, closed = shutdown
     pool = Pool()
-    coordinator = window._shutdown
+    coordinator = window.coordinator
     coordinator.resources.register_pool("additionalPool", pool)
     event = CloseEvent()
     MainWindow.closeEvent(window, event)
@@ -131,8 +143,8 @@ def test_escalation_error_survives_later_probes_at_original_deadline(shutdown):
             raise RuntimeError("reader cleanup failed")
 
     reader = FailingReader()
-    window._retired_trusted_read_services = {reader}
-    coordinator = window._shutdown
+    window.install_readers(reader)
+    coordinator = window.coordinator
     MainWindow.closeEvent(window, CloseEvent())
     coordinator.poll()
     assert reader.escalations == 1
@@ -167,6 +179,141 @@ def test_cancellation_resolves_current_workers_in_registration_order():
     resources.cancel_database_workers()
 
     assert calls == ["current", "info-hook", "generation"]
+
+
+def test_worker_cancellation_continues_after_each_failure():
+    calls = []
+
+    def fail():
+        calls.append("failed")
+        raise RuntimeError("cannot cancel")
+
+    resources = ShutdownResources(SimpleNamespace(load=SimpleNamespace(cancel=fail)))
+    resources.watch_worker("load")
+    resources.watch_worker("details", cancel=fail)
+    resources.watch_worker("generation", cancel=lambda: calls.append("generation"))
+
+    diagnostics = resources.cancel_database_workers()
+
+    assert calls == ["failed", "failed", "generation"]
+    assert len(diagnostics) == 2
+    for name, diagnostic in zip(("load", "details"), diagnostics, strict=True):
+        assert name in diagnostic and "RuntimeError: cannot cancel" in diagnostic
+
+
+def test_diagnostic_and_cleanup_lookup_failures_are_isolated(shutdown):
+    window, _clock, _persisted, _closed = shutdown
+
+    class BadMessage(Exception):
+        def __str__(self):
+            raise ValueError("broken message")
+
+    class BadPreview:
+        @property
+        def shutdown(self):
+            raise BadMessage()
+
+    class BadReader(Reader):
+        @property
+        def escalate_cleanup_async(self):
+            raise RuntimeError("broken descriptor")
+
+    good = Reader()
+    window.install_readers(good, BadReader())
+    window.infoBox = SimpleNamespace(preview=BadPreview())
+    MainWindow.closeEvent(window, CloseEvent())
+    window.coordinator.poll()
+    assert window.coordinator.waiting and good.escalations == 1
+    diagnostics = "\n".join(window.coordinator.state.diagnostics)
+    assert "BadMessage" in diagnostics and "broken descriptor" in diagnostics
+
+
+def test_shutdown_fences_before_cancellation_and_reaches_all_owners(shutdown):
+    window, clock, persisted, closed = shutdown
+    coordinator = window.coordinator
+    calls = []
+    pool = Pool()
+    coordinator.resources.register_pool("generation", pool)
+    token = window.run_selection.generation
+
+    def interrupt():
+        if not calls:
+            calls.append("preview")
+            nested = CloseEvent()
+            MainWindow.closeEvent(window, nested)
+            calls.append(("nested", nested.ignored))
+        raise RuntimeError("preview failed")
+
+    def failed_worker():
+        calls.append("load")
+        raise RuntimeError("load failed")
+
+    window.infoBox = SimpleNamespace(preview=SimpleNamespace(shutdown=interrupt))
+    coordinator.resources.watch_worker("load", cancel=failed_worker)
+    coordinator.resources.watch_worker("generation", cancel=lambda: calls.append("generation"))
+    window.windows = [SimpleNamespace(worker=Worker(lambda: calls.append("plot")))]
+    window.close_plot_windows = lambda **kwargs: calls.append("plots closed")
+    window.finish_database_shutdown = lambda: calls.append("database closed")
+
+    event = CloseEvent()
+    MainWindow.closeEvent(window, event)
+    assert event.ignored and coordinator.waiting
+    assert calls == [
+        "preview", ("nested", True), "load", "generation", "plot", "plots closed", "database closed",
+    ]
+    assert not window.run_selection.is_current(token)
+    coordinator.poll()
+    clock[0] = 114.75
+    coordinator.poll()
+    assert closed == [True] and coordinator.state.deadline_exhausted
+    assert coordinator.state.hard_deadline == 115.0
+    assert len(persisted) == 1
+    diagnostics = "\n".join(persisted[0]["diagnostics"])
+    assert "preview failed" in diagnostics and "load failed" in diagnostics
+
+
+class Worker:
+    def __init__(self, cancel):
+        self.cancel = cancel
+
+
+def test_failed_plot_cancellation_does_not_strand_other_plots_or_pool(shutdown):
+    window, _clock, _persisted, _closed = shutdown
+    cancelled = []
+
+    def fail():
+        cancelled.append("first")
+        raise RuntimeError("plot failed")
+
+    window.threadPool = Pool(active=0)
+    window.windows = [SimpleNamespace(worker=Worker(cancel)) for cancel in (fail, lambda: cancelled.append("second"))]
+    MainWindow.closeEvent(window, CloseEvent())
+    assert sorted(cancelled) == ["first", "second"]
+    assert window.threadPool.clears == 0
+    assert any("plot failed" in entry for entry in window.coordinator.state.diagnostics)
+
+
+def test_export_poll_failure_keeps_shutdown_pending_until_verified(shutdown):
+    window, _clock, _persisted, closed = shutdown
+
+    class Exports:
+        tasks = ()
+        available = False
+
+        def poll(self):
+            if not self.available:
+                raise RuntimeError("cannot poll exports")
+
+    exports = Exports()
+    window.install_exports(exports)
+    MainWindow.closeEvent(window, CloseEvent())
+    coordinator = window.coordinator
+    assert coordinator.waiting and not closed
+    assert any("cannot poll exports" in entry for entry in coordinator.state.diagnostics)
+    exports.available = True
+    coordinator.poll()
+    assert coordinator.ready and closed == [True]
+    assert not coordinator.state.deadline_exhausted
 
 
 def test_reader_membership_is_live_and_each_service_is_probed_once():

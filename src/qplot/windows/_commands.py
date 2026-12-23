@@ -4,6 +4,7 @@ import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from html import escape
+from typing import Literal
 
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
@@ -96,6 +97,27 @@ def _platform_shortcuts(
         other: Sequence[str | QKeySequence] | None = None,
         ) -> Callable[[], list[QKeySequence]]:
     return lambda: platform_key_sequences(mac=mac, windows=windows, other=other)
+
+
+@dataclass(frozen=True)
+class CutMovement:
+    """One keyboard step shared by heatmap and volume probes."""
+
+    direction: Literal["left", "right", "up", "down"]
+    axis: Literal["x", "y"]
+    step: int
+
+    @property
+    def command_id(self) -> str:
+        return f"heatmap.move_cut_{self.direction}"
+
+
+CUT_MOVEMENTS = {
+    QtCore.Qt.Key.Key_Left: CutMovement("left", "x", -1),
+    QtCore.Qt.Key.Key_Right: CutMovement("right", "x", 1),
+    QtCore.Qt.Key.Key_Up: CutMovement("up", "y", 1),
+    QtCore.Qt.Key.Key_Down: CutMovement("down", "y", -1),
+}
 
 
 COMMANDS: dict[str, CommandSpec] = {
@@ -437,13 +459,17 @@ COMMANDS: dict[str, CommandSpec] = {
         help_shortcut=lambda: shortcut_display_text(key_sequences(["Shift+F10"]))
         + ("" if sys.platform == "darwin" else " / Menu key"),
     ),
-    "heatmap.move_cut": CommandSpec(
-        "heatmap.move_cut",
-        "Move selected cut",
-        "Move the selected cut cursor by one cell (a cut must be open)",
-        help_section="2D Heatmap Windows",
-        help_shortcut="Arrow keys",
-    ),
+    **{
+        move.command_id: CommandSpec(
+            move.command_id,
+            f"Move selected cut {move.direction}",
+            f"Move the selected cut cursor one cell {move.direction} on the canvas",
+            QKeySequence(key),
+            shortcut_context=QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut,
+            help_section="2D Heatmap Windows",
+        )
+        for key, move in CUT_MOVEMENTS.items()
+    },
     "heatmap.next_cut": CommandSpec(
         "heatmap.next_cut", "Select next cut",
         "Select the next visible cut in creation order on the canvas",
@@ -495,21 +521,15 @@ def plot_measurement_command_spec(index: int) -> CommandSpec:
     )
 
 
-def toolbar_toggle_command_spec(title: str) -> CommandSpec | None:
-    """
-    Returns the command used for a plot toolbar or dock toggle action.
-
-    """
-    by_title = {
-        "Coordinates": "toolbar.coordinates",
-        "Cut controls": "toolbar.axis_control",
-        "Data operations": "toolbar.operations",
-        "Slice operations": "toolbar.operations",
-    }
-    command_id = by_title.get(title)
-    if command_id is None:
-        return None
-    return command_spec(command_id)
+def bind_panel_toggle(
+    owner: qtw.QMainWindow, panel: qtw.QToolBar | qtw.QDockWidget, command_id: str,
+) -> None:
+    """Bind Qt's existing toggle action once, independently of later title changes."""
+    spec = command_spec(command_id)
+    panel.setWindowTitle(spec.text)
+    action = panel.toggleViewAction()
+    assert action is not None
+    configure_action(action, spec, add_to=owner)
 
 
 def create_action(
@@ -566,6 +586,7 @@ def configure_action(
     """
     spec = command_spec(command) if isinstance(command, str) else command
 
+    action.setProperty("qplotCommandId", spec.command_id)
     if set_text:
         action.setText(spec.text)
 

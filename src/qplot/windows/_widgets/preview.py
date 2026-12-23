@@ -1,61 +1,38 @@
-import json
-import sqlite3
 import threading
 from collections import OrderedDict
-from fractions import Fraction
-from math import isfinite
-from time import monotonic
 from weakref import finalize
 
 import numpy as np
 from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
-from qplot.datahandling._sqlite_identifiers import (
-    quote_identifier_text as _sqlite_identifier,
-)
+from qplot.datahandling import snapshot_preview
 from qplot.datahandling.dimensions import (
-    MAX_SUPPORTED_PLOT_DIMENSIONS,
     MAX_VIEWER_DIMENSIONS,
     unsupported_plot_message,
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
-    database_instances_differ,
+    advance_database_observation,
 )
 from qplot.datahandling.file_identity import (
     database_instance as capture_database_instance,
-)
-from qplot.datahandling.heatmap_reduction import (
-    grouped_means,
-    planned_group,
-    snapshot_planned_axes,
-    spatial_group,
 )
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     quarantine_wal_for_replaced_database,
-    sqlite_read_only_connection,
+)
+from qplot.datahandling.snapshot_preview import (
+    preview_placeholder_dimensions as preview_placeholder_dimensions,
 )
 from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
-from qplot.tools.heatmap_gridding import (
-    axis_cell_indices,
-    exact_axis_indices,
-    mean_grid,
-    planned_axis_groupings,
-    unique_coordinate_grid,
-)
+from qplot.tools import preview_gridding
 from qplot.tools.preview_raster import (
-    ASCENDING,
-    MIN_DIRECTION_VALUES,
-    UNKNOWN_DIRECTION,
-    direction_from_ends,
     display_grid,
-    normalised_position,
-    planned_axis_frame,
-    sweep_direction,
+    preview_values,
+    relative_preview_signal,
     viridis_rgb_grid,
 )
 
@@ -90,13 +67,7 @@ UNLOADED_PREVIEW_STYLE = (
 )
 PREVIEW_HEIGHT_PADDING = 48
 COLLAPSE_MINIMUM_RATIO = 0.25
-MAX_PREVIEW_ROWS = 50_000
-MAX_PREVIEW_GRID_CELLS = 250_000
-MAX_PREVIEW_DEPENDENCIES = 8_192
-PREVIEW_SAMPLES_PER_CELL = 4
-PREVIEW_ROWID_CHUNK = 900
 PREVIEW_MAX_ACTIVE_WORKERS = 2
-PREVIEW_SQL_PROGRESS_OPCODES = 1_000
 PREVIEW_SELECTED_PROPERTY = "previewSelected"
 PREVIEW_CACHE_MAX_BYTES = 128 * 1024 * 1024
 PREVIEW_CACHE_MAX_ENTRIES = 512
@@ -111,20 +82,6 @@ def _bounded_preview_error(error):
     if isinstance(error, DatabaseInstanceChangedError):
         return DatabaseInstanceChangedError(message)
     return message
-
-
-def _raise_if_preview_aborted(is_cancelled=None, deadline=None):
-    if is_cancelled is not None and is_cancelled():
-        raise InterruptedError("Preview generation cancelled.")
-    if deadline is not None and monotonic() >= deadline:
-        raise TimeoutError("Preview generation deadline exceeded.")
-
-
-def _preview_abort_requested(is_cancelled=None, deadline=None):
-    return bool(
-        (is_cancelled is not None and is_cancelled())
-        or (deadline is not None and monotonic() >= deadline)
-    )
 
 
 class _PreviewDatabaseBinding:
@@ -242,6 +199,13 @@ class PreviewTab(qtw.QWidget):
     @property
     def active(self):
         return self._preview_controller.active
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        sources = [self.database_instance]
+        if self._database_binding is not None:
+            sources.append(self._database_binding.database_instance)
+        sources.extend(worker.database_instance for worker in self._preview_controller.workers.values())
+        return tuple(source for source in sources if source is not None)
 
     @property
     def _workers(self):
@@ -1648,7 +1612,11 @@ class PreviewWorker(QtCore.QRunnable):
         self.database_path = database_instance.logical_path
         self.resolved_database_path = database_instance.resolved_path
         self.database_identity = database_instance.identity
-        self.sidecar_identities = database_instance.sidecar_identities
+
+
+    @property
+    def sidecar_identities(self):
+        return self.database_instance.sidecar_identities
 
 
     def require_current_database_instance(self):
@@ -1731,7 +1699,8 @@ def generate_run_previews(
         deadline=None,
         complex_modes=("magnitude", "magnitude"),
         ):
-    _raise_if_preview_aborted(is_cancelled, deadline)
+    control = snapshot_preview.PreviewControl(is_cancelled, deadline)
+    control.check()
 
     table_name = metadata.get("result_table_name")
     if not database_path or not table_name:
@@ -1752,95 +1721,37 @@ def generate_run_previews(
     binding = binding or _PreviewDatabaseBinding(database_instance)
     database_instance = binding.require_current()
 
-    dependencies = _dependencies_from_metadata(metadata)
-    if not dependencies:
-        return []
-
     previews = []
-    connection_kwargs = {
-        "timeout": 10,
-        "expected_database_identity": database_instance.identity,
-    }
-    if is_cancelled is not None:
-        connection_kwargs["cancelled_callback"] = is_cancelled
-    if deadline is not None:
-        connection_kwargs["deadline"] = deadline
-    conn = sqlite_read_only_connection(
-        database_instance.logical_path,
-        **connection_kwargs,
-        )
-    cursor = None
-    try:
-        if connection_callback is not None:
-            connection_callback(conn)
-        if is_cancelled is not None or deadline is not None:
-            conn.set_progress_handler(
-                lambda: int(_preview_abort_requested(is_cancelled, deadline)),
-                PREVIEW_SQL_PROGRESS_OPCODES,
-                )
-        cursor = conn.cursor()
-        available_columns = _table_columns(cursor, table_name)
-        cursor.execute(f"PRAGMA table_info({_sqlite_identifier(table_name)})")
-        column_types = {row[1]: str(row[2]).lower() for row in cursor.fetchall()}
-        if not metadata.get("run_description"):
-            # Compact run metadata omits the full description. The union of
-            # a run's sweep axes cannot describe each quantity in a mixed
-            # run: resolve their exact QCoDeS layouts within this read view.
-            dependencies = _dependencies_from_result_layout(cursor, table_name)
-        for parameter, axes in dependencies.items():
-            _raise_if_preview_aborted(is_cancelled, deadline)
-            if parameter not in available_columns:
-                continue
-
-            declared_axes = [str(axis) for axis in axes]
-            if len(declared_axes) > MAX_SUPPORTED_PLOT_DIMENSIONS:
-                previews.append(_unsupported_preview(parameter, declared_axes))
-                continue
-
-            axes = [axis for axis in declared_axes if axis in available_columns]
-            if len(axes) in (1, 2) and any(
-                column_types.get(name) in ("complex", "array") for name in (*axes, parameter)
-            ):
-                preview = _preview_complex_or_array(
-                    cursor, table_name, parameter, axes, column_types, size,
-                    complex_modes[0 if len(axes) == 1 else 1],
-                    lambda: _raise_if_preview_aborted(is_cancelled, deadline),
-                )
-            elif len(axes) == 1:
-                preview = _preview_1d(cursor, table_name, metadata, parameter, axes[0], size)
-            elif len(axes) >= 2:
-                preview = _preview_2d(
-                    cursor,
-                    table_name,
-                    metadata,
-                    parameter,
-                    axes[:2],
-                    size,
-                    check_cancelled=lambda: _raise_if_preview_aborted(is_cancelled, deadline),
-                    )
-            else:
-                continue
-
-            if preview is not None:
-                previews.append(preview)
-        _raise_if_preview_aborted(is_cancelled, deadline)
-    except sqlite3.OperationalError as error:
-        if "interrupted" in str(error).lower():
-            _raise_if_preview_aborted(is_cancelled, deadline)
-        raise
-    finally:
-        try:
-            if cursor is not None:
-                cursor.close()
-        finally:
-            try:
-                if connection_callback is not None:
-                    connection_callback(None)
-            finally:
-                conn.close()
-
+    snapshot_preview.read_snapshot_previews(
+        database_instance, metadata, size, control=control, connection_callback=connection_callback,
+        complex_modes=complex_modes, consume=lambda result: previews.append(_render_snapshot_preview(result, size)),
+    )
     binding.require_current()
     return previews
+
+
+def _render_snapshot_preview(result: snapshot_preview.SnapshotPreview, size: int) -> dict:
+    parameter, axes = result.parameter, list(result.axes)
+    if isinstance(result, snapshot_preview.Unavailable):
+        preview = _unsupported_preview(parameter, axes)
+        if result.is_complex is not None:
+            preview["complex"] = result.is_complex
+        return preview
+
+    preview = {"parameter": parameter, "axes": axes, "title": _preview_title(parameter, axes)}
+    if isinstance(result, snapshot_preview.Line):
+        preview["image"] = render_sparkline_preview(result.x, result.y, size=size)
+    elif isinstance(result, snapshot_preview.ArrayImage):
+        preview["image"] = QtGui.QImage(
+            result.rgba, size, size, size * 4, QtGui.QImage.Format.Format_RGBA8888,
+        ).copy()
+        preview["complex"] = result.complex_mode is not None
+        preview["complex_mode"] = result.complex_mode
+    else:
+        preview["image"] = _render_preview_cells(result.cells, size)
+        if result.spatial_mean:
+            preview["downsample_strategy"] = "spatial mean"
+    return preview
 
 
 def _preview_database_instance(database_source):
@@ -1855,18 +1766,9 @@ def _preview_database_instance(database_source):
 def _require_current_preview_database_instance(expected_instance):
     """Reject a preview if its accepted logical source has been replaced."""
     current_instance = capture_database_instance(expected_instance.logical_path)
-    if (
-            not database_instances_differ(expected_instance, current_instance)
-            and expected_instance.sidecar_identities.issubset(
-                current_instance.sidecar_identities,
-            )
-            ):
-        if (
-                expected_instance.sidecar_identities
-                == current_instance.sidecar_identities
-                ):
-            return expected_instance
-        return current_instance
+    next_instance = advance_database_observation(expected_instance, current_instance)
+    if next_instance is not None:
+        return next_instance
     quarantine_wal_for_replaced_database(expected_instance.logical_path)
     raise DatabaseInstanceChangedError(
         "The database was replaced while qPlot was generating a preview."
@@ -1882,25 +1784,6 @@ def _unsupported_preview(parameter, axes):
         "title": ("Open the 3D slice viewer" if len(axes) == 3 else unsupported_plot_message(parameter, axes)),
         "unsupported": True,
         }
-
-
-def _dependencies_from_result_layout(cursor, table_name):
-    rows = cursor.execute(
-        "SELECT measured.parameter, axis.parameter "
-        "FROM dependencies AS dependency "
-        "JOIN layouts AS measured ON measured.layout_id = dependency.dependent "
-        "JOIN layouts AS axis ON axis.layout_id = dependency.independent "
-        "JOIN runs ON runs.run_id = measured.run_id "
-        "WHERE runs.result_table_name = ? "
-        "ORDER BY measured.layout_id, dependency.axis_num LIMIT ?",
-        (table_name, MAX_PREVIEW_DEPENDENCIES + 1),
-    ).fetchall()
-    if len(rows) > MAX_PREVIEW_DEPENDENCIES:
-        raise ValueError("The measurement dependencies exceed the preview limit.")
-    dependencies: dict[str, list[str]] = {}
-    for parameter, axis in rows:
-        dependencies.setdefault(parameter, []).append(axis)
-    return dependencies
 
 
 def unsupported_preview_label(preview, size, object_name):
@@ -1930,135 +1813,6 @@ def unsupported_preview_label(preview, size, object_name):
         label.setStyleSheet(UNLOADED_PREVIEW_STYLE)
     label.set_complex_dataset(preview.get("complex", False))
     return label
-
-
-def _preview_complex_or_array(cursor, table_name, parameter, axes, column_types,
-                              size, mode, check):
-    from qplot.datahandling._trusted_preview_raster import _UnsupportedNumericData
-    from qplot.datahandling.trusted_array_preview import render_array_samples
-    from qplot.datahandling.trusted_query_types import TRUSTED_DERIVED_MAX_ARRAY_BYTES
-
-    # Bound transferred NPY bytes before decoding. Native complex scalars and
-    # array records have different useful row budgets; neither uses SQL AVG.
-    columns = (*axes, parameter)
-    row_limit = 8 if any(column_types.get(name) == "array" for name in columns) else 1_024
-    blob_limit = TRUSTED_DERIVED_MAX_ARRAY_BYTES // (len(columns) * row_limit)
-    selected = ", ".join(
-        f"CASE WHEN typeof({quoted}) IN ('integer', 'real') OR "
-        f"(typeof({quoted})='blob' AND length({quoted}) <= {blob_limit}) "
-        f"THEN {quoted} ELSE NULL END AS {quoted}"
-        for quoted in map(_sqlite_identifier, columns)
-    )
-    check()
-    rows = _select_eligible_rows(cursor, _sqlite_identifier(table_name), selected, columns, row_limit)
-    check()
-    try:
-        rgba, _, complex_mode = render_array_samples(
-            columns, rows, axes, parameter, size, size, check, complex_mode=mode,
-        )
-    except _UnsupportedNumericData:
-        preview = _unsupported_preview(parameter, axes)
-        preview["complex"] = column_types.get(parameter) == "complex"
-        return preview
-    image = QtGui.QImage(bytes(rgba), size, size, size * 4, QtGui.QImage.Format.Format_RGBA8888).copy()
-    return {"parameter": parameter, "axes": list(axes), "title": _preview_title(parameter, axes),
-            "image": image, "complex": complex_mode is not None, "complex_mode": complex_mode}
-
-
-def _preview_1d(cursor, table_name, metadata, parameter, axis, size):
-    x, y = _select_arrays(
-        cursor,
-        table_name,
-        [axis, parameter],
-        metadata,
-        eligible_columns=[axis, parameter],
-        )
-    image = render_sparkline_preview(x, y, size=size)
-    return {
-        "parameter": parameter,
-        "axes": [axis],
-        "title": _preview_title(parameter, [axis]),
-        "image": image,
-        }
-
-
-def _preview_2d(
-        cursor,
-        table_name,
-        metadata,
-        parameter,
-        axes,
-        size,
-        *,
-        check_cancelled=lambda: None,
-        ):
-    grid_shape = _preview_grid_shape(metadata, parameter)
-    aggregate = _aggregate_large_heatmap_preview(
-        cursor,
-        table_name,
-        metadata,
-        parameter,
-        grid_shape,
-        size,
-        axes=axes,
-        check_cancelled=check_cancelled,
-        )
-    if aggregate is not None:
-        grid, centres = aggregate
-        image = render_heatmap_grid_preview(grid, size=size, **centres)
-        return {
-            "parameter": parameter,
-            "axes": list(axes),
-            "title": _preview_title(parameter, axes),
-            "image": image,
-            "downsample_strategy": "spatial mean",
-            }
-
-    x, y, z = _select_arrays(
-        cursor,
-        table_name,
-        [axes[1], axes[0], parameter],
-        metadata,
-        max_rows=_preview_2d_row_limit(grid_shape),
-        sampling="stratified",
-        )
-    image = render_heatmap_preview(
-        x,
-        y,
-        z,
-        size=size,
-        grid_shape=grid_shape,
-        check_cancelled=check_cancelled,
-        )
-    return {
-        "parameter": parameter,
-        "axes": list(axes),
-        "title": _preview_title(parameter, axes),
-        "image": image,
-        }
-
-
-def _preview_values(values):
-    """Convert a bounded, autoscaled preview after preserving relative steps."""
-    values = np.asarray(values)
-    if values.dtype.kind in "iu" and values.size:
-        low, high = int(values.min()), int(values.max())
-        if max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53:
-            return (values - values.min()).astype(float)
-    if values.dtype.kind == "O":
-        finite = numeric_isfinite(values)
-        samples = values[finite].tolist()
-        if samples:
-            low, high = min(samples), max(samples)
-            # Even when both endpoints fit, an exact average halfway between
-            # adjacent floats can disappear if we round before normalisation.
-            magnitude = max(abs(low), abs(high))
-            if ((magnitude >= 2**53 and high - low <= 2**53)
-                    or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
-                result = np.full(values.shape, np.nan)
-                result[finite] = [normalised_position(value, low, high) for value in samples]
-                return result
-    return values.astype(float, copy=False)
 
 
 def render_displayed_plot_preview(worker, parameter, size):
@@ -2139,25 +1893,12 @@ def _plot_cell_centres(axis_data, shape):
     return centres("x", shape[1]), centres("y", shape[0])
 
 
-def _preview_2d_row_limit(grid_shape):
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None:
-        return MAX_PREVIEW_ROWS
-
-    rows, columns = shape
-    grid_cells = rows * columns
-    if grid_cells <= MAX_PREVIEW_GRID_CELLS:
-        return max(MAX_PREVIEW_ROWS, grid_cells)
-
-    return MAX_PREVIEW_ROWS
-
-
 def render_sparkline_preview(x, y, size=PREVIEW_SIZE):
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
-    x = _preview_values(x)
-    y = _preview_values(y)
+    x = preview_values(x)
+    y = preview_values(y)
     valid = np.isfinite(x) & np.isfinite(y)
     x = x[valid]
     y = y[valid]
@@ -2207,61 +1948,19 @@ def render_sparkline_preview(x, y, size=PREVIEW_SIZE):
     return image
 
 
-def _relative_preview_signal(values):
-    """Remove a common offset before averaging adjacent representable samples.
-
-    A midpoint may be unrepresentable in physical units. For autoscaled
-    colours the relative value is sufficient. Subtraction is exact when
-    both endpoints have the same sign and differ by at most a factor of two.
-    """
-    low, high = float(np.nanmin(values)), float(np.nanmax(values))
-    if low < high and high - low <= max(abs(low), abs(high)) / 2:
-        return values - low
-    return values
-
-
 def render_heatmap_preview(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
-    image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
-    image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
+    cells = preview_gridding.sampled_grid(
+        x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled,
+    )
+    return _render_preview_cells(cells, size)
 
-    x = _preview_values(x)
-    y = _preview_values(y)
-    z = _preview_values(z)
-    located = np.isfinite(x) & np.isfinite(y)
-    if not np.any(located & np.isfinite(z)):
+
+def _render_preview_cells(cells: preview_gridding.PreviewGrid | None, size: int) -> QtGui.QImage:
+    if cells is None:
+        image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
+        image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
         return image
-
-    # Every located row places its coordinates and sweep direction, so a row
-    # whose readings are all non-finite keeps its place and stays missing.
-    # Only the means need finite readings; the others become NaN.
-    x = x[located]
-    y = y[located]
-    z = z[located]
-    measured = np.isfinite(z)
-    z = np.where(measured, z, np.nan)
-    z[measured] = _relative_preview_signal(z[measured])
-
-    cells = _fixed_heatmap_grid(
-        x,
-        y,
-        z,
-        grid_shape,
-        max_cells=MAX_PREVIEW_GRID_CELLS,
-        check_cancelled=check_cancelled,
-        )
-    if cells is None:
-        cells = _unique_axis_heatmap_grid(
-            x,
-            y,
-            z,
-            max_cells=MAX_PREVIEW_GRID_CELLS,
-            check_cancelled=check_cancelled,
-            )
-    if cells is None:
-        cells = _binned_preview_grid(x, y, z, size=size, grid_shape=grid_shape, check_cancelled=check_cancelled)
-
-    x_centres, y_centres, grid = cells
-    return render_heatmap_grid_preview(grid, size=size, x=x_centres, y=y_centres)
+    return render_heatmap_grid_preview(cells.values, size=size, x=cells.x, y=cells.y)
 
 
 def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=None, y=None):
@@ -2274,11 +1973,11 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=N
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
-    grid = _preview_values(grid)
+    grid = preview_values(grid)
     if grid.size == 0 or np.all(np.isnan(grid)):
         return image
 
-    grid = _relative_preview_signal(grid)
+    grid = relative_preview_signal(grid)
     if not projected:
         grid = display_grid(grid, size, x=x, y=y)
     rgb = viridis_rgb_grid(grid)
@@ -2300,731 +1999,6 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=N
         ).convertToFormat(QtGui.QImage.Format.Format_RGB32)
 
 
-def _aggregate_large_heatmap_preview(
-        cursor,
-        table_name,
-        metadata,
-        parameter,
-        grid_shape,
-        size,
-        *,
-        axes=None,
-        check_cancelled=lambda: None,
-        ):
-    shape = _normalise_grid_shape(grid_shape)
-    if not _preview_requires_spatial_aggregation(
-            cursor,
-            table_name,
-            metadata,
-            shape,
-            ):
-        return None
-
-    if axes is None:
-        axes = _dependencies_from_metadata(metadata).get(parameter, [])
-    if len(axes) < 2:
-        return None
-
-    centres: dict[str, np.ndarray] = {}
-    layout = dict(check_cancelled=check_cancelled, centres=centres, x_axis=axes[1],
-                  y_axis=axes[0], grid_shape=shape, size=size)
-    try:
-        grid = _spatial_mean_preview_grid(cursor, table_name, parameter, **layout)
-    except (InterruptedError, TimeoutError):
-        raise
-    except Exception as error:
-        check_cancelled()
-        log_exception(
-            "SQL preview aggregation failed; using streaming spatial means",
-            error,
-            __name__,
-            )
-        grid = _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, **layout)
-    return None if grid is None else (grid, centres)
-
-
-def _preview_requires_spatial_aggregation(
-        cursor,
-        table_name,
-        metadata,
-        grid_shape,
-        ):
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is not None and shape[0] * shape[1] > MAX_PREVIEW_GRID_CELLS:
-        return True
-
-    row_limit = _preview_2d_row_limit(shape)
-    if _metadata_result_count(metadata) > row_limit:
-        return True
-
-    rowid_span = _rowid_span(cursor, table_name)
-    if rowid_span is not None:
-        first_rowid, last_rowid = rowid_span
-        return last_rowid - first_rowid + 1 > row_limit
-
-    table = _sqlite_identifier(table_name)
-    cursor.execute(f"SELECT COUNT(*) FROM {table}")
-    row = cursor.fetchone()
-    return bool(row and row[0] and int(row[0]) > row_limit)
-
-
-def _spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled=lambda: None, **layout):
-    setup = _spatial_preview_aggregation_setup(
-        cursor, table_name, parameter, check_cancelled=check_cancelled, **layout,
-    )
-    if setup is None:
-        return None
-    source, parameters, full_shape, (row_offset, column_offset) = setup
-    xs, ys, means, _ = grouped_means(cursor, source, parameters, check_cancelled)
-    if not means:
-        return None
-    grid = np.full(full_shape, np.nan)
-    grid[np.asarray(ys) + row_offset, np.asarray(xs) + column_offset] = _preview_values(
-        np.asarray(means, dtype=object))
-    return grid
-
-
-def _streaming_spatial_mean_preview_grid(cursor, table_name, parameter, *, check_cancelled=lambda: None, **layout):
-    """Fallback without GROUP BY. Store only one exact total per occupied bin."""
-    setup = _spatial_preview_aggregation_setup(
-        cursor, table_name, parameter, check_cancelled=check_cancelled, **layout,
-    )
-    if setup is None:
-        return None
-    source, parameters, full_shape, (row_offset, column_offset) = setup
-    totals: dict[tuple[int, int], Fraction] = {}
-    counts = np.zeros(full_shape, dtype=np.int64)
-    cursor.execute(source, parameters)
-    for number, (x, y, value) in enumerate(cursor):
-        if number % 1024 == 0:
-            check_cancelled()
-        key = (y + row_offset, x + column_offset)
-        totals[key] = totals.get(key, 0) + Fraction(value)
-        counts[key] += 1
-    if not totals:
-        return None
-    grid = np.full(full_shape, np.nan, dtype=object)
-    for number, (key, total) in enumerate(totals.items()):
-        if number % 1024 == 0:
-            check_cancelled()
-        grid[key] = total / int(counts[key])
-    return _preview_values(grid)
-
-
-def _preview_axis_group(column, low, high, count, bins):
-    # Numeric QCoDeS counters can differ by one at a 60-bit offset. Subtract
-    # in SQLite integer arithmetic before the shared floating-point geometry.
-    # A thumbnail uses relative positions and never publishes physical labels.
-    if (isinstance(low, int) and isinstance(high, int)
-            and max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53
-            and low != high and bins > 1):
-        _, expression, bindings = spatial_group(f"({column} - ?)", 0., float(high - low), count, bins)
-        return expression, (low, *bindings)
-    _, expression, bindings = spatial_group(column, float(low), float(high), count, bins)
-    return expression, bindings
-
-
-def _spatial_preview_aggregation_setup(
-        cursor, table_name, parameter, *, x_axis, y_axis, grid_shape, size, check_cancelled, centres=None,
-        ):
-    table = _sqlite_identifier(table_name)
-    x, y, z = map(_sqlite_identifier, (x_axis, y_axis, parameter))
-    limit = float(np.finfo(float).max)
-    # Rows with finite setpoints define the axes and sweep direction, so a row
-    # whose readings are all missing keeps its place; means need a reading.
-    located = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y))
-    valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
-    cursor.execute(
-        f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
-        f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}), COUNT(*) FROM {table} WHERE {located}"
-    )
-    x_min, x_max, x_count, y_min, y_max, y_count, observations = cursor.fetchone()
-    if not x_count or not y_count:
-        return None
-    shape = _normalise_grid_shape(grid_shape)
-
-    expressions = (None, None)
-    axes = (None, None)
-    if shape and (x_count > shape[1] or y_count > shape[0]):
-        check_cancelled()
-        span = _rowid_span(cursor, table_name)
-        check_cancelled()
-        if span is not None:
-            _, expressions, axes = snapshot_planned_axes(
-                cursor, table, (x, y), located, (), counts=(x_count, y_count),
-                planned=shape[::-1], observations=observations, watermark=span[1],
-                check_cancelled=check_cancelled,
-            )
-            if axes[0] is not None and axes[1] is not None:
-                x_count, y_count = len(axes[0]), len(axes[1])
-
-    def direction(column, observed, planned):
-        # Only an incomplete axis needs its sweep direction, and fewer than
-        # three distinct values leave it unknown without reading the table.
-        if shape is None or observed >= planned:
-            return ASCENDING
-        if observed < MIN_DIRECTION_VALUES:
-            return UNKNOWN_DIRECTION
-        return _sql_sweep_direction(cursor, table, column, located, observed)
-
-    directions = (
-        direction(y, y_count, shape[0] if shape else 0),
-        direction(x, x_count, shape[1] if shape else 0),
-    )
-    (full_shape, (rows, columns)), offsets = _spatial_preview_grid_shapes(
-        shape, observed_rows=y_count, observed_columns=x_count, size=size, directions=directions,
-    )
-
-    def axis_sql(index, column, low, high, count, bins):
-        axis = axes[index]
-        expression = expressions[index]
-        if axis is not None and expression is None and count <= bins:
-            # An exact companion axis may also be non-uniform. Each value
-            # except the last is the inclusive upper bound of its own cell.
-            expression = planned_group(column, axis[:-1])
-        if expression is None:
-            return _preview_axis_group(column, low, high, count, bins)
-        if count > bins:
-            # Reduce whole setpoints to pixels, never split a jitter cluster.
-            sql, bindings = expression
-            return f"(({sql}) * ? / ?)", (*bindings, bins, count)
-        if centres is not None and count == full_shape[1 - index]:
-            centres[("x", "y")[index]] = axis
-        return expression
-
-    gx, x_bindings = axis_sql(0, x, x_min, x_max, x_count, columns)
-    gy, y_bindings = axis_sql(1, y, y_min, y_max, y_count, rows)
-    source = (f"SELECT {gx} AS x_group, {gy} AS y_group, {z} AS z_value "
-              f"FROM {table} WHERE {valid}")
-    return source, (*x_bindings, *y_bindings), full_shape, offsets
-
-
-def _sql_sweep_direction(cursor, table, column, valid, distinct_count):
-    """Compare the first and latest acquired values of one axis.
-
-    Each read walks QCoDeS's ``id`` primary key from one end and stops at
-    the first eligible row. Without an ``id`` column the direction is unknown.
-    """
-    ends = []
-    try:
-        for order in ("", " DESC"):
-            cursor.execute(f"SELECT {column} FROM {table} WHERE {valid} ORDER BY id{order} LIMIT 1")
-            row = cursor.fetchone()
-            if row is None:
-                return UNKNOWN_DIRECTION
-            ends.append(row[0])
-    except sqlite3.OperationalError as error:
-        # A cancelled preview interrupts SQLite; only a missing id is unknown.
-        if "interrupted" in str(error).lower():
-            raise
-        return UNKNOWN_DIRECTION
-    first, latest = ends
-    return direction_from_ends(first, latest, distinct_count)
-
-
-def _spatial_preview_grid_shapes(
-        grid_shape,
-        *,
-        observed_rows,
-        observed_columns,
-        size,
-        directions=(ASCENDING, ASCENDING),
-        ):
-    """Return the displayed and aggregated shapes and the aggregate's offset.
-
-    ``directions`` are the (row, column) sweep directions; they only matter
-    for an axis that has not yet covered its planned extent.
-    """
-    max_cells = min(MAX_PREVIEW_ROWS, max(1, int(size) * int(size)))
-    observed_shape = (int(observed_rows), int(observed_columns))
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None:
-        target_shape = _preview_bin_shape(
-            observed_shape,
-            size,
-            max_cells=max_cells,
-            )
-        return (target_shape, target_shape), (0, 0)
-
-    full_shape = _preview_bin_shape(shape, size, max_cells=max_cells)
-    aggregate_shape = (
-        _covered_preview_bin_count(observed_rows, shape[0], full_shape[0]),
-        _covered_preview_bin_count(observed_columns, shape[1], full_shape[1]),
-        )
-    frames = [
-        planned_axis_frame(covered, target, direction)
-        for covered, target, direction in zip(aggregate_shape, full_shape, directions, strict=True)
-    ]
-    displayed = tuple(frame.length for frame in frames)
-    offsets = tuple(frame.offset for frame in frames)
-    return (displayed, aggregate_shape), offsets
-
-
-def _covered_preview_bin_count(observed_count, planned_count, target_count):
-    observed_count = max(1, int(observed_count))
-    planned_count = max(1, int(planned_count))
-    target_count = max(1, int(target_count))
-    covered = (
-        observed_count * target_count + planned_count - 1
-        ) // planned_count
-    return min(target_count, max(1, covered))
-
-
-def _measured_mean_grid(shape, rows, columns, z, check_cancelled):
-    """Average the finite readings per cell; cells with none stay NaN."""
-    measured = np.isfinite(z)
-    return mean_grid(
-        shape, rows[measured], columns[measured], z[measured],
-        check_cancelled=check_cancelled, occupied_only=True,
-    )
-
-
-def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=lambda: None):
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None or (max_cells is not None and shape[0] * shape[1] > max_cells):
-        return None
-    xs, ys = np.unique(x), np.unique(y)
-    x_cells, y_cells = (xs, exact_axis_indices(x, xs)), (ys, exact_axis_indices(y, ys))
-    if xs.size > shape[1] or ys.size > shape[0]:
-        # Read-back coordinates can exceed the plan. Group them to the planned
-        # setpoints as the plot does; anything else cannot be placed in
-        # acquisition order, so leave it to the unique or binned grid.
-        groupings = planned_axis_groupings(
-            (xs, ys), (shape[1], shape[0]), observations=int(x.size), coordinates=(x, y),
-            check_cancelled=check_cancelled,
-        )
-        if any(grouping.attempted and grouping.groups is None for grouping in groupings):
-            return None
-        x_groups, y_groups = groupings[0].groups, groupings[1].groups
-        if x_groups is not None:
-            x_cells = (x_groups.centres, x_groups.indices(x))
-        if y_groups is not None:
-            y_cells = (y_groups.centres, y_groups.indices(y))
-    (x_centres, column_index), (y_centres, row_index) = x_cells, y_cells
-    # Unmeasured planned cells are reserved at the end each sweep has not
-    # reached yet; with an unknown direction, only the acquired extent shows.
-    rows = planned_axis_frame(y_centres.size, shape[0], sweep_direction(y))
-    columns = planned_axis_frame(x_centres.size, shape[1], sweep_direction(x))
-    grid = _measured_mean_grid(
-        (rows.length, columns.length),
-        row_index + rows.offset,
-        column_index + columns.offset,
-        z, check_cancelled,
-    )
-    # Unmeasured planned cells have no coordinates yet; such an axis is
-    # drawn in index order.
-    return (
-        x_centres if columns.length == x_centres.size else None,
-        y_centres if rows.length == y_centres.size else None,
-        grid,
-    )
-
-
-def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: None):
-    xs, ys = np.unique(x), np.unique(y)
-    if not xs.size or not ys.size or xs.size * ys.size > max_cells:
-        return None
-    # The axes include located rows without a reading; their cells stay NaN.
-    measured = np.isfinite(z)
-    grid = unique_coordinate_grid(
-        x[measured], y[measured], z[measured], unique=(xs, ys),
-        check_cancelled=check_cancelled, occupied_only=True,
-    )
-    return grid.x, grid.y, grid.values
-
-
-def _binned_preview_grid(x, y, z, size=PREVIEW_SIZE, grid_shape=None, *, check_cancelled=lambda: None):
-    """Bin by sample density; return the cell centres and the mean grid.
-
-    As in the plot, an axis whose distinct coordinates fit its bins keeps
-    them exactly, so sparse bins cannot leave empty stripes between measured
-    rows. Empty bins stay missing: a preview never invents values.
-    """
-    measured = int(np.count_nonzero(np.isfinite(z)))
-    rows, columns = _preview_bin_shape(
-        grid_shape, size, max_cells=max(1, measured // PREVIEW_SAMPLES_PER_CELL),
-    )
-    x_centres, column_index = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
-    y_centres, row_index = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
-    grid = _measured_mean_grid(
-        (y_centres.size, x_centres.size), row_index, column_index, z, check_cancelled,
-    )
-    return x_centres, y_centres, grid
-
-
-def _preview_bin_shape(grid_shape, size, max_cells):
-    size = max(1, int(size))
-    max_cells = max(1, min(int(max_cells), size * size))
-    shape = _normalise_grid_shape(grid_shape)
-    if shape is None:
-        rows = size
-        columns = size
-    else:
-        rows, columns = shape
-
-    rows = max(1, min(int(rows), size))
-    columns = max(1, min(int(columns), size))
-    if rows * columns > max_cells:
-        scale = np.sqrt(max_cells / (rows * columns))
-        rows = max(1, int(rows * scale))
-        columns = max(1, int(columns * scale))
-
-    while rows * columns > max_cells:
-        if rows >= columns and rows > 1:
-            rows -= 1
-        elif columns > 1:
-            columns -= 1
-        else:
-            break
-
-    return rows, columns
-
-
-def _normalise_grid_shape(grid_shape):
-    if grid_shape is None:
-        return None
-
-    try:
-        if len(grid_shape) < 2:
-            return None
-    except TypeError:
-        return None
-
-    try:
-        rows = int(grid_shape[0])
-        columns = int(grid_shape[1])
-    except (TypeError, ValueError):
-        return None
-
-    if rows <= 0 or columns <= 0:
-        return None
-    return rows, columns
-
-
-def _preview_grid_shape(metadata, parameter):
-    run_description = _json_dict(metadata.get("run_description"))
-    shapes = run_description.get("shapes")
-    if isinstance(shapes, dict):
-        shape = shapes.get(parameter)
-        normalised = _normalise_grid_shape(shape)
-        if normalised is not None:
-            return normalised
-
-    for key in ("setpoint_shape", "point_shape"):
-        normalised = _normalise_grid_shape(metadata.get(key))
-        if normalised is not None:
-            return normalised
-
-    return None
-
-
-def _select_arrays(
-        cursor,
-        table_name,
-        columns,
-        metadata,
-        max_rows=None,
-        sampling="stride",
-        eligible_columns=None,
-        ):
-    max_rows = int(max_rows or MAX_PREVIEW_ROWS)
-    count = _metadata_result_count(metadata)
-
-    selected_columns = ", ".join(_sqlite_identifier(column) for column in columns)
-    table = _sqlite_identifier(table_name)
-    if eligible_columns:
-        rows = _select_eligible_rows(
-            cursor,
-            table,
-            selected_columns,
-            eligible_columns,
-            max_rows,
-            )
-        return _rows_to_float_arrays(rows, len(columns))
-
-    rowid_span = _rowid_span(cursor, table_name)
-    if rowid_span is None:
-        cursor.execute(
-            f"SELECT {selected_columns} FROM {table} LIMIT ?",
-            (max_rows, )
-            )
-    else:
-        first_rowid, last_rowid = rowid_span
-        span = max(0, last_rowid - first_rowid + 1)
-        # QCoDeS reserves id as its primary key. A measurement may itself
-        # be named rowid, shadowing SQLite's implicit record identifier.
-        if (count and count <= max_rows) or (span and span <= max_rows):
-            cursor.execute(f"SELECT {selected_columns} FROM {table} ORDER BY id")
-        elif sampling == "stratified":
-            rows = _select_stratified_rows(
-                cursor,
-                table,
-                selected_columns,
-                first_rowid,
-                last_rowid,
-                max_rows,
-                )
-            return _rows_to_float_arrays(rows, len(columns))
-        else:
-            step_source = count if count else span
-            step = max(1, (step_source + max_rows - 1) // max_rows)
-            cursor.execute(
-                f"""
-                WITH RECURSIVE sample(rowid) AS (
-                    VALUES(?)
-                    UNION ALL
-                    SELECT rowid + ? FROM sample WHERE rowid + ? <= ?
-                )
-                SELECT {selected_columns}
-                FROM {table}
-                WHERE id IN (SELECT rowid FROM sample)
-                ORDER BY id
-                LIMIT ?
-                """,
-                (first_rowid, step, step, last_rowid, max_rows),
-                )
-
-    rows = cursor.fetchall()
-    if not rows:
-        return [np.array([], dtype=float) for _ in columns]
-
-    return _rows_to_float_arrays(rows, len(columns))
-
-
-def _select_eligible_rows(
-        cursor,
-        table,
-        selected_columns,
-        eligible_columns,
-        max_rows,
-        ):
-    predicate = " AND ".join(
-        f"{_sqlite_identifier(column)} IS NOT NULL"
-        for column in dict.fromkeys(eligible_columns)
-        )
-    cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE {predicate}")
-    eligible_count = int(cursor.fetchone()[0] or 0)
-    if eligible_count <= max_rows:
-        cursor.execute(
-            f"SELECT {selected_columns} FROM {table} "
-            f"WHERE {predicate} ORDER BY id"
-            )
-        return cursor.fetchall()
-
-    step = max(1, (eligible_count + max_rows - 1) // max_rows)
-    cursor.execute(
-        f"""
-        WITH eligible AS (
-            SELECT {selected_columns},
-                   ROW_NUMBER() OVER (ORDER BY id) AS id
-            FROM {table}
-            WHERE {predicate}
-        )
-        SELECT {selected_columns}
-        FROM eligible
-        WHERE (id - 1) % ? = 0
-        ORDER BY id
-        LIMIT ?
-        """,
-        (step, max_rows),
-        )
-    return cursor.fetchall()
-
-
-def _select_stratified_rows(
-        cursor,
-        table,
-        selected_columns,
-        first_rowid,
-        last_rowid,
-        max_rows,
-        ):
-    rowids = _sample_rowids(first_rowid, last_rowid, max_rows)
-    rows = []
-    for start in range(0, len(rowids), PREVIEW_ROWID_CHUNK):
-        chunk = [int(value) for value in rowids[start:start + PREVIEW_ROWID_CHUNK]]
-        placeholders = ", ".join("?" for _ in chunk)
-        cursor.execute(
-            (
-                f"SELECT {selected_columns} FROM {table} "
-                f"WHERE id IN ({placeholders}) ORDER BY id"
-                ),
-            chunk,
-            )
-        rows.extend(cursor.fetchall())
-
-    return rows
-
-
-def _sample_rowids(first_rowid, last_rowid, max_rows):
-    span = max(0, last_rowid - first_rowid + 1)
-    count = min(max_rows, span)
-    if count <= 0:
-        return np.array([], dtype=np.int64)
-
-    starts = (np.arange(count, dtype=np.int64) * span) // count
-    ends = ((np.arange(1, count + 1, dtype=np.int64) * span) // count) - 1
-    widths = np.maximum(ends - starts + 1, 1)
-    jitter = (
-        np.arange(count, dtype=np.int64) * 1_103_515_245 + 12_345
-        ) % widths
-    rowids = first_rowid + starts + jitter
-    rowids[0] = first_rowid
-    rowids[-1] = last_rowid
-    return np.unique(rowids)
-
-
-def _rowid_span(cursor, table_name):
-    table = _sqlite_identifier(table_name)
-    try:
-        cursor.execute(f"SELECT MIN(id), MAX(id) FROM {table}")
-        first_rowid, last_rowid = cursor.fetchone()
-    except Exception:
-        return None
-
-    if first_rowid is None or last_rowid is None:
-        return None
-
-    try:
-        return int(first_rowid), int(last_rowid)
-    except (TypeError, ValueError):
-        return None
-
-
-def _metadata_result_count(metadata):
-    count = metadata.get("result_count")
-    try:
-        return int(count)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _rows_to_float_arrays(rows, column_count):
-    columns = []
-    for index in range(column_count):
-        values: list[int | float] = []
-        wide_integer = False
-        for row in rows:
-            value = row[index]
-            if isinstance(value, int):
-                wide_integer |= abs(value) > 2**53
-                values.append(value)
-                continue
-            try:
-                values.append(float(value))
-            except (TypeError, ValueError):
-                values.append(np.nan)
-        if wide_integer:
-            # Normalise sampled SQLite integers before converting to Qt's
-            # floating coordinates. Adjacent counter values can otherwise
-            # become indistinguishable on either axis or the colour scale.
-            # A sibling output can share the axis but use a different range.
-            # Only rows carrying this output contribute to its scale.
-            finite = [value for value, row in zip(values, rows, strict=True)
-                      if row[-1] is not None and isfinite(value)]
-            if finite:
-                low, high = min(finite), max(finite)
-                values = [
-                    normalised_position(value, low, high)
-                    if row[-1] is not None and isfinite(value) else np.nan
-                    for value, row in zip(values, rows, strict=True)
-                ]
-        columns.append(np.asarray(values, dtype=float))
-    return columns
-
-
-def preview_placeholder_dimensions(metadata):
-    """Use known per-measurement dependencies, never guess from global axes."""
-    dimensions = metadata.get("preview_dimensions")
-    if isinstance(dimensions, (list, tuple)):
-        return [value if type(value) is int and value > 0 else None for value in dimensions]
-    if dimensions is None:
-        dimensions = {}
-        raw_description = metadata.get("run_description")
-        description = (
-            raw_description if isinstance(raw_description, dict)
-            else _json_dict(raw_description)
-        )
-        interdependencies = description.get("interdependencies_", {})
-        dependencies = (
-            interdependencies.get("dependencies", {})
-            if isinstance(interdependencies, dict) else {}
-        )
-        if not dependencies:
-            dependencies = _legacy_dependencies(description)
-        if isinstance(dependencies, dict):
-            dimensions = {
-                name: len(axes) for name, axes in dependencies.items()
-                if isinstance(axes, (list, tuple))
-            }
-    return [dimensions.get(name) for name in metadata.get("measure_parameters") or []]
-
-
-def _dependencies_from_metadata(metadata):
-    run_description = _json_dict(metadata.get("run_description"))
-    dependencies = (
-        run_description
-        .get("interdependencies_", {})
-        .get("dependencies", {})
-        )
-    if not dependencies:
-        dependencies = _legacy_dependencies(run_description)
-
-    normalised = {}
-    for parameter, axes in dependencies.items():
-        parameter = _parameter_name(parameter)
-        if axes is None:
-            axes = []
-        elif isinstance(axes, (str, dict)):
-            axes = [axes]
-        axes = [_parameter_name(axis) for axis in axes]
-        axes = [axis for axis in axes if axis]
-        if parameter and axes:
-            normalised[parameter] = axes
-
-    if normalised:
-        return normalised
-
-    measure_parameters = metadata.get("measure_parameters") or []
-    sweep_parameters = metadata.get("sweep_parameters") or []
-    return {
-        parameter: list(sweep_parameters)
-        for parameter in measure_parameters
-        if sweep_parameters
-        }
-
-
-def _legacy_dependencies(run_description):
-    out = {}
-    paramspecs = run_description.get("interdependencies", {}).get("paramspecs", [])
-    for paramspec in paramspecs:
-        if not isinstance(paramspec, dict):
-            continue
-        name = paramspec.get("name")
-        depends_on = paramspec.get("depends_on") or []
-        if name and depends_on:
-            out[name] = depends_on
-    return out
-
-
-def _parameter_name(value):
-    if isinstance(value, dict):
-        return value.get("name", "")
-    return str(value)
-
-
-def _json_dict(value):
-    if not value:
-        return {}
-
-    try:
-        decoded = json.loads(value)
-    except (TypeError, json.JSONDecodeError):
-        return {}
-
-    return decoded if isinstance(decoded, dict) else {}
-
-
 def _signature_value(value):
     """Freeze nested metadata so in-place mutations cannot hide changes."""
 
@@ -3036,11 +2010,6 @@ def _signature_value(value):
     if isinstance(value, (list, tuple)):
         return tuple(_signature_value(item) for item in value)
     return value
-
-
-def _table_columns(cursor, table_name):
-    cursor.execute(f"PRAGMA table_info({_sqlite_identifier(table_name)})")
-    return {row[1] for row in cursor.fetchall()}
 
 
 def _finite_range(values):

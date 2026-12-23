@@ -18,9 +18,12 @@ from qplot.datahandling.complex_data import (
 )
 from qplot.datahandling.dimensions import ensure_supported_plot_dimensions
 from qplot.datahandling.file_identity import (
+    DatabaseInstance,
     canonical_database_path,
     database_file_identity,
     database_sidecar_identities,
+    logical_database_path,
+    sidecar_identities_match,
 )
 from qplot.datahandling.heatmap_reduction import (
     grouped_means,
@@ -183,6 +186,17 @@ class loader(QtCore.QRunnable):
         self._complex_heatmap_dtype: np.dtype | None = None
         
     
+    @property
+    def database_instance(self) -> DatabaseInstance:
+        """Protect the cache source even after its originating plot closes."""
+        path = logical_database_path(cache_database_path(self.cache))
+        return DatabaseInstance(
+            path, canonical_database_path(path), self.database_identity, self.sidecar_identities,
+        )
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return (self.database_instance,)
+
     # Numerical state belongs to the processor; these accessors retain the
     # existing plot-window and volume-worker interface.
     @property
@@ -512,10 +526,10 @@ class loader(QtCore.QRunnable):
             raise DatabaseInstanceChangedError(
                 "The retained plot database was replaced."
             )
-        if database_sidecar_identities(
-                database_path,
-                expected_resolved_path,
-                ) != frozenset(expected_sidecars):
+        if not sidecar_identities_match(
+                frozenset(expected_sidecars),
+                database_sidecar_identities(database_path, expected_resolved_path),
+                ):
             raise DatabaseInstanceChangedError(
                 "A retained plot SQLite sidecar was replaced."
             )

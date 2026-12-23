@@ -9,6 +9,7 @@ import pytest
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling import readonly as readonly_module
+from qplot.datahandling import snapshot_preview
 from qplot.datahandling.file_identity import DatabaseInstance, database_instance
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
@@ -159,7 +160,7 @@ def test_preview_rejects_sidecar_swap_before_sqlite_open(
             raise AssertionError("A sidecar-swapped preview opened SQLite")
 
         monkeypatch.setattr(
-            preview_module,
+            snapshot_preview,
             "sqlite_read_only_connection",
             reject_open,
         )
@@ -197,7 +198,7 @@ def test_preview_rejects_sidecar_swap_during_read(
     try:
         preview, worker = _start_selected_preview(database_path, metadata)
         accepted_instance = worker.database_instance
-        original_table_columns = preview_module._table_columns
+        original_table_columns = snapshot_preview.column_types
         replacement_states = []
 
         def table_columns_then_replace(cursor, table_name):
@@ -207,8 +208,8 @@ def test_preview_rejects_sidecar_swap_during_read(
             return columns
 
         monkeypatch.setattr(
-            preview_module,
-            "_table_columns",
+            snapshot_preview,
+            "column_types",
             table_columns_then_replace,
         )
         ready = []
@@ -477,7 +478,7 @@ def test_preview_rejects_replacement_before_sqlite_open_and_preserves_source(
 
     replacement_states = []
     open_arguments = []
-    original_open = preview_module.sqlite_read_only_connection
+    original_open = snapshot_preview.sqlite_read_only_connection
 
     def replace_before_sqlite_open(database_source, *args, **kwargs):
         os.replace(replacement_path, database_path)
@@ -486,7 +487,7 @@ def test_preview_rejects_replacement_before_sqlite_open_and_preserves_source(
         return original_open(database_source, *args, **kwargs)
 
     monkeypatch.setattr(
-        preview_module,
+        snapshot_preview,
         "sqlite_read_only_connection",
         replace_before_sqlite_open,
     )
@@ -600,6 +601,36 @@ def test_unchanged_database_preview_is_cached_and_selected_without_source_writes
     assert _artifact_state(database_path) == source_state
 
 
+@pytest.mark.parametrize("cancel", [True, False])
+def test_snapshot_reader_releases_handle_on_consumer_exit(tmp_path, cancel):
+    path = tmp_path / "consumer.db"
+    metadata, _, values = _preview_database(path, 1)
+    before = _artifact_state(path)
+    callbacks = []
+    cancelled = threading.Event()
+
+    def consume(result):
+        assert isinstance(result, snapshot_preview.Line)
+        np.testing.assert_array_equal(result.y, values)
+        if cancel:
+            cancelled.set()
+        else:
+            raise ValueError("consumer failed")
+
+    expected = InterruptedError if cancel else ValueError
+    with pytest.raises(expected, match="cancelled" if cancel else "consumer failed"):
+        snapshot_preview.read_snapshot_previews(
+            database_instance(path), metadata, 40, consume=consume,
+            control=snapshot_preview.PreviewControl(cancelled.is_set),
+            connection_callback=callbacks.append,
+        )
+    connection, cleared = callbacks
+    assert cleared is None
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
+    assert before == _artifact_state(path)
+
+
 def test_generate_run_previews_pre_cancelled_raises_interrupted_error(monkeypatch):
     open_calls = []
 
@@ -608,7 +639,7 @@ def test_generate_run_previews_pre_cancelled_raises_interrupted_error(monkeypatc
         raise AssertionError("A pre-cancelled preview attempted to open its database")
 
     monkeypatch.setattr(
-        preview_module,
+        snapshot_preview,
         "sqlite_read_only_connection",
         reject_database_open,
     )

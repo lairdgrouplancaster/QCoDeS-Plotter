@@ -25,6 +25,7 @@ from fractions import Fraction
 
 import numpy as np
 
+from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import AxisGeometry
 
 MISSING_CELL_RGB = (230, 230, 230)
@@ -55,30 +56,31 @@ DESCENDING = -1
 UNKNOWN_DIRECTION = 0
 
 
-# Fewer distinct values cannot separate a one-step sweep from read-back flicker.
+# Fewer distinct positions cannot separate a one-step sweep from read-back flicker.
 MIN_DIRECTION_VALUES = 3
 
 
 def direction_from_ends(first, latest, distinct_count: int) -> int:
-    """Return a sweep's direction from its first and latest acquired values.
+    """Return a sweep's direction from its first and latest acquired positions.
 
     The direction is the sign of ``latest - first``. One noisy early step
     (for example, a read-back slow axis flickering by one LSB) cannot decide
     it, and a sweep that turns back mid-run keeps its overall direction. With
-    fewer than three distinct values, or when the latest value equals the
-    first, the direction is unknown.
+    fewer than three distinct positions, or when the latest position equals
+    the first, the direction is unknown. Count and compare accepted groups
+    for a grouped axis, exact coordinates for an ungrouped one.
     """
     if distinct_count < MIN_DIRECTION_VALUES or latest == first:
         return UNKNOWN_DIRECTION
     return ASCENDING if latest > first else DESCENDING
 
 
-def sweep_direction(values) -> int:
-    """Return the direction of one axis's finite coordinates in acquisition order."""
-    values = np.asarray(values)
-    if not values.size:
+def sweep_direction(positions) -> int:
+    """Return the direction of one axis's assigned positions in acquisition order."""
+    positions = np.asarray(positions)
+    if not positions.size:
         return UNKNOWN_DIRECTION
-    return direction_from_ends(values[0], values[-1], np.unique(values).size)
+    return direction_from_ends(positions[0], positions[-1], np.unique(positions).size)
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,3 +293,44 @@ def viridis_rgb_grid(values) -> np.ndarray:
     rgb = _VIRIDIS_TABLE[colour_indices(fractions)]
     rgb[missing] = _MISSING_CELL
     return rgb
+
+
+def means_need_relative_precision(low: int | float, high: int | float) -> bool:
+    """Preserve exact means when rounding a float can cost a colour step."""
+    return high - low <= len(_VIRIDIS_TABLE) * math.ulp(max(abs(low), abs(high)))
+
+
+def preview_values(values) -> np.ndarray:
+    """Convert a bounded, autoscaled preview after preserving relative steps."""
+    values = np.asarray(values)
+    if values.dtype.kind in "iu" and values.size:
+        low, high = int(values.min()), int(values.max())
+        if max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53:
+            return (values - values.min()).astype(float)
+    if values.dtype.kind == "O":
+        finite = numeric_isfinite(values)
+        samples = values[finite].tolist()
+        if samples:
+            low, high = min(samples), max(samples)
+            # Even when both endpoints fit, an exact average halfway between
+            # adjacent floats can disappear if we round before normalisation.
+            magnitude = max(abs(low), abs(high))
+            if ((magnitude >= 2**53 and high - low <= 2**53)
+                    or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
+                result = np.full(values.shape, np.nan)
+                result[finite] = [normalised_position(value, low, high) for value in samples]
+                return result
+    return values.astype(float, copy=False)
+
+
+def relative_preview_signal(values: np.ndarray) -> np.ndarray:
+    """Remove a common offset before averaging adjacent representable samples.
+
+    A midpoint may be unrepresentable in physical units. For autoscaled
+    colours the relative value is sufficient. Subtraction is exact when
+    both endpoints have the same sign and differ by at most a factor of two.
+    """
+    low, high = float(np.nanmin(values)), float(np.nanmax(values))
+    if low < high and high - low <= max(abs(low), abs(high)) / 2:
+        return values - low
+    return values

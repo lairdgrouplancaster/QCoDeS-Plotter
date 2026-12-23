@@ -12,6 +12,7 @@ from PyQt6 import QtCore, QtTest
 from PyQt6 import QtWidgets as qtw
 from qcodes.dataset.measurements import DataSaver
 
+from qplot.datahandling import snapshot_preview
 from qplot.datahandling.dimensions import (
     UnsupportedPlotDimensionError,
     ensure_supported_plot_dimensions,
@@ -41,7 +42,6 @@ from qplot.windows._dataset_handle import DatasetKey, dataset_key_matches_curren
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._trusted_derived_qt import TrustedDerivedQtBridge
-from qplot.windows._widgets import preview as preview_module
 from qplot.windows._widgets.preview import (
     DraggablePreviewImageLabel,
     PreviewCard,
@@ -389,13 +389,13 @@ def test_higher_dimensional_previews_do_not_read_measurement_samples(
         )
     before = _artifact_state(path)
     selected = []
-    original = preview_module._select_arrays
+    original = snapshot_preview.sample_columns
 
     def record(cursor, table, columns, *args, **kwargs):
         selected.extend(columns)
         return original(cursor, table, columns, *args, **kwargs)
 
-    monkeypatch.setattr(preview_module, "_select_arrays", record)
+    monkeypatch.setattr(snapshot_preview, "sample_columns", record)
     previews = generate_run_previews(path, metadata, size=22)
     by_name = {preview["parameter"]: preview for preview in previews}
     assert {"line", "map", "volume", "hypervolume", "second_line"} == set(by_name)

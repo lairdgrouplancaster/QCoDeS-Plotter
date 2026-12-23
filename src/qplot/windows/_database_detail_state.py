@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from qplot.datahandling.file_identity import DatabaseInstance
 
+from ._export_sources import DatabaseBinding
 from ._fenced_work import WorkFence
 
 if TYPE_CHECKING:
@@ -24,7 +25,7 @@ def set_run_metadata_loading(owner, guids=None, **kwargs):
         setter(guids, **kwargs)
 
 
-class DetailWorker(Protocol):
+class DetailWorker(DatabaseBinding, Protocol):
     def cancel(self) -> None: ...
     def prioritize_run_ids(self, run_ids: list[Any]) -> None: ...
 

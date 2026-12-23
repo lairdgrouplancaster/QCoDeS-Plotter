@@ -18,8 +18,8 @@ from qplot.windows._plot_export import (
     CSV_HEATMAP_VALUES,
     CSV_TRANSFORMED_VALUES,
     CSV_UNDERLYING_VALUES,
-    PlotExportMixin,
 )
+from tests.support.windows.plot_csv_precision import CapturePlot
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.svg_export_integration import (
     real_plot as real_plot,
@@ -41,12 +41,11 @@ def line_capture(qapplication):
     plot = widget.getPlotItem()
     line = NativePlotDataItem(name="test")
     plot.addItem(line)
-    owner = SimpleNamespace(
-        axis_param={
-            "x": SimpleNamespace(name="time", label="Time", unit="s"),
-            "y": SimpleNamespace(name="current", label="Current", unit="nA"),
-        },
-    )
+    owner = CapturePlot()
+    owner.axis_param = {
+        "x": SimpleNamespace(name="time", label="Time", unit="s"),
+        "y": SimpleNamespace(name="current", label="Current", unit="nA"),
+    }
     try:
         yield owner, plot, line
     finally:
@@ -176,7 +175,7 @@ def test_fft_export_is_frozen_full_spectrum_in_physical_units(line_capture, tmp_
     line.setClipToView(True)
     plot.setXRange(1, 2, padding=0)
     exporter = CSVExporter(plot)
-    frozen = PlotExportMixin._capture_line_csv(owner, exporter, transformed=True)
+    frozen = owner._capture_line_csv(exporter, transformed=True)
     line.setData([0, 1], [99, 101])
     target = tmp_path / "fft.csv"
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -208,8 +207,8 @@ def test_processed_values_follow_native_controls_but_underlying_stays_exact(
         line.setSubtractMeanMode(True)
         expected = np.column_stack((x, [-7.5, -5.5, .5, 12.5]))
     exporter = CSVExporter(plot)
-    underlying = PlotExportMixin._capture_line_csv(owner, exporter)
-    transformed = PlotExportMixin._capture_line_csv(owner, exporter, transformed=True)
+    underlying = owner._capture_line_csv(exporter)
+    transformed = owner._capture_line_csv(exporter, transformed=True)
     underlying.write(tmp_path / "underlying.csv")
     transformed.write(tmp_path / "transformed.csv")
     with (tmp_path / "underlying.csv").open(newline="") as stream:
@@ -232,7 +231,7 @@ def test_shared_column_validation_uses_transformed_coordinates(line_capture, tmp
     plot.addItem(other)
     exporter = CSVExporter(plot)
     exporter.params["columnMode"] = "(x,y,y,y) for all plots"
-    frozen = PlotExportMixin._capture_line_csv(owner, exporter, transformed=True)
+    frozen = owner._capture_line_csv(exporter, transformed=True)
     with pytest.raises(ValueError, match="different X coordinates"):
         frozen.write(tmp_path / "mismatched.csv")
     assert not (tmp_path / "mismatched.csv").exists()
@@ -241,11 +240,12 @@ def test_shared_column_validation_uses_transformed_coordinates(line_capture, tmp
 def test_heatmap_export_freezes_current_grid_without_a_database_read(tmp_path):
     x, y = np.array([1, 3]), np.array([2, 4, 6])
     grid = np.arange(6).reshape(3, 2)
-    owner = SimpleNamespace(
-        axis_data={"x": x, "y": y}, dataGrid=grid,
-        _heatmap_csv_column_names=lambda: ("bias", "gate", "signal"),
-    )
-    frozen = PlotExportMixin._capture_heatmap_csv(owner)
+    owner = CapturePlot()
+    owner.axis_data = {"x": x, "y": y}
+    owner.dataGrid = grid
+    owner.axis_param = {"x": SimpleNamespace(name="bias"), "y": SimpleNamespace(name="gate")}
+    owner.param = SimpleNamespace(name="signal")
+    frozen = owner._capture_heatmap_csv()
     grid[:] = 99
     x[:] = -1
     frozen.write(tmp_path / "grid.csv")

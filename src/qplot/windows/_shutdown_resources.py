@@ -7,7 +7,8 @@ shutdown is in progress. This inventory never owns database connections itself.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -28,6 +29,27 @@ class WorkerPool(Protocol):
 class ResourceStatus:
     active: bool
     diagnostics: tuple[str, ...]
+
+
+def shutdown_error(error: object) -> str:
+    """A broken exception formatter must not interrupt cancellation or polling."""
+    try:
+        message = str(error)
+    except BaseException:
+        message = "message unavailable"
+    return f"{type(error).__name__}: {message}"
+
+
+@contextmanager
+def shutdown_step(diagnostics: list[str] | None, name: str) -> Iterator[None]:
+    """Keep later cleanup reachable during confirmed shutdown, even on interruption."""
+    try:
+        yield
+    except BaseException as error:
+        if diagnostics is None:
+            # Database replacement also cancels plots. It must abort on failure.
+            raise
+        diagnostics.append(f"{name} raised {shutdown_error(error)}")
 
 
 class ShutdownResources:
@@ -60,25 +82,25 @@ class ShutdownResources:
         *,
         parent: QtCore.QObject | None = None,
         max_threads: int = 1,
-        worker_attribute: str | None = None,
     ) -> QtCore.QThreadPool:
         pool = QtCore.QThreadPool(parent)
         pool.setMaxThreadCount(max_threads)
         self.register_pool(name, pool)
-        if worker_attribute is not None:
-            self.watch_worker(worker_attribute)
         return pool
 
-    def cancel_database_workers(self) -> None:
+    def cancel_database_workers(self) -> tuple[str, ...]:
         # Registration order is the existing cancellation order. Resolve the
         # current worker, since each database action replaces it for a new job.
-        for attribute, cancel in self._workers:
-            if cancel is not None:
-                cancel()
-            else:
-                worker = getattr(self.window, attribute, None)
-                if worker is not None:
-                    worker.cancel()
+        diagnostics: list[str] = []
+        for attribute, cancel in tuple(self._workers):
+            with shutdown_step(diagnostics, f"{attribute} cancellation"):
+                if cancel is not None:
+                    cancel()
+                else:
+                    worker = getattr(self.window, attribute, None)
+                    if worker is not None:
+                        worker.cancel()
+        return tuple(diagnostics)
 
     def read_services(self):
         """Include active, pending, and retired readers, without duplicate probes."""
@@ -90,31 +112,33 @@ class ShutdownResources:
         services.update(getattr(window, "_pending_trusted_read_services", {}).values())
         return services
 
-    def cancel_plot_work(self) -> None:
+    def cancel_plot_work(self, *, diagnostics: list[str] | None = None) -> None:
         from ._shared_refresh import iter_plot_sources
 
-        cancel_auto_plot(self.window)
+        with shutdown_step(diagnostics, "auto-plot cancellation"):
+            cancel_auto_plot(self.window)
         workers = set(getattr(self.window, "_plot_workers", ()))
         cancelled = set()
-        for window in iter_plot_sources(self.window):
-            worker = getattr(window, "worker", None)
-            cancel_refresh = getattr(window, "_cancel_plot_refresh", None)
-            if callable(cancel_refresh):
-                cancel_refresh()
-                if worker is not None:
-                    cancelled.add(worker)
-            elif worker is not None:
-                workers.add(worker)
+        with shutdown_step(diagnostics, "plot source traversal"):
+            for window in iter_plot_sources(self.window):
+                with shutdown_step(diagnostics, "plot refresh cancellation"):
+                    worker = getattr(window, "worker", None)
+                    if worker is not None:
+                        workers.add(worker)
+                    cancel_refresh = getattr(window, "_cancel_plot_refresh", None)
+                    if callable(cancel_refresh):
+                        cancel_refresh()
+                        if worker is not None:
+                            cancelled.add(worker)
 
         for worker in workers - cancelled:
-            cancel = getattr(worker, "cancel", None)
-            if callable(cancel):
-                cancel()
+            with shutdown_step(diagnostics, "plot worker cancellation"):
+                cancel = getattr(worker, "cancel", None)
+                if callable(cancel):
+                    cancel()
 
-        pool = getattr(self.window, "threadPool", None)
-        clear = getattr(pool, "clear", None)
-        if callable(clear):
-            clear()
+        # Let cancelled plot jobs drain. QThreadPool.clear() deletes queued
+        # runnables without the completion that retires callbacks and windows.
 
     def inspect(self) -> ResourceStatus:
         diagnostics = []
@@ -125,7 +149,7 @@ class ShutdownResources:
             except BaseException as error:
                 active = True
                 diagnostics.append(
-                    f"pool {pool_name}: liveness raised {type(error).__name__}: {error}"
+                    f"pool {pool_name}: liveness raised {shutdown_error(error)}"
                 )
                 continue
             if count > 0:
@@ -136,10 +160,14 @@ class ShutdownResources:
         if exports is not None:
             # A finished worker still owns a stage until GUI publication or
             # cancellation cleanup has run. Do not destroy that owner early.
-            exports.poll()
-            if exports.tasks:
+            try:
+                exports.poll()
+                if exports.tasks:
+                    active = True
+                    diagnostics.append(f"pending_csv_exports={len(exports.tasks)}")
+            except BaseException as error:
                 active = True
-                diagnostics.append(f"pending_csv_exports={len(exports.tasks)}")
+                diagnostics.append(f"export poll raised {shutdown_error(error)}")
 
         reap_services = getattr(
             self.window, "_reap_retired_trusted_read_services", None
@@ -150,7 +178,7 @@ class ShutdownResources:
             except BaseException as error:
                 active = True
                 diagnostics.append(
-                    f"retired-service reaper raised {type(error).__name__}: {error}"
+                    f"retired-service reaper raised {shutdown_error(error)}"
                 )
         diagnostics.extend(
             getattr(self.window, "_retired_service_reap_diagnostics", {}).values()
@@ -167,12 +195,12 @@ class ShutdownResources:
                 except BaseException as error:
                     active = True
                     service_errors.append(
-                        f"{error_name} probe raised {type(error).__name__}: {error}"
+                        f"{error_name} probe raised {shutdown_error(error)}"
                     )
                     continue
                 if service_error is not None:
                     service_errors.append(
-                        f"{error_name}={type(service_error).__name__}: {service_error}"
+                        f"{error_name}={shutdown_error(service_error)}"
                     )
             try:
                 liveness = service.liveness()
@@ -180,7 +208,7 @@ class ShutdownResources:
                 active = True
                 diagnostics.append(
                     f"service {service_label}: liveness raised "
-                    f"{type(error).__name__}: {error}"
+                    f"{shutdown_error(error)}"
                     + ("; " + "; ".join(service_errors) if service_errors else "")
                 )
                 continue
@@ -240,7 +268,7 @@ class ShutdownResources:
                 active = True
                 diagnostics.append(
                     "trusted derived bridge liveness raised "
-                    f"{type(error).__name__}: {error}"
+                    f"{shutdown_error(error)}"
                 )
         if not active and callable(reap_services):
             # A broker can finish after the initial reap but before its
@@ -251,71 +279,43 @@ class ShutdownResources:
             except BaseException as error:
                 active = True
                 diagnostics.append(
-                    f"final retired-service reap raised {type(error).__name__}: {error}"
+                    f"final retired-service reap raised {shutdown_error(error)}"
                 )
         return ResourceStatus(active, tuple(diagnostics))
 
     def escalate_cleanup(self) -> tuple[str, ...]:
-        escalation_diagnostics = []
-
-        try:
-            self.cancel_plot_work()
-        except BaseException as error:
-            escalation_diagnostics.append(
-                f"plot cancellation raised {type(error).__name__}: {error}"
-            )
+        escalation_diagnostics: list[str] = []
+        with shutdown_step(escalation_diagnostics, "plot cancellation"):
+            self.cancel_plot_work(diagnostics=escalation_diagnostics)
 
         for pool_name, pool in self.pools:
-            try:
+            with shutdown_step(escalation_diagnostics, f"pool {pool_name} clear"):
                 exports = getattr(self.window, "_export_task_manager", None)
-                if pool is not getattr(exports, "pool", None):
+                if pool is not getattr(exports, "pool", None) and pool is not getattr(self.window, "threadPool", None):
                     pool.clear()
-            except BaseException as error:
-                escalation_diagnostics.append(
-                    f"pool {pool_name} clear raised {type(error).__name__}: {error}"
-                )
 
-        preview = getattr(getattr(self.window, "infoBox", None), "preview", None)
-        shutdown = getattr(preview, "shutdown", None)
-        if callable(shutdown):
-            try:
+        with shutdown_step(escalation_diagnostics, "preview shutdown"):
+            preview = getattr(getattr(self.window, "infoBox", None), "preview", None)
+            shutdown = getattr(preview, "shutdown", None)
+            if callable(shutdown):
                 shutdown()
-            except BaseException as error:
-                escalation_diagnostics.append(
-                    f"preview shutdown raised {type(error).__name__}: {error}"
-                )
 
-        derived_bridge = getattr(self.window, "_trusted_derived_bridge", None)
-        if derived_bridge is not None:
-            try:
-                derived_bridge.escalate_cleanup()
-            except BaseException as error:
-                escalation_diagnostics.append(
-                    f"trusted derived cleanup raised {type(error).__name__}: {error}"
-                )
+        with shutdown_step(escalation_diagnostics, "trusted derived cleanup"):
+            derived_bridge = getattr(self.window, "_trusted_derived_bridge", None)
+            if derived_bridge is not None:
+                escalation_diagnostics.extend(derived_bridge.escalate_cleanup())
 
-        for service in self.read_services():
-            escalate = getattr(service, "escalate_cleanup_async", None)
-            if not callable(escalate):
-                escalate = getattr(service, "close_async", None)
-            if not callable(escalate):
-                continue
-            try:
-                escalate()
-            except BaseException as error:
-                escalation_diagnostics.append(
-                    f"service cleanup escalation raised {type(error).__name__}: {error}"
-                )
+        with shutdown_step(escalation_diagnostics, "service inventory"):
+            for service in self.read_services():
+                with shutdown_step(escalation_diagnostics, "service cleanup escalation"):
+                    escalate = getattr(service, "escalate_cleanup_async", None)
+                    if not callable(escalate):
+                        escalate = getattr(service, "close_async", None)
+                    if callable(escalate):
+                        escalate()
 
-        reap_services = getattr(
-            self.window, "_reap_retired_trusted_read_services", None
-        )
-        if callable(reap_services):
-            try:
+        with shutdown_step(escalation_diagnostics, "retired-service escalation reap"):
+            reap_services = getattr(self.window, "_reap_retired_trusted_read_services", None)
+            if callable(reap_services):
                 reap_services()
-            except BaseException as error:
-                escalation_diagnostics.append(
-                    "retired-service escalation reap raised "
-                    f"{type(error).__name__}: {error}"
-                )
         return tuple(escalation_diagnostics)

@@ -31,17 +31,21 @@ from qplot.datahandling.trusted_query_types import (
 )
 from qplot.windows import _database_actions as database_actions
 from qplot.windows import _database_detail_ui as detail_ui
+from qplot.windows import _database_load_publication as load_publication
 from qplot.windows import _database_load_ui as load_ui
 from qplot.windows import _dataset_registry as dataset_registry_module
 from qplot.windows import _plot_actions as plot_actions
 from qplot.windows import _run_controls as run_controls
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
+from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
+from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.fences import advance_to
+from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.run_selection import run_selection, seed_run_selection
 from tests.support.windows.trusted_live_ui import (
     _Button as _Button,
@@ -103,7 +107,7 @@ class _RefreshPublicationSource:
 
 
 class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
-    def __init__(self) -> None:
+    def __init__(self, accepted_instance=None) -> None:
         seed_refresh(self, generation=7)
         seed_refresh(self, active=True)
         seed_refresh(self, publication_active=False)
@@ -117,8 +121,10 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         self._shutdown_ready = False
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         seed_run_selection(self, run_id=1, guid="guid-1")
-        self.fileTextbox = _Field("refresh.db")
-        accepted_instance = database_instance(self.fileTextbox.text())
+        self.reloads = []
+        self.fileTextbox = _Field(accepted_instance.logical_path if accepted_instance else "refresh.db")
+        if accepted_instance is None:
+            accepted_instance = database_instance(self.fileTextbox.text())
         seed_refresh(self, instance=accepted_instance)
         self._loaded_database_identity = accepted_instance.identity
         self._loaded_database_instance = accepted_instance
@@ -146,6 +152,9 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         self.selection_updates: list[str | None] = []
         self.empty_state_syncs = 0
         self.status_messages = []
+
+    def _reload_replaced_database(self, database_path, *, generation_recovery=False):
+        self.reloads.append(database_path)
 
     def _reload_if_worker_database_instance_changed(
         self,
@@ -404,14 +413,15 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
     (frozenset(), frozenset({(2, 12)})),
     ids=("new-sidecar-removed", "new-sidecar-replaced"),
 )
-def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
-    changed_sidecars,
+@pytest.mark.parametrize("promotion", ["preflight", "worker"])
+def test_refresh_commit_uses_promoted_sidecar_baseline(
+    changed_sidecars, promotion,
 ):
-    harness = _RefreshPublicationHarness()
-    source = _RefreshPublicationSource()
-    seed_refresh(harness, worker=source)
     path = logical_database_path("refresh-promoted-sidecar.db")
     initially_empty = DatabaseInstance(path, path, (1, 2))
+    harness = _RefreshPublicationHarness(initially_empty)
+    source = _RefreshPublicationSource()
+    seed_refresh(harness, worker=source)
     appeared = DatabaseInstance(
         path,
         path,
@@ -424,11 +434,9 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
         (1, 2),
         sidecar_identities=changed_sidecars,
     )
-    harness.fileTextbox.setText(path)
-    seed_refresh(harness, instance=initially_empty)
-    harness._loaded_database_identity = initially_empty.identity
-    harness._loaded_database_instance = initially_empty
-    observed = [appeared]
+    if promotion == "worker":
+        source.database_instance = appeared
+    observed = [changed if promotion == "worker" else appeared]
     page = {
         run_id: {
             "guid": f"guid-{run_id}",
@@ -438,13 +446,6 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
         }
         for run_id in range(3, 304)
     }
-
-    def accept_first_sidecar(_self, _database_path, _expected_instance):
-        assert database_actions.DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-            harness,
-            appeared,
-        )
-        return False
 
     def replace_source(*_args) -> None:
         observed[0] = changed
@@ -457,12 +458,6 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
                 side_effect=lambda _path: observed[0],
             ),
             patch.object(database_actions, "log_exception"),
-            patch.object(
-                _RefreshPublicationHarness,
-                "_reload_if_worker_database_instance_changed",
-                new=accept_first_sidecar,
-            ),
-            patch.object(harness, "_reload_replaced_database") as reload_replaced,
             patch.object(
                 treeWidgets.QtCore.QCoreApplication,
                 "processEvents",
@@ -478,14 +473,15 @@ def test_refresh_commit_uses_sidecar_baseline_promoted_by_preflight(
 
         assert source.acknowledgements == 0
         assert len(source.rejections) == 1
-        assert isinstance(
-            source.rejections[0],
-            database_actions.DatabaseInstanceChangedError,
-        )
+        # A lost worker observation stops the page before any rows are
+        # installed. Losing a preflight addition aborts the commit itself.
+        expected = (database_actions.RefreshPublicationAborted if promotion == "worker"
+                    else database_actions.DatabaseInstanceChangedError)
+        assert isinstance(source.rejections[0], expected)
         assert harness.RunList.maxRunId == 2
         assert harness.RunList.topLevelItemCount() == 2
         assert harness._database_refresh_staged_new_runs == {}
-        reload_replaced.assert_called_once_with(path)
+        assert harness.reloads == [path]
     finally:
         harness.dispose()
 
@@ -654,25 +650,27 @@ class _DiscardableRunList:
 
 
 class _SelectionBridge:
-    def __init__(self):
+    def __init__(self, publish=None):
         self.selections = []
+        self.publish = publish
 
     def select_run(self, guid):
         self.selections.append(guid)
+        if self.publish is not None:
+            self.publish(guid)
 
     def request_priority_update(self):
         pass
 
 
 class _SelectionHarness(database_actions.DatabaseActionsMixin):
-    def __init__(self, instance: DatabaseInstance, service: _FakeService) -> None:
-        self._trusted_derived_bridge = _SelectionBridge()
+    def __init__(self, instance: DatabaseInstance, service: _FakeService, *, publish=None) -> None:
+        self._trusted_derived_bridge = _SelectionBridge(publish)
         self._loaded_database_instance = instance
         self._loaded_database_identity = instance.identity
         self._trusted_read_service = service
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-        selection = run_selection(self, close_dataset=self._count_released_dataset)
-        advance_to(selection.fence, 8)
+        run_selection(self, close_dataset=self._count_released_dataset)
         self._snapshot_setpoint_summary_cache = {"guid-7": object()}
         seed_run_selection(self, run_id=None, guid=None, dataset=object(), dataset_key=object())
 
@@ -685,10 +683,13 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
         self.prioritized = []
         self.released_datasets = 0
         self.reloads = []
+        self.on_release = None
 
     def _count_released_dataset(self, _dataset, *, context) -> bool:
         if context == SELECTED_DATASET_CLEANUP:
             self.released_datasets += 1
+            if _dataset is not None and self.on_release is not None:
+                self.on_release()
         return False
 
     def _prioritize_database_detail_runs(self, run_ids=None) -> None:
@@ -724,6 +725,25 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
         raise AssertionError("trusted selection must not load a QCoDeS DataSet")
 
 
+@pytest.mark.parametrize("trusted", [False, True])
+def test_nested_selection_during_release_preserves_the_newer_run_box(trusted):
+    instance = _instance("nested-selection.db", (1, 7))
+    harness = _SelectionHarness(instance, _FakeService(instance))
+
+    def replace_target():
+        harness.run_selection.enter_run_id(12)
+        harness.run_idBox.setText("12")
+
+    harness.on_release = replace_target
+    with patch.object(database_actions, "database_instance", return_value=instance):
+        update = harness._update_trusted_selected_run if trusted else harness._update_snapshot_selected_run
+        assert update("guid-7")
+    assert harness.run_idBox.text() == "12"
+    assert harness.run_selection.run_id == 12
+    assert not harness.prioritized
+    assert not harness._trusted_derived_bridge.selections
+
+
 @pytest.mark.parametrize("bridge_available", [False, True])
 def test_trusted_selection_uses_only_current_bridge(bridge_available):
     instance = _instance("selection-bridge.db", (1, 7))
@@ -750,19 +770,26 @@ def test_trusted_selection_uses_only_current_bridge(bridge_available):
     database_actions.TRUSTED_LIVE_MODE, database_actions.SNAPSHOT_FALLBACK_MODE,
 ])
 @pytest.mark.parametrize("signals_blocked", [False, True])
-def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, signals_blocked):
+@pytest.mark.parametrize("late_setter", [False, True])
+def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, signals_blocked, late_setter):
     instance = _instance("reentrant-selection-control.db", (4, 7))
-    harness = _SelectionHarness(instance, _FakeService(instance))
+    harness = _SelectionHarness(
+        instance, _FakeService(instance),
+        publish=lambda guid: harness.infoBox.set_trusted_run_detail({"guid": guid}),
+    )
     harness._database_access_mode = mode
     if mode == database_actions.SNAPSHOT_FALLBACK_MODE:
         harness._trusted_read_service = None
 
     class ReentrantField(_Field):
         def setText(self, value):
-            super().setText(value)
+            if not late_setter:
+                super().setText(value)
             if str(value) == "7":
                 harness.RunList = _SelectionRunList(8, "guid-8")
                 plot_actions.PlotActionsMixin.updateSelected(harness, "guid-8")
+            if late_setter:
+                super().setText(value)
 
     harness.run_idBox = ReentrantField()
     harness.run_idBox.blockSignals(signals_blocked)
@@ -774,6 +801,8 @@ def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, s
     assert harness.run_idBox.text() == "8"
     assert harness.run_idBox.signals_blocked is signals_blocked
     assert harness.infoBox.visible[1]["guid"] == "guid-8"
+    if mode == database_actions.TRUSTED_LIVE_MODE:
+        assert harness.infoBox.visible[0] == "detail"
     assert harness.released_datasets == 2
     assert harness._trusted_derived_bridge.selections == (
         ["guid-8"] if mode == database_actions.TRUSTED_LIVE_MODE else []
@@ -942,7 +971,7 @@ class _TrustedActionHarness(plot_actions.PlotActionsMixin):
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         self._trusted_read_service = service
         seed_run_selection(self, run_id=7, guid=guid, dataset=None, dataset_key=None)
-        self.dataset_holder = {}
+        self.dataset_holder = registry_for(self)
         self.RunList = _ActionRunList(7, guid)
         self.windows = []
         self.infoBox = SimpleNamespace(
@@ -1277,7 +1306,6 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
                 dataset=object(),
                 dataset_key=object(),
             )
-            advance_to(run_selection(self).fence, 8)
             self.fileTextbox = _Field("typed.db")
             self.opened = []
             self.status_messages = []
@@ -1290,10 +1318,11 @@ def test_typed_run_id_clears_guid_and_invalidates_selected_publication():
 
     harness = Harness()
 
+    original = harness.run_selection.generation
     harness.update_run_id("2")
     harness.open_selected_run_all()
 
-    assert harness.run_selection.fence.generation == 9
+    assert not harness.run_selection.is_current(original)
     assert harness.run_selection.guid is None
     assert harness.run_selection.run_id == 2
     assert harness.run_selection.dataset is None
@@ -1593,6 +1622,7 @@ def test_runtime_reaper_releases_delayed_quarantine_without_database_switch():
         _retired_service_reap_diagnostics={},
         _retired_service_reaper_timer=QtCore.QTimer(),
     )
+    owner.dataset_holder = registry_for(owner)
     owner._retired_service_reaper_timer.setInterval(5)
     owner._retired_service_reaper_timer.timeout.connect(
         lambda: (
@@ -1622,13 +1652,26 @@ def test_runtime_reaper_releases_delayed_quarantine_without_database_switch():
     assert set(service.wait_timeouts) == {0}
 
 
+def test_service_survives_a_switch_during_first_plot_construction():
+    service = _FakeService(_instance("building.db", (1, 1)))
+    owner = SimpleNamespace()
+    owner.dataset_holder = registry_for(owner)
+    key = DatasetKey("building.db", "run")
+    with owner.dataset_holder.constructing(key, SimpleNamespace(service=service)):
+        database_actions.DatabaseActionsMixin._retire_trusted_read_service(owner, service)
+        database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
+        assert service.close_async_calls == 0
+    owner.dataset_holder.release(key, lambda: 0)
+    database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
+    assert service.close_async_calls == 1
+
+
 @pytest.mark.parametrize("force", [False, True])
 def test_plot_retained_service_closes_once_when_released_or_forced(force):
     service = _FakeService(_instance("plot-source.db", (1, 1)))
-    owner = SimpleNamespace(
-        _trusted_read_service=None,
-        dataset_holder={"plot": SimpleNamespace(dataset=SimpleNamespace(service=service))},
-    )
+    owner = SimpleNamespace()
+    key = DatasetKey("plot-source.db", "run")
+    owner.dataset_holder = registry_for(owner, {key: SimpleNamespace(service=service)})
     retire = database_actions.DatabaseActionsMixin._retire_trusted_read_service
     reap = database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services
 
@@ -1638,7 +1681,7 @@ def test_plot_retained_service_closes_once_when_released_or_forced(force):
     if force:
         retire(owner, service, force=True)
     else:
-        owner.dataset_holder.clear()
+        owner.dataset_holder.release(key, lambda: 0)
         reap(owner)
     assert not service._qplot_retained_by_plots
     assert service.close_async_calls == 1
@@ -2451,6 +2494,45 @@ def test_dual_replacement_does_not_republish_a_when_b_rollback_is_needed(cancel_
         assert isinstance(request.load_started_at, float)
 
 
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("failure", ["auto-plot", "derived", "previous reader"])
+def test_switch_finishes_reader_transfers_when_post_commit_cleanup_raises(monkeypatch, fallback, failure):
+    previous = _instance("database-a.db", (1, 1))
+    target = _instance("database-b.db", (1, 2))
+    instances = {source.logical_path: source for source in (previous, target)}
+    old_reader = _FakeService(previous)
+    pending = _FakeService(target, accepted=not fallback)
+    worker = _FakeLoadWorker(pending)
+    if fallback:
+        worker.access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
+    calls = []
+
+    def step(name):
+        calls.append(name)
+        if name == failure:
+            raise RuntimeError(f"failed {name}")
+
+    bridge = SimpleNamespace(suspend_publications=lambda: None, clear_database=lambda: step("derived"))
+    window = _LifecycleHarness(previous, old_reader, derived_bridge=bridge)
+    monkeypatch.setattr(database_actions, "database_instance", lambda path: instances[logical_database_path(path)])
+    monkeypatch.setattr(database_actions, "get_DB_location", lambda: previous.logical_path)
+    monkeypatch.setattr(database_actions, "set_qcodes_database_location", lambda path: None)
+    monkeypatch.setattr(load_ui, "DatabaseLoadWorker", lambda *args, **kwargs: worker)
+    monkeypatch.setattr(load_publication, "cancel_auto_plot", lambda owner: step("auto-plot"))
+    monkeypatch.setattr(old_reader, "close_async", lambda: step("previous reader"))
+    monkeypatch.setattr(pending, "close_async", lambda: step("fallback reader"))
+
+    assert window.load_file(target.logical_path)
+    window.database_load_finished(window._database_load_generation, target.logical_path, {}, None, worker)
+
+    assert calls == ["auto-plot", "derived", "previous reader"] + (["fallback reader"] if fallback else [])
+    assert window.fileTextbox.text() == target.logical_path
+    assert window.error_messages[-1][-1] == f"failed {failure}"
+    assert not window._pending_trusted_read_services
+    assert ShutdownResources(window).read_services() == {old_reader, pending}
+    assert set(window.protected_view_instances()) == {previous, target}
+
+
 def test_post_commit_selection_failure_still_retires_old_service():
     instance_a = _instance("database-a.db", (1, 1))
     instance_b = _instance("database-b.db", (1, 2))
@@ -3054,7 +3136,7 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
             self.infoBox = _RecordingInfoBox()
             self.run_idBox = _Field("7")
             self.databaseDetailThreadPool = _ThreadPool()
-            advance_to(run_selection(self).fence, 0)
+            run_selection(self)
             self._trusted_derived_bridge = _SelectionBridge()
 
     class NoPlottableDataset(_ActionDataset):

@@ -13,10 +13,12 @@ of other objects are only reported.
 
 import argparse
 import ast
+import importlib.util
 import json
+import subprocess
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 SOURCE_ROOT = "src/qplot"
@@ -134,6 +136,10 @@ def _resolve_from(node: ast.ImportFrom, current_module: str, is_package: bool) -
     return ".".join(base)
 
 
+def _import_member(source: str, name: str) -> str:
+    return source if name == "*" else f"{source}.{name}"
+
+
 def _imported_modules(node: ast.Import | ast.ImportFrom, current, is_package):
     """Yield every dotted module or member path an import statement names."""
     if isinstance(node, ast.Import):
@@ -142,7 +148,7 @@ def _imported_modules(node: ast.Import | ast.ImportFrom, current, is_package):
         return
     source = _resolve_from(node, current, is_package)
     for alias in node.names:
-        yield source if alias.name == "*" else f"{source}.{alias.name}"
+        yield _import_member(source, alias.name)
 
 
 def _docstring_nodes(tree: ast.AST) -> set[int]:
@@ -181,6 +187,7 @@ class ImportBindings:
 
     module_like: set[str] = field(default_factory=set)
     third_party: set[str] = field(default_factory=set)
+    targets: dict[str, str] = field(default_factory=dict)
 
 
 def _import_bindings(tree, current_module, is_package) -> ImportBindings:
@@ -194,6 +201,7 @@ def _import_bindings(tree, current_module, is_package) -> ImportBindings:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 bound = alias.asname or alias.name.split(".")[0]
+                bindings.targets[bound] = alias.name if alias.asname else bound
                 bindings.module_like.add(bound)
                 if alias.name.split(".")[0] != "qplot":
                     bindings.third_party.add(bound)
@@ -202,6 +210,7 @@ def _import_bindings(tree, current_module, is_package) -> ImportBindings:
             from_qplot = source.split(".")[0] == "qplot"
             for alias in node.names:
                 bound = alias.asname or alias.name
+                bindings.targets[bound] = f"{source}.{alias.name}"
                 if not (from_qplot and alias.name[:1].isupper()):
                     bindings.module_like.add(bound)
                 if not from_qplot:
@@ -238,6 +247,42 @@ def _is_class_dispatch(call: ast.Call, bindings: ImportBindings) -> bool:
     )
 
 
+def _call_target(call: ast.Call, imports: dict[str, str]) -> str:
+    parts = _dotted_name(call.func)
+    if not parts:
+        return ""
+    return ".".join([imports.get(parts[0], parts[0]), *parts[1:]])
+
+
+def _literal_imports(call: ast.Call, bindings: ImportBindings, current: str, is_package: bool):
+    target = _call_target(call, bindings.targets)
+    if target not in {"__import__", "builtins.__import__", "importlib.import_module"}:
+        return
+    name = _constant_string(_argument(call, 0, "name"))
+    if name is None:
+        return
+    if target != "importlib.import_module":
+        level = _argument(call, 4, "level")
+        if isinstance(level, ast.Constant) and isinstance(level.value, int) and level.value > 0:
+            relative = ast.ImportFrom(module=name, names=[], level=level.value)
+            name = _resolve_from(relative, current, is_package)
+        requested = _argument(call, 3, "fromlist")
+        if isinstance(requested, ast.List | ast.Tuple):
+            members = [_import_member(name, member) for item in requested.elts if (member := _constant_string(item))]
+            if members:
+                yield from members
+                return
+    elif name.startswith("."):
+        package = _constant_string(_argument(call, 1, "package"))
+        if not package:
+            return
+        try:
+            name = importlib.util.resolve_name(name, package)
+        except ImportError:
+            return
+    yield name
+
+
 def analyse_source(source: str, relative_path: str) -> FileReport:
     """Count every ratchet metric in one source file."""
     tree = ast.parse(source, filename=relative_path)
@@ -268,6 +313,8 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
                 counts["foreign-private-access"] += 1
         elif isinstance(node, ast.Call):
             _count_call(node, counts, imported, relative_path)
+            for target in _literal_imports(node, bindings, current, is_package):
+                _count_import(target, node, source_package, report, relative_path)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             if id(node) not in excluded_strings and any(
                 mode in node.value for mode in SQLITE_MODES
@@ -360,8 +407,10 @@ class SuiteBindings:
     private_names: set[str] = field(default_factory=set)
     # The dotted path each imported name is bound to.
     imported: dict[str, str] = field(default_factory=dict)
-    # Names bound by ``import x`` or ``import x.y as z``, which are modules.
+    # Modules named by import statements, including unaliased dotted imports.
     module_imports: set[str] = field(default_factory=set)
+    # Only the base comparison tracks direct local aliases of private attributes.
+    aliases: dict[str, ast.Attribute] = field(default_factory=dict)
     # Every qplot module and package, as dotted names.
     modules: frozenset[str] = frozenset()
     # Targets of annotations without a value, which write nothing.
@@ -380,6 +429,8 @@ def _bind_import(node: ast.Import, bindings: SuiteBindings) -> None:
             alias.name if alias.asname else root
         )
         bindings.module_imports.add(alias.asname or root)
+        if not alias.asname:
+            bindings.module_imports.add(alias.name)
         if alias.name in ("mock", "unittest.mock") and alias.asname:
             bindings.mock_modules.add(alias.asname)
         elif alias.name == "mock":
@@ -624,7 +675,7 @@ def _dunder_setter_findings(call: ast.Call):
     else:
         receiver, name = func.value, _string_argument(call, 0)
     if receiver is not None and _is_private_member(name) and not _is_own(receiver):
-        yield PRIVATE_WRITE, name
+        yield PRIVATE_WRITE, f"{ast.unparse(receiver)}.{name}"
 
 
 def _dict_method_findings(call: ast.Call, owner: ast.AST):
@@ -643,15 +694,28 @@ def _dict_method_findings(call: ast.Call, owner: ast.AST):
         yield from ((PRIVATE_WRITE, key) for key in keys)
 
 
+def _patch_receiver(call: ast.Call, bindings: SuiteBindings) -> ast.AST | None:
+    """Resolve the first argument of an attribute or mapping patch."""
+    method = call.func.attr if isinstance(call.func, ast.Attribute) else None
+    keyword = "target"
+    if method in MONKEYPATCH_ITEM_METHODS:
+        keyword = "dic"
+    elif method == "dict":
+        keyword = "in_dict"
+    receiver = _argument(call, 0, keyword)
+    if isinstance(receiver, ast.Name):
+        return bindings.aliases.get(receiver.id, receiver)
+    return receiver
+
+
 def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings):
     """Count ``patch``, ``patch.object`` and ``patch.dict`` with private targets."""
+    target = _patch_receiver(call, bindings)
     if helper == "object":
-        target = _argument(call, 0, "target")
         name = _constant_string(_argument(call, 1, "attribute"))
         if _is_private_member(name) or _reaches_private_attribute(target, bindings):
             yield PRIVATE_MONKEYPATCH, _label(name, target)
         return
-    target = _argument(call, 0, "in_dict" if helper == "dict" else "target")
     text = _constant_string(target)
     if text is not None:
         if _is_private_target(text, bindings.modules):
@@ -669,7 +733,7 @@ def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings)
 def _monkeypatch_findings(call: ast.Call, bindings: SuiteBindings):
     """Count ``monkeypatch.setattr``/``delattr``/``setitem``/``delitem``."""
     method = call.func.attr
-    target = _argument(call, 0, "target")
+    target = _patch_receiver(call, bindings)
     if method in MONKEYPATCH_ATTRIBUTE_METHODS:
         text = _constant_string(target)
         if text is not None:
@@ -680,13 +744,12 @@ def _monkeypatch_findings(call: ast.Call, bindings: SuiteBindings):
         if _is_private_member(name) or _reaches_private_attribute(target, bindings):
             yield PRIVATE_MONKEYPATCH, _label(name, target)
         return
-    mapping = _argument(call, 0, "dic")
     key = _constant_string(_argument(call, 1, "name"))
-    owner = _dict_owner(mapping)
+    owner = _dict_owner(target)
     if (
         owner is not None and _is_private_member(key) and not _is_own(owner)
-    ) or _reaches_private_attribute(mapping, bindings):
-        yield PRIVATE_MONKEYPATCH, _label(key, mapping)
+    ) or _reaches_private_attribute(target, bindings):
+        yield PRIVATE_MONKEYPATCH, _label(key, target)
 
 
 def _test_call_findings(call: ast.Call, bindings: SuiteBindings):
@@ -939,6 +1002,164 @@ def _report_increases(increases, located) -> None:
     print(GUIDANCE, file=sys.stderr)
 
 
+# Key each operation by its lexical owner, independently of line movement.
+# Reuse the frozen write and patch predicates. Reads remain advisory.
+REVIEW_CALLS = frozenset({
+    "sqlite3.connect", "apsw.Connection", "os.remove", "os.unlink",
+    "os.rename", "os.replace", "os.link", "shutil.move", "shutil.rmtree",
+})
+
+
+def _review_call(node: ast.Call, bindings: SuiteBindings) -> str | None:
+    target = _call_target(node, bindings.imported)
+    if target in REVIEW_CALLS or (
+        target.startswith("qcodes.")
+        and target.rpartition(".")[2].startswith(("connect", "initialise_or_create_database_at", "load_"))
+    ):
+        return target
+    func = node.func
+    if isinstance(func, ast.Attribute) and (
+        func.attr in {"unlink", "rename"}
+        or (func.attr == "replace" and len(node.args) == 1 and not node.keywords)
+    ):
+        return ast.unparse(func)
+    return None
+
+
+def _mutation_target(call: ast.Call, name: str, bindings: SuiteBindings) -> str:
+    """Distinguish owners of the same member without recording assigned values."""
+    func = call.func
+    if _builtin_name(func) in {"setattr", "delattr"} or (
+        isinstance(func, ast.Attribute)
+        and func.attr in MONKEYPATCH_ATTRIBUTE_METHODS | MONKEYPATCH_ITEM_METHODS | {"object", "dict"}
+    ):
+        receiver = _patch_receiver(call, bindings)
+        if receiver is not None and not isinstance(receiver, ast.Constant):
+            owner = ast.unparse(receiver)
+            return owner if name == owner else f"{owner}.{name}"
+    return name
+
+
+def _module_receiver(receiver: ast.AST, bindings: SuiteBindings, parameters: frozenset[str]) -> bool:
+    parts = _dotted_name(receiver)
+    if not parts or parts[0] in parameters:
+        return False
+    if ".".join(parts) in bindings.module_imports:
+        return True
+    root = bindings.imported.get(parts[0])
+    return root is not None and ".".join([root, *parts[1:]]) in bindings.modules
+
+
+def _alias_owner(node: ast.AST, bindings: SuiteBindings) -> str | None:
+    """Resolve a direct private alias through indexing and member access."""
+    root = node
+    while isinstance(root, ast.Attribute | ast.Subscript):
+        root = root.value
+    if isinstance(root, ast.Name) and root.id in bindings.aliases:
+        return ast.unparse(bindings.aliases[root.id]) + ast.unparse(node)[len(root.id):]
+    return None
+
+
+def _ownership_sites(path: str, source: str, modules: frozenset[str]):
+    tree = ast.parse(source, filename=path)
+    test = path.startswith(f"{TEST_ROOT}/")
+    bindings = _test_bindings(tree, modules)
+    if not test:
+        # An imported helper in production is not a test replacement target.
+        bindings.private_names.clear()
+
+    def walk(node, scope, bindings, parameters):
+        if isinstance(node, ast.ClassDef):
+            scope = f"{scope}.{node.name}" if scope else node.name
+            bindings = replace(bindings, aliases={})
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            if not isinstance(node, ast.Lambda):
+                scope = f"{scope}.{node.name}" if scope else node.name
+            local = {arg.arg for arg in ast.iter_child_nodes(node.args) if isinstance(arg, ast.arg)}
+            parameters = parameters.union(local)
+            bindings = replace(bindings, aliases={
+                key: value for key, value in bindings.aliases.items() if key not in local
+            })
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                bindings.aliases.pop(target.id, None)
+                if isinstance(node.value, ast.Attribute) and _has_private_segment(node.value, bindings):
+                    bindings.aliases[target.id] = node.value
+
+        for kind, name in _test_node_findings(node, bindings):
+            if kind not in (PRIVATE_WRITE, PRIVATE_MONKEYPATCH):
+                continue
+            if isinstance(node, ast.Call):
+                operation = ast.unparse(node.func)
+                target = _mutation_target(node, name, bindings)
+            else:
+                operation = type(node.ctx).__name__
+                target = ast.unparse(node)
+            yield (scope, kind.removeprefix("test-"), operation, target), node.lineno
+
+        if isinstance(node, ast.Attribute | ast.Subscript) and _is_write(node, bindings):
+            receiver = node.value
+            if owner := _alias_owner(node, bindings):
+                yield (scope, "alias-write", type(node.ctx).__name__, owner), node.lineno
+            elif (test and isinstance(node, ast.Attribute) and _module_receiver(receiver, bindings, parameters)
+                  and not _has_private_segment(node, bindings)):
+                yield (scope, "module-replacement", "assign", ast.unparse(node)), node.lineno
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (isinstance(func, ast.Attribute) and func.attr in MUTATORS
+                    and (owner := _alias_owner(func.value, bindings))):
+                yield (scope, "alias-mutation", func.attr, owner), node.lineno
+            if not test and (target := _review_call(node, bindings)):
+                yield (scope, "review", "file or database operation", target), node.lineno
+
+        for child in ast.iter_child_nodes(node):
+            yield from walk(child, scope, bindings, parameters)
+
+    yield from walk(tree, "", bindings, frozenset())
+
+
+def new_ownership_sites(path: str, before: str, after: str, modules: frozenset[str]):
+    """Report new operations, even when deletions offset their per-file counts."""
+    previous = Counter(key for key, _ in _ownership_sites(path, before, modules))
+    errors, review = [], []
+    for key, line in _ownership_sites(path, after, modules):
+        if previous[key]:
+            previous[key] -= 1
+            continue
+        owner, kind, operation, target = key
+        message = f"{path}:{line}: {owner or '<module>'}: {kind} {operation} {target}"
+        (review if kind == "review" else errors).append(message)
+    return errors, review
+
+
+def compare_ownership(root: Path, base: str) -> list[str]:
+    """Read the base blobs directly from Git, without executing base code."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root).decode("utf-8")
+
+    commit = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+    directories = (SOURCE_ROOT, TEST_ROOT)
+    changed = git("diff", "--no-renames", "--name-only", "-z", "--diff-filter=AMT",
+                  commit, "--", *directories)
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", *directories)
+    previous = set(git("ls-tree", "-r", "--name-only", "-z", commit, "--", *directories).split("\0"))
+    modules = qplot_modules(root, list((root / SOURCE_ROOT).rglob("*.py")))
+    violations = []
+    for path in sorted(set((changed + untracked).split("\0"))):
+        if not path.endswith(".py"):
+            continue
+        before = git("show", f"{commit}:{path}") if path in previous else ""
+        after = (root / path).read_text(encoding="utf-8")
+        errors, review = new_ownership_sites(path, before, after, modules)
+        violations.extend(errors)
+        for item in review:
+            print(f"Review access and lifetime: {item}")
+    return violations
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -946,6 +1167,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--baseline", type=Path, help=f"default: <root>/{DEFAULT_BASELINE}"
+    )
+    parser.add_argument(
+        "--base-commit", help="compare ownership sites in changed files with this Git revision",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -967,7 +1191,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         survey = collect(args.root)
-    except (OSError, ValueError) as error:
+        if args.base_commit:
+            violations = compare_ownership(args.root, args.base_commit)
+            if violations:
+                print("New ownership violations relative to the base commit:", file=sys.stderr)
+                for violation in violations:
+                    print(f"  {violation}", file=sys.stderr)
+                return 1
+    except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
         print(f"Architecture ratchet failed: {error}", file=sys.stderr)
         return 1
     current, layering = survey.counts, survey.layering

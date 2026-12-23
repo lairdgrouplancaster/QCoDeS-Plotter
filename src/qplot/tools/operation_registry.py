@@ -5,11 +5,17 @@ The functions live in ``plot_tools``; this module records which operations are
 available for each plot surface and what kind of user input they need.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from copy import copy
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
+from typing import Any
+
+import numpy as np
 
 from qplot.tools.plot_tools import (
+    DEFAULT_FILL_DEPTH,
     differentiate,
     fill_heatmap,
     pass_filter,
@@ -22,10 +28,16 @@ class OperationSpec:
     key: str
     name: str
     func: Callable
-    input_type: object
+    input_type: type | list[str] | tuple[str, ...] | None
     default: object = ""
     derivative_axis: str | None = None
     transposed_key: str | None = None
+    input_help: str = ""
+
+    def bind(self, value: object, *, label: str) -> "OperationCall":
+        """Capture the validated input while keeping the displayed name for errors."""
+        function = self.func if self.input_type is None else partial(self.func, value)
+        return OperationCall(label, function, self.derivative_axis, cooperative=True)
 
 
 @dataclass(frozen=True)
@@ -56,6 +68,41 @@ class OperationExecutionError(RuntimeError):
     """Raised when an operation pipeline cannot be completed atomically."""
 
 
+def execute_operations(
+    operations: Iterable[Callable], data: dict[str, np.ndarray | None], *,
+    check: Callable[[], None], cancelled: Callable[[], bool],
+) -> None:
+    """Apply ordered replacements to private working arrays.
+
+    Lines supply x and y with z=None. Grids supply x and y coordinates and
+    a z matrix. Each operation returns a mapping of the arrays it replaces.
+    Ordinary callables take exactly one dictionary argument.
+    Only cooperative OperationCalls receive the cancellation predicate.
+    """
+    for operation in operations:
+        check()
+        try:
+            result = (operation.execute(data, cancelled)
+                      if isinstance(operation, OperationCall) else operation(data))
+        except Exception as error:
+            check()
+            raise _operation_failure(operation, error) from error
+        check()
+        try:
+            for key in result.keys():
+                data[key] = result[key]
+        except Exception as error:
+            check()
+            raise _operation_failure(operation, error) from error
+    check()
+
+
+def _operation_failure(operation: Callable, error: Exception) -> OperationExecutionError:
+    name = getattr(operation, "name", None)
+    description = f' "{name}"' if name else ""
+    return OperationExecutionError(f"Operation{description} failed: {error}")
+
+
 def _unit_operand(unit: str) -> str:
     return f"({unit})" if any(char in unit for char in "/ *·×") else unit
 
@@ -67,6 +114,23 @@ def quotient_unit(numerator: str, denominator: str) -> str:
     return f"{_unit_operand(numerator) if numerator else '1'}/{_unit_operand(denominator)}"
 
 
+def operated_parameter(
+    parameter: Any, axes: Mapping[str, Any], operations: Iterable[Callable],
+) -> Any:
+    """Derive a display parameter from completed operations in execution order."""
+    displayed = copy(parameter)
+    for operation in operations:
+        axis = getattr(operation, "derivative_axis", None)
+        if axis not in ("x", "y") or axis not in axes:
+            continue
+        coordinate = axes[axis]
+        value_label = getattr(displayed, "label", "") or getattr(displayed, "name", "")
+        axis_label = getattr(coordinate, "label", "") or getattr(coordinate, "name", axis)
+        displayed.label = f"d({value_label})/d({axis_label})"
+        displayed.unit = quotient_unit(getattr(displayed, "unit", ""), getattr(coordinate, "unit", ""))
+    return displayed
+
+
 COMMON_OPERATION_SPECS = (
     OperationSpec(
         "limit_maximum", "Limit Maximum",
@@ -74,6 +138,7 @@ COMMON_OPERATION_SPECS = (
             "low", limit, data, cancelled_callback=cancelled_callback
             ),
         Decimal,
+        input_help="Replace values above this limit with the limit.",
         ),
     OperationSpec(
         "limit_minimum", "Limit Minimum",
@@ -81,6 +146,7 @@ COMMON_OPERATION_SPECS = (
             "high", limit, data, cancelled_callback=cancelled_callback
             ),
         Decimal,
+        input_help="Replace values below this limit with the limit.",
         ),
     )
 
@@ -139,8 +205,12 @@ PLOT_OPERATION_SPECS = {
                 cancelled_callback=cancelled_callback,
                 ),
             int,
-            10,
+            DEFAULT_FILL_DEPTH,
             transposed_key="fill_right",
+            input_help=(
+                "Fill gaps down each column with the preceding value, up to this many cells. "
+                "Only gaps bounded by data are filled. Zero disables filling."
+            ),
             ),
         OperationSpec(
             "fill_right", "Fill Right",
@@ -151,8 +221,12 @@ PLOT_OPERATION_SPECS = {
                 cancelled_callback=cancelled_callback,
                 ),
             int,
-            10,
+            DEFAULT_FILL_DEPTH,
             transposed_key="fill_below",
+            input_help=(
+                "Fill gaps along each row with the preceding value, up to this many cells. "
+                "Only gaps bounded by data are filled. Zero disables filling."
+            ),
             ),
         ),
     "sweeper": (
@@ -190,7 +264,7 @@ PLOT_OPERATION_SPECS = {
     }
 
 
-def operation_specs_for(plot_type):
+def operation_specs_for(plot_type: str) -> tuple[OperationSpec, ...]:
     """
     Return common and plot-specific operations for a plot widget class name.
 

@@ -2,8 +2,13 @@
 
 import pytest
 
+from qplot.datahandling.file_identity import SQLITE_SIDECAR_SUFFIXES, database_instance
 from qplot.datahandling.readonly import DatabaseInstanceChangedError
 from qplot.windows._database_detail_controller import DatabaseDetailController
+from qplot.windows._export_paths import (
+    UnsafeExportDestinationError,
+    prepare_export_destination,
+)
 
 
 class Worker:
@@ -44,6 +49,7 @@ class Host:
     def create_worker(self, expensive, generation, path, run_ids, worker_kwargs):
         self.call("create")
         worker = Worker(self, expensive, generation)
+        worker.database_instance = database_instance(path)
         self.workers.append(worker)
         return worker
 
@@ -90,6 +96,20 @@ class Host:
         self.controller.finish(
             self.controller.channel(expensive).generation, self.selected_path, error, expensive=expensive,
         )
+
+
+@pytest.mark.parametrize("expensive", [True, False])
+@pytest.mark.parametrize("suffix", ("", *SQLITE_SIDECAR_SUFFIXES))
+def test_channel_protects_the_worker_path_without_initial_binding(tmp_path, expensive, suffix):
+    host = Host()
+    host.selected_path = str(tmp_path / "detail.db")
+    assert host.start(expensive)
+    sources = host.controller.protected_database_instances()
+    assert sources == (database_instance(host.selected_path),)
+    with pytest.raises(UnsafeExportDestinationError, match="input database"):
+        prepare_export_destination(host.controller, host.selected_path + suffix)
+    host.finish(expensive)
+    assert host.controller.protected_database_instances() == ()
 
 
 def fail(*_args):

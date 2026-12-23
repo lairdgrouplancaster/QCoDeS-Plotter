@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from pyqtgraph.exporters import CSVExporter
 
 from qplot.windows._plot_publication import PublicationOutcome
 from tests.support.windows.plot3d import build_volume, loaded
@@ -34,9 +35,10 @@ def test_export_stays_with_accepted_plane_until_commit(tmp_path, main, monkeypat
     rendering = volume.plot_state_overlay.rendering
 
     def inspect_plane(worker):
-        # The refresh mixin has installed the candidate buffers for rendering.
-        # The image, cursor, depth label and export must still refer to A.
-        observed.append((volume.dataGrid[0, 0], volume.heatmap_sample_at(-2., 0.)[-1],
+        # The candidate exists but feedback must see the previous image,
+        # cursor, depth label, sample buffers and export together.
+        observed.append((worker.result.dataGrid[0, 0], volume.dataGrid[0, 0],
+                         volume.heatmap_sample_at(-2., 0.)[-1],
                          volume.pos_labels["depth"].text(), volume._capture_heatmap_csv()))
         rendering(worker)
 
@@ -59,8 +61,8 @@ def test_export_stays_with_accepted_plane_until_commit(tmp_path, main, monkeypat
         controller.finish(old, True)
         assert volume._planes.accepted is accepted
         assert not controller.busy
-    (candidate, cursor, depth_text, original), = observed
-    assert (candidate, cursor, float(depth_text)) == (254., 104., 1.)
+    (candidate, displayed, cursor, depth_text, original), = observed
+    assert (candidate, displayed, cursor, float(depth_text)) == (254., 104., 104., 1.)
     assert original.grid[0, 0] == 104.
     assert dict(original.constants)["field (V)"] == 1.
     assert volume.heatmap_sample_at(-2., 0.)[-1] == 254.
@@ -101,7 +103,7 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     target = window.windows[-1]
     wait_for(lambda: loaded(target))
     previous_axes = target.axis_data
-    prior_metadata = {name: target.__dict__.get(name) for name in target._extra_publication_fields}
+    prior_mode = None if profile else target.color_mode.currentData()
     records = []
     owner = target._publication_owner()
     begin = owner.begin
@@ -127,12 +129,16 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     assert records[-1].outcome is PublicationOutcome.RENDER_FAILED
     assert owner.current is None
     assert target.axis_data is previous_axes
-    for name, value in prior_metadata.items():
-        assert target.__dict__.get(name) is value
     assert not target._qplot_display_synchronized
     assert not target._refresh_controller().busy
     assert target.worker not in window._plot_workers
-    if not profile:
+    if profile:
+        assert not target.marker.isVisible()
+        assert not target.coverage_label.text()
+        with pytest.raises(ValueError, match="No cut is ready"):
+            target._capture_line_csv(CSVExporter(target.plot))
+    else:
+        assert target.color_mode.currentData() == prior_mode
         # A failed renderer has removed the old image. The previous buffers
         # remain available for recovery but must not masquerade as a display.
         assert target._heatmap_geometry() is None
@@ -188,7 +194,7 @@ def test_parent_retry_reloads_an_unsuccessful_following_cut(tmp_path, main, monk
     wait_for(lambda: loaded(volume) and loaded(cut))
     np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], [434, 430, 455])
     assert cut.marker.isVisible() and cut.marker.value() == 3.
-    assert "field=4.0 V" in cut._displayed_description
+    assert "field=4.0 V" in dict(cut._capture_line_csv(CSVExporter(cut.plot)).constants)["cut"]
 
     # Further identical publications should reuse the successful cut.
     generation = cut._refresh_controller().generation
@@ -225,8 +231,9 @@ def test_failed_plane_change_keeps_cuts_and_frozen_data_on_visible_axes(tmp_path
             fault.setattr(volume.plot_state_overlay, "rendering", fail)
         volume.axis_dropdown["x"].setCurrentText("field")
         wait_for(lambda: not volume._refresh_controller().busy)
-    expected_title = "Plot could not start" if stage == "submit" else "Refresh skipped"
+    expected_title = "Plot could not start" if stage == "submit" else "Plot display failed"
     assert volume.plot_state_overlay.title_label.text() == expected_title
+    assert volume.plot_retry_required
     assert volume.depth_label.text().strip() == "field:"
     assert (volume.plot.getAxis("bottom").labelText, volume.trace_label.text()) == previous_labels
     # The selected axes now request gate as depth. Keyboard actions and

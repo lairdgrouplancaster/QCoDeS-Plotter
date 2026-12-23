@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import time
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,8 +14,9 @@ from types import SimpleNamespace
 import pytest
 
 from qplot.datahandling import database_export
-from qplot.datahandling.database_export import export_database_copy
+from qplot.datahandling.database_export import export_database_copy, require_source
 from qplot.datahandling.file_identity import database_instance
+from qplot.datahandling.readonly import sqlite_read_only_uri
 from tests.support.datahandling.database_export import blocked_backup, exiting_backup
 
 
@@ -70,6 +72,74 @@ def test_export_standalone_preserves_source(tmp_path, live):
         assert progress
     finally:
         writer.close()
+
+
+@pytest.mark.parametrize("current", [frozenset(), frozenset({(1, 31)})], ids=["lost", "disjoint"])
+def test_copy_rejects_a_different_accepted_sidecar_before_start(tmp_path, monkeypatch, current):
+    source = tmp_path / "source.db"
+    source.write_bytes(b"inert source")
+    accepted = replace(database_instance(source), sidecar_identities=frozenset({(1, 30)}))
+    observed = replace(accepted, sidecar_identities=current)
+    monkeypatch.setattr(database_export, "database_instance", lambda _path: observed)
+    with pytest.raises(RuntimeError, match="sidecar"):
+        require_source(accepted)
+    assert source.read_bytes() == b"inert source"
+
+
+@pytest.mark.parametrize("writer_active", [False, True])
+def test_copy_accepts_new_writer_or_reader_sidecars(tmp_path, writer_active):
+    source = tmp_path / "source.db"
+    with closing(sqlite3.connect(source)) as writer, writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE runs(run_id INTEGER PRIMARY KEY, result_table_name TEXT)")
+        insert_embedded_run(writer, 1, b"first")
+    selected = database_instance(source)
+    assert not selected.sidecar_identities
+    stage = tmp_path / "stage.db"
+    stage.touch()
+    writer = sqlite3.connect(source) if writer_active else None
+    try:
+        if writer is not None:
+            insert_embedded_run(writer, 2, b"committed")
+            writer.commit()
+            assert database_instance(source).sidecar_identities
+        protected = [source, Path(f"{source}-wal")] if writer_active else [source]
+        before = [(digest(path), path.stat().st_mtime_ns) for path in protected]
+        accepted = export_database_copy(
+            stage, instance=selected, live=True,
+            cancelled=lambda: False, progress=lambda *_: None,
+        )
+        assert accepted.sidecar_identities == database_instance(source).sidecar_identities
+        assert [(digest(path), path.stat().st_mtime_ns) for path in protected] == before
+        with closing(sqlite3.connect(sqlite_read_only_uri(stage, immutable=True), uri=True)) as copy:
+            ids = copy.execute("SELECT run_id FROM runs ORDER BY run_id").fetchall()
+            assert ids == ([(1,), (2,)] if writer_active else [(1,)])
+    finally:
+        if writer is not None:
+            writer.close()
+
+
+def test_copy_rechecks_additions_seen_only_by_the_backup_process(tmp_path, monkeypatch):
+    source = tmp_path / "source.db"
+    stage = tmp_path / "stage.db"
+    stage.touch()
+    with closing(sqlite3.connect(source)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE runs(run_id INTEGER PRIMARY KEY, result_table_name TEXT)")
+        insert_embedded_run(writer, 1, b"first")
+        writer.commit()
+        actual = database_instance(source)
+        assert actual.sidecar_identities
+        # Only the parent sees the simulated loss. The spawned reader binds
+        # the real WAL, which the test writer keeps open and unchanged.
+        selected = replace(actual, sidecar_identities=frozenset())
+        monkeypatch.setattr(database_export, "database_instance", lambda path: selected)
+        progress = []
+        with pytest.raises(RuntimeError, match="sidecar"):
+            export_database_copy(stage, instance=selected, live=True, cancelled=lambda: False,
+                                 progress=lambda message, *_: progress.append(message))
+        assert "Checking standalone database" in progress
+        assert stage.stat().st_size == 0
 
 
 def test_cancel_during_copy_does_not_write_stage(tmp_path):

@@ -16,6 +16,7 @@ from qplot.datahandling.export_data import (
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
+    database_instances_differ,
     logical_database_path,
 )
 from qplot.datahandling.parameter_data import (
@@ -33,14 +34,17 @@ from qplot.diagnostics import log_exception
 
 from ._csv_filenames import csv_filename
 from ._dataset_handle import (
-    DatasetHandle,
     DatasetKey,
     TraceKey,
     bind_dataset_key_to_current_source,
     close_dataset_connection,
     dataset_key_matches_current_source,
 )
-from ._dataset_registry import DEL_GRACE_PERIOD_KEY, dataset_registry
+from ._dataset_registry import (
+    DEL_GRACE_PERIOD_KEY,
+    ActiveDatasetChanged,
+    DatasetRegistry,
+)
 from ._export_names import suggested_export_filename
 from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
@@ -51,6 +55,7 @@ from ._plot_tiling import place_plot_window
 from ._plotWin import plotWidget
 from ._refresh_interval import refresh_interval_value
 from ._run_selection import RunSelection
+from ._signal_blocking import blocked_signals
 from ._subplots.subplot1d import (
     _subplot_axis_order,
     _subplot_shared_parameter,
@@ -123,6 +128,7 @@ class PlotActionsMixin:
     """
 
     run_selection: RunSelection
+    dataset_holder: DatasetRegistry
 
     def _cancel_pending_plot_launches(self):
         """Retire requests accepted before Close All, retaining future launches."""
@@ -144,7 +150,7 @@ class PlotActionsMixin:
         if target == "":
             target = None
         selected = self.run_selection
-        selection = (selected.run_id, selected.guid) if target is None else None
+        selection_generation = selected.target_generation if target is None else None
         if target is None:
             metadata = self._run_metadata_for_id(selected.run_id)
             target = metadata.get("guid") or selected.guid
@@ -192,8 +198,8 @@ class PlotActionsMixin:
                      or launch_generation != getattr(self, "_plot_launch_generation", 0)
                      or getattr(target_window, "_closed", False)
                      or service is not getattr(self, "_trusted_read_service", None)
-                     or (selection is not None
-                         and selection != (selected.run_id, selected.guid))
+                     or (selection_generation is not None
+                         and selected.target_generation != selection_generation)
                      or not self._dataset_key_is_current(key))
             if stale:
                 request.cancel()
@@ -291,34 +297,6 @@ class PlotActionsMixin:
         )
 
 
-    def _rekey_dataset_handle_for_bound_plot(self, prior_key, bound_key):
-        """Replace an equal transient dict key with its exact plot binding."""
-
-        for held_key in list(self.dataset_holder):
-            if held_key != prior_key:
-                continue
-            handle = self.dataset_holder[held_key]
-            held_sidecars = handle.sidecar_identities
-            # A selected dataset can bypass the usual handle lookup. Only
-            # transient keys may adopt a sidecar that appeared during a read.
-            if (handle.in_use and held_sidecars is not None
-                    and held_sidecars != bound_key.sidecar_identities):
-                self._discard_dataset_handle(held_key, handle)
-            if (
-                    held_sidecars is not None
-                    and not held_sidecars.issubset(bound_key.sidecar_identities)
-                    ):
-                # This handle came from a different exact sidecar lineage even
-                # though DatasetKey deliberately excludes sidecars from hash
-                # equality.  Do not let it satisfy the promoted plot key.
-                return False
-            self.dataset_holder.pop(held_key)
-            handle.sidecar_identities = bound_key.sidecar_identities
-            self.dataset_holder[bound_key] = handle
-            return True
-        return False
-
-
     def _bind_plot_dataset_key(self, dataset_key):
         """Finish first-sidecar binding before retaining a plot source."""
 
@@ -326,11 +304,11 @@ class PlotActionsMixin:
         if bound_key is None:
             PlotActionsMixin._request_plot_source_recovery(self, dataset_key)
             return None
-        PlotActionsMixin._rekey_dataset_handle_for_bound_plot(
-            self,
-            dataset_key,
-            bound_key,
-        )
+        try:
+            self.dataset_holder.bind(dataset_key, bound_key)
+        except ActiveDatasetChanged as error:
+            self._request_plot_source_recovery(error.key)
+            raise
         try:
             PlotActionsMixin._ensure_bound_plot_dataset_key_can_be_read(
                 self,
@@ -385,73 +363,16 @@ class PlotActionsMixin:
             )
 
 
-    def _discard_dataset_handle(self, dataset_key, handle):
-        """Remove and close one handle that cannot represent its key safely.
-
-        Plots that still use the handle retain its exact source identities and
-        cannot read that source again either. They are retired as a replaced
-        source, which closes them before their handles, and the action that
-        found the stale handle stops.
-        """
-        if handle.in_use:
-            self._request_plot_source_recovery(dataset_key)
-            raise RuntimeError(
-                "The database's SQLite sidecars changed while open plots were "
-                "using this run, so qPlot is reloading the database. Try again "
-                "when it has loaded."
-            )
-        self.run_selection.detach_dataset(handle.dataset)
-        dataset_registry(self).discard(dataset_key, handle)
-
-
     def _dataset_handle_for_key(self, dataset_key):
-        """Return only a handle opened for the key's current file instance."""
-        key_is_current = self._dataset_key_is_current(dataset_key)
-        if not key_is_current:
-            stale_handle = self.dataset_holder.get(dataset_key)
-            if stale_handle is not None:
-                self._discard_dataset_handle(dataset_key, stale_handle)
-            return None
-
-        for cached_key in list(self.dataset_holder):
-            if (
-                    cached_key != dataset_key
-                    and cached_key.database_path == dataset_key.database_path
-                    and cached_key.guid == dataset_key.guid
-                    ):
-                superseded = self.dataset_holder.get(cached_key)
-                if superseded is not None:
-                    self._discard_dataset_handle(cached_key, superseded)
-
-        handle = self.dataset_holder.get(dataset_key)
-        if handle is None:
-            return None
-        if (
-                handle.closed
-                or (
-                    handle.database_identity is not None
-                    and handle.database_identity != dataset_key.database_identity
-                )
-                or (
-                    handle.sidecar_identities is not None
-                    and handle.sidecar_identities
-                    != dataset_key.sidecar_identities
-                )
-                ):
-            self._discard_dataset_handle(dataset_key, handle)
-            return None
-        if handle.database_identity is None:
-            handle.database_identity = dataset_key.database_identity
-        if handle.sidecar_identities is None:
-            handle.sidecar_identities = dataset_key.sidecar_identities
-        return handle
-
-    def _dataset_is_held(self, dataset):
-        return dataset_registry(self).holds(dataset)
-
+        """Resolve the source at the caller's read boundary and retire stale plots."""
+        try:
+            return self.dataset_holder.lookup(dataset_key, current=self._dataset_key_is_current(dataset_key))
+        except ActiveDatasetChanged as error:
+            self._request_plot_source_recovery(error.key)
+            raise
 
     def _close_dataset_if_unowned(self, dataset, context="Dataset cleanup failed"):
-        return dataset_registry(self).close_unowned(dataset, context=context)
+        return self.dataset_holder.close_unowned(dataset, context=context)
 
 
     def _replace_selected_dataset(self, dataset, dataset_key):
@@ -480,31 +401,33 @@ class PlotActionsMixin:
 
     def _clear_selected_run_state(self, *, clear_table_selection=True):
         """Clear run actions and UI after a selected dataset cannot be loaded."""
-        self.run_selection.fence.advance()
-        self.run_selection.clear()
+        selection = self.run_selection
+        generation = selection.clear()
+        if not selection.is_current(generation):
+            return
 
         run_id_box = getattr(self, "run_idBox", None)
         if run_id_box is not None:
-            signals_blocked = run_id_box.blockSignals(True)
-            try:
+            with blocked_signals(run_id_box):
                 run_id_box.setText("")
-            finally:
-                run_id_box.blockSignals(signals_blocked)
+            if not selection.is_current(generation):
+                return
 
         run_list = getattr(self, "RunList", None)
         if run_list is not None and clear_table_selection:
-            signals_blocked = run_list.blockSignals(True)
-            try:
+            with blocked_signals(run_list):
                 run_list.clearSelection()
                 set_current_item = getattr(run_list, "setCurrentItem", None)
-                if callable(set_current_item):
+                if selection.is_current(generation) and callable(set_current_item):
                     set_current_item(None)
-            finally:
-                run_list.blockSignals(signals_blocked)
+            if not selection.is_current(generation):
+                return
 
         info_box = getattr(self, "infoBox", None)
         if info_box is not None:
             info_box.clear()
+            if not selection.is_current(generation):
+                return
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.select_run(None)
@@ -517,11 +440,7 @@ class PlotActionsMixin:
 
 
     def _evict_dataset_handle(self, dataset_key):
-        return dataset_registry(self).evict(dataset_key)
-
-
-    def _close_all_dataset_handles(self):
-        dataset_registry(self).close_all()
+        return self.dataset_holder.evict(dataset_key)
 
 
     @staticmethod
@@ -693,6 +612,9 @@ class PlotActionsMixin:
         Event handler for closing a Plot window.
 
         """
+        if win not in self.windows:
+            # Setup can fail after connecting the close signal but before retention.
+            return
         self.windows.remove(win)
         sync_close_all_plots_actions(self)
         self.remove_ds_at(win._dataset_key)
@@ -732,12 +654,7 @@ class PlotActionsMixin:
                 return
         else:
             instance = getattr(preview, "database_instance", None)
-        if (
-            instance is None
-            or instance.logical_path != key.database_path
-            or instance.resolved_path != key.resolved_database_path
-            or instance.identity != key.database_identity
-        ):
+        if database_instances_differ(key.database_instance, instance):
             return
         preview_generation = preview.generation
 
@@ -813,127 +730,108 @@ class PlotActionsMixin:
         else:
             construction_ds = ds
 
-        assert construction_ds.guid == dataset_key.guid
-        construction_holder = {
-            held_key: DatasetHandle(
-                dataset=handle.dataset,
-                users=handle.users,
-                database_identity=handle.database_identity,
-                sidecar_identities=handle.sidecar_identities,
-            )
-            for held_key, handle in self.dataset_holder.items()
-        }
-        construction_holder[dataset_key] = DatasetHandle(
-            dataset=construction_ds,
-            database_identity=dataset_key.database_identity,
-            sidecar_identities=dataset_key.sidecar_identities,
-        )
-
         try:
-            win = widget(
-                dataset_key,
-                *args,
-                self.config,
-                self.threadPool,
-                construction_holder,
-                show=show,
-                **kargs,
-            )
-            if isinstance(win, plotWidget):
-                if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
-                    win.inherit_grid_region(sweep_source)
-                win._initial_refresh_rate = refresh_interval_value(self.spinBox)
-                win.initialize_plot_window()
-            window_type = getattr(win, "operation_kind", None)
-            if window_type is None:
-                legacy_window_type = win.__class__.__name__
-                if legacy_window_type in {"plot1d", "plot2d", "sweeper"}:
-                    window_type = legacy_window_type
-            if window_type not in {"plot1d", "plot2d", "sweeper"}:
-                raise TypeError(f"Unknown window of type: {win.__class__.__name__}")
-            self._ensure_bound_plot_dataset_key_can_be_read(dataset_key)
+            with self.dataset_holder.constructing(
+                dataset_key, construction_ds, acquired_here=loaded_for_construction,
+            ) as construction_holder:
+                assert construction_ds.guid == dataset_key.guid
+                win = widget(
+                    dataset_key,
+                    *args,
+                    self.config,
+                    self.threadPool,
+                    construction_holder,
+                    show=show,
+                    **kargs,
+                )
+                if isinstance(win, plotWidget):
+                    if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
+                        win.inherit_grid_region(sweep_source)
+                    win._initial_refresh_rate = refresh_interval_value(self.spinBox)
+                    win.initialize_plot_window()
+                window_type = getattr(win, "operation_kind", None)
+                if window_type is None:
+                    legacy_window_type = win.__class__.__name__
+                    if legacy_window_type in {"plot1d", "plot2d", "sweeper"}:
+                        window_type = legacy_window_type
+                if window_type not in {"plot1d", "plot2d", "sweeper"}:
+                    raise TypeError(f"Unknown window of type: {win.__class__.__name__}")
+                # Only original measurements can supply a missing run preview.
+                # Cuts and frozen planes subclass these plots and reuse the source
+                # parameter name, but represent only a subset of its coordinates.
+                if widget in (plot1d, plot2d):
+                    win._plot_preview_sink = self._publish_displayed_plot_preview
+
+                database_replaced = getattr(win, "database_replaced", None)
+                connect_replacement = getattr(database_replaced, "connect", None)
+                if callable(connect_replacement):
+                    connect_replacement(
+                        lambda database_path, source_window=win: (
+                            self._handle_plot_database_replaced(
+                                database_path,
+                                source_window,
+                            )
+                        )
+                    )
+                win.make_ds.connect(self.add_ds_at)
+                win.previewTraceDropRequested.connect(self.add_dropped_preview_to_plot)
+                win.previewTracesDropRequested.connect(self.add_dropped_previews_to_plot)
+                if window_type in {"plot1d", "plot2d"}:
+                    win._plot_source_replacement_request = lambda selected, target_window=win: promote_plot_source(
+                        self, target_window, selected,
+                    )
+                    win._trace_candidate_provider = lambda target_window=win: self._trace_candidates_for_plot(target_window)
+                    win._heatmap_candidate_provider = lambda target_window=win: self._heatmap_candidates_for_plot(target_window)
+                    win._trace_add_request = lambda key, name, target_window=win: self.add_trace_to_plot(
+                        target_window, key, name, axes_from_drop=True,
+                    )
+                    win._heatmap_add_request = lambda key, name, target_window=win: self.add_heatmap_to_plot(
+                        target_window, key, name, axes_from_drop=True,
+                    )
+                if window_type == "plot1d":
+                    win.get_mergables.connect(lambda: self.get_1d_wins(win))
+                    win.remove_dataset.connect(self.remove_ds_at)
+
+                elif window_type == "plot2d":
+                    win.get_mergables.connect(lambda: self.get_1d_wins(win))
+                    win.open_subplot.connect(
+                        lambda widget, key, args, source=win: self.openWin(
+                            widget, key, args, sweep_source=source,
+                        )
+                    )
+                    win.close_sweeps_requested.connect(self.close_sweeps_from_plot)
+                    remove_dataset = getattr(win, "remove_dataset", None)
+                    if remove_dataset is not None:
+                        remove_dataset.connect(self.remove_ds_at)
+
+                elif window_type == "sweeper":
+                    win.merge_compatibility_changed.connect(self.post_admin)
+                    # Source promotion can leave multiple heatmaps of one dataset.
+                    # Bind a UI-created cut to its emitting window, not the first
+                    # matching dataset. Direct openWin callers may omit that source.
+                    sources = self.windows if sweep_source is None else (sweep_source,)
+                    for item in sources:
+                        if item.ds == win.ds and item.param == win.param and isinstance(item, plot2d):
+                            win.sweep_moved.connect(item.update_sweep_line)
+                            win.remove_sweep.connect(item.remove_sweep)
+                            item.sweep_moved.connect(win.update_sweep_line)
+                            break
+                self._ensure_bound_plot_dataset_key_can_be_read(dataset_key)
+                win.closed.connect(self.onClose)
         except Exception:
             if "win" in locals():
                 worker = getattr(win, "worker", None)
-                cancel = getattr(worker, "cancel", None)
-                if callable(cancel):
-                    cancel()
-                close = getattr(win, "close", None)
-                if callable(close):
-                    close()
-            if loaded_for_construction:
-                try:
-                    close_dataset_connection(construction_ds)
-                except Exception as err:
-                    log_exception("Unused plot dataset cleanup failed", err, __name__)
+                for cleanup in (getattr(worker, "cancel", None), getattr(win, "close", None)):
+                    if callable(cleanup):
+                        try:
+                            cleanup()
+                        except Exception as err:
+                            log_exception("Failed plot construction cleanup", err, __name__)
             raise
-
-        win._dataset_holder = self.dataset_holder
-        self.add_ds_at(dataset_key, ds=construction_ds)
 
         self.windows.append(win)
         sync_close_all_plots_actions(self)
-        # Only original measurements can supply a missing run preview.
-        # Cuts and frozen planes subclass these plots and reuse the source
-        # parameter name, but represent only a subset of its coordinates.
-        if widget in (plot1d, plot2d):
-            win._plot_preview_sink = self._publish_displayed_plot_preview
-
-        win.closed.connect(self.onClose)
-        database_replaced = getattr(win, "database_replaced", None)
-        connect_replacement = getattr(database_replaced, "connect", None)
-        if callable(connect_replacement):
-            connect_replacement(
-                lambda database_path, source_window=win: (
-                    self._handle_plot_database_replaced(
-                        database_path,
-                        source_window,
-                    )
-                )
-            )
-        win.make_ds.connect(self.add_ds_at)
-        win.previewTraceDropRequested.connect(self.add_dropped_preview_to_plot)
-        win.previewTracesDropRequested.connect(self.add_dropped_previews_to_plot)
-        if window_type in {"plot1d", "plot2d"}:
-            win._plot_source_replacement_request = lambda selected, target_window=win: promote_plot_source(
-                self, target_window, selected,
-            )
-            win._trace_candidate_provider = lambda target_window=win: self._trace_candidates_for_plot(target_window)
-            win._heatmap_candidate_provider = lambda target_window=win: self._heatmap_candidates_for_plot(target_window)
-            win._trace_add_request = lambda key, name, target_window=win: self.add_trace_to_plot(
-                target_window, key, name, axes_from_drop=True,
-            )
-            win._heatmap_add_request = lambda key, name, target_window=win: self.add_heatmap_to_plot(
-                target_window, key, name, axes_from_drop=True,
-            )
-        if window_type == "plot1d":
-            win.get_mergables.connect(lambda: self.get_1d_wins(win))
-            win.remove_dataset.connect(self.remove_ds_at)
-
-        elif window_type == "plot2d":
-            win.get_mergables.connect(lambda: self.get_1d_wins(win))
-            win.open_subplot.connect(
-                lambda widget, key, args, source=win: self.openWin(
-                    widget, key, args, sweep_source=source,
-                )
-            )
-            win.close_sweeps_requested.connect(self.close_sweeps_from_plot)
-            remove_dataset = getattr(win, "remove_dataset", None)
-            if remove_dataset is not None:
-                remove_dataset.connect(self.remove_ds_at)
-
-        elif window_type == "sweeper":
-            win.merge_compatibility_changed.connect(self.post_admin)
-            # Source promotion can leave multiple heatmaps of one dataset.
-            # Bind a UI-created cut to its emitting window, not the first
-            # matching dataset. Direct openWin callers may omit that source.
-            sources = self.windows if sweep_source is None else (sweep_source,)
-            for item in sources:
-                if item.ds == win.ds and item.param == win.param and isinstance(item, plot2d):
-                    win.sweep_moved.connect(item.update_sweep_line)
-                    win.remove_sweep.connect(item.remove_sweep)
-                    item.sweep_moved.connect(win.update_sweep_line)
-                    break
+        if window_type == "sweeper":
             self.post_admin()
 
         if show:
@@ -1470,10 +1368,7 @@ class PlotActionsMixin:
             log_exception("Plot open failed", err, __name__)
             self.show_error("Plot Open Failed", "Could not open plot windows.", str(err))
         finally:
-            dataset_is_held = dataset_key in self.dataset_holder or any(
-                handle.dataset is ds for handle in self.dataset_holder.values()
-            )
-            if loaded_by_open_plot and selection.dataset is not ds and not dataset_is_held:
+            if loaded_by_open_plot:
                 self._close_dataset_if_unowned(
                     ds,
                     context="Unused plot dataset cleanup failed",
@@ -2369,9 +2264,9 @@ class PlotActionsMixin:
                 raise RuntimeError(
                     "The database was replaced while its dataset was being acquired."
                 )
-            dataset_registry(self).add(dataset_key, ds)
         else:
-            handle.retain()
+            ds = handle.dataset
+        self.dataset_holder.retain(dataset_key, ds)
 
 
     @QtCore.pyqtSlot(object)
@@ -2380,7 +2275,7 @@ class PlotActionsMixin:
         Decreases the user count for a cached plot dataset.
 
         """
-        if not dataset_registry(self).release(
+        if not self.dataset_holder.release(
             dataset_key, lambda: self.config.get(DEL_GRACE_PERIOD_KEY),
         ):
             self.show_status("Trying to remove dataset that does not exist.", 5000)

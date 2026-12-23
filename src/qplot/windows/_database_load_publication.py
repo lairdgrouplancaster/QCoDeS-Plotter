@@ -8,16 +8,19 @@ every publication boundary. No database contents are read or written here.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
-from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.file_identity import (
+    DatabaseInstance,
+    database_observation_invalidated,
+)
 from qplot.datahandling.readonly import DatabaseInstanceChangedError
 from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._auto_plot import cancel_auto_plot
 from ._database_load_controller import AcceptedDatabaseLoad
-from ._database_observation import database_instances_or_sidecars_differ
 
 if TYPE_CHECKING:
     from .main import MainWindow
@@ -60,6 +63,7 @@ class DatabaseLoadPublication:
         self.derived_bridge = getattr(window, "_trusted_derived_bridge", None)
         self.staged_instance = result.instance
         self.error: Exception | None = None
+        self.cleanup_error: Exception | None = None
         self.rollback_error: Exception | None = None
         self.rollback_source_changed = False
         self.state = PublicationState.STAGING
@@ -105,7 +109,7 @@ class DatabaseLoadPublication:
         window = self.window
         # Old metadata jobs must not merge into a staged model during Qt yields.
         window._cancel_database_detail_load()
-        window.run_selection.fence.advance()
+        window.run_selection.invalidate_publication()
         window._cancel_database_info()
         if self.derived_bridge is not None:
             self.derived_bridge.suspend_publications()
@@ -127,7 +131,11 @@ class DatabaseLoadPublication:
                 self.error = error
 
             if self.committed:
-                self._transfer_services()
+                try:
+                    self._transfer_services()
+                except Exception as error:
+                    # The committed view still needs selection and progressive reads.
+                    self.cleanup_error = error
             if self.error is not None:
                 self._rollback()
             if self.aborted:
@@ -164,7 +172,7 @@ class DatabaseLoadPublication:
                 "The database view was closed while B was staged."
             )
         self.staged_instance = self.observe_instance(self.session.abspath)
-        if database_instances_or_sidecars_differ(
+        if database_observation_invalidated(
             self.accepted_instance,
             self.staged_instance,
         ):
@@ -184,32 +192,20 @@ class DatabaseLoadPublication:
         self.state = PublicationState.COMMITTED
 
     def _transfer_services(self) -> None:
-        # The controller fields now name B.  Transfer every remaining
-        # service immediately, before signal restoration or control
-        # synchronisation in the enclosing finally can raise.
-        if self.old_service is not self.new_service:
-            cancel_auto_plot(self.window)
-            # The old coordinator may still own a bounded read against
-            # A.  Retire it at the same commit boundary that transfers
-            # the trusted service, before the queued Stage 5C bind
-            # creates B's coordinator.  This keeps stale work harmless
-            # and promptly releases Windows reader locks.
-            clear_derived = getattr(
-                self.derived_bridge,
-                "clear_database",
-                None,
-            )
-            if callable(clear_derived):
-                clear_derived()
-            self.window._retire_trusted_read_service(
-                self.old_service,
-                force=False,
-            )
-        if self.access_mode != TRUSTED_LIVE_MODE and self.session.owns_trusted_service:
-            self.window._retire_trusted_read_service(
-                self.pending_service,
-                force=True,
-            )
+        # The view already names B. Register retirements in reverse order
+        # before cancelling any consumers. Each must run even if a previous
+        # callback raises, while publication still holds the signal gates.
+        with ExitStack() as cleanup:
+            if self.access_mode != TRUSTED_LIVE_MODE and self.session.owns_trusted_service:
+                cleanup.callback(self.window._retire_trusted_read_service, self.pending_service, force=True)
+            if self.old_service is not self.new_service:
+                cleanup.callback(self.window._retire_trusted_read_service, self.old_service, force=False)
+            if self.old_service is not self.new_service or self.new_service is None:
+                clear_derived = getattr(self.derived_bridge, "clear_database", None)
+                if callable(clear_derived):
+                    cleanup.callback(clear_derived)
+            if self.old_service is not self.new_service:
+                cancel_auto_plot(self.window)
 
     def _rollback(self) -> None:
         try:
@@ -218,7 +214,7 @@ class DatabaseLoadPublication:
             rollback_current_instance = None
             if rollback_path and isinstance(rollback_instance, DatabaseInstance):
                 rollback_current_instance = self.observe_instance(rollback_path)
-                if database_instances_or_sidecars_differ(
+                if database_observation_invalidated(
                     rollback_instance,
                     rollback_current_instance,
                 ):
@@ -237,7 +233,7 @@ class DatabaseLoadPublication:
             else:
                 if rollback_current_instance is not None:
                     rollback_final_instance = self.observe_instance(rollback_path)
-                    if database_instances_or_sidecars_differ(
+                    if database_observation_invalidated(
                         rollback_current_instance,
                         rollback_final_instance,
                     ):

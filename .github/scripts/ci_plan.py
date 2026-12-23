@@ -46,7 +46,7 @@ INTERMEDIATE_MODULES = frozenset(f"src/qplot/{name}.py" for name in (
     "windows/_database_detail_state", "windows/_database_detail_ui",
     "windows/_database_load_controller", "windows/_database_load_publication",
     "windows/_database_load_state", "windows/_database_load_ui",
-    "windows/_database_observation", "windows/_database_refresh_controller",
+    "windows/_database_refresh_controller",
     "windows/_database_refresh_ui", "windows/_fenced_work", "windows/_run_selection",
     "windows/_snapshot_session", "windows/_trusted_derived_qt",
 ))
@@ -59,7 +59,7 @@ INTERMEDIATE_FILES = frozenset({
     ".github/pytest-subprocess-coverage.txt",
     ".github/workflows/documentation.yml", ".github/workflows/extended-checks.yml",
     ".gitattributes", ".gitignore", "MANIFEST.in",
-    ".readthedocs.yaml", "mkdocs.yml", "debug.log", "limits-mockup.html",
+    ".readthedocs.yaml", "mkdocs.yml", "limits-mockup.html",
     "requirements/analysis.txt", "requirements/docs.txt",
     "requirements/images.txt", "requirements/screenshots.txt",
     "scripts/README.md", "scripts/benchmark_metrics.py", "scripts/benchmark_plot_launch.py",
@@ -91,6 +91,7 @@ def routine_path(path: str) -> bool:
         "src/qplot/windows/_database", "src/qplot/windows/_trusted",
         "src/qplot/windows/_snapshot", "src/qplot/windows/_shutdown",
         "src/qplot/windows/_test_database", "src/qplot/windows/_export_paths",
+        "src/qplot/windows/_export_sources",
         # Fencing shared by the database load, refresh and detail, plot refresh
         # and preview controllers.
         "src/qplot/windows/_fenced_work",

@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from PyQt6 import QtGui
 
+from qplot.datahandling import snapshot_heatmap, snapshot_preview
 from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.datahandling.trusted_derived_rendering import render_trusted_derived_payload
 from qplot.datahandling.trusted_query_types import (
@@ -23,6 +24,7 @@ from qplot.datahandling.trusted_query_types import (
     TrustedParameterView,
 )
 from qplot.datahandling.trusted_work_scheduler import RenderingOptions, TrustedWorkKind
+from qplot.tools import preview_gridding
 from qplot.windows._widgets import preview as preview_module
 from qplot.windows._widgets.preview import (
     render_displayed_plot_preview,
@@ -74,23 +76,17 @@ def _sql_preview(rows, *, planned_shape, size=40, max_rows=100):
             "measure_parameters": ["signal"],
             "sweep_parameters": ["slow_y", "fast_x"],
         }
-        captured = []
-        render = preview_module.render_heatmap_grid_preview
-
-        def capture(grid, *args, **options):
-            captured.append(np.array(grid, copy=True))
-            return render(grid, *args, **options)
-
         with (
-            patch.object(preview_module, "MAX_PREVIEW_ROWS", max_rows),
-            patch.object(preview_module, "MAX_PREVIEW_GRID_CELLS", 4),
-            patch.object(preview_module, "render_heatmap_grid_preview", side_effect=capture),
+            patch.object(preview_gridding, "MAX_PREVIEW_ROWS", max_rows),
+            patch.object(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4),
         ):
-            result = preview_module._preview_2d(
+            result = snapshot_preview.read_parameter(
                 cursor, "results", metadata, "signal", ["slow_y", "fast_x"], size=size,
+                types=snapshot_preview.column_types(cursor, "results"),
             )
-        assert result["downsample_strategy"] == "spatial mean"
-        return captured[0], result["image"]
+        assert result.spatial_mean
+        cells = result.cells
+        return cells.values, preview_module.render_heatmap_grid_preview(cells.values, size=size, x=cells.x, y=cells.y)
     finally:
         connection.close()
 
@@ -222,12 +218,12 @@ def test_large_path_without_an_id_column_does_not_reserve_future_rows(qapplicati
         x, y, z = _descending_rows(3)
         cursor.executemany("INSERT INTO results VALUES (?, ?, ?)", list(zip(y, x, z, strict=True)))
         with (
-            patch.object(preview_module, "MAX_PREVIEW_ROWS", 100),
-            patch.object(preview_module, "MAX_PREVIEW_GRID_CELLS", 4),
+            patch.object(preview_gridding, "MAX_PREVIEW_ROWS", 100),
+            patch.object(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 4),
         ):
-            grid = preview_module._spatial_mean_preview_grid(
+            grid = snapshot_heatmap.spatial_preview(
                 cursor, "results", "signal", x_axis="fast_x", y_axis="slow_y", grid_shape=(10, 10), size=40,
-            )
+            ).values
     finally:
         connection.close()
     assert grid.shape == (3, 10)
@@ -403,11 +399,16 @@ def test_cancelled_direction_read_is_not_mistaken_for_an_unknown_direction():
     connection = sqlite3.connect(":memory:")
     try:
         cursor = connection.cursor()
-        cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, slow_y REAL)")
+        cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, slow_y REAL, fast_x REAL DEFAULT 0, signal REAL DEFAULT 1)")
         cursor.executemany("INSERT INTO results (slow_y) VALUES (?)", [(float(value),) for value in range(2000)])
-        connection.set_progress_handler(lambda: 1, 1)
+        queries = []
+        connection.set_trace_callback(queries.append)
+        connection.set_progress_handler(lambda: int(bool(queries) and "ORDER BY id" in queries[-1]), 1)
         with pytest.raises(sqlite3.OperationalError, match="interrupted"):
-            preview_module._sql_sweep_direction(cursor, '"results"', '"slow_y"', "1", 2000)
+            snapshot_heatmap.spatial_preview(
+                cursor, "results", "signal", x_axis="fast_x", y_axis="slow_y", grid_shape=(3000, 1), size=40,
+            )
+        assert "ORDER BY id" in queries[-1]
     finally:
         connection.close()
 

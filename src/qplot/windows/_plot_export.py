@@ -1138,6 +1138,7 @@ class PlotExportMixin(_PlotExportBase):
 
     def _capture_line_csv(self, exporter: CSVExporter, *, transformed: bool = False):
         """Detach numeric values and metadata while their Qt items are alive."""
+        self.require_stable_display()
         if not isinstance(exporter.item, PlotItem):
             raise TypeError("Must have a PlotItem selected for CSV export.")
         selection = selected_csv_measurements(self, exporter, validate=True)
@@ -1224,6 +1225,7 @@ class PlotExportMixin(_PlotExportBase):
 
     def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
         """Freeze a currently plotted grid without another source read."""
+        self.require_stable_display()
         target: Any = self if layer is None else layer
         axis_data = target.__dict__.get("axis_data")
         if not isinstance(axis_data, dict):

@@ -13,7 +13,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
-from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.file_identity import (
+    DatabaseInstance,
+    database_observation_invalidated,
+)
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     UnverifiableDatabaseWalError,
@@ -25,7 +28,7 @@ from qplot.datahandling.trusted_live_service import (
 from qplot.diagnostics import log_exception
 
 from ._database_load_state import DatabaseLoadSession
-from ._database_observation import database_instances_or_sidecars_differ
+from ._export_sources import database_observations
 from ._fenced_work import WorkFence, cancel_quietly, run_startup
 
 if TYPE_CHECKING:
@@ -78,6 +81,7 @@ class DatabaseLoadController:
         self._retry_generation: int | None = None
         self._session: DatabaseLoadSession | None = None
         self._publication_active = False
+        self._finishing: tuple[DatabaseLoadSession, ...] = ()
         self._pending_services: dict[int, TrustedLiveReadService] = {}
 
     @property
@@ -103,6 +107,15 @@ class DatabaseLoadController:
     @property
     def pending_services(self) -> Mapping[int, TrustedLiveReadService]:
         return MappingProxyType(self._pending_services)
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        sessions = self._finishing
+        if self._session is not None:
+            sessions = (*sessions, self._session)
+        return (
+            *(source for session in sessions for source in session.protected_database_instances()),
+            *database_observations(*self._pending_services.values()),
+        )
 
     def take_pending_services(self) -> tuple[TrustedLiveReadService, ...]:
         """Transfer pending readers to the window's bounded retirement owner."""
@@ -228,6 +241,10 @@ class DatabaseLoadController:
             self._pending_services[generation] = service
         access_mode = getattr(worker, "access_mode", None) or SNAPSHOT_FALLBACK_MODE
         fallback_reason = getattr(worker, "fallback_reason", None)
+        # A nested export can run after the loader has gone idle and before
+        # publication commits. Keep the retiring binding through those callbacks.
+        previous = self._finishing
+        self._finishing = (*previous, session)
         self._session = None
         try:
             self.host.hide_loading()
@@ -250,6 +267,8 @@ class DatabaseLoadController:
                 "Database Load Failed", f"Could not publish database {abspath}.",
                 str(publication_error),
             )
+        finally:
+            self._finishing = previous
 
     def _accept(
         self,
@@ -261,7 +280,8 @@ class DatabaseLoadController:
         error: object,
     ) -> bool:
         if (isinstance(error, DatabaseInstanceChangedError)
-                or database_instances_or_sidecars_differ(session.load_instance, instance)):
+                or database_observation_invalidated(session.load_instance, instance)
+                or database_observation_invalidated(getattr(session.worker, "database_instance", None), instance)):
             self._retire_pending(generation)
             self.queue_retry(session)
             return False
@@ -282,7 +302,7 @@ class DatabaseLoadController:
             )
         elif access_mode == TRUSTED_LIVE_MODE:
             if (service is None or not service.accepted
-                    or database_instances_or_sidecars_differ(service.database_instance, instance)):
+                    or database_observation_invalidated(service.database_instance, instance)):
                 failure = (
                     "Trusted Database Load Failed",
                     "The trusted reader did not remain bound to the accepted database instance.",

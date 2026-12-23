@@ -15,6 +15,7 @@ from ._database_detail_state import (
     DetailLoadChannel,
     DetailWorker,
 )
+from ._export_sources import database_observations
 from ._fenced_work import cancel_quietly, quietly, run_startup
 
 RunMetadata = dict[int, dict[str, Any]]
@@ -45,6 +46,13 @@ class DatabaseDetailController:
     def __init__(self, host: DatabaseDetailHost) -> None:
         self.host = host
         self.channels = DatabaseDetailChannels()
+
+    def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
+        return tuple(
+            instance
+            for channel in (self.channels.basic, self.channels.expensive)
+            for instance in database_observations(channel.instance, channel.worker, path=channel.path)
+        )
 
     def channel(self, expensive: bool = False) -> DetailLoadChannel:
         return self.channels.expensive if expensive else self.channels.basic

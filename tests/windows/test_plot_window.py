@@ -127,7 +127,16 @@ class _AcceptedPrintDialog:
         return qtw.QDialog.DialogCode.Accepted
 
 
-class _AtomicPrintHost(qtw.QMainWindow):
+class _ExportSourceWindow(qtw.QMainWindow):
+    def __init__(self, dataset_key):
+        super().__init__()
+        self.dataset_key = dataset_key
+
+    def protected_database_instances(self):
+        return () if self.dataset_key is None else (self.dataset_key.database_instance,)
+
+
+class _AtomicPrintHost(_ExportSourceWindow):
     print_plot = plotWidget.print_plot
     _prepare_print_pdf_destination = plotWidget._prepare_print_pdf_destination
     _print_plot_pdf_atomically = plotWidget._print_plot_pdf_atomically
@@ -143,8 +152,8 @@ class _AtomicPrintHost(qtw.QMainWindow):
     _print_target_signature = staticmethod(plotWidget._print_target_signature)
     _fit_print_rect = staticmethod(plotWidget._fit_print_rect)
 
-    def __init__(self, printer, *, paint_result=True, paint_error=None):
-        super().__init__()
+    def __init__(self, printer, *, dataset_key=None, paint_result=True, paint_error=None):
+        super().__init__(dataset_key)
         self.printer = printer
         self.paint_result = paint_result
         self.paint_error = paint_error
@@ -170,15 +179,15 @@ class _AtomicPrintHost(qtw.QMainWindow):
         self.errors.append((title, message, details))
 
 
-class _PyqtgraphExportHost(qtw.QMainWindow):
+class _PyqtgraphExportHost(_ExportSourceWindow):
     _export_pyqtgraph_exporter = plotWidget._export_pyqtgraph_exporter
     _copy_pyqtgraph_exporter = plotWidget._copy_pyqtgraph_exporter
     _pyqtgraph_export_specification = staticmethod(
         plotWidget._pyqtgraph_export_specification
     )
 
-    def __init__(self, suggested_path):
-        super().__init__()
+    def __init__(self, suggested_path, *, dataset_key=None):
+        super().__init__(dataset_key)
         self.suggested_path = str(suggested_path)
         self.status_messages = []
         self.errors = []
@@ -996,7 +1005,8 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
             plot1d.refreshPlot(window, True, worker=worker)
 
         self.assertFalse(worker.running)
-        self.assertEqual(trace_updates, [True])
+        # The failing renderer never published a replacement for overlays.
+        self.assertEqual(trace_updates, [])
 
     def test_closing_retained_live_source_keeps_its_monitor_running(self):
         class Dataset:
@@ -1746,8 +1756,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
             contents = b"SQLite format 3\x00" + (b"\x00" * 128)
             database_path.write_bytes(contents)
             dataset_key = DatasetKey(str(database_path), "loaded-png-guid")
-            host = _PyqtgraphExportHost(directory / "suggested.pdf")
-            host._dataset_key = dataset_key
+            host = _PyqtgraphExportHost(directory / "suggested.pdf", dataset_key=dataset_key)
             exporter = ImageExporter.__new__(ImageExporter)
             export_calls = []
 
@@ -2761,8 +2770,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
 
                 dataset_key = DatasetKey(str(database_path), "loaded-pdf-guid")
                 printer = _PrintFilePrinter(database_path)
-                host = _AtomicPrintHost(printer)
-                host._dataset_key = dataset_key
+                host = _AtomicPrintHost(printer, dataset_key=dataset_key)
                 before = _print_database_artifact_state(database_path)
                 before_entries = set(database_path.parent.iterdir())
 
@@ -2860,11 +2868,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
             self.assertEqual(alias_path.stat().st_nlink, 1)
 
             printer = _PrintFilePrinter(alias_path)
-            host = _AtomicPrintHost(printer)
-            host._dataset_key = dataset_key
-            host._dataset_holder = {
-                dataset_key: DatasetHandle(object()),
-            }
+            host = _AtomicPrintHost(printer, dataset_key=dataset_key)
             try:
                 with self.assertRaisesRegex(RuntimeError, "input database"):
                     host._prepare_print_pdf_destination(printer)
@@ -2900,11 +2904,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
                     self.assertEqual(alias_path.stat().st_nlink, 1)
 
                     printer = _PrintFilePrinter(alias_path)
-                    host = _AtomicPrintHost(printer)
-                    host._dataset_key = dataset_key
-                    host._dataset_holder = {
-                        dataset_key: DatasetHandle(object()),
-                    }
+                    host = _AtomicPrintHost(printer, dataset_key=dataset_key)
                     try:
                         with self.assertRaisesRegex(
                                 RuntimeError,

@@ -14,6 +14,7 @@ from ._plot1d_snap import Plot1DSnapMixin, _line_snap_data
 from ._plot_data_viewbox import coordinate_viewbox
 from ._plot_marquee import _snapped_span
 from ._plotWin import plotWidget
+from ._signal_blocking import blocked_signals
 
 
 class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
@@ -217,7 +218,17 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
             return
 
         clear_display = lambda: self.line.setData([], [])
-        with self._render_publication(plot_worker, clear_display):
+
+        def restore_line():
+            with blocked_signals(self.line):
+                if "axis_data" in self.__dict__ and self._has_plottable_line_data():
+                    self.line.setData(**self.axis_data)
+                    self._restore_display_labels()
+                else:
+                    clear_display()
+
+        with self._render_publication(plot_worker, clear_display, self.trace_updated.emit,
+                                      restore_renderer=restore_line):
             if not self._refresh_publication_source_is_current(
                     plot_worker,
                     clear_display=clear_display,
@@ -239,7 +250,6 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
                     f"{self.param.name} has no finite line data yet.",
                     kind="empty",
                 )
-                self.trace_updated.emit()
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
                         clear_display=clear_display,
@@ -272,19 +282,15 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
             if self.marquee is not None:
                 self.set_marquee_rect(self.marquee)
 
-            self.trace_updated.emit()
             if not self._refresh_publication_source_is_current(
                     plot_worker,
                     clear_display=clear_display,
                     ):
                 return
-            self.refresh_secondary_lines()
-            self.refresh_secondary_heatmaps()
-            if not self._refresh_publication_source_is_current(
-                    plot_worker,
-                    clear_display=clear_display,
-                    ):
-                return
+            for refresh in (self.refresh_secondary_lines, self.refresh_secondary_heatmaps):
+                refresh()
+                if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
+                    return
             self._mark_display_synchronized(plot_worker)
             if getattr(plot_worker, "_qplot_source_rejected", False):
                 clear_display()

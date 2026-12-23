@@ -44,6 +44,7 @@ class HeatmapViewportUi:
     def load(self, request: ViewportRequest) -> bool:
         extent = "full heatmap" if request.ranges is None else "visible data"
         return self.window.load_data(
+            automatic=True,
             force_sql_heatmap=True,
             heatmap_axis_ranges=request.ranges.as_dict() if request.ranges is not None else None,
             heatmap_full_axis_ranges=request.full.as_dict(),

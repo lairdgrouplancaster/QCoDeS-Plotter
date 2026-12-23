@@ -5,7 +5,7 @@ import numpy.typing as npt
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
-from ._commands import create_action
+from ._commands import CUT_MOVEMENTS, create_action
 from ._plot_host import PlotHost
 from ._subplots.subplot2d import sweeper
 
@@ -59,15 +59,8 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
                 lambda _, backwards=backwards: self.cycle_selected_cut(backwards)
             )
             self.widget.addAction(action)
-        for key, text in (
-            (QtCore.Qt.Key.Key_Left, "Move selected cut left"),
-            (QtCore.Qt.Key.Key_Right, "Move selected cut right"),
-            (QtCore.Qt.Key.Key_Up, "Move selected cut up"),
-            (QtCore.Qt.Key.Key_Down, "Move selected cut down"),
-        ):
-            action = QtGui.QAction(text, self.widget)
-            action.setShortcut(QtGui.QKeySequence(key))
-            action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        for key, movement in CUT_MOVEMENTS.items():
+            action = create_action(movement.command_id, self.widget)
             action.triggered.connect(
                 lambda _, key=key: self._move_keyboard_selected_cut(key)
             )
@@ -641,16 +634,11 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
     def move_sweep_with_arrow_key(self, key: QtCore.Qt.Key) -> None:
         if self._heatmap_geometry() is None:
             return
-        moves: dict[QtCore.Qt.Key, tuple[_SweepAxis, int]] = {
-            QtCore.Qt.Key.Key_Left: ("x", -1),
-            QtCore.Qt.Key.Key_Right: ("x", 1),
-            QtCore.Qt.Key.Key_Down: ("y", -1),
-            QtCore.Qt.Key.Key_Up: ("y", 1),
-            }
-        if key not in moves:
+        movement = CUT_MOVEMENTS.get(key)
+        if movement is None:
             return
 
-        axis, step = moves[key]
+        axis, step = movement.axis, movement.step
         line = self.sweep_line_for_keyboard_move(axis)
         if line is None:
             return

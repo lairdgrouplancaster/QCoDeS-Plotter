@@ -12,9 +12,10 @@ from qcodes.dataset import (
 )
 from qcodes.dataset.sqlite.database import connect
 
-from qplot.datahandling import heatmap_reduction
+from qplot.datahandling import heatmap_reduction, snapshot_heatmap
 from qplot.datahandling.readonly import load_by_id_read_only
 from qplot.datahandling.readSQL import get_runs_via_sql
+from qplot.tools import preview_gridding
 from qplot.windows._widgets import preview
 from tests.support.workers.worker_array_heatmaps import (
     heatmap_dataset,
@@ -74,8 +75,49 @@ def test_large_thumbnail_agrees_with_sql_plot(tmp_path, monkeypatch):
     assert thumbnail["image"] == render(expected, size=64, x=worker.axis_data["x"])
 
 
+@pytest.mark.parametrize(("targets", "return_to_first", "missing_pixels"), [
+    ((0,), False, set()),
+    ((0, 1), False, set()),
+    ((1, 0), False, set()),
+    ((0, 1, 2), False, {*range(10), *range(20, 30)}),
+    ((2, 1, 0), False, {*range(10, 20), *range(30, 40)}),
+    ((0, 1, 2), True, set()),
+])
+def test_snapshot_framing_counts_sweep_positions(tmp_path, targets, return_to_first, missing_pixels):
+    # One acquired row is exact. Jitter in two or three rows exceeds the
+    # four-row plan, so use the accepted groups for both count and endpoints.
+    records = [(y + (x * 0.001 if len(targets) > 1 else 0), [x],
+                [np.inf if len(targets) == 3 and not return_to_first and y == 1 else 10.0 * y + x])
+               for y in targets for x in range(5)]
+    if return_to_first:
+        records.append(records.pop(4))  # Different reading, same first position.
+    with heatmap_dataset(tmp_path, arrays=False, planned_shape=(4, 5), records=records) as dataset:
+        path = tmp_path / "array_heatmap.db"
+        metadata = get_runs_via_sql(path)[dataset.run_id]
+        small, = preview.generate_run_previews(path, metadata, size=40)
+        queries = []
+
+        def trace(connection):
+            if connection is not None:
+                connection.set_trace_callback(queries.append)
+
+        large, = preview.generate_run_previews(
+            path, dict(metadata, result_count=300_000), size=40, connection_callback=trace,
+        )
+    assert "downsample_strategy" not in small
+    assert large["downsample_strategy"] == "spatial mean"
+    endpoints = [sql for sql in queries if "ORDER BY id" in sql and "LIMIT 1" in sql]
+    assert len(endpoints) == (2 if len(targets) == 3 else 0)
+    for result in (small, large):
+        image = result["image"]
+        for x in range(40):
+            missing = {y for y in range(40) if image.pixelColor(x, y).getRgb()[:3] == (230, 230, 230)}
+            assert missing == missing_pixels
+    assert small["image"] == large["image"]
+
+
 def _small_scan(tmp_path, monkeypatch, records, shape, size=16, **kwargs):
-    monkeypatch.setattr(preview, "MAX_PREVIEW_GRID_CELLS", 1)
+    monkeypatch.setattr(preview_gridding, "MAX_PREVIEW_GRID_CELLS", 1)
     with heatmap_dataset(tmp_path, arrays=False, planned_shape=shape, records=records) as dataset:
         path = tmp_path / "array_heatmap.db"
         metadata = get_runs_via_sql(path)[dataset.run_id]
@@ -86,17 +128,39 @@ def _small_scan(tmp_path, monkeypatch, records, shape, size=16, **kwargs):
 
 @pytest.mark.parametrize("streaming", [False, True])
 def test_descending_partial_readbacks_keep_missing_rows(tmp_path, monkeypatch, streaming):
-    if streaming:
-        def fail_group_by(*args):
-            raise sqlite3.OperationalError("GROUP BY unavailable")
-
-        monkeypatch.setattr(preview, "grouped_means", fail_group_by)
     # Each axis is jittered, including the row with no finite readings.
     records = [(y + x * 0.001, [x + y * 0.001], [np.inf if y == 2 else 10.0 * y + x])
                for y in (3, 2, 1) for x in (0, 1, 9)]
-    image = _small_scan(tmp_path, monkeypatch, records, (4, 3))
+    queries = []
+
+    def trace(connection):
+        if connection is not None:
+            if streaming:
+                # Seven planning columns and the raw source fit. Eight
+                # grouped fields exceed the connection's result width.
+                connection.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 7)
+            connection.set_trace_callback(queries.append)
+
+    image = _small_scan(tmp_path, monkeypatch, records, (4, 3), connection_callback=trace)
+    assert any("GROUP BY" in sql for sql in queries) == (not streaming)
+    assert sum("COUNT(DISTINCT" in sql for sql in queries) == 1
+    assert sum("id>" in sql and "id<=" in sql for sql in queries) == 1
     expected = np.array([[np.nan] * 3, [10, 11, 19], [np.nan] * 3, [30, 31, 39]])
     assert image == preview.render_heatmap_grid_preview(expected, size=16, x=[0.002, 1.002, 9.002])
+
+
+def test_plan_failure_is_not_retried_as_an_aggregation_failure(tmp_path, monkeypatch):
+    attempts = []
+
+    def fail(*args, **kwargs):
+        attempts.append(1)
+        raise sqlite3.OperationalError("planning failed")
+
+    monkeypatch.setattr(snapshot_heatmap, "snapshot_planned_axes", fail)
+    records = [(i, np.array([0., 1., 9.]) + i * 0.001, [1, 3, 9]) for i in range(4)]
+    with pytest.raises(sqlite3.OperationalError, match="planning failed"):
+        _small_scan(tmp_path, monkeypatch, records, (4, 3))
+    assert len(attempts) == 1
 
 
 @pytest.mark.parametrize("reason", ["collision", "distinct", "case"])

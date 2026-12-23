@@ -77,6 +77,9 @@ class PlotRefreshUi:
 
     def create_worker(self, request: PlotRefreshRequest) -> Any:
         window = self.window
+        # A replacement can be admitted inside a display callback. Its result
+        # may arrive much later, after the older callback has lost ownership.
+        window.supersede_pending_display()
         kwargs = {
             "read_data": True,
             "operations": request.operations,
@@ -197,6 +200,7 @@ class PlotRefreshUi:
         window = self.window
         controller = window._refresh_controller()
         generation = controller.generation
+        window.refresh_settled(session.worker)
         window.end_wait.emit()
         if generation == controller.generation and not getattr(session.worker, "_qplot_source_rejected", False):
             window._ensure_refresh_monitor()

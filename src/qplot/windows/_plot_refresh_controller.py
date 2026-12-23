@@ -62,7 +62,15 @@ class PlotRefreshController:
         self.pending: bool | None = None
         self._scheduled: object | None = None
         # Startup and display failures both wait for an explicit retry.
-        self.retry_required = False
+        self._retry_required = False
+
+    @property
+    def retry_required(self) -> bool:
+        return self._retry_required
+
+    def allows_refresh(self, *, automatic: bool) -> bool:
+        """A failed job waits for an explicit retry, including a queued one."""
+        return not automatic or not self.retry_required
 
     @property
     def generation(self) -> int:
@@ -117,7 +125,8 @@ class PlotRefreshController:
         self._release(session.worker)
 
     def _failed(self, error: Exception, *, startup: bool) -> None:
-        self.retry_required = True
+        self._retry_required = True
+        self.discard_automatic()
         quietly(
             lambda: self.host.failed(error, startup=startup),
             "Plot failure feedback failed", __name__,
@@ -144,11 +153,14 @@ class PlotRefreshController:
         self._start_failure(session, error)
 
     def start(self, request: PlotRefreshRequest) -> bool:
+        # A rejected start must not invalidate the failed job or a queued retry.
+        if not self.allows_refresh(automatic=request.automatic):
+            return False
         previous = self.session
         session = PlotRefreshSession(self._fence.advance(), request=request)
         self.session = session
         self._scheduled = None
-        self.retry_required = False
+        self._retry_required = False
         if previous is not None and previous.active:
             previous.active = False
             self._cancel(previous.worker)
@@ -280,6 +292,8 @@ class PlotRefreshController:
             return
         force = self.pending
         self.pending = None
+        if not self.allows_refresh(automatic=not force):
+            return
         required = force or self.host.refresh_required()
         if required and self._fence.current(generation):
             self.host.refresh(force)

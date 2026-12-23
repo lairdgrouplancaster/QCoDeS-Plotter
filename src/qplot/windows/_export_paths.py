@@ -9,10 +9,12 @@ import stat
 import sys
 import tempfile
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
+from weakref import WeakSet
 
+from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.file_identity import (
@@ -25,6 +27,7 @@ from qplot.datahandling.file_identity import (
 
 from ._export_names import ExportSuffixPolicy
 from ._export_names import normalize_export_path as normalize_export_path
+from ._export_sources import DatabaseSourceOwner
 from ._small_dialogs import confirm_action
 
 _DATABASE_ARTIFACT_SUFFIXES = ("", *SQLITE_SIDECAR_SUFFIXES)
@@ -74,6 +77,7 @@ class ExportDestinationTransaction:
         compare=False,
         repr=False,
     )
+    standalone_database: bool = False
 
     @property
     def target_existed(self) -> bool:
@@ -91,13 +95,28 @@ class ExportDestinationTransaction:
     def __str__(self) -> str:
         return self.filename
 
+    def check_database_destination(self, *, parent_fd: int | None = None) -> None:
+        """A database copy needs a new main and all its sidecar names free."""
+        if self.standalone_database:
+            if self.target_existed:
+                raise UnsafeExportDestinationError("Choose a new database filename.")
+            _require_no_sqlite_sidecars(self.filename, parent_fd=parent_fd)
+
     def validate(self, *, parent_fd: int | None = None) -> None:
         """Revalidate the exact approval without changing filesystem state."""
-        _ensure_parent_is_unchanged(self, parent_fd=parent_fd)
+        protected_files = self.current_protection()
+        self.check_approved_target(protected_files, parent_fd=parent_fd)
+        _run_existing_target_validator(self, self.target_signature)
+        self.check_database_destination(parent_fd=parent_fd)
 
-        protected_files = self.protected_database_files.merged(
-            collect_protected_database_files(self.owner)
-        )
+    def current_protection(self) -> ProtectedDatabaseFiles:
+        return self.protected_database_files.merged(collect_protected_database_files(self.owner))
+
+    def check_approved_target(
+        self, protected_files: ProtectedDatabaseFiles, *, parent_fd: int | None,
+    ) -> None:
+        """Check the approved path and file against fixed evidence without callbacks."""
+        _ensure_parent_is_unchanged(self, parent_fd=parent_fd)
         _ensure_target_is_not_protected(
             self.filename, protected_files, parent_fd=parent_fd,
         )
@@ -114,7 +133,6 @@ class ExportDestinationTransaction:
             raise UnsafeExportDestinationError(
                 "Replacement of the existing export file was not confirmed."
             )
-        _run_existing_target_validator(self, current_signature)
 
 
 def choose_export_path(
@@ -221,6 +239,7 @@ def prepare_export_destination(
     replacement_confirmed: bool = False,
     required_suffix: str | None = None,
     existing_target_validator: Callable[[str], Any] | None = None,
+    standalone_database: bool = False,
 ) -> ExportDestinationTransaction:
     """Approve a caller-supplied path without supplying implicit consent."""
     if required_suffix is not None:
@@ -231,6 +250,7 @@ def prepare_export_destination(
         owner,
         filename,
         existing_target_validator=existing_target_validator,
+        standalone_database=standalone_database,
     )
     if destination.target_existed and not replacement_confirmed:
         raise UnsafeExportDestinationError(
@@ -328,8 +348,10 @@ class StagedExport:
             self.stage_identity, parent_fd=self.parent_fd,
         )
         self.stage_path = ""
-        self.published = True
         _sync_parent_directory(self.parent_fd)
+        if self.destination.standalone_database:
+            _verify_published_database(self.destination, self.stage_identity, parent_fd=self.parent_fd)
+        self.published = True
         return True
 
     def _clear_hidden_flag(self) -> None:
@@ -406,109 +428,35 @@ def write_export_atomically(
         stage.close()
 
 
-def collect_protected_database_files(
-    owner: object | None,
-) -> ProtectedDatabaseFiles:
-    """Collect current and retained DB artifacts without opening SQLite."""
+_source_owners: WeakSet[DatabaseSourceOwner] = WeakSet()
+
+
+def register_database_source_owner(owner: DatabaseSourceOwner) -> None:
+    """Track owners without keeping them alive or relying on window visibility."""
+    _source_owners.add(owner)
+
+
+def collect_protected_database_files(owner: object | None) -> ProtectedDatabaseFiles:
+    """Take fresh GUI-thread observations and expand both path spellings."""
     identities: set[DatabaseFileIdentity] = set()
     database_paths: set[str] = set()
-
-    def add_identity(candidate: object) -> None:
-        if isinstance(candidate, tuple) and len(candidate) in {2, 3}:
-            try:
-                hash(candidate)
-            except TypeError:
-                return
-            identities.add(candidate)  # type: ignore[arg-type]
-
-    def add_identities(candidates: object) -> None:
-        add_identity(candidates)
-        if isinstance(candidates, (frozenset, set, list)):
-            for candidate in candidates:
-                add_identity(candidate)
-
-    def add_path(candidate: object) -> None:
-        if candidate:
-            try:
-                database_paths.add(os.path.abspath(os.fspath(candidate)))
-            except (TypeError, ValueError):
-                # Non-path candidates supply no database filename; destination
-                # validation is performed separately.
-                pass
-
-    def add_source(candidate: object) -> None:
-        if candidate is None:
-            return
-        if isinstance(candidate, (str, os.PathLike)):
-            add_path(candidate)
-            return
-        add_identity(candidate)
-        for attribute in ("database_identity", "identity"):
-            try:
-                add_identity(getattr(candidate, attribute, None))
-            except RuntimeError:
-                # A deleted source wrapper cannot supply this identity; continue
-                # inspecting the other identity sources.
-                pass
-        for attribute in (
-            "sidecar_identities",
-            "sqlite_sidecar_identities",
-            "protected_database_identities",
-        ):
-            try:
-                add_identities(getattr(candidate, attribute, None))
-            except RuntimeError:
-                # A deleted source wrapper cannot supply these identities; continue
-                # inspecting the other identity sources.
-                pass
-        for attribute in (
-            "database_path",
-            "logical_path",
-            "path_to_db",
-            "resolved_database_path",
-            "resolved_path",
-        ):
-            try:
-                add_path(getattr(candidate, attribute, None))
-            except RuntimeError:
-                # A deleted source wrapper cannot supply this path; continue inspecting
-                # its remaining independent sources.
-                pass
-        try:
-            cache = getattr(candidate, "cache", None)
-            cached_dataset = getattr(cache, "_dataset", None)
-            add_path(getattr(cached_dataset, "path_to_db", None))
-        except RuntimeError:
-            # A deleted dataset cache cannot supply metadata; continue inspecting the
-            # other database sources.
-            pass
-
-    application = qtw.QApplication.instance()
-    owners: list[object] = []
-    if owner is not None:
-        owners.append(owner)
-    if application is not None:
-        # Do not retain protection observations from hidden, deleted-later Qt
-        # test or closed-window objects.  Their filesystem identities may be
-        # reused for an unrelated export on filesystems such as ext4.  The
-        # active export owner is always included above; other active plot/main
-        # windows are top-level and visible.
-        for widget in qtw.QApplication.topLevelWidgets():
-            try:
-                if widget.isVisible():
-                    owners.append(widget)
-            except RuntimeError:
-                # An already deleted Qt window cannot contribute another live database
-                # owner.
-                pass
-
-    seen_owners: set[int] = set()
-    for current_owner in owners:
-        if id(current_owner) in seen_owners:
+    providers = list(_source_owners)
+    if isinstance(owner, DatabaseSourceOwner) and all(owner is not item for item in providers):
+        providers.append(owner)
+    for provider in providers:
+        if isinstance(provider, QtCore.QObject) and sip.isdeleted(provider):
             continue
-        seen_owners.add(id(current_owner))
-        _collect_owner_database_sources(current_owner, add_source, add_identity)
+        for instance in provider.protected_database_instances():
+            database_paths.update((instance.logical_path, instance.resolved_path))
+            if instance.identity is not None:
+                identities.add(instance.identity)
+            identities.update(instance.sidecar_identities)
+    return _expand_database_files(database_paths, identities)
 
+
+def _expand_database_files(
+    database_paths: set[str], identities: set[DatabaseFileIdentity],
+) -> ProtectedDatabaseFiles:
     logical_paths: set[str] = set()
     resolved_paths: set[str] = set()
     for database_path in database_paths:
@@ -530,115 +478,12 @@ def collect_protected_database_files(
     )
 
 
-def _collect_owner_database_sources(
-    owner: object,
-    add_source: Callable[[object], None],
-    add_identity: Callable[[object], None],
-) -> None:
-    """Inspect the bounded set of qPlot state holders used by its windows."""
-    add_source(owner)
-    # These references are plain Python state and remain available when a Qt
-    # wrapper is retiring; avoid invoking its native attribute lookup here.
-    owner_state = getattr(owner, "__dict__", {})
-    manager = owner_state.get("_export_task_manager")
-    tasks = set(owner_state.get("_export_tasks", ()))
-    tasks.update(getattr(manager, "tasks", ()))
-    for task in tasks:
-        for source in task.source_keys:
-            add_source(source)
-    for attribute in (
-        "_dataset_key",
-        "_loaded_database_instance",
-        "_database_refresh_instance",
-        "_database_load_worker",
-        "_database_refresh_worker",
-        "_test_database_generation_worker",
-        "worker",
-    ):
-        try:
-            add_source(getattr(owner, attribute, None))
-        except RuntimeError:
-            # Deleted Qt owners cannot supply more paths; continue collecting the
-            # remaining independent source attributes.
-            pass
-
-    try:
-        run_selection = getattr(owner, "run_selection", None)
-        if run_selection is not None:
-            add_source(run_selection.dataset_key)
-    except RuntimeError:
-        pass
-
-    try:
-        detail_loader = getattr(owner, "_database_detail_loader", None)
-        if detail_loader is not None:
-            channels = detail_loader.channels
-            for channel in (channels.basic, channels.expensive):
-                add_source(channel.worker)
-                add_source(channel.instance)
-    except RuntimeError:
-        pass
-
-    for holder_name in ("_dataset_holder", "dataset_holder"):
-        try:
-            holder = getattr(owner, holder_name, None)
-            items = getattr(holder, "items", None)
-            if callable(items):
-                for dataset_key, dataset_handle in items():
-                    add_source(dataset_key)
-                    add_source(dataset_handle)
-        except (RuntimeError, TypeError):
-            # An unavailable/deleted holder cannot supply metadata; continue collecting
-            # the remaining database sources.
-            pass
-
-    try:
-        load_state = getattr(owner, "_database_load_state", None)
-    except RuntimeError:
-        load_state = None
-    if load_state is not None:
-        add_source(load_state.load_instance)
-        add_source(load_state.abspath)
-
-    try:
-        replacement_state = getattr(owner, "_test_database_replacement_state", None)
-    except RuntimeError:
-        replacement_state = None
-    add_source(replacement_state)
-    add_source(getattr(replacement_state, "original_instance", None))
-
-    for container_name in ("_plot_workers", "_workers"):
-        try:
-            container = getattr(owner, container_name, None)
-            if isinstance(container, Mapping):
-                sources: Iterable[object] = container.values()
-            elif isinstance(container, (set, frozenset, list, tuple)):
-                sources = container
-            else:
-                continue
-            for source in tuple(sources):
-                add_source(source)
-        except RuntimeError:
-            # Deleted Qt owners cannot supply more paths; continue collecting the other
-            # live database owners.
-            pass
-
-    try:
-        file_textbox = getattr(owner, "fileTextbox", None)
-        displayed_path = getattr(file_textbox, "text", None)
-        if callable(displayed_path):
-            add_source(displayed_path())
-    except RuntimeError:
-        # A deleted path widget cannot supply metadata; the export destination guard
-        # still checks database identity/content.
-        pass
-
-
 def inspect_export_destination(
     owner: object | None,
     filename: str,
     *,
     existing_target_validator: Callable[[str], Any] | None = None,
+    standalone_database: bool = False,
 ) -> ExportDestinationTransaction:
     """Inspect an exact candidate without granting replacement consent."""
     filename = os.path.abspath(filename)
@@ -661,11 +506,6 @@ def inspect_export_destination(
 
     target_signature = _target_signature(filename)
     protected_files = collect_protected_database_files(owner)
-    _ensure_target_is_not_protected(filename, protected_files)
-    if _target_signature(filename) != target_signature:
-        raise UnsafeExportDestinationError(
-            "The selected export file changed while it was being inspected."
-        )
     destination = ExportDestinationTransaction(
         filename=filename,
         parent_path=parent_path,
@@ -675,7 +515,14 @@ def inspect_export_destination(
         protected_database_files=protected_files,
         owner=owner,
         existing_target_validator=existing_target_validator,
+        standalone_database=standalone_database,
     )
+    destination.check_database_destination()
+    _ensure_target_is_not_protected(filename, protected_files)
+    if _target_signature(filename) != target_signature:
+        raise UnsafeExportDestinationError(
+            "The selected export file changed while it was being inspected."
+        )
     _run_existing_target_validator(destination, target_signature)
     return destination
 
@@ -830,21 +677,16 @@ def _directory_identity_is_stable(file_stat: os.stat_result) -> bool:
     )
 
 
-def _target_signature(
+def _entry_stat(
     filename: str,
     *,
-    parent_fd: int | None = None,
-) -> tuple[object, ...] | None:
-    """Capture an existing ordinary target without following its final link."""
+    parent_fd: int | None,
+) -> os.stat_result | None:
+    """Inspect a name without following its final link. Only absence is safe."""
     try:
         if parent_fd is None:
-            file_stat = os.lstat(filename)
-        else:
-            file_stat = os.stat(
-                os.path.basename(filename),
-                dir_fd=parent_fd,
-                follow_symlinks=False,
-            )
+            return os.lstat(filename)
+        return os.stat(os.path.basename(filename), dir_fd=parent_fd, follow_symlinks=False)
     except FileNotFoundError:
         return None
     except OSError as err:
@@ -852,6 +694,22 @@ def _target_signature(
             "The selected export file could not be inspected safely."
         ) from err
 
+
+def _require_no_sqlite_sidecars(filename: str, *, parent_fd: int | None) -> None:
+    for suffix in SQLITE_SIDECAR_SUFFIXES:
+        if _entry_stat(filename + suffix, parent_fd=parent_fd) is not None:
+            raise UnsafeExportDestinationError("Choose a new filename without existing SQLite sidecars.")
+
+
+def _target_signature(
+    filename: str,
+    *,
+    parent_fd: int | None = None,
+) -> tuple[object, ...] | None:
+    """Capture an existing ordinary target without following its final link."""
+    file_stat = _entry_stat(filename, parent_fd=parent_fd)
+    if file_stat is None:
+        return None
     if stat.S_ISLNK(file_stat.st_mode):
         raise UnsafeExportDestinationError(
             "Symbolic-link export destinations are not supported."
@@ -1048,9 +906,7 @@ def _stage_refers_to_protected_database(
     protected_files: ProtectedDatabaseFiles | None = None,
 ) -> bool:
     if protected_files is None:
-        protected_files = destination.protected_database_files.merged(
-            collect_protected_database_files(destination.owner)
-        )
+        protected_files = destination.current_protection()
     stage_database_identity = _stage_database_identity(stage_path, stage_stat)
     return (
         stage_database_identity is None
@@ -1096,6 +952,26 @@ def _verify_owned_stage(
         )
 
 
+def _verify_publication(
+    destination: ExportDestinationTransaction,
+    stage_path: str,
+    stage_name: str,
+    stage_identity: tuple[int, ...] | None,
+    *,
+    parent_fd: int | None,
+) -> None:
+    # Format validators and source observations may enter application code.
+    # Finish all callbacks before checking both names against one final view.
+    destination.validate(parent_fd=parent_fd)
+    protected = destination.current_protection()
+    _verify_owned_stage(
+        destination, stage_path, stage_name, stage_identity,
+        parent_fd=parent_fd, protected_files=protected,
+    )
+    destination.check_approved_target(protected, parent_fd=parent_fd)
+    destination.check_database_destination(parent_fd=parent_fd)
+
+
 def _replace_approved_target(
     destination: ExportDestinationTransaction,
     stage_path: str,
@@ -1104,20 +980,7 @@ def _replace_approved_target(
     *,
     parent_fd: int | None,
 ) -> None:
-    # Keep the target/protection check in the publication helper so no qPlot
-    # callback or format-specific code can sit between it and the rename.
-    destination.validate(parent_fd=parent_fd)
-    _verify_owned_stage(
-        destination,
-        stage_path,
-        stage_name,
-        stage_identity,
-        parent_fd=parent_fd,
-    )
-    if not destination.replacement_confirmed:
-        raise UnsafeExportDestinationError(
-            "Replacement of the existing export file was not confirmed."
-        )
+    _verify_publication(destination, stage_path, stage_name, stage_identity, parent_fd=parent_fd)
     if parent_fd is None:
         os.replace(stage_path, destination.filename)
     else:
@@ -1138,14 +1001,7 @@ def _publish_new_target(
     parent_fd: int | None,
 ) -> None:
     """Publish with atomic no-clobber semantics for an absent approval."""
-    destination.validate(parent_fd=parent_fd)
-    _verify_owned_stage(
-        destination,
-        stage_path,
-        stage_name,
-        stage_identity,
-        parent_fd=parent_fd,
-    )
+    _verify_publication(destination, stage_path, stage_name, stage_identity, parent_fd=parent_fd)
     try:
         if os.name == "nt":
             # Win32 rename is atomic and refuses an existing destination. It
@@ -1178,6 +1034,30 @@ def _publish_new_target(
         stage_identity,
         parent_fd=parent_fd,
     )
+
+
+def _verify_published_database(
+    destination: ExportDestinationTransaction,
+    stage_identity: tuple[int, ...] | None,
+    *,
+    parent_fd: int | None,
+) -> None:
+    """Fail closed if the new main or its siblings changed during publication."""
+    try:
+        _ensure_parent_is_unchanged(destination, parent_fd=parent_fd)
+        main = _entry_stat(destination.filename, parent_fd=parent_fd)
+        if (main is None or stage_identity is None or _stage_identity(main) != stage_identity
+                or not stat.S_ISREG(main.st_mode) or main.st_nlink != 1):
+            raise UnsafeExportDestinationError("The new database file changed during publication.")
+        _require_no_sqlite_sidecars(destination.filename, parent_fd=parent_fd)
+    except UnsafeExportDestinationError as error:
+        # A public main may already be in use or have changed again.
+        # A pathname unlink cannot be conditional on the identity we saw.
+        raise UnsafeExportDestinationError(
+            "Could not verify the standalone database after publication. "
+            "Do not open or share this copy. Leave the files in place and "
+            "export again under a different name."
+        ) from error
 
 
 def _unlink_owned_stage(

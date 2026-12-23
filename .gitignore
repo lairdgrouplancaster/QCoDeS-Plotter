@@ -22,3 +22,4 @@ build/
 dist/
 other/*
 site/
+/debug.log

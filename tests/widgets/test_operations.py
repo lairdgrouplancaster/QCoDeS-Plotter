@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -6,7 +7,13 @@ import numpy as np
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
-from qplot.tools.operation_registry import OperationValidationError, operation_specs_for
+from qplot.tools.operation_registry import (
+    COMMON_OPERATION_SPECS,
+    PLOT_OPERATION_SPECS,
+    OperationSpec,
+    OperationValidationError,
+    operation_specs_for,
+)
 from qplot.windows._widgets.operations import (
     draggableListWidget,
     operations_options_1d,
@@ -18,6 +25,14 @@ from qplot.windows._widgets.toolbar import QDock_context
 
 
 class OperationsPanelTestCase(unittest.TestCase):
+    def test_limits_reject_group_separators(self):
+        for spec in COMMON_OPERATION_SPECS:
+            row = rowItem(spec)
+            row.input.setText("1,000")
+            with self.assertRaises(OperationValidationError):
+                row.validated_output()
+            self.assertFalse(row.input.hasAcceptableInput())
+
     def _panel(self, panel_type):
         main = qtw.QMainWindow()
         main.oper_dock = QDock_context("Data operations", main)
@@ -152,6 +167,49 @@ class OperationsPanelTestCase(unittest.TestCase):
         self.assertIn("Subtract Row Mean", names)
         self.assertIn("Fill Below", names)
 
+    def test_registered_operations_have_unique_keys_and_reciprocal_pairs(self):
+        all_specs = [*COMMON_OPERATION_SPECS]
+        for surface, operations in PLOT_OPERATION_SPECS.items():
+            all_specs.extend(operations)
+            by_key = {spec.key: spec for spec in operation_specs_for(surface)}
+            for spec in by_key.values():
+                with self.subTest(surface=surface, key=spec.key):
+                    self.assertTrue(spec.key)
+                    self.assertIn(spec.derivative_axis, (None, "x", "y"))
+                    self.assertIn(spec.input_type, (None, Decimal, int))
+                    if spec.default != "":
+                        self.assertIsInstance(spec.default, spec.input_type)
+                    if spec.transposed_key is not None:
+                        other = by_key[spec.transposed_key]
+                        self.assertEqual(other.transposed_key, spec.key)
+                        self.assertEqual(other.input_type, spec.input_type)
+                        self.assertEqual(other.default, spec.default)
+        self.assertEqual(len(all_specs), len({spec.key for spec in all_specs}))
+
+    def test_label_changes_do_not_select_different_input_help(self):
+        main, panel = self._panel(operations_options_2d)
+        self.addCleanup(main.deleteLater)
+        original = self._option(panel, "Fill Below").operation_row
+        renamed = rowItem(replace(original.spec, name="Fill vertically"))
+        self.addCleanup(renamed.row_widget.deleteLater)
+        self.assertIn("down each column", renamed.input.toolTip())
+        self.assertEqual(renamed.input.toolTip(), original.input.toolTip())
+
+    def test_placeholder_text_cannot_change_the_default_or_make_a_required_input_optional(self):
+        main, panel = self._panel(operations_options_2d)
+        self.addCleanup(main.deleteLater)
+        fill = self._option(panel, "Fill Right")
+        fill.input.setChecked(True)
+        fill.operation_row.input.setPlaceholderText("1")
+        data = {"z": np.array([[1., np.nan, np.nan, 4.]])}
+        np.testing.assert_array_equal(panel.get_data()[0](data)["z"], [[1., 1., 1., 4.]])
+
+        limit = self._option(panel, "Limit Maximum")
+        limit.input.setChecked(True)
+        limit.operation_row.input.setPlaceholderText("42")
+        with self.assertRaisesRegex(OperationValidationError, "a value is required"):
+            panel.get_data()
+
     def test_invalid_integer_operation_input_is_reported(self):
         main, widget = self._panel(operations_options_2d)
         try:
@@ -189,7 +247,7 @@ class OperationsPanelTestCase(unittest.TestCase):
         finally:
             main.deleteLater()
 
-    def test_disabled_fill_discards_text_and_reuses_placeholder_default(self):
+    def test_disabled_fill_discards_text_and_reuses_registered_default(self):
         main, widget = self._panel(operations_options_2d)
         try:
             option = self._option(widget, "Fill Below")
@@ -252,7 +310,7 @@ class OperationsPanelTestCase(unittest.TestCase):
             (None, "", None, None, None, None),
         ):
             with self.subTest(input_type=input_type):
-                row = rowItem("Custom", None, input_type, default)
+                row = rowItem(OperationSpec("custom", "Custom", lambda data: data, input_type, default))
                 try:
                     row.restore_editor_value(edited)
                     self.assertEqual(row.output(), expected)
@@ -276,8 +334,8 @@ class OperationsPanelTestCase(unittest.TestCase):
                 option.input.setChecked(True)
                 if text is not None:
                     option.operation_row.input.setText(text)
-                option.operation_row._label.setText("A changed display label")
-            source._apply_generation = 7
+                option.set_label("A changed display label")
+            source.apply_but.click()
             # Restoration must also replace pre-existing enabled/hidden order.
             old = self._option(target, "Limit Minimum")
             old.input.setChecked(True)
@@ -297,7 +355,7 @@ class OperationsPanelTestCase(unittest.TestCase):
             self.assertEqual(self._option(target, "Limit Maximum").operation_row.input.text(),
                              "9007199254740993.125")
             self.assertEqual(self._option(target, "Fill Below").operation_row.input.text(), "")
-            self.assertEqual(target._apply_generation, 7)
+            self.assertEqual(target.capture_state().apply_generation, 1)
             self.assertFalse(self._option(target, "Limit Minimum").input.isChecked())
             self.assertEqual(target.capture_state(transpose=True), source.capture_state())
 

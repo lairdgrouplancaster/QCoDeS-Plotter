@@ -7,6 +7,8 @@ import pytest
 from pyqtgraph.exporters import CSVExporter
 
 from qplot.windows._heatmap_viewport import AxisRanges
+from qplot.windows._plot_publication import RefreshSkipped
+from qplot.windows._subplots import subplot2d
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.sql_heatmap import (
     assert_source_values,
@@ -57,6 +59,128 @@ def test_linked_heatmaps_reload_in_both_directions(tmp_path, monkeypatch):
             np.testing.assert_array_equal(exported.grid, driver.dataGrid)
             np.testing.assert_array_equal(exported.x, driver.axis_data["x"])
             np.testing.assert_array_equal(exported.y, driver.axis_data["y"])
+
+
+@pytest.mark.parametrize("change_axes", [False, True])
+def test_declined_cut_reuses_last_display_and_controls(tmp_path, monkeypatch, change_axes):
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=12, show=True, shaped=True) as (window, plot):
+        plot.show_hover_pixel_outline(0, 0)
+        plot.openSweep("h")
+        cut = window.windows[-1]
+        wait_for(lambda: cut._qplot_display_synchronized)
+        cut.spinBox.setValue(0.)
+        prior = cut._capture_line_csv(CSVExporter(cut.plot))
+        axes, grid, fixed = cut.axis_data, cut.dataGrid, cut.fixed_indep_data
+        options = cut.axis_options
+        updates = []
+        cut.trace_updated.connect(lambda: updates.append(cut.axis_options))
+
+        def decline(worker):
+            raise RefreshSkipped("deferred cut")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(cut.plot_state_overlay, "rendering", decline)
+            if change_axes:
+                cut.axis_dropdown["x"].setCurrentText(options["y"])
+            else:
+                cut.refresh_plot_data()
+            wait_for(lambda: not cut.worker.running)
+        assert cut.axis_data is axes and cut.dataGrid is grid and cut.fixed_indep_data is fixed
+        assert cut.axis_options == options and cut.picker.slider.isEnabled()
+        assert not updates and not cut.plot_retry_required
+        current = cut._capture_line_csv(CSVExporter(cut.plot))
+        np.testing.assert_array_equal(current.columns[1], prior.columns[1])
+        assert current.constants == prior.constants
+        cut.refresh_plot_data()
+        wait_for(lambda: not cut.worker.running)
+        assert updates == [options]
+
+
+@pytest.mark.parametrize("interruption", ["replace", "swap", "reject"])
+def test_interrupted_axis_change_keeps_cut_consistent(tmp_path, monkeypatch, interruption):
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=12, show=True, shaped=True) as (window, plot):
+        plot.show_hover_pixel_outline(0, 0)
+        plot.openSweep("v" if interruption == "swap" else "h")
+        cut = window.windows[-1]
+        wait_for(lambda: cut._qplot_display_synchronized)
+        cut.spinBox.setValue(0.)
+        original = cut.axis_options
+        interrupted = []
+        bounds = []
+
+        def interrupt(*args):
+            if not interrupted:
+                interrupted.append(cut.worker)
+                if interruption == "swap":
+                    cut.axis_dropdown["x"].setCurrentText(original["x"])
+                else:
+                    cut.load_data()
+
+        def observe():
+            slider = cut.picker.slider
+            if slider.isEnabled():
+                bounds.append((slider.maximum(), cut.fixed_indep_data.size))
+
+        cut.end_wait.connect(observe)
+        if interruption == "reject":
+            def reject(*args):
+                raise RuntimeError("rejected submission")
+
+            with monkeypatch.context() as fault:
+                fault.setattr(cut.threadPool, "start", reject)
+                cut.axis_dropdown["x"].setCurrentText(original["y"])
+                wait_for(lambda: cut.plot_retry_required)
+            cut.refresh_plot_data()
+            wait_for(lambda: not cut.worker.running)
+        else:
+            cut.line.sigPlotChanged.connect(interrupt)
+            cut.axis_dropdown["x"].setCurrentText(original["y"])
+            wait_for(lambda: interrupted and cut.worker is not interrupted[0] and not cut.worker.running)
+
+        assert bounds and all(maximum < size for maximum, size in bounds)
+        capture = cut._capture_line_csv(CSVExporter(cut.plot))
+        assert dict(capture.constants)["fixed_parameter"] == cut.fixed_indep == cut.axis_options["y"]
+        np.testing.assert_array_equal(capture.columns[1], cut.axis_data["y"])
+        cut.update_sweep_line(cut.sweep_id, cut.fixed_indep_data[-1])
+        assert cut.fixed_value == cut.fixed_indep_data[-1]
+
+
+def test_interrupted_cut_notifies_only_after_retry(tmp_path, monkeypatch):
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=12, show=True, shaped=True) as (window, plot):
+        plot.show_hover_pixel_outline(0, 0)
+        plot.openSweep("h")
+        cut = window.windows[-1]
+        wait_for(lambda: cut._qplot_display_synchronized)
+        cut.spinBox.setValue(0.)
+        slider = cut.picker.slider
+        slider.setValue(slider.maximum())
+        prior = cut._capture_line_csv(CSVExporter(cut.plot))
+        marker = plot.sweep_lines[cut.sweep_id]
+        previous_grid, options = cut.dataGrid, cut.axis_options
+        updates = []
+        cut.trace_updated.connect(lambda: updates.append(cut._capture_line_csv(CSVExporter(cut.plot))))
+
+        def interrupt(window):
+            raise RuntimeError("interrupted title update")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(subplot2d, "update_plot_title", interrupt)
+            cut.axis_dropdown["x"].setCurrentText(options["y"])
+            wait_for(lambda: cut.plot_retry_required)
+        assert cut.dataGrid is previous_grid and cut.axis_options == options
+        assert slider.isEnabled() and slider.value() == slider.maximum() > 0
+        assert marker.angle == 0 and marker.value() == cut.fixed_value
+        restored = cut._capture_line_csv(CSVExporter(cut.plot))
+        assert restored.constants == prior.constants
+        np.testing.assert_array_equal(restored.columns[1], prior.columns[1])
+        assert not updates
+        cut.axis_dropdown["x"].setCurrentText(options["y"])
+        wait_for(lambda: not cut.worker.running)
+        published, = updates
+        assert marker.angle == 90 and marker.value() == cut.fixed_value
+        assert slider.isEnabled() and slider.value() == 0
+        assert dict(published.constants)["fixed_parameter"] == options["x"]
+        np.testing.assert_array_equal(published.columns[1], cut.axis_data["y"])
 
 
 @pytest.mark.parametrize("side", ["h", "v"])

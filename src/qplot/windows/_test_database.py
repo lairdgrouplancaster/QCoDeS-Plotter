@@ -25,6 +25,7 @@ from qplot.datahandling.cloud_files import (
     prefetch_database_file_with_timeout,
 )
 from qplot.datahandling.file_identity import (
+    DatabaseInstance,
     canonical_database_path,
     database_instance,
     database_instances_differ,
@@ -203,6 +204,10 @@ class SyntheticDatabaseActionsMixin:
     """User-requested synthetic generation composed into the main window."""
 
     _test_database_generation_worker: TestDatabaseGenerationWorker | None
+
+    def protected_generation_instances(self) -> tuple[DatabaseInstance, ...]:
+        worker = self._test_database_generation_worker
+        return () if worker is None else (database_instance(worker.database_path),)
 
     @QtCore.pyqtSlot()
     def open_bundled_test_database_csv_folder(self):
@@ -499,6 +504,18 @@ class SyntheticDatabaseActionsMixin:
             progress.bar.setFormat(f"%v of %m {unit} complete")
             progress.bar.setValue(run_number - 1)
 
+    def _release_generation_worker(self) -> None:
+        self._test_database_generation_active = False
+        self._test_database_generation_worker = None
+
+    def shutdown_test_database_generation(self) -> None:
+        """Invalidate generation even when the worker cannot accept cancellation."""
+        worker = self._test_database_generation_worker
+        self._release_generation_worker()
+        self._release_database_generation_path()
+        if worker is not None:
+            worker.cancel()
+
     @QtCore.pyqtSlot(str, object, object, bool)
     def test_database_generation_finished(
         self,
@@ -508,8 +525,7 @@ class SyntheticDatabaseActionsMixin:
         publication_completed=False,
     ):
         """Apply the result of background test-database generation."""
-        self._test_database_generation_active = False
-        self._test_database_generation_worker = None
+        self._release_generation_worker()
 
         shutting_down = bool(
             getattr(self, "_shutdown_started", False)

@@ -8,15 +8,24 @@ from pathlib import Path
 import pytest
 from PyQt6 import QtCore, QtGui, QtTest, QtWidgets, sip
 
+from qplot.datahandling.file_identity import database_instance
+from qplot.datahandling.trusted_live_service import TrustedLiveReadService
+from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows._export_paths import (
     UnsafeExportDestinationError,
+    collect_protected_database_files,
     prepare_export_destination,
 )
 from tests.support.windows.export_tasks import (
     export_window as export_window,
 )
-from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    build_line_database,
+    trusted_database_artifact_state,
+    wait_for,
+)
 
 
 def _start(window, target, writer, **kwargs):
@@ -33,6 +42,61 @@ def _start(window, target, writer, **kwargs):
 
 def _assert_no_stage(target):
     assert not list(target.parent.glob(f".{target.name}.*"))
+
+
+def test_hidden_selection_protects_absent_sidecars_until_detached(export_window, tmp_path):
+    window, _ = export_window
+    source = tmp_path / "selection.data"
+    window.run_selection.attach_dataset(object(), DatasetKey(str(source), "guid"))
+    window.hide()
+    target = str(source) + "-wal"
+    with pytest.raises(UnsafeExportDestinationError, match="input database"):
+        prepare_export_destination(None, target)
+    window.run_selection.release_dataset()
+    assert prepare_export_destination(None, target).filename == target
+
+
+def test_retiring_reader_protects_source_until_reaped(export_window, tmp_path, monkeypatch):
+    window, _ = export_window
+    source = tmp_path / "retired.db"
+    build_line_database(source, 3, journal_mode="WAL")
+    before = trusted_database_artifact_state(source)
+    main = database_instance(source)
+    assert window.load_file(str(source))
+    wait_for(lambda: window.exportDatabaseAction.isEnabled())
+    with monkeypatch.context() as pending:
+        pending.setattr(TrustedLiveReadService, "wait_closed", lambda *_: False)
+        window.close_database()
+        assert main.identity in collect_protected_database_files(None).identities
+    wait_for(lambda: main.identity not in collect_protected_database_files(None).identities)
+    assert_database_artifacts_unchanged_except_trusted_shm(source, before)
+
+
+def test_queued_exports_keep_distinct_sources_through_cancellation(export_window, tmp_path):
+    window, _ = export_window
+    window.hide()
+    running, release = threading.Event(), threading.Event()
+
+    def block(path, *_args):
+        running.set()
+        assert release.wait(15)
+        return Path(path).write_bytes(b"done")
+
+    first = _start(window, tmp_path / "first.csv", block)
+    key = DatasetKey(str(tmp_path / "queued.db"), "guid", (1, 2), sidecar_identities=frozenset({(1, 3)}))
+    try:
+        wait_for(running.is_set)
+        task = _start(window, tmp_path / "queued.csv", lambda *_: True, source_keys=(key,))
+        before = collect_protected_database_files(None)
+        task.cancel()
+        assert before.identities.issuperset({(1, 2), (1, 3)})
+        assert (1, 3) in collect_protected_database_files(None).identities
+        wait_for(lambda: task.done)
+        assert (1, 3) not in collect_protected_database_files(None).identities
+        assert (1, 3) in before.identities
+    finally:
+        release.set()
+        wait_for(lambda: not first.manager.tasks)
 
 
 def test_separate_single_exports_keep_access_to_history(export_window, tmp_path):

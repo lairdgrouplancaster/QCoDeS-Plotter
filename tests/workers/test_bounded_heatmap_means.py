@@ -195,7 +195,8 @@ def test_exact_bin_recovery_checks_cancellation():
 
 def test_sql_failed_mean_repair_is_cancellable(tmp_path, monkeypatch):
     monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 3)
-    with finite_surface(tmp_path, np.full(4, 1e308), arrays=False) as dataset:
+    # Force overflow in a non-constant bin. Equal samples need no replay.
+    with finite_surface(tmp_path, np.array([1e308, 1.1e308] * 2), arrays=False) as dataset:
         worker = make_worker(dataset, force_sql_heatmap=True,
                              max_full_heatmap_points=4, max_heatmap_grid_cells=4)
 

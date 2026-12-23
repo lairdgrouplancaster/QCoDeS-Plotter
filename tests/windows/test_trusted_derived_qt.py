@@ -1912,6 +1912,48 @@ def test_unsupported_and_malformed_images_are_bounded_and_nonfatal(
     assert window.RunList.preview_updates[-1][1][0]["unsupported"] is True
 
 
+@pytest.mark.parametrize("failure", ["metadata", "viewer", "coordinator"])
+def test_shutdown_retains_derived_work_after_cleanup_failure(bound_bridge, monkeypatch, failure):
+    window, bridge, coordinator, _runs = bound_bridge
+    target, method = {
+        "metadata": (window.RunList, "set_metadata_loading"),
+        "viewer": (window.infoBox, "invalidate_trusted_snapshot"),
+        "coordinator": (coordinator, "close_async"),
+    }[failure]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("interrupted retirement")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, method, fail)
+        with pytest.raises(RuntimeError, match="interrupted retirement"):
+            bridge.shutdown()
+    assert bridge.background_active() or coordinator.joined
+    bridge.escalate_cleanup()
+    assert coordinator.closed and coordinator.joined
+    assert not bridge.background_active()
+
+
+def test_bridge_escalation_reaches_every_retiring_coordinator(bound_bridge, monkeypatch):
+    _, bridge, first, runs = bound_bridge
+    bridge.clear_database()
+    bridge.bind_database(first.database, runs, first.service)
+    second = _FakeCoordinator.created[-1]
+    bridge.shutdown()
+    calls = []
+
+    def fail():
+        calls.append("first")
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(first, "close_async", fail)
+    monkeypatch.setattr(second, "close_async", lambda: calls.append("second"))
+    diagnostics = bridge.escalate_cleanup()
+    assert calls == ["first", "second"]
+    assert any("cleanup failed" in line for line in diagnostics)
+    assert first.joined and second.joined
+
+
 @pytest.mark.timing
 def test_shutdown_is_prompt_and_disarms_timers_and_queued_publication(
     bound_bridge,

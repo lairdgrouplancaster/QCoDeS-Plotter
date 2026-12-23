@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass, fields
 from enum import Enum, auto
-from typing import Any
+from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from qplot.datahandling.complex_data import ComplexSamples
+    from qplot.tools.plot_result import PlotLoadResult
 
 from qplot.datahandling.qcodes_cache import (
     CacheParameterPublicationState,
     restore_cache_parameter_publication_state,
     snapshot_cache_parameter_publication_state,
 )
+
+
+class RefreshSkipped(Exception):
+    """Decline a candidate before drawing, keeping the last display and polling."""
 
 
 class PublicationOutcome(Enum):
@@ -22,34 +32,52 @@ class PublicationOutcome(Enum):
     DISCARDED = auto()
 
 
-@dataclass(frozen=True)
-class SavedPlotField:
-    name: str
-    present: bool
-    value: Any
+class Absent(Enum):
+    FIELD = auto()
 
 
-@dataclass(frozen=True)
-class PlotSnapshot:
-    """Shallow references preserve exact arrays and distinguish absent fields."""
+@dataclass(frozen=True, eq=False)
+class DisplaySamples:
+    """Use one schema to install a candidate and restore the last accepted buffers."""
 
-    fields: tuple[SavedPlotField, ...]
+    axis_data: dict[str, np.ndarray] | Absent
+    axis_param: dict[str, Any] | Absent
+    display_param: Any
+    complex_samples: ComplexSamples | None | Absent
+    dataGrid: np.ndarray | None | Absent
 
     @classmethod
-    def capture(cls, state: MutableMapping[str, Any], extra: tuple[str, ...]) -> PlotSnapshot:
-        names = (
-            "_live", "_qplot_display_synchronized", "_qplot_display_uses_direct_sql",
-            "axis_data", "axis_param", "dataGrid",
-            "display_param", "complex_samples", "last_ds_len",
-        ) + extra
-        return cls(tuple(SavedPlotField(name, name in state, state.get(name)) for name in names))
+    def capture(cls, state: Mapping[str, Any]) -> Self:
+        return cls(**{field.name: state.get(field.name, Absent.FIELD) for field in fields(cls)})
 
-    def restore(self, state: MutableMapping[str, Any]) -> None:
-        for field in self.fields:
-            if field.present:
-                state[field.name] = field.value
-            else:
+    @staticmethod
+    def from_result(result: PlotLoadResult, parameter: Any) -> DisplaySamples:
+        return DisplaySamples(
+            axis_data={axis: result.axis_data[axis] for axis in ("x", "y")},
+            axis_param={axis: result.axis_param[axis] for axis in ("x", "y")},
+            display_param=result.display_param if result.display_param is not None else parameter,
+            complex_samples=result.complex_samples,
+            dataGrid=result.dataGrid if result.dataGrid is not None else Absent.FIELD,
+        )
+
+    def install(self, state: MutableMapping[str, Any]) -> None:
+        # dataclasses.asdict would recursively copy the measurement arrays.
+        for field in fields(self):
+            value = vars(self)[field.name]
+            if value is Absent.FIELD:
                 state.pop(field.name, None)
+            else:
+                state[field.name] = value
+
+
+@dataclass(frozen=True, eq=False)
+class PlotSnapshot(DisplaySamples):
+    """The accepted display and the progress observations made at separate fences."""
+
+    last_ds_len: int | Absent
+    _live: bool | Absent
+    _qplot_display_synchronized: bool | Absent
+    _qplot_display_uses_direct_sql: bool | Absent
 
 
 @dataclass(eq=False)
@@ -63,6 +91,55 @@ class RefreshPublication:
     published_cache: CacheParameterPublicationState | None = None
     outcome: PublicationOutcome = PublicationOutcome.PENDING
     completing: bool = False
+    restore_renderer: Callable[[], None] | None = None
+
+
+T = TypeVar("T")
+
+
+class StagedDisplay(Generic[T]):
+    """An immutable candidate becomes exportable only when its publication commits."""
+
+    def __init__(self) -> None:
+        self._accepted: T | None = None
+        self._staged: tuple[RefreshPublication, T] | None = None
+
+    @property
+    def accepted(self) -> T | None:
+        # A preview or nested callback may run immediately after owner.commit().
+        self._settle()
+        return self._accepted
+
+    def _settle(self) -> None:
+        if self._staged is not None:
+            publication, candidate = self._staged
+            if publication.outcome is not PublicationOutcome.PENDING:
+                self._staged = None
+                if publication.outcome is PublicationOutcome.COMMITTED:
+                    self._accepted = candidate
+                elif publication.outcome is PublicationOutcome.RENDER_FAILED:
+                    self._accepted = None
+
+    @property
+    def rendering(self) -> T | None:
+        accepted = self.accepted
+        return self._staged[1] if self._staged else accepted
+
+    @property
+    def pending(self) -> bool:
+        """The renderer can see a candidate whose metadata is not yet accepted."""
+        self._settle()
+        return self._staged is not None
+
+    def stage(self, publication: RefreshPublication, candidate: T) -> None:
+        # Settle any prior commit even if no observer has read it yet.
+        self._settle()
+        if publication.outcome is PublicationOutcome.PENDING:
+            self._staged = publication, candidate
+
+    def clear(self) -> None:
+        self._accepted = None
+        self._staged = None
 
 
 class PlotPublicationOwner:
@@ -77,11 +154,26 @@ class PlotPublicationOwner:
         self.generation = 0
         self.current: RefreshPublication | None = None
 
+    def supersede(self, state: MutableMapping[str, Any]) -> None:
+        """Restore accepted buffers before a replacement can observe the candidate.
+
+        The new job owns this transition. Keep the valid shared cache, just
+        as a nested publication would, even if the new worker cannot start.
+        """
+        publication = self.current
+        if publication is not None:
+            publication.plot.install(state)
+            self.discard(publication.worker)
+            # Retire the transaction before a graphics update can emit signals.
+            if publication.restore_renderer is not None:
+                publication.restore_renderer()
+
     def begin(
         self, worker: Any, state: MutableMapping[str, Any], *,
-        cache: Any, parameter_name: str, extra_fields: tuple[str, ...] = (),
+        cache: Any, parameter_name: str, snapshot: type[PlotSnapshot] = PlotSnapshot,
     ) -> RefreshPublication:
-        plot = PlotSnapshot.capture(state, extra_fields)
+        self.supersede(state)
+        plot = snapshot.capture(state)
         try:
             prior_cache = (snapshot_cache_parameter_publication_state(cache, parameter_name)
                            if cache is not None else None)
@@ -89,8 +181,6 @@ class PlotPublicationOwner:
             # Partial test caches cannot receive the shared-cache mutation,
             # but their plot fields still need the same publication lifetime.
             prior_cache = None
-        if self.current is not None:
-            self.current.outcome = PublicationOutcome.DISCARDED
         self.generation += 1
         publication = RefreshPublication(worker, self.generation, cache, parameter_name, prior_cache, plot)
         self.current = publication
@@ -140,7 +230,7 @@ class PlotPublicationOwner:
                 publication.cache, publication.parameter_name,
                 publication.prior_cache, publication.published_cache,
             )
-        publication.plot.restore(state)
+        publication.plot.install(state)
         publication.outcome = PublicationOutcome.ROLLED_BACK
         self.current = None
         return True
@@ -149,7 +239,7 @@ class PlotPublicationOwner:
         publication = self.for_worker(worker)
         if publication is None or not self.owns(publication, current_worker):
             return False
-        publication.plot.restore(state)
+        publication.plot.install(state)
         state["_qplot_display_synchronized"] = False
         publication.outcome = PublicationOutcome.RENDER_FAILED
         self.current = None

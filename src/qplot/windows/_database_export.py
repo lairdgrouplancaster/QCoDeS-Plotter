@@ -5,7 +5,7 @@ import os
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.database_export import export_database_copy, require_source
-from qplot.datahandling.file_identity import SQLITE_SIDECAR_SUFFIXES
+from qplot.datahandling.file_identity import database_instances_differ
 from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._export_paths import (
@@ -15,11 +15,6 @@ from ._export_paths import (
 )
 from ._export_tasks import start_export_task
 from ._small_dialogs import confirm_action
-
-
-def _require_new_destination(filename):
-    if any(os.path.lexists(filename + suffix) for suffix in ("", *SQLITE_SIDECAR_SUFFIXES)):
-        raise ValueError("Choose a new filename without an existing database or SQLite sidecars.")
 
 
 def _choose_database_destination(window, title, suggested):
@@ -32,8 +27,7 @@ def _choose_database_destination(window, title, suggested):
             return None
         suggested = normalize_export_path(filename, ".db")
         try:
-            _require_new_destination(suggested)
-            return prepare_export_destination(window, suggested, existing_target_validator=_require_new_destination)
+            return prepare_export_destination(window, suggested, standalone_database=True)
         except (ValueError, OSError, UnsafeExportDestinationError) as error:
             if not confirm_action(window, "Choose a new database filename",
                                   f"{suggested}\n\n{error}", affirmative="Choose another name…"):
@@ -55,23 +49,29 @@ def export_database(window, *, selected=False):
     generation = window._database_load_generation
     live = getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE
     try:
-        require_source(instance)
+        instance = require_source(instance)
         stem = os.path.splitext(instance.logical_path)[0]
         destination = _choose_database_destination(window, title, stem + ("-selected.db" if selected else "-copy.db"))
         if destination is None:
             return
 
-        def validate():
+        def validate_source():
+            loaded = getattr(window, "_loaded_database_instance", None)
             if (generation != window._database_load_generation
-                    or instance != getattr(window, "_loaded_database_instance", None)):
+                    or database_instances_differ(instance, loaded)):
                 raise InterruptedError("The selected database changed during export.")
-            require_source(instance)
-            _require_new_destination(destination.filename)
+            # Compare both baselines against the same observation. The view
+            # may have accepted new sidecars since this export was requested.
+            observed = require_source(instance)
+            return require_source(loaded, observed=observed)
 
-        validate()
+        instance = validate_source()
 
         def write(filename, cancelled, progress):
-            return export_database_copy(
+            # The GUI calls validate_source only after this writer returns.
+            # Carry its accepted source, including the backup child's additions.
+            nonlocal instance
+            instance = export_database_copy(
                 filename, instance=instance, live=live,
                 cancelled=cancelled, progress=progress,
                 run_ids=run_ids,
@@ -80,7 +80,8 @@ def export_database(window, *, selected=False):
         start_export_task(
             window, title=(f"{len(run_ids)} selected runs" if selected else "Database copy")
             + f" · {os.path.basename(instance.logical_path)}",
-            destination=destination, writer=write, before_publish=validate,
+            destination=destination, writer=write, before_publish=validate_source,
+            source_keys=(instance,),
             on_success=lambda _result: window.show_status(
                 f"Exported standalone database copy: {destination.filename}", 8000,
             ),
