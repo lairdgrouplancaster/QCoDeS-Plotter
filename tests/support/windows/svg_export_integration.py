@@ -62,7 +62,7 @@ def real_plot(tmp_path, monkeypatch, request):
             plot.line.setPen(pg.mkPen("#e01020", width=3))
             plot.line.setSymbol("o")  # Qt 6.11 emits standalone Z in closed paths
             plot.line.setSymbolBrush("#e01020")
-            plot._ensure_trace_axis_viewboxes(top=True, right=True)
+            plot.ensure_axis_views(top=True, right=True)
             plot.plot.showAxis("top")
             plot.plot.showAxis("right")
             plot.plot.setLabel("top", "Secondary gate", units="V")

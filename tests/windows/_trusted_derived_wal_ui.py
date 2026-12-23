@@ -42,7 +42,7 @@ def _process_until(predicate, timeout: float = 30.0) -> None:
 def _bridge_complete(window, guid: str) -> bool:
     bridge = window._trusted_derived_bridge
     return bool(
-        guid in bridge._metadata_by_guid
+        bridge.derived_metadata(guid) is not None
         and window.RunList.run_preview_is_ready(guid)
         and guid in window.infoBox.preview.cache
     )

@@ -38,6 +38,16 @@ class _TraceDefaultsConfig:
         }[key]
 
 
+class _TraceAxes(Plot1DTraceMixin, PlotAxisScalingMixin, qtw.QMainWindow):
+    operation_kind = "plot1d"
+
+    def _heatmap_overlay_range_changed(self):
+        pass
+
+    def _view_range_changed_programmatically(self):
+        pass
+
+
 class SnapToTraceTestCase(unittest.TestCase):
     def setUp(self):
         # These focused axis/style tests use partial window hosts without the
@@ -1001,7 +1011,8 @@ class SnapToTraceTestCase(unittest.TestCase):
                     )
 
         class Host(Plot1DTraceMixin, BaseWindow):
-            pass
+            def refresh_auto_ranges(self):
+                pass
 
         class SecondaryLine:
             def __init__(self, parent, source):
@@ -1332,7 +1343,11 @@ class SnapToTraceTestCase(unittest.TestCase):
             def setZValue(self, _value):
                 pass
 
-        window = plot1d.__new__(plot1d)
+        class Labels(Plot1DTraceMixin):
+            def refresh_auto_ranges(self):
+                pass
+
+        window = Labels()
         window.config = None
         window.plot = Plot()
         window.label = "main"
@@ -1362,12 +1377,8 @@ class SnapToTraceTestCase(unittest.TestCase):
         )()
         secondary = Line(source)
         window.lines = {"main": window.line, "secondary": secondary}
-        window._trace_styles = {
-            "main": window._initial_trace_style(),
-            "secondary": window._initial_trace_style(),
-            }
-
-        window._apply_trace_style("secondary", secondary)
+        window.set_trace_style("main", TraceStyle())
+        window.set_trace_style("secondary", TraceStyle())
         self.assertFalse(window.plot.axes["right"].show_values)
         self.assertEqual(window.plot.axes["right"].label, ("", ""))
         self.assertFalse(window.plot.axes["top"].show_values)
@@ -1384,7 +1395,7 @@ class SnapToTraceTestCase(unittest.TestCase):
         self.assertEqual(window.plot.axes["right"].label, ("", ""))
 
         window._set_trace_y_axis("main", "Right")
-        self.assertEqual(window._trace_styles["main"].y_axis, "Right")
+        self.assertEqual(window.trace_style("main").y_axis, "Right")
         self.assertEqual(window.line.side, "right")
         self.assertTrue(window.plot.axes["right"].show_values)
         self.assertEqual(window.plot.axes["right"].label, ("Conductance", "S"))
@@ -1395,32 +1406,21 @@ class SnapToTraceTestCase(unittest.TestCase):
         self.assertEqual(window.line.side, "left")
         self.assertFalse(window.plot.axes["right"].show_values)
 
-        window._trace_styles["secondary"].x_axis = "Top"
-        window._apply_trace_style("secondary", secondary)
+        window.set_trace_style("secondary", TraceStyle(x_axis="Top"))
         self.assertTrue(window.plot.axes["top"].show_values)
         self.assertEqual(window.plot.axes["top"].label, ("Gate voltage", "V"))
 
-        window._trace_styles["secondary"].x_axis = "Bottom"
-        window._apply_trace_style("secondary", secondary)
+        window.set_trace_style("secondary", TraceStyle())
         self.assertFalse(window.plot.axes["top"].show_values)
         self.assertEqual(window.plot.axes["top"].label, ("", ""))
 
     def test_top_trace_has_independent_autoscaled_horizontal_viewbox(self):
-        class Host(Plot1DTraceMixin, PlotAxisScalingMixin, qtw.QMainWindow):
-            def _view_range_changed_programmatically(self):
-                pass
-
-        host = Host()
+        host = _TraceAxes()
         host.widget = pg.GraphicsLayoutWidget()
         host.vb = custom_viewbox()
         host.vb.setDefaultPadding(0)
         host.plot = host.widget.addPlot(viewBox=host.vb)
         host.vb.setParent(host.plot)
-        host.right_vb = None
-        host.top_vb = None
-        host.top_right_vb = None
-        host._axis_scale_controls = {}
-        host._axis_scale_custom_auto_axes = set()
         host.label = "blue"
         host.param = type("Param", (), {"name": "conductance"})()
         host.axis_param = {
@@ -1434,16 +1434,11 @@ class SnapToTraceTestCase(unittest.TestCase):
         green = host.plot.plot(x=[-10.0, 10.0], y=[-3.0, 4.0])
         host.line = blue
         host.lines = {"blue": blue, "green": green}
-        host._trace_styles = {
-            "blue": host._initial_trace_style(),
-            "green": host._initial_trace_style(),
-        }
-        host._trace_styles["green"].x_axis = "Top"
-
         try:
-            host._apply_trace_style("green", green)
+            host.set_trace_style("blue", TraceStyle())
+            host.set_trace_style("green", TraceStyle(x_axis="Top"))
             host.vb.autoRange()
-            host._refresh_top_axis_auto_range()
+            host.refresh_auto_ranges()
 
             bottom_range = host.vb.viewRange()[0]
             top_range = host.top_vb.viewRange()[0]
@@ -1459,9 +1454,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             self.assertLessEqual(left_range[0], -3.0)
             self.assertGreaterEqual(left_range[1], 4.0)
 
-            host._trace_styles["green"].y_axis = "Right"
-            host._apply_trace_style("green", green)
-            host._refresh_top_axis_auto_range()
+            host.set_trace_style("green", TraceStyle(x_axis="Top", y_axis="Right"))
+            host.refresh_auto_ranges()
             top_right_range = host.top_vb.viewRange()[0]
             left_only_range = host.vb.viewRange()[1]
             right_range = host.right_vb.viewRange()[1]
@@ -1475,7 +1469,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             self.assertLessEqual(right_range[0], -3.0)
             self.assertGreaterEqual(right_range[1], 4.0)
 
-            host._axis_scale_custom_auto_axes.clear()
+            host.disable_axes_autoscale()
             host.vb.setXRange(-1.0, 1.0, padding=0)
             host.vb.setYRange(-0.1, 0.1, padding=0)
             host.top_vb.setXRange(-1.0, 1.0, padding=0)
@@ -1498,24 +1492,18 @@ class SnapToTraceTestCase(unittest.TestCase):
             host.widget.deleteLater()
 
     def test_axis_swap_moves_a_right_secondary_trace_to_the_top_viewbox(self):
-        class Host(Plot1DTraceMixin, qtw.QMainWindow):
-            pass
-
         class Param:
             def __init__(self, name, label, unit):
                 self.name = name
                 self.label = label
                 self.unit = unit
 
-        host = Host()
+        host = _TraceAxes()
         host.widget = pg.GraphicsLayoutWidget()
         host.vb = custom_viewbox()
         host.vb.setDefaultPadding(0)
         host.plot = host.widget.addPlot(viewBox=host.vb)
         host.vb.setParent(host.plot)
-        host.right_vb = None
-        host.top_vb = None
-        host.top_right_vb = None
 
         gate = Param("gate", "Gate voltage", "V")
         conductance = Param("conductance", "Conductance", "S")
@@ -1535,26 +1523,21 @@ class SnapToTraceTestCase(unittest.TestCase):
         )()
         secondary.choose_from = ("x", "y")
         host.lines = {host.label: host.line, "secondary": secondary}
-        host._trace_styles = {
-            host.label: host._initial_trace_style(),
-            "secondary": host._initial_trace_style(order=1),
-        }
-        host._trace_styles["secondary"].y_axis = "Right"
-
         try:
-            host._apply_trace_style("secondary", secondary)
+            host.set_trace_style(host.label, TraceStyle())
+            host.set_trace_style("secondary", TraceStyle(y_axis="Right", order=1))
             self.assertIs(secondary.getViewBox(), host.right_vb)
 
             host._transpose_trace_axis_assignments()
 
-            self.assertEqual(host._trace_styles["secondary"].x_axis, "Top")
-            self.assertEqual(host._trace_styles["secondary"].y_axis, "Left")
+            self.assertEqual(host.trace_style("secondary").x_axis, "Top")
+            self.assertEqual(host.trace_style("secondary").y_axis, "Left")
             self.assertIs(secondary.getViewBox(), host.top_vb)
 
             host._transpose_trace_axis_assignments()
 
-            self.assertEqual(host._trace_styles["secondary"].x_axis, "Bottom")
-            self.assertEqual(host._trace_styles["secondary"].y_axis, "Right")
+            self.assertEqual(host.trace_style("secondary").x_axis, "Bottom")
+            self.assertEqual(host.trace_style("secondary").y_axis, "Right")
             self.assertIs(secondary.getViewBox(), host.right_vb)
         finally:
             host.deleteLater()
@@ -1562,6 +1545,8 @@ class SnapToTraceTestCase(unittest.TestCase):
 
     def test_main_plot_gestures_update_top_x_and_right_y_once(self):
         class MainViewBox:
+            drag_axis = None
+
             def sceneBoundingRect(self):
                 return QtCore.QRectF(1.0, 2.0, 300.0, 200.0)
 
@@ -1580,7 +1565,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             def mouseDragEvent(self, event, axis=None):
                 self.drags.append((event, axis))
 
-        host = Plot1DTraceMixin.__new__(Plot1DTraceMixin)
+        host = PlotAxisScalingMixin()
+        host.operation_kind = "plot1d"
         host.vb = MainViewBox()
         host.right_vb = OverlayViewBox()
         host.top_vb = OverlayViewBox()
@@ -1602,19 +1588,19 @@ class SnapToTraceTestCase(unittest.TestCase):
 
         host.right_vb.drags.clear()
         host.top_vb.drags.clear()
-        host.vb._main_moved_axis = 0
+        host.vb.drag_axis = 0
         host.updateViews(drag)
         self.assertEqual(host.right_vb.drags, [])
         self.assertEqual(host.top_vb.drags, [(drag, 0)])
 
         host.top_vb.drags.clear()
-        host.vb._main_moved_axis = 1
+        host.vb.drag_axis = 1
         host.updateViews(drag)
         self.assertEqual(host.right_vb.drags, [(drag, 1)])
         self.assertEqual(host.top_vb.drags, [])
 
     def test_failed_secondary_construction_rolls_back_dataset_and_picker(self):
-        class Host(Plot1DTraceMixin, qtw.QMainWindow):
+        class Host(_TraceAxes):
             make_ds = QtCore.pyqtSignal(object)
             remove_dataset = QtCore.pyqtSignal(object)
 
@@ -1667,7 +1653,11 @@ class SnapToTraceTestCase(unittest.TestCase):
         retained = []
         released = []
         try:
-            host.right_vb = object()
+            host.widget = pg.GraphicsLayoutWidget()
+            host.setCentralWidget(host.widget)
+            host.vb = custom_viewbox()
+            host.plot = host.widget.addPlot(viewBox=host.vb)
+            host.vb.setParent(host.plot)
             host.mergable = [source]
             host.option_boxes = [box]
             host.lines = {}
@@ -2868,7 +2858,7 @@ class SnapToTraceTestCase(unittest.TestCase):
 
             end_wait = EndWait()
 
-        class Host(Plot1DTraceMixin, qtw.QMainWindow):
+        class Host(_TraceAxes):
             make_ds = QtCore.pyqtSignal([object])
             remove_dataset = QtCore.pyqtSignal([object])
             get_mergables = QtCore.pyqtSignal()

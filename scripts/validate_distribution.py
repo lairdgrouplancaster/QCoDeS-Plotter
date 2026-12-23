@@ -2334,7 +2334,7 @@ def exercise_stage5c_qt_bridge(service, record):
         bridge.select_run(guid)
         process_until(
             lambda: (
-                guid in bridge._metadata_by_guid
+                bridge.derived_metadata(guid) is not None
                 and bridge._selected_detail_publication is not None
                 and bridge._selected_detail_publication.run_guid == guid
                 and window.RunList.run_preview_is_ready(guid)
@@ -2361,11 +2361,12 @@ def exercise_stage5c_qt_bridge(service, record):
         return tuple(signature)
 
     def ui_snapshot():
-        metadata = dict(bridge._metadata_by_guid[guid])
-        run_fields = dict(metadata["run_fields"])
+        metadata = bridge.derived_metadata(guid)
+        assert metadata is not None
+        run_fields = dict(metadata.fields["run_fields"])
         return (
             run_fields["result_count"],
-            tuple(parameter.name for parameter in bridge._parameters_by_guid[guid]),
+            tuple(parameter.name for parameter in metadata.parameters),
             window.RunList.run_preview_is_ready(guid),
             image_signature(window.infoBox.preview.cache[guid]),
         )
@@ -2496,7 +2497,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
         result = original_metadata(bridge, publication, run_id, guid, payload)
         exact_guid = str(guid or "")
         if (
-            exact_guid in bridge._metadata_by_guid
+            bridge.derived_metadata(exact_guid) is not None
             and exact_guid not in metadata_order
         ):
             metadata_order.append(exact_guid)
@@ -2536,9 +2537,8 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
                 message[:256] if isinstance(message, str) else type(message).__name__
                 for message in messages
             ]
-            state["retired_services"] = len(
-                attributes.get("_retired_trusted_read_services", ())
-            )
+            retirement = attributes.get("reader_retirement")
+            state["retired_services"] = len(retirement.services) if retirement is not None else 0
             bridge = attributes.get("_trusted_derived_bridge")
             bridge_attributes = vars(bridge) if bridge is not None else {}
             state["bridge"] = {
@@ -2628,7 +2628,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
 
     def bridge_complete(bridge, guid):
         return bool(
-            guid in bridge._metadata_by_guid
+            bridge.derived_metadata(guid) is not None
             and window.RunList.run_preview_is_ready(guid)
             and guid in window.infoBox.preview.cache
         )
@@ -3083,7 +3083,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
 
         process_until(
             lambda: (
-                selected_guid in bridge._metadata_by_guid
+                bridge.derived_metadata(selected_guid) is not None
                 and bridge._detail_display_guid == selected_guid
                 and bridge._selected_detail_publication is not None
                 and window.RunList.run_preview_is_ready(selected_guid)
@@ -3092,8 +3092,8 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
             ),
             timeout=90.0,
         )
-        assert visible_guid not in bridge._metadata_by_guid, metadata_order
-        assert remaining_guid not in bridge._metadata_by_guid, metadata_order
+        assert bridge.derived_metadata(visible_guid) is None, metadata_order
+        assert bridge.derived_metadata(remaining_guid) is None, metadata_order
         assert metadata_order[0] == selected_guid
         assert window.infoBox.preview.current_guid == selected_guid
         selected_value_dialog = assert_selected_exact_values()
@@ -3211,7 +3211,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
                 window._shutdown_ready
                 and not window._shutdown_started
                 and not window._trusted_derived_bridge.background_active()
-                and not window._retired_trusted_read_services
+                and not window.reader_retirement.services
             ),
             timeout=45.0,
         )
@@ -3220,7 +3220,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
         assert window._shutdown.state.final_diagnostics == ()
         assert window._trusted_read_service is None
         assert not window._pending_trusted_read_services
-        assert not window._retired_trusted_read_services
+        assert not window.reader_retirement.services
         assert active_service.closed
         closed_liveness = active_service.liveness()
         assert closed_liveness.closed
@@ -3245,7 +3245,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
                     process_until(
                         lambda: (
                             not window._trusted_derived_bridge.background_active()
-                            and not window._retired_trusted_read_services
+                            and not window.reader_retirement.services
                         ),
                         timeout=45.0,
                     )

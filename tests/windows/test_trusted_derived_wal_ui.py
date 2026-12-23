@@ -381,7 +381,7 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
             _process_until(lambda: first_item.run_metadata.get("result_count") == 26)
             _process_until(
                 lambda: (
-                    window._trusted_derived_bridge._metadata_by_guid[first_guid][
+                    bridge.derived_metadata(first_guid).fields[
                         "result_count"
                     ]
                     == 26
@@ -409,7 +409,7 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
             _process_until(
                 lambda: bool(
                     dict(
-                        window._trusted_derived_bridge._metadata_by_guid[first_guid][
+                        bridge.derived_metadata(first_guid).fields[
                             "run_fields"
                         ]
                     ).get("is_completed")
@@ -451,7 +451,7 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
             supervisor = window._trusted_read_service._required_supervisor()
             _process_until(lambda: not supervisor.resource_liveness().active_job)
             prior_incarnation = supervisor.incarnation
-            prior_metadata = bridge._metadata_by_guid[first_guid]
+            prior_metadata = bridge.derived_metadata(first_guid)
             publication_before_restart = bridge._selected_detail_publication
             assert publication_before_restart is not None
             assert any(
@@ -465,7 +465,7 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
             assert window.infoBox._full_value_dialog is None
             assert coordinator.snapshot().generation > generation
             _process_until(
-                lambda: bridge._metadata_by_guid.get(first_guid) is not prior_metadata
+                lambda: bridge.derived_metadata(first_guid) is not prior_metadata
             )
             _process_until(
                 lambda: (
@@ -504,7 +504,7 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
                     == logical_database_path(second_path)
                 )
             )
-            assert first_guid not in bridge._metadata_by_guid
+            assert bridge.derived_metadata(first_guid) is None
             assert all(
                 value.text not in {expected_run_description, measurement_exception}
                 for value in window.infoBox._trusted_full_values.values()
@@ -545,7 +545,7 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
             _process_until(
                 lambda: (
                     not window._trusted_derived_bridge.background_active()
-                    and not window._retired_trusted_read_services
+                    and not window.reader_retirement.services
                 ),
                 timeout=30.0,
             )

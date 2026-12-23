@@ -105,7 +105,7 @@ def show_information(window, dialogs):
     path = Path(window.fileTextbox.text())
     before = _artifact_state(path)
     window.databaseInfoButton.click()
-    wait_for(lambda: not window._database_info_active)
+    wait_for(lambda: not window.database_info_active)
     assert len(dialogs) == count + 1
     after = _artifact_state(path)
     if before["-wal"] is not None:
@@ -210,7 +210,7 @@ def test_pending_info_is_cancellable_and_stale_results_are_discarded(
         assert window.fileTextbox.text().lower() == str(other).lower()
     else:
         window.close()
-    wait_for(lambda: not window._database_info_active)
+    wait_for(lambda: not window.database_info_active)
     assert request.cancelled
     window.database_info_finished(old_generation, old_path, [("Runs", "999")], None)
     assert dialogs == [] and errors == []
@@ -235,7 +235,7 @@ def test_request_failure_clears_busy_state_and_allows_retry(
     original_submit = service.submit_database_info
     monkeypatch.setattr(service, "submit_database_info", lambda **_kwargs: request)
     window.databaseInfoButton.click()
-    wait_for(lambda: not window._database_info_active)
+    wait_for(lambda: not window.database_info_active)
     assert dialogs == [] and len(errors) == 1
     monkeypatch.setattr(service, "submit_database_info", original_submit)
     assert show_information(window, dialogs)["Runs"] == "1"
@@ -257,7 +257,7 @@ def test_actual_broker_deadline_clears_busy_state_and_allows_retry(
         pending.setattr(TrustedMetadataQueryAdapter, "database_info", delayed_info)
         pending.setattr(actions, "monotonic", lambda: time.monotonic() - 9.9)
         window.databaseInfoButton.click()
-        wait_for(lambda: not window._database_info_active)
+        wait_for(lambda: not window.database_info_active)
     assert dialogs == [] and len(errors) == 1
     assert "deadline" in errors[0][2].lower() or "expired" in errors[0][2].lower()
     assert window._database_info_worker is None
@@ -271,7 +271,7 @@ def test_missing_trusted_service_does_not_fall_back(loaded_live_window, monkeypa
     window.databaseInfoButton.click()
     assert len(errors) == 1
     assert "trusted reader session is unavailable" in errors[0][2]
-    assert dialogs == [] and not window._database_info_active
+    assert dialogs == [] and not window.database_info_active
     monkeypatch.setattr(window, "_trusted_read_service", service)
 
 
@@ -299,7 +299,7 @@ def test_snapshot_fallback_info_and_original_report(tmp_path, monkeypatch):
         wait_for(lambda: not window._database_load_active)
         assert window._database_access_mode == "snapshot_fallback"
         window.databaseInfoButton.click()
-        wait_for(lambda: not window._database_info_active)
+        wait_for(lambda: not window.database_info_active)
         assert dialogs[-1]["Runs"] == "1" and errors == []
         assert dialogs[-1]["Access mode"] == "Protected snapshot"
         assert "Runs: 1" in database_module.database_info_report(str(path))

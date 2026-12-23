@@ -1,20 +1,18 @@
 """Arrange refresh ownership on focused window doubles."""
 
 
-class RefreshObservations:
-    from qplot.windows._database_actions import DatabaseActionsMixin as _Actions
+from qplot.windows._database_actions import DatabaseActionsMixin
+from tests._database_load_fakes import AvailabilityRecorder
 
-    _database_refresh_generation = _Actions._database_refresh_generation
-    _database_refresh_active = _Actions._database_refresh_active
-    _database_refresh_pending = _Actions._database_refresh_pending
-    _database_refresh_worker = _Actions._database_refresh_worker
-    _database_refresh_instance = _Actions._database_refresh_instance
-    _database_refresh_staged_new_runs = _Actions._database_refresh_staged_new_runs
-    _database_refresh_publication_active = _Actions._database_refresh_publication_active
+
+class RefreshObservations(DatabaseActionsMixin, AvailabilityRecorder):
+    """Use the real publication methods and observations on focused doubles."""
+
+    _shutdown_started = False
+    _shutdown_ready = False
 
 
 def seed_refresh(owner, **values):
-    from qplot.windows._database_actions import DatabaseActionsMixin
     from qplot.windows._database_refresh_controller import RefreshSession
     from tests.support.fences import advance_to
 

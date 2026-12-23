@@ -21,7 +21,7 @@ def test_csv_suggestions_use_captured_id_for_qcodes(style, tmp_path):
         config=cfg,
         fileTextbox=SimpleNamespace(text=lambda: str(tmp_path / "data.db")),
         RunList=SimpleNamespace(
-            _item_for_guid=lambda guid: SimpleNamespace(run_metadata=metadata),
+            metadata_for_guid=lambda guid: dict(metadata),
             run_id_for_guid=lambda guid: 7,
         ),
         _safe_filename=lambda name: name,
@@ -50,5 +50,5 @@ def test_missing_metadata_preserves_current_suggestion():
     {"measure_parameters": ["sensor"], "parameters_truncated": True},
 ])
 def test_unavailable_numbered_channel_uses_ordinal_filename(metadata):
-    window = SimpleNamespace(_run_metadata_for_id=lambda _run_id: metadata)
+    window = SimpleNamespace(RunList=SimpleNamespace(metadata_for_id=lambda _run_id: metadata))
     assert _filename_names(window, None, 1, 7) == ("measurement_1",)

@@ -24,6 +24,7 @@ from qplot.windows.plot2d import plot2d
 from tests._plot_results import capture_fake_plot_result
 from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 from tests.support.windows.dataset_registry import registry_for
+from tests.support.windows.run_actions import RunActionHost
 
 
 def test_unknown_main_identity_is_compatible_only_while_absent(tmp_path):
@@ -697,11 +698,10 @@ def test_first_sidecars_are_promoted_into_plot_and_holder_key(tmp_path, qapplica
 
     dataset = type("Dataset", (), {"guid": "run-guid"})()
 
-    class Harness(PlotActionsMixin):
+    class Harness(RunActionHost, PlotActionsMixin):
         def __init__(self):
             self.dataset_holder = registry_for(self, {initial_key: dataset})
             self.dataset_holder.release(initial_key, lambda: 60)
-            self._plot_target_dataset_key = initial_key
             self.recoveries = []
             self.statuses = []
 
@@ -715,7 +715,7 @@ def test_first_sidecars_are_promoted_into_plot_and_holder_key(tmp_path, qapplica
     Path(f"{database_path}-wal").write_bytes(b"first WAL")
     Path(f"{database_path}-shm").write_bytes(b"first SHM")
 
-    bound_key = harness._accepted_plot_target_key(dataset)
+    bound_key = harness._bind_plot_dataset_key(initial_key)
 
     assert bound_key is not None
     assert bound_key.sidecar_identities == database_sidecar_identities(database_path)
@@ -748,7 +748,7 @@ def csv_sidecar_window(tmp_path, monkeypatch):
     window.recoveries = []
     window.statuses = []
     window.errors = []
-    monkeypatch.setattr(window, "_reload_if_database_instance_changed",
+    monkeypatch.setattr(window, "reload_if_database_instance_changed",
                         lambda path: window.recoveries.append(path))
     monkeypatch.setattr(window, "show_status", lambda *args: window.statuses.append(args))
     monkeypatch.setattr(window, "show_error", lambda *args: window.errors.append(args))

@@ -95,6 +95,6 @@ def _launch(window, route):
 
 
 def _drain(window):
-    wait_for(lambda: not getattr(window, "_trusted_plot_pending", ())
+    wait_for(lambda: not window.plot_launches.pending
              and all(hasattr(plot, "axis_data") and not plot.worker.running
                      for plot in window.windows))

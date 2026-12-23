@@ -32,7 +32,7 @@ def test_plot_settings_pages_preview_and_restore_axis_edits(mixed_plot):
     editor = plot._axis_scale_dialog
     assert editor is plot._plot_appearance_dialog and editor.pages.currentWidget() is editor.axes_page
     controls = plot._axis_scale_controls["x"]
-    initial = plot._capture_axis_settings("x")
+    initial = plot.capture_axis_settings("x")
     controls.invertCheck.click()
     controls.mouseCheck.click()
     controls.manualRadio.click()
@@ -48,7 +48,7 @@ def test_plot_settings_pages_preview_and_restore_axis_edits(mixed_plot):
     plot.open_plot_appearance_dialog()
     assert editor.pages.currentIndex() == 0
     editor.reject()
-    restored = plot._capture_axis_settings("x")
+    restored = plot.capture_axis_settings("x")
     assert controls.rangeEntry.state.lock is None
     assert restored.mouse == initial.mouse and restored.inverted == initial.inverted
     assert restored.auto == initial.auto and restored.filtered_auto == initial.filtered_auto
@@ -60,7 +60,7 @@ def test_plot_settings_pages_preview_and_restore_axis_edits(mixed_plot):
     keep.setFocus()
     QtTest.QTest.keyClick(keep, QtCore.Qt.Key.Key_Return)
     assert not editor.isVisible()
-    assert plot._capture_axis_settings("x").inverted != initial.inverted
+    assert plot.capture_axis_settings("x").inverted != initial.inverted
 
 
 def test_keep_changes_returns_to_invalid_range(mixed_plot, qapplication):
@@ -297,14 +297,14 @@ def test_cancel_heatmap_axis_move_preserves_linked_zoom_and_lock(mixed_plot, act
     dialog = plot.open_plot_appearance_dialog()
     dialog.table.selectRow(0)
     dialog.heatmap_controls.x_axis.setCurrentText("Top")
-    assert plot._axis_scale_axis_is_used("x2")
+    assert plot.uses_axis("x2")
     if action == "move-back":
         dialog.heatmap_controls.x_axis.setCurrentText("Bottom")
     if action == "navigate-peer":
         peer.vb.setXRange(2, 5, padding=0)
     dialog.reject()
     qtw.QApplication.processEvents()
-    assert plot._axis_scale_axis_is_used("x") and not plot._axis_scale_axis_is_used("x2")
+    assert plot.uses_axis("x") and not plot.uses_axis("x2")
     assert plot.vb.linkedView(0) is peer.vb
     expected = [2, 5] if action == "navigate-peer" else [1, 7]
     assert peer.vb.viewRange()[0] == expected
@@ -334,11 +334,11 @@ def test_cancel_restores_axes_changed_by_a_heatmap_preview(mixed_plot):
     else:
         dialog.table.selectRow(0)
         dialog.heatmap_controls.x_axis.setCurrentText("Top")
-        assert plot._axis_scale_axis_is_used("x2")
+        assert plot.uses_axis("x2")
     dialog.reject()
 
-    assert plot._axis_scale_axis_is_used("x")
-    assert not plot._axis_scale_axis_is_used("x2")
+    assert plot.uses_axis("x")
+    assert not plot.uses_axis("x2")
     state = plot._axis_range_state("x")
     assert state.limits == pytest.approx((0.5, 10))
     assert not state.automatic and state.lock == "min" and state.held == 0.5

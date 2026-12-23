@@ -74,7 +74,7 @@ def test_generation_start_failure_restores_loaded_view(tmp_path, monkeypatch, fa
                 scoped.setattr(window.testDatabaseGenerationThreadPool, "start", fail)
             assert not window.generate_test_database_from_csv()
 
-        wait_for(lambda: idle() and window._test_database_replacement_state is None)
+        wait_for(lambda: idle() and window.database_generation.replacement is None)
         assert errors == [(
             "Test Database Generation Failed", "Could not generate the test database.",
             f"injected {failure_stage} failure",
@@ -84,9 +84,9 @@ def test_generation_start_failure_restores_loaded_view(tmp_path, monkeypatch, fa
         assert window.measurementBox.text() == "signal"
         assert window._loaded_database_instance == accepted_instance
         assert not replacement_wal_is_quarantined(database_path)
-        assert not window._test_database_generation_active
-        assert window._test_database_generation_worker is None
-        assert not window._database_generation_transaction_blocks_path(database_path)
+        assert not window.database_generation.active
+        assert window.database_generation.worker is None
+        assert window.database_generation_read_allowed(database_path, notify=False)
         assert window.generateTestDatabaseAction.isEnabled()
         assert window.monitor.isActive()
         assert window.monitor.interval() == 2400

@@ -80,6 +80,15 @@ modules are in the configured mypy check. Startup failures cancel the pending
 worker, retire its reader and restore the controls. Callbacks must match the
 generation, path and worker; cancellation also invalidates queued retries.
 
+`_reader_retirement.py` owns displaced trusted readers. The window detaches the
+committed reader and takes pending readers from the load controller before
+requesting closure. Ordinary switches keep readers needed by `DatasetRegistry`,
+including plots still under construction. Forced closure overrides retention.
+The reaper retries failed close requests independently and holds each reader
+until `wait_closed(0)` confirms actual thread exit. Export protection and
+shutdown read immutable membership snapshots. A cleanup failure cannot keep
+the old view visible or erase another reader from the inventory.
+
 `_database_refresh_controller.py` owns each `RefreshSession`: its worker,
 generation, coalesced request and staged basic rows. Its typed
 `DatabaseRefreshHost` interface is implemented by `_database_refresh_ui.py`.
@@ -114,15 +123,37 @@ during publication waits for the batch to finish; stale callbacks and cleanup
 cannot clear a replacement job's indicators. Export protection and shutdown
 observe the same controller-owned channel state.
 
-`windows/_test_database.py` owns the explicit synthetic-data commands: CSV
-templates, destination selection, overwrite confirmation, background generation
-and its terminal result. `MainWindow` composes `SyntheticDatabaseActionsMixin`
-alongside the database-viewing actions. Worker construction, signal connection
-and submission failures use the same recovery path as failed generation.
-The reader gate, accepted-source capture, reader retirement and view restoration
-remain in `_database_actions.py`, because ordinary viewing and database-load
-publication must also enforce them. The generator implementation stays in
-`qplot/testdata.py`; ordinary reader actions do not import it directly.
+`windows/_test_database.py` owns explicit synthetic-data commands, CSV
+templates, overwrite confirmation and the generation worker. It validates
+the signal sender before reporting progress or accepting a result. The
+generator implementation stays in `qplot/testdata.py`.
+
+`_database_generation.py` owns the active destination, worker and immutable
+snapshot of a released view. It fences startup and terminal feedback with
+`WorkFence`. The view can outlive the worker while an unrelated load runs.
+A confirmed replacement is quarantined before recovery. An ambiguous guard
+prevents recovery, and only an unchanged original may recover its selection.
+The load controller retains the recovery session across a retry. During
+staging, cancellation stops inserting rows and allows rollback, while closing
+the view invalidates the transaction. The snapshot captures table focus and
+selected GUIDs separately from the typed run so a rollback restores both.
+`RunList` owns the row index, watched items and maximum run ID. Clearing
+the list invalidates unfinished insertions, including snapshot refresh pages. Failure or cancellation of recovery clears
+only the released view. Plots retained from other databases keep their readers. An
+unrelated load failure instead allows deferred recovery to proceed.
+
+`_database_actions.py` combines this owner's path check with publication
+gates from the load and refresh controllers. These block every path during
+staging. Generation reserves its output, including when another database
+remains open. A released source also blocks its original resolved path
+even if the link changes. Only terminal recovery of the output can pass its own
+gate. The same generation admission decision controls the command and its
+checks before and after review. The accepted `DatabaseInstance` is the sole
+source of the loaded main file identity.
+
+Refresh and detail adapters call the window's typed publication methods.
+They do not select a mixin implementation or reach through a controller to
+change its state.
 
 `windows/_file_manager.py` owns file revelation in Finder or the platform file
 manager. Both generation and diagnostic-log actions use it, so Help no longer
@@ -134,7 +165,9 @@ reader and database observation; it is separate from the pending worker's state.
 Export protection also includes the pending session's source.
 
 `_database_load_publication.py` owns staging, commit, rollback, and widget signal
-gates. It enters the controller's publication scope, which keeps the pending
+gates. It acquires the preview and signal gates before suspending the accepted
+view. Partial entry restores the gates already acquired. It enters the
+controller's publication scope, which keeps the pending
 reader reachable by normal teardown during nested close/shutdown events. A failed stage
 restores the previous view only after revalidating its source; failed restoration
 closes the view. The action mixin handles restoration feedback and restarting
@@ -218,9 +251,14 @@ dependency.
 Each target change returns its generation and installs its complete target
 before releasing the previous dataset. Callers use `is_current` to guard
 callbacks. Staging and shutdown can invalidate work before changing the target.
-Rollback restores the selected fields with a fresh generation. Trusted and
-snapshot selections share the source and row checks in
-`_prepare_selected_run_state` and retain their separate detail policies.
+Rollback restores the selected fields with a fresh generation. The trusted
+bridge resumes the restored selection without selecting it again and releasing
+its dataset. In `_database_actions.py`, `updateSelected` admits only accepted
+reader modes. Both modes install the row through `_prepare_selected_run_state`
+and recheck the generation, GUID, run ID, path and source before publication.
+Only the snapshot branch presents cached basics itself. The trusted bridge
+owns progressive detail. Refresh uses the selection's GUID, so a retained
+dataset alone cannot revive an old row during a view transaction.
 Deferred plot requests capture `target_generation`, which survives a metadata
 update for the same run. Changing rows and returning to the same run or
 explicitly invalidating the selection cancels that request. A plot requested
@@ -235,7 +273,22 @@ actions. It handles:
 * adding compatible preview traces to existing 1D plots
 * tracking datasets currently used by plot windows
 
-Its `openPlot` path selects the 1D/2D widget class before the shared duplicate
+`_plot_launches.py` owns manual metadata requests, their Qt timers and the
+Close All generation. The main window registers cancellation with shutdown.
+Every request retains its own target and reader checks through submission,
+completion and resumption. Nested launches may temporarily use broker metadata
+for the same key. The original source observation remains authoritative even
+though key equality excludes sidecars. Closing all plots retires that metadata
+and detaches requests before invoking cancellation callbacks. The read-only
+`plot_launches.pending` count drives Close All and lets tests wait for completion.
+
+`_auto_plot.py` owns one automatic queue per trusted session. It retries delayed
+descriptors independently of manual launches and row selection. Automatic
+launches use the same temporary broker metadata scope. Close All discards
+pending work while retaining the history of handled GUIDs. Disabling Auto-plot,
+retiring the source or shutting down ends the session.
+
+The `openPlot` path selects the 1D/2D widget class before the shared duplicate
 check and launch sequence, keeping dataset ownership and status handling common.
 
 `src/qplot/windows/_run_controls.py` contains the run-selection and refresh
@@ -247,7 +300,25 @@ controls owned by the main window. It handles:
 * the empty-database prompt
 * run-action keyboard shortcuts
 
-The controls, plotting actions and raw CSV requests use
+`DatabaseActionsMixin.run_action_allowed` combines load and shutdown state with
+`database_generation_read_allowed`. The latter also protects internal reader
+operations where a pending load alone need not prevent access. Controls,
+shortcuts, deferred launches and export submissions use the same admission
+decision. Approval dialogs can change the active source, so export repeats
+admission after the dialog and retains independent source validation.
+Capture `database_load_generation` for current-view actions. Check it after
+callbacks, including in snapshot mode where two views can both have no live
+reader. Use `active_trusted_service_for_instance` for reader eligibility and
+`reload_if_database_instance_changed` for a changed source. Neither replaces
+the plot or export checks on the original sidecar observations.
+`sync_database_actions` supplies read and generation decisions to
+`RunControlsMixin.apply_database_availability`. Only the controls combine
+those decisions with the current target to enable buttons and commands.
+
+`RunList.item_for_run_id` and `metadata_for_id` resolve one loaded row for the
+typed run, its controls, plots and raw exports. A selected launch keeps the
+dataset and its initial key together locally until the target and final sidecar
+checks pass. The controls, plotting actions and raw CSV requests use
 `_run_selection.measurement_number` for the Measurement field. The shortcut
 range does not limit typed numbers. Plots resolve the number against dependent
 parameters, while the CSV worker uses the full list of exportable measurements.
@@ -559,8 +630,19 @@ feedback there instead of adding more status or message-box methods to
 `src/qplot/windows/_plot_axis_scaling.py` contains the shared plot-axis scaling
 mixin and the custom axis item used for power-of-ten unit labels. It owns the
 axis editor opened by double-clicking a plot axis.
-Its immutable axis specifications define names, aliases, dimensions, sides,
-assignment attributes, and tooltips for the four axis tabs.
+It also owns the coordinate views, their geometry and the propagation of
+gestures and range changes. Traces and heatmaps ask `axis_pair_viewbox` for
+their coordinate owner independently of their drawing order. Each secondary
+view and its signal handlers are installed once. The combined view follows
+the independent horizontal and vertical views. Line plots track geometry
+changes because an axis label can shift the origin without resizing the view.
+Heatmaps retain their native Auto handling. Manual and automatic range writes
+share the same guard against interpreting a preview as independent navigation.
+
+`_plot_axes.py` defines the four axis identities, their aliases, dimensions,
+sides and tooltips. The drop planner, side selectors, renderers, cursor and
+range editor share these definitions. Swapping axes transposes the assignments
+of both renderer types and the settings owned by the edit session.
 
 `tools/native_transform_math.py` owns sample differences, secants, interpolation,
 and FFT coordinate arithmetic. `windows/_native_transforms.py`
@@ -588,8 +670,8 @@ It owns the snap shortcut/menu action, nearest-point lookup, snap status
 readout, and snap marker display.
 
 `src/qplot/windows/_plot1d_traces.py` contains the line-plot trace mixin. It
-owns secondary trace controls, added-trace refresh handling, right-axis viewbox
-synchronisation and cleanup of hidden trace windows.
+owns secondary trace controls, added-trace refresh handling, trace styles
+and cleanup of hidden trace windows.
 
 `_mixed_plots.py` owns primary identification, source lookup and the immutable
 front-to-back `plot_item_order`. New datasets appear at the front. Reordering,
@@ -681,6 +763,9 @@ heatmaps. Keep plot-type-specific interaction details in `plot1d.py` or
 
 `src/qplot/windows/_widgets/treeWidgets.py` contains the run table, run details
 tabs, copyable metadata tables, and delegates used by the main window.
+Use `RunList.metadata_for_guid` to read a copy of the row fields for selection,
+preview and CSV suggestions. The row ID comes from `run_id_for_guid`. Neither
+operation opens the database or gives callers a tree item.
 
 `src/qplot/windows/_widgets/run_list_items.py` contains run-table support
 widgets and items: measurement preview cells, setpoint-count delegates, and the
@@ -1053,6 +1138,15 @@ filtered viewport feed stable scheduler indices through one coalescing Qt
 timer; neither scrolling nor selection rebuilds the coordinator. A committed
 cheap run-list baseline is installed before coordinator binding, cache access,
 derived extraction, rendering, or image decoding begins.
+
+The bridge publishes the fields, parameters and setpoint summaries together
+as one `DerivedRunMetadata` per GUID. Its read-only `derived_metadata` lookup
+also serves the distribution checks. Immediate selection, delayed metadata
+and metadata errors share the overview renderer. A nested selection or
+publication can supersede a widget setter. On return the bridge replays the
+current detail or overview, subject to the same bounded repair as a late
+rich-detail setter. Run-table patches and background cache entries do not
+themselves select a run.
 
 The bridge does not retain decoded images. `PreviewTab` is the sole retained
 owner of full trusted previews and enforces independent 512-entry and 128 MiB
@@ -1920,6 +2014,8 @@ complexity patterns from growing. `qplot.datahandling`, `qplot.tools` and
 counts of patterns such as `self.__dict__.get`, private access to other
 objects, explicit mixin dispatch, manual signal blocking and hand-built SQLite
 URIs are frozen in `scripts/architecture_baseline.json`, so they can only fall.
+The `STATE_OWNERS` map also reserves specific rendering and run publication
+fields for one module, including accesses through a shared mixin receiver.
 When a fix seems to need another counted pattern, move the invariant into the
 object that owns it: `blocked_signals` in `windows/_signal_blocking.py` for
 signal suppression, and `sqlite_read_only_uri` in `datahandling/readonly.py` for

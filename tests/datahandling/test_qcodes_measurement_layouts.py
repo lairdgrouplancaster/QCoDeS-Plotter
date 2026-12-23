@@ -37,7 +37,7 @@ from qplot.testdata import (
     RunSpecification,
     generate_database,
 )
-from qplot.windows._trusted_derived_qt import TrustedDerivedQtBridge
+from qplot.windows._trusted_derived_qt import decode_trusted_previews
 from qplot.windows._widgets.preview import PreviewImageLabel
 from qplot.windows._widgets.run_list_items import RunPreviewCell
 from tests.support.datahandling.qcodes_measurement_layouts import (
@@ -1173,16 +1173,7 @@ def test_real_qcodes_partial_thumbnail_keeps_missing_parameter_identity(
             "partial_identity_signal",
         ]
 
-        class _Decoder:
-            _pairs = staticmethod(TrustedDerivedQtBridge._pairs)
-
-        decoder = _Decoder()
-        decoder._parameters_by_guid = {guid: observation.parameters}
-        previews, decode_error = TrustedDerivedQtBridge._decode_images(
-            decoder,
-            guid,
-            payload,
-        )
+        previews, decode_error = decode_trusted_previews(observation.parameters, payload)
         assert decode_error is None
         assert [preview["parameter"] for preview in previews] == [
             "partial_identity_signal",

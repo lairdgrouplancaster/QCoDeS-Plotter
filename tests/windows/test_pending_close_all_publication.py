@@ -74,8 +74,8 @@ def _open_original(window, guid):
 
 
 def _drain_plot_publication(window):
-    wait_for(lambda: not getattr(window, "_trusted_plot_pending", ())
-             and not getattr(getattr(window, "_auto_plot_queue", None), "runs", {})
+    wait_for(lambda: not window.plot_launches.pending
+             and not (window.auto_plot_queue and window.auto_plot_queue.pending)
              and all(hasattr(plot, "axis_data") and not plot.worker.running
                      for plot in window.windows), timeout=30)
     # Let retired timer callbacks run even when cancellation already removed
@@ -89,17 +89,16 @@ def _queue_plot(window, guid, automatic):
     if automatic:
         window.autoPlotBox.setChecked(True)
         enqueue_auto_plot(window, [guid])
-        queue = window._auto_plot_queue
-        if queue.active is None:
-            queue.poll()
+        queue = window.auto_plot_queue
+        queue.poll()
     else:
         window.openPlot(guid=guid)
 
 
 def _pending_count(window, automatic):
     if automatic:
-        return len(window._auto_plot_queue.runs)
-    return len(window._trusted_plot_pending)
+        return window.auto_plot_queue.pending
+    return window.plot_launches.pending
 
 
 @pytest.mark.parametrize("accept", [False, True], ids=["cancel", "accept"])
@@ -239,7 +238,7 @@ def test_new_plot_request_survives_retirement_of_older_pending_requests(
     window, guids, _writer, _experiment, _database = pending_plot_window
     window.openPlot(guid=guids[0])
     window.openPlot(guid=guids[0])
-    assert len(window._trusted_plot_pending) == 2
+    assert window.plot_launches.pending == 2
     window.closeAll()
     # Submit before the old timer callbacks drain. Their cleanup must not
     # discard or cancel a newer request, including the exact same dataset key.
@@ -274,7 +273,7 @@ def test_close_all_preserves_auto_plot_for_later_acquisitions(pending_plot_windo
     if automatic:
         # Metadata replay must not reopen a GUID retired by Close All.
         enqueue_auto_plot(window, [guids[0], later])
-        assert not window._auto_plot_queue.runs
+        assert not window.auto_plot_queue.pending
     window.refreshMain()
     wait_for(lambda: not window._database_refresh_active)
     assert window.windows == [plot]

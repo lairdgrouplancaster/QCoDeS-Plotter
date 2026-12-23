@@ -164,7 +164,7 @@ def test_wheel_smoke_exercises_mixed_size_live_wal_priority() -> None:
         ".flush_data_to_database(",
         "RunList.run_preview_is_ready",
         "infoBox.preview.cache",
-        "_metadata_by_guid",
+        "derived_metadata(",
         "_detail_display_guid",
         "measurement_exception",
         "run_description",

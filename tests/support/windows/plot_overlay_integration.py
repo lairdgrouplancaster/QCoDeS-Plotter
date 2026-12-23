@@ -45,13 +45,13 @@ def loaded_plot(tmp_path, monkeypatch, request):
         assert window.load_file(str(database_path))
         wait_for(lambda: not window._database_load_active)
         window.openPlot(guid=guid, show=True)
-        wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
+        wait_for(lambda: not window.plot_launches.pending)
         plot = window.windows[-1]
         wait_for(lambda: hasattr(plot, "axis_data") and not plot.worker.running)
         plot.monitor.stop()
         if merged_guid is not None:
             window.openPlot(guid=merged_guid, show=False)
-            wait_for(lambda: not getattr(window, "_trusted_plot_pending", ()))
+            wait_for(lambda: not window.plot_launches.pending)
             source = window.windows[-1]
             wait_for(lambda: hasattr(source, "axis_data") and not source.worker.running)
             source.monitor.stop()
@@ -89,8 +89,8 @@ def _drag_in_view(window, start, end, modifiers, viewbox=None, *, button=QtCore.
 
 
 def _assign_trace_axes(window, key, x_axis, y_axis):
-    style = window._trace_styles[key]
+    style = window.trace_style(key)
     style.x_axis, style.y_axis = x_axis, y_axis
-    window._apply_trace_style(key, window.lines[key])
+    window.set_trace_style(key, style)
     qtw.QApplication.processEvents()
-    return window._trace_axis_viewbox(style)
+    return window.axis_pair_viewbox(x_axis, y_axis)

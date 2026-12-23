@@ -1,10 +1,9 @@
 """Programmatic appearance selection ignores held Ctrl and Shift keys."""
 
-import pytest
-from PyQt6 import QtCore, QtTest
-from PyQt6 import QtWidgets as qtw
-
 from qplot.windows._plot2d_layers import _HeatmapAppearanceDialog
+from tests.support.windows.appearance_numeric_keyboard import (
+    selection_modifier as _selection_modifier,
+)
 from tests.support.windows.appearance_numeric_keyboard import (
     trace_editor as _trace_editor,
 )
@@ -18,34 +17,9 @@ from tests.support.windows.heatmap_appearance import (
     _retire_appearance_widgets,
 )
 
+selection_modifier = _selection_modifier
 trace_editor = _trace_editor
 typed_run_window = _typed_run_window
-
-
-@pytest.fixture(params=[
-    QtCore.Qt.KeyboardModifier.NoModifier,
-    QtCore.Qt.KeyboardModifier.ControlModifier,
-    QtCore.Qt.KeyboardModifier.ShiftModifier,
-], ids=["none", "ctrl", "shift"])
-def selection_modifier(request, qapplication):
-    receiver = qtw.QWidget()
-    receiver.show()
-    qapplication.processEvents()
-
-    def hold_modifier():
-        # QWindow input updates Qt's process-wide modifier state, as a real
-        # Ctrl/Shift mouse click does; QWidget-only key events do not.
-        QtTest.QTest.mouseClick(
-            receiver.windowHandle(), QtCore.Qt.MouseButton.LeftButton, request.param,
-        )
-        assert qapplication.keyboardModifiers() == request.param
-
-    try:
-        yield hold_modifier
-    finally:
-        QtTest.QTest.mouseClick(receiver.windowHandle(), QtCore.Qt.MouseButton.LeftButton)
-        receiver.deleteLater()
-        qapplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 def test_select_heatmap_replaces_selection_and_edits_only_that_layer(selection_modifier):

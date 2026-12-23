@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import Enum, auto
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -29,7 +30,7 @@ from qplot.diagnostics import log_exception
 
 from ._database_load_state import DatabaseLoadSession
 from ._export_sources import database_observations
-from ._fenced_work import WorkFence, cancel_quietly, run_startup
+from ._fenced_work import WorkFence, cancel_quietly, quietly, run_startup
 
 if TYPE_CHECKING:
     from qplot.datahandling.database import DatabaseLoadWorker
@@ -59,11 +60,17 @@ class DatabaseLoadHost(Protocol):
     def hide_loading(self) -> None: ...
     def show_progress(self, message: str) -> None: ...
     def show_status(self, message: str, timeout: int) -> None: ...
-    def load_failed(self, title: str, message: str, details: str) -> None: ...
-    def load_cancelled(self) -> None: ...
+    def load_failed(self, session: DatabaseLoadSession, title: str, message: str, details: str) -> None: ...
+    def load_cancelled(self, session: DatabaseLoadSession) -> None: ...
     def publish(self, result: AcceptedDatabaseLoad) -> None: ...
     def can_retry(self) -> bool: ...
     def reload(self, session: DatabaseLoadSession) -> bool: ...
+
+
+class _Publication(Enum):
+    IDLE = auto()
+    ACTIVE = auto()
+    CANCELLED = auto()
 
 
 class DatabaseLoadController:
@@ -78,9 +85,9 @@ class DatabaseLoadController:
         self.observe_instance = observe_instance
         self.schedule = schedule
         self._fence = WorkFence()
-        self._retry_generation: int | None = None
+        self._retry: DatabaseLoadSession | None = None
         self._session: DatabaseLoadSession | None = None
-        self._publication_active = False
+        self._publication = _Publication.IDLE
         self._finishing: tuple[DatabaseLoadSession, ...] = ()
         self._pending_services: dict[int, TrustedLiveReadService] = {}
 
@@ -102,7 +109,11 @@ class DatabaseLoadController:
 
     @property
     def publication_active(self) -> bool:
-        return self._publication_active
+        return self._publication is not _Publication.IDLE
+
+    @property
+    def publication_cancelled(self) -> bool:
+        return self._publication is _Publication.CANCELLED
 
     @property
     def pending_services(self) -> Mapping[int, TrustedLiveReadService]:
@@ -126,13 +137,16 @@ class DatabaseLoadController:
     def _retire_pending(self, generation: int, *, force: bool = False) -> None:
         service = self._pending_services.pop(generation, None)
         if service is not None:
-            self.host.retire_service(service, force=force)
+            # Retirement takes ownership before attempting close. Its retry
+            # and diagnostics must not replace the outcome of this load.
+            quietly(lambda: self.host.retire_service(service, force=force),
+                    "Retiring pending database reader", __name__)
 
     def start(self, session: DatabaseLoadSession, message: str) -> bool:
         if self.active or self.publication_active:
             return False
         generation = self._fence.advance()
-        self._retry_generation = None
+        self._retry = None
         self._session = session
 
         def current() -> bool:
@@ -168,7 +182,7 @@ class DatabaseLoadController:
             self.host.hide_loading()
             log_exception("Database load startup failed", error, __name__)
             self.host.load_failed(
-                "Database Load Failed", f"Could not load database {session.abspath}.", str(error),
+                session, "Database Load Failed", f"Could not load database {session.abspath}.", str(error),
             )
 
         return run_startup(
@@ -194,14 +208,19 @@ class DatabaseLoadController:
         """Fence callbacks/retries, leaving pending readers reachable for teardown."""
         worker = self.worker
         self._fence.advance()
-        self._retry_generation = None
+        self._retry = None
         self._session = None
         if cancel:
             self._cancel_worker(worker)
 
     def cancel(self) -> None:
-        active = self.active
-        if not active and not self.publication_active and self._retry_generation is None:
+        if self.publication_active:
+            # Keep the fence valid for restoring the old view. Only close or
+            # shutdown may invalidate that view while a row is being staged.
+            self._publication = _Publication.CANCELLED
+            return
+        session = self.session or self._retry
+        if session is None:
             self.host.hide_loading()
             return
         generation = self.generation
@@ -209,8 +228,7 @@ class DatabaseLoadController:
         self.invalidate()
         self._retire_pending(generation)
         self.host.hide_loading()
-        if active:
-            self.host.load_cancelled()
+        self.host.load_cancelled(session)
 
     def progress(self, generation: int, message: str) -> None:
         if self._fence.current(generation) and self.active:
@@ -264,7 +282,7 @@ class DatabaseLoadController:
             self._retire_pending(generation, force=True)
             log_exception("Database load completion failed", publication_error, __name__)
             self.host.load_failed(
-                "Database Load Failed", f"Could not publish database {abspath}.",
+                session, "Database Load Failed", f"Could not publish database {abspath}.",
                 str(publication_error),
             )
         finally:
@@ -283,7 +301,7 @@ class DatabaseLoadController:
                 or database_observation_invalidated(session.load_instance, instance)
                 or database_observation_invalidated(getattr(session.worker, "database_instance", None), instance)):
             self._retire_pending(generation)
-            self.queue_retry(session)
+            self.queue_retry(session, after=generation)
             return False
 
         failure = None
@@ -318,22 +336,25 @@ class DatabaseLoadController:
         self._retire_pending(generation)
         if error is not None:
             log_exception("Database load failed", error, __name__)
-        self.host.load_failed(*failure)
+        self.host.load_failed(session, *failure)
         return False
 
     def queue_retry(
-        self, session: DatabaseLoadSession, *,
+        self, session: DatabaseLoadSession, *, after: int,
         message: str = "Database changed while loading; retrying...",
     ) -> None:
+        if not self._fence.current(after) or self.active:
+            return
         generation = self._fence.advance()
-        self._retry_generation = generation
+        self._retry = session
         self.host.show_status(message, 0)
         self.schedule(lambda: self.retry_if_current(generation, session))
 
     def retry_if_current(self, generation: int, session: DatabaseLoadSession) -> None:
-        if generation == self._retry_generation:
-            self._retry_generation = None
-        if self._fence.current(generation) and self.host.can_retry():
+        if not self._fence.current(generation) or self._retry is not session:
+            return
+        self._retry = None
+        if self.host.can_retry() and self._fence.current(generation):
             self.host.reload(session)
 
     @contextmanager
@@ -347,13 +368,14 @@ class DatabaseLoadController:
             return
         if result.service is not None and result.session.owns_trusted_service:
             self._pending_services[result.generation] = result.service
-        self._publication_active = True
+        self._publication = _Publication.ACTIVE
         try:
             yield True
         finally:
-            service = self._pending_services.pop(result.generation, None)
             try:
-                if not committed() and service is not None:
-                    self.host.retire_service(service, force=True)
+                if committed():
+                    self._pending_services.pop(result.generation, None)
+                else:
+                    self._retire_pending(result.generation, force=True)
             finally:
-                self._publication_active = False
+                self._publication = _Publication.IDLE

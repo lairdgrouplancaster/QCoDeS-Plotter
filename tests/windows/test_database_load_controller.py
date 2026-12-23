@@ -67,10 +67,10 @@ class Host:
     def show_status(self, message, timeout):
         self.statuses.append((message, timeout))
 
-    def load_failed(self, *failure):
+    def load_failed(self, session, *failure):
         self.errors.append(failure)
 
-    def load_cancelled(self):
+    def load_cancelled(self, session):
         self.cancelled = True
 
     def publish(self, result):
@@ -244,6 +244,7 @@ def test_queued_replacement_retry_is_fenced_by_later_action(load, supersede):
     assert host.retired == [(host.service, False)]
     if supersede == "cancel":
         controller.cancel()
+        assert host.cancelled
     elif supersede == "close":
         controller.invalidate()
     elif supersede == "new_load":
@@ -252,6 +253,38 @@ def test_queued_replacement_retry_is_fenced_by_later_action(load, supersede):
         host.closing = True
     queued.pop()()
     assert not host.retries
+
+
+@pytest.mark.parametrize("when", ["cancel", "stale", "publication"])
+def test_retirement_failure_does_not_prevent_terminal_feedback(load, monkeypatch, when):
+    controller, host, session, _queued = load
+    assert controller.start(session, "Loading")
+    generation = controller.generation
+    retire = host.retire_service
+
+    def fail_after_transfer(service, *, force=False):
+        retire(service, force=force)
+        raise RuntimeError("first close failed")
+
+    monkeypatch.setattr(host, "retire_service", fail_after_transfer)
+    if when == "cancel":
+        controller.cancel()
+        assert host.cancelled and not host.loading
+    else:
+        if when == "stale":
+            controller.invalidate()
+        else:
+            def fail_publish(result):
+                with controller.publication(result, committed=lambda: False):
+                    raise RuntimeError("could not publish")
+
+            monkeypatch.setattr(host, "publish", fail_publish)
+        controller.finish(generation, session.abspath, {}, None)
+        if when == "publication":
+            assert host.errors[0][-1] == "could not publish"
+    assert not controller.active and not controller.publication_active
+    assert not controller.pending_services
+    assert host.retired == [(host.service, when == "publication")]
 
 
 def test_current_retry_retains_recovery_context_and_original_start_time(load):
@@ -311,3 +344,21 @@ def test_failed_publication_retains_reader_for_shutdown_and_always_releases_gate
     assert not controller.publication_active and not controller.pending_services
     assert host.retired == [(host.service, True)]
     assert len(host.errors) == 1
+
+
+def test_retire_cannot_queue_a_retry_over_a_newer_load(load, monkeypatch):
+    controller, host, session, queued = load
+    assert controller.start(session, "Loading")
+    retire = host.retire_service
+    newer = replace(session, worker=None)
+
+    def start_another(service, *, force=False):
+        retire(service, force=force)
+        assert controller.start(newer, "Newer")
+
+    monkeypatch.setattr(host, "retire_service", start_another)
+    controller.finish(controller.generation, session.abspath, {}, DatabaseInstanceChangedError("changed"))
+    assert controller.session is newer
+    assert not queued
+    controller.finish(controller.generation, session.abspath, {}, None)
+    assert not controller.active and host.results[0].session is newer

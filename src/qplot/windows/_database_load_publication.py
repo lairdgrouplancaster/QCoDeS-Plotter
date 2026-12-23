@@ -21,9 +21,10 @@ from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._auto_plot import cancel_auto_plot
 from ._database_load_controller import AcceptedDatabaseLoad
+from ._signal_blocking import blocked_signals
 
 if TYPE_CHECKING:
-    from .main import MainWindow
+    from ._database_actions import DatabaseActionsMixin
 
 
 class _PublicationAborted(RuntimeError):
@@ -42,7 +43,7 @@ class DatabaseLoadPublication:
 
     def __init__(
         self,
-        window: MainWindow,
+        window: DatabaseActionsMixin,
         result: AcceptedDatabaseLoad,
         *,
         observe_instance: Callable[[str], DatabaseInstance],
@@ -88,7 +89,7 @@ class DatabaseLoadPublication:
         window = self.window
         return bool(
             window._database_load_publication_active
-            and self.generation == window._database_load_generation
+            and self.generation == window.database_load_generation
             and not getattr(window, "_shutdown_started", False)
             and not getattr(window, "_shutdown_ready", False)
         )
@@ -103,26 +104,23 @@ class DatabaseLoadPublication:
                 else:
                     self.state = PublicationState.ABORTED
         finally:
-            self.window._sync_database_generation_controls()
+            self.window.sync_database_actions()
 
     def _run_view_transaction(self) -> None:
         window = self.window
-        # Old metadata jobs must not merge into a staged model during Qt yields.
-        window._cancel_database_detail_load()
-        window.run_selection.invalidate_publication()
-        window._cancel_database_info()
-        if self.derived_bridge is not None:
-            self.derived_bridge.suspend_publications()
-        window._sync_database_generation_controls()
-        run_id_blocked = window.run_idBox.blockSignals(True)
-        run_list_blocked = window.RunList.blockSignals(True)
-        preview_was_suspended = False
-        preview_gate_set = False
-        try:
-            preview_was_suspended = window.RunList.set_preview_publication_suspended(
-                True
-            )
-            preview_gate_set = True
+        # Acquire all gates before suspending readers. On partial entry,
+        # leave the old view usable and restore every acquired gate in reverse.
+        with ExitStack() as restore:
+            previous = window.RunList.set_preview_publication_suspended(True)
+            restore.callback(window.RunList.set_preview_publication_suspended, previous)
+            restore.enter_context(blocked_signals(window.run_idBox, window.RunList))
+            # Old metadata jobs must not merge into a staged model during Qt yields.
+            window._cancel_database_detail_load()
+            window.run_selection.invalidate_publication()
+            window._cancel_database_info()
+            if self.derived_bridge is not None:
+                self.derived_bridge.suspend_publications()
+            window.sync_database_actions()
             try:
                 self._stage_and_commit()
             except _PublicationAborted:
@@ -137,20 +135,19 @@ class DatabaseLoadPublication:
                     # The committed view still needs selection and progressive reads.
                     self.cleanup_error = error
             if self.error is not None:
-                self._rollback()
+                if self.is_current():
+                    self._rollback()
+                else:
+                    # A nested close retired the snapshot. A late failure must
+                    # never reinstall its reader, selection or path.
+                    self.state = PublicationState.ABORTED
             if self.aborted:
                 # A nested close may leave a final row inserted before cancellation.
                 window.RunList.clearSelection()
                 window.RunList.clear()
-                window.RunList.watching = []
-                window.RunList.maxRunId = 0
-        finally:
-            try:
-                window.RunList.blockSignals(run_list_blocked)
-                window.run_idBox.blockSignals(run_id_blocked)
-            finally:
-                if preview_gate_set:
-                    window.RunList.set_preview_publication_suspended(preview_was_suspended)
+
+    def _can_stage(self) -> bool:
+        return self.is_current() and not self.window.load_publication_cancelled
 
     def _stage_and_commit(self) -> None:
         # Stage B's run model while every action remains gated and A is
@@ -165,8 +162,11 @@ class DatabaseLoadPublication:
         )
         staged = self.window.RunList.addRuns(
             self.runs,
-            continue_loading=self.is_current,
+            continue_loading=self._can_stage,
         )
+        if self.is_current() and self.window.load_publication_cancelled:
+            self._rollback()
+            return
         if staged is False or not self.is_current():
             raise _PublicationAborted(
                 "The database view was closed while B was staged."
@@ -197,9 +197,9 @@ class DatabaseLoadPublication:
         # callback raises, while publication still holds the signal gates.
         with ExitStack() as cleanup:
             if self.access_mode != TRUSTED_LIVE_MODE and self.session.owns_trusted_service:
-                cleanup.callback(self.window._retire_trusted_read_service, self.pending_service, force=True)
+                cleanup.callback(self.window.retire_database_reader, self.pending_service, force=True)
             if self.old_service is not self.new_service:
-                cleanup.callback(self.window._retire_trusted_read_service, self.old_service, force=False)
+                cleanup.callback(self.window.retire_database_reader, self.old_service, force=False)
             if self.old_service is not self.new_service or self.new_service is None:
                 clear_derived = getattr(self.derived_bridge, "clear_database", None)
                 if callable(clear_derived):
@@ -256,11 +256,7 @@ class DatabaseLoadPublication:
             # observations; it performs no database read.
             # Close plots while their handles still exist. Otherwise clearing
             # the cursor readout on close can try to reload released metadata.
-            try:
+            with ExitStack() as cleanup:
+                cleanup.callback(self.window.close_database, status=False)
+                cleanup.callback(self.window.retire_database_reader, self.old_service, force=True)
                 self.window.close_plot_windows(confirm=False, status=False)
-            finally:
-                self.window._retire_trusted_read_service(
-                    self.old_service,
-                    force=True,
-                )
-                self.window.close_database(status=False)

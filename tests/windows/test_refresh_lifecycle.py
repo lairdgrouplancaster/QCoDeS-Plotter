@@ -14,6 +14,7 @@ from qplot.windows._database_actions import DatabaseActionsMixin
 from qplot.windows._preferences import PreferencesDialog
 from qplot.windows._run_controls import RunControlsMixin
 from tests.support.windows.preferences import schema_nodes_with_defaults
+from tests.support.windows.run_actions import RunActionHost
 
 
 class _Config:
@@ -66,31 +67,14 @@ class _Config:
         self.values.update(values)
 
 
-class _RefreshHarness(qtw.QMainWindow):
-    initRefresh = RunControlsMixin.initRefresh
-    monitorIntervalChanged = RunControlsMixin.monitorIntervalChanged
-    _apply_refresh_interval = RunControlsMixin._apply_refresh_interval
-    _save_refresh_interval = RunControlsMixin._save_refresh_interval
-    _sync_refresh_interval = RunControlsMixin._sync_refresh_interval
-    _current_refresh_interval = RunControlsMixin._current_refresh_interval
-    _committed_refresh_database_instance = (
-        RunControlsMixin._committed_refresh_database_instance
-    )
-    _automatic_refresh_should_run = RunControlsMixin._automatic_refresh_should_run
-    _stop_automatic_refresh_timer = RunControlsMixin._stop_automatic_refresh_timer
-    shutdown_automatic_refresh = RunControlsMixin.shutdown_automatic_refresh
-    _update_automatic_refresh_timer = RunControlsMixin._update_automatic_refresh_timer
-    _automatic_refresh_timeout = RunControlsMixin._automatic_refresh_timeout
-
+class _RefreshHarness(RunActionHost, RunControlsMixin, qtw.QMainWindow):
     def __init__(self):
         super().__init__()
         self.config = _Config()
         self.monitor = QtCore.QTimer(self)
-        self._database_load_generation = 0
+        self.database_load_generation = 0
         self._database_load_active = False
-        self._database_view_released_for_generation = False
         self._loaded_database_instance = None
-        self._loaded_database_identity = None
         self.automatic_refreshes = []
         self.reloads = []
         self.status_messages = []
@@ -209,7 +193,6 @@ class RefreshTimerLifecycleTestCase(unittest.TestCase):
         instance = database_instance(path)
         self.assertIsNotNone(instance.identity)
         self.window._loaded_database_instance = instance
-        self.window._loaded_database_identity = instance.identity
         return instance
 
     def test_positive_spinner_and_preferences_intervals_stay_inactive_without_database(self):
@@ -258,16 +241,16 @@ class RefreshTimerLifecycleTestCase(unittest.TestCase):
             self.assertEqual(self.window.automatic_refreshes, [])
 
             self.window._loaded_database_instance = instance_a
-            self.window._database_load_generation += 1
+            self.window.database_load_generation += 1
             self.window._apply_refresh_interval(0.1)
             self.window._loaded_database_instance = database_instance(source_b)
-            self.window._database_load_generation += 1
+            self.window.database_load_generation += 1
             self.window.monitor.timeout.emit()
             self.assertEqual(self.window.automatic_refreshes, [])
             self.assertFalse(self.window.monitor.isActive())
 
             self.window._loaded_database_instance = instance_a
-            self.window._database_load_generation += 1
+            self.window.database_load_generation += 1
             self.window._apply_refresh_interval(0.1)
             self.window.shutdown_automatic_refresh()
             self.window.monitor.timeout.emit()

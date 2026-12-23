@@ -3,6 +3,7 @@ from PyQt6 import QtWidgets as qtw
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 
+from .._plot_axes import Y_SIDES
 from .._signal_blocking import blocked_signals
 
 
@@ -57,7 +58,7 @@ class picker_1d(qtw.QWidget):
         # Axis side picker
         self.axis_side = expandingComboBox()
         self.axis_side.setToolTip("Choose whether this trace uses the left or right vertical axis.")
-        self.axis_side.addItems(["Left", "Right"])
+        self.axis_side.addItems(Y_SIDES)
         self.axis_side.setCurrentIndex(0)
         row_2.addWidget(self.axis_side)
         

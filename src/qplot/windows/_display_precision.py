@@ -1,6 +1,9 @@
 """Reject renderer conversions that merge distinct recorded values."""
 
 import numpy as np
+import numpy.typing as npt
+
+from qplot.tools.heatmap_geometry import HeatmapGeometry
 
 DISPLAY_PRECISION_MESSAGE = (
     "Distinct recorded values become identical at display precision. "
@@ -14,7 +17,9 @@ HEATMAP_DISPLAY_RANGE_MESSAGE = (
 )
 
 
-def heatmap_display_range_is_finite(geometry, pixel_size=(1., 1.)):
+def heatmap_display_range_is_finite(
+    geometry: HeatmapGeometry, pixel_size: tuple[float, float] = (1., 1.),
+) -> bool:
     """Require finite image and viewport scales before installing Qt transforms."""
     if not np.all(np.isfinite(geometry.rect)):
         return False
@@ -25,7 +30,7 @@ def heatmap_display_range_is_finite(geometry, pixel_size=(1., 1.)):
                     and np.all(np.isfinite(np.maximum(pixel_size, cells) / spans)))
 
 
-def float_display_loses_distinctions(values):
+def float_display_loses_distinctions(values: npt.ArrayLike) -> bool:
     """Check recorded values before a renderer converts to float64.
 
     Ordinary float64 and narrower samples are already representable. Only

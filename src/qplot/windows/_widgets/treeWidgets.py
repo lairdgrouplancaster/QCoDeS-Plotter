@@ -27,6 +27,7 @@ from qplot.datahandling.trusted_query_types import (
 
 from .._commands import MEASUREMENT_COMMANDS, create_action
 from .._config_persistence import persist_config_value
+from .._run_selection import RunTableSelection
 from ._run_formatting import (
     complete_cell_sort_value,
     format_complete_cell,
@@ -409,6 +410,13 @@ class RunList(qtw.QTreeWidget):
         if not runs:
             return True
 
+        # clear() replaces this index before destroying its Qt items. A nested
+        # close or switch leaves no rows in the new view for us to roll back.
+        original_index = self._items_by_guid
+
+        def current():
+            return (continue_loading is None or continue_loading()) and self._items_by_guid is original_index
+
         previous_max_run_id = self.maxRunId
         added_items: list[SortableTreeWidgetItem] = []
         guid_history: list[
@@ -432,6 +440,8 @@ class RunList(qtw.QTreeWidget):
                 cell.deleteLater()
 
             for item in reversed(added_items):
+                if self._items_by_guid is not original_index:
+                    return
                 for watching_index in range(len(self.watching) - 1, -1, -1):
                     if self.watching[watching_index] is item:
                         del self.watching[watching_index]
@@ -447,8 +457,6 @@ class RunList(qtw.QTreeWidget):
                 else:
                     self._items_by_guid[guid] = previous_item
 
-            self.maxRunId = previous_max_run_id
-
         try:
             if (
                 self._preview_widgets_enabled
@@ -461,7 +469,7 @@ class RunList(qtw.QTreeWidget):
 
             run_count = len(runs)
             for row_index, (run_id, metadata) in enumerate(runs.items(), start=1):
-                if callable(continue_loading) and not continue_loading():
+                if not current():
                     return False
                 append_to_watching = False
                 measurement_count = measured_parameter_count(metadata)
@@ -572,24 +580,26 @@ class RunList(qtw.QTreeWidget):
                         QtCore.QEventLoop.ProcessEventsFlag.AllEvents,
                         5,
                     )
-                    if callable(continue_loading) and not continue_loading():
+                    if not current():
                         return False
 
             # Callers that stage database-backed rows may need one last source
             # identity observation after the nested event yields above.  Keep
             # it inside this transaction so failure removes the entire page.
-            if callable(commit_check) and not commit_check():
+            if commit_check is not None and not commit_check():
                 return False
 
             self._setpoints_delegate.invalidate_width_cache()
             self.setSortingEnabled(True)
+            if not current():
+                return False
             # maxRunId is the accepted GUI cursor.  Publish it only after every
             # row in this page and the final view update have succeeded.
             self.maxRunId = max(previous_max_run_id, max(runs, default=0))
             committed = True
             return True
         finally:
-            if not committed:
+            if not committed and self._items_by_guid is original_index:
                 roll_back_added_items()
                 self._setpoints_delegate.invalidate_width_cache()
                 self.setSortingEnabled(True)
@@ -830,10 +840,13 @@ class RunList(qtw.QTreeWidget):
         self._preview_selection_anchor = None
         self.preview_cells = {}
         self._items_by_guid = {}
+        self.watching = []
+        self.maxRunId = 0
         self._preview_widgets_enabled = True
         self.setUniformRowHeights(False)
         self._setpoints_delegate.invalidate_width_cache()
         super().clear()
+        self.setSortingEnabled(True)
 
     def preview_selection_labels(self):
         """Use current row order, ignoring removed and hidden thumbnails."""
@@ -1353,13 +1366,20 @@ class RunList(qtw.QTreeWidget):
 
         """
         self.clear()
-        self.watching = []
-        self.preview_cells.clear()
-        self._items_by_guid.clear()
-        self.maxRunId = 0
-
         self.addRuns(runs)
         return runs
+
+    def item_for_run_id(self, run_id: int | str) -> SortableTreeWidgetItem | None:
+        """Find the row used by typed selection and run actions."""
+        matches = self.findItems(str(run_id), QtCore.Qt.MatchFlag.MatchExactly, 0)
+        if matches and isinstance(matches[0], SortableTreeWidgetItem):
+            return matches[0]
+        return None
+
+    def metadata_for_id(self, run_id: int | str | None) -> dict[str, object]:
+        """Copy one loaded row without materialising the whole run list."""
+        item = self.item_for_run_id(run_id) if run_id is not None else None
+        return dict(item.run_metadata) if item is not None else {}
 
     def all_run_metadata(self):
         runs = {}
@@ -1407,6 +1427,23 @@ class RunList(qtw.QTreeWidget):
                 break
         return run_ids
 
+    def table_selection(self) -> RunTableSelection:
+        current = self.currentItem()
+        return RunTableSelection(
+            current.guid if isinstance(current, SortableTreeWidgetItem) else None,
+            tuple(item.guid for item in self.selectedItems() if isinstance(item, SortableTreeWidgetItem)),
+        )
+
+    def restore_table_selection(self, selection: RunTableSelection) -> None:
+        """Restore focus independently of selection after rebuilding the rows."""
+        self.clearSelection()
+        current = self._item_for_guid(selection.current)
+        self.setCurrentItem(current, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
+        for guid in selection.selected:
+            item = self._item_for_guid(guid)
+            if item is not None:
+                item.setSelected(True)
+
     def selected_run_ids(self):
         run_ids = []
         for item in self.selectedItems():
@@ -1415,6 +1452,11 @@ class RunList(qtw.QTreeWidget):
                 if run_id is not None:
                     run_ids.append(run_id)
         return run_ids
+
+    def metadata_for_guid(self, guid: str) -> dict[str, object]:
+        """Copy the row's current fields without exposing a mutable tree item."""
+        item = self._item_for_guid(guid)
+        return {} if item is None else dict(item.run_metadata)
 
     def run_id_for_guid(self, guid):
         item = self._item_for_guid(guid)
@@ -1597,10 +1639,10 @@ class RunList(qtw.QTreeWidget):
 
         if len(self.selectedItems()) > 1:
             selected_items = tuple(self.selectedItems())
-            generation = getattr(main, "_database_load_generation", None)
+            generation = getattr(main, "database_load_generation", None)
             export_selected = create_action("run.export_selected", menu)
             def export_group():
-                if (generation == getattr(main, "_database_load_generation", None)
+                if (generation == getattr(main, "database_load_generation", None)
                         and {id(item) for item in self.selectedItems()}
                         == {id(item) for item in selected_items}):
                     main.export_selected_runs_csv()
@@ -1624,12 +1666,12 @@ class RunList(qtw.QTreeWidget):
         )
         open_all.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         guid = item.guid
-        load_generation = getattr(main, "_database_load_generation", None)
+        load_generation = getattr(main, "database_load_generation", None)
 
         def launch_current(callback, *args, **kwargs):
             # A queued input must not reuse this menu after selection or source
             # publication has replaced the row that supplied its measurements.
-            if (getattr(main, "_database_load_generation", None) == load_generation
+            if (getattr(main, "database_load_generation", None) == load_generation
                     and self._item_for_guid(guid) is item
                     and self.currentItem() is item
                     and item in self.selectedItems()):

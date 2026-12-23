@@ -9,6 +9,7 @@ from PyQt6 import QtCore, QtGui, QtTest, sip
 from PyQt6 import QtWidgets as qtw
 from pyqtgraph.exporters import CSVExporter
 
+from qplot.windows._plot_data_viewbox import coordinate_viewbox
 from tests.support.windows.differentiation_integration import (
     apply_operations,
     operation_option,
@@ -426,7 +427,7 @@ def test_dragging_shared_rows_changes_scene_order_across_axis_pairs(mixed_plot, 
         style.line_width = 7
         assert target.trace_style(key).line_width == 4
         np.testing.assert_allclose(line.getViewBox().viewRange(),
-                                   target._trace_axis_viewbox(target._trace_styles[key]).viewRange())
+                                   target.axis_pair_viewbox(style.x_axis, style.y_axis).viewRange())
     target.refresh_secondary_heatmaps()
     target.refresh_secondary_lines()
     _wait_for(lambda: all(not layer.from_win.worker.running for layer in target._secondary_lines()))
@@ -438,6 +439,32 @@ def test_dragging_shared_rows_changes_scene_order_across_axis_pairs(mixed_plot, 
     _assert_scene_data_order(target)
 
 
+def test_mixed_renderers_share_and_reuse_coordinate_views(mixed_plot):
+    _window, target, runs = mixed_plot
+    foreign = runs["heatmap" if target.operation_kind == "plot1d" else "line"]
+    _drop(target, foreign)
+    _added(target, foreign)
+    trace, = target.lines
+    heatmap, = target.heatmap_keys
+    initial_order = target.plot_item_order
+    views = {}
+    for x, y in (("Top", "Left"), ("Bottom", "Right"), ("Top", "Right"),
+                 ("Bottom", "Left"), ("Top", "Right")):
+        target.set_trace_style(trace, replace(target.trace_style(trace), x_axis=x, y_axis=y))
+        target.set_heatmap_style(heatmap, replace(target.heatmap_style(heatmap), x_axis=x, y_axis=y))
+        owner = coordinate_viewbox(target.lines[trace].getViewBox())
+        assert owner is coordinate_viewbox(target.heatmaps[heatmap].image.getViewBox())
+        assert owner is views.setdefault((x, y), owner)
+        assert target.plot_item_order == initial_order
+
+    assert len(set(views.values())) == 4
+    assert views["Bottom", "Left"] is target.vb
+    assert views["Bottom", "Right"].linkedView(0) is target.vb
+    assert views["Top", "Left"].linkedView(1) is target.vb
+    assert views["Top", "Right"].linkedView(0) is views["Top", "Left"]
+    assert views["Top", "Right"].linkedView(1) is views["Bottom", "Right"]
+
+
 def test_rendered_overlap_follows_order_on_matching_and_spare_axes(mixed_plot, monkeypatch):
     _window, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
@@ -447,10 +474,10 @@ def test_rendered_overlap_follows_order_on_matching_and_spare_axes(mixed_plot, m
     line = target.line if target.operation_kind == "plot1d" else added
     heatmap = added if target.operation_kind == "plot1d" else target
     line_key = next(key for key, item in target.lines.items() if item is line)
-    style = target._trace_styles[line_key]
+    style = target.trace_style(line_key)
     style.line_color = "#ff0000"
     style.line_width = 8
-    target._apply_trace_style(line_key, line)
+    target.set_trace_style(line_key, style)
     target.resize(1000, 700)
     target.show()
     qtw.QApplication.processEvents()
@@ -477,7 +504,7 @@ def test_rendered_overlap_follows_order_on_matching_and_spare_axes(mixed_plot, m
     assert_pixel(target.operation_kind == "plot2d")
     # Independent coordinate parents must still obey the same drawing order.
     style.x_axis, style.y_axis = "Top", "Right"
-    target._apply_trace_style(line_key, line)
+    target.set_trace_style(line_key, style)
     target.top_right_vb.setRange(xRange=[0, 2], yRange=[5, 25], padding=0)
     assert_pixel(target.operation_kind == "plot2d")
     target.open_plot_appearance_dialog()
@@ -1043,7 +1070,7 @@ def test_removing_source_promotes_bottom_remaining_dataset(
     assert active_operation.input.text() == operation_limit
     assert replacement.geometry() == before_geometry
     for axis in ("x", "y", "x2", "y2"):
-        if replacement._axis_scale_axis_is_used(axis):
+        if replacement.uses_axis(axis):
             dimension = 0 if axis in ("x", "x2") else 1
             assert replacement._axis_scale_viewbox(axis).viewRange()[dimension] == (
                 [-5., 5.] if dimension == 0 else [-10., 25.]

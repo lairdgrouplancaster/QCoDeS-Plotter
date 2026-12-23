@@ -13,16 +13,14 @@ from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 from ._database_refresh_controller import RefreshSession, RunMetadata, RunStatuses
 
 if TYPE_CHECKING:
-    from .main import MainWindow
+    from ._database_actions import DatabaseActionsMixin
 
 
 class DatabaseRefreshUi:
-    def __init__(self, window: MainWindow) -> None:
+    def __init__(self, window: DatabaseActionsMixin) -> None:
         self.window = window
 
     def create_worker(self, session: RefreshSession) -> DatabaseRefreshWorker | None:
-        from ._database_actions import DatabaseActionsMixin
-
         window = self.window
         watched_pairs = []
         watched_guids = []
@@ -83,10 +81,7 @@ class DatabaseRefreshUi:
         refresh_kwargs: dict[str, Any] = {
             "expected_database_instance": session.instance,
         }
-        trusted_service = DatabaseActionsMixin._active_trusted_service_for_instance(
-            window,
-            session.instance,
-        )
+        trusted_service = window.active_trusted_service_for_instance(session.instance)
         if (
                 getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE
                 and trusted_service is None
@@ -158,31 +153,23 @@ class DatabaseRefreshUi:
         self.window._reload_replaced_database(path)
 
     def begin_publication(self) -> str:
-        from ._database_actions import DatabaseActionsMixin
-
         selected = str(self.window.run_selection.guid or "")
-        DatabaseActionsMixin._sync_database_generation_controls(self.window)
+        self.window.sync_database_actions()
         return selected
 
     def end_publication(self, selected_guid: str) -> None:
-        from ._database_actions import DatabaseActionsMixin
-
-        DatabaseActionsMixin._sync_database_generation_controls(self.window)
-        DatabaseActionsMixin._reconcile_refresh_selection(self.window, selected_guid)
+        self.window.sync_database_actions()
+        self.window.reconcile_refresh_selection(selected_guid)
 
     def publish_page(
         self, session: RefreshSession, runs: RunMetadata, is_current: Callable[[], bool],
     ) -> None:
-        from ._database_actions import DatabaseActionsMixin
-
-        DatabaseActionsMixin._publish_database_refresh_page(self.window, session, runs, is_current)
+        self.window.publish_database_refresh_page(session, runs, is_current)
 
     def finish(
         self, session: RefreshSession, runs: RunMetadata, statuses: RunStatuses,
         error: object, is_current: Callable[[], bool],
     ) -> None:
-        from ._database_actions import DatabaseActionsMixin
-
-        DatabaseActionsMixin._complete_database_refresh(
-            self.window, session, runs, statuses, error, is_current,
+        self.window.complete_database_refresh(
+            session, runs, statuses, error, is_current,
         )

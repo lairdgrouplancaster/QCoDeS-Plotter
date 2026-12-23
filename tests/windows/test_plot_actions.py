@@ -19,6 +19,7 @@ from qplot.windows import main as main_window
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._widgets import treeWidgets
 from tests.support.windows.dataset_registry import registry_for
+from tests.support.windows.run_actions import RunActionHost
 from tests.support.windows.run_selection import seed_run_selection
 
 
@@ -36,7 +37,7 @@ class _Field:
         self.value = str(value)
 
 
-class _ActionHarness(PlotActionsMixin):
+class _ActionHarness(RunActionHost, PlotActionsMixin):
     def __init__(self, database_path, dataset):
         self.fileTextbox = _Field(database_path)
         seed_run_selection(
@@ -222,7 +223,7 @@ def test_measurement_field_and_shortcut_follow_declared_output_order(tmp_path):
         dataset = saver.dataset
         harness = _ActionHarness(path, dataset)
         harness.measurementBox = _Field("1")
-        harness._dataset_for_plot_target = lambda: dataset
+        harness._dataset_for_plot_target = lambda: (dataset, harness.run_selection.dataset_key)
         harness.openRun()
         assert len(harness.plot_calls) == 1
         assert [p.name for p in harness.plot_calls[0][1]["params"]] == ["reference"]
@@ -389,7 +390,7 @@ def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_pa
         harness.measurementBox = _Field("*")
         harness.infoBox = InfoBox()
         seed_run_selection(harness, run_id=1)
-        harness._dataset_for_plot_target = lambda: first_dataset
+        harness._dataset_for_plot_target = lambda: (first_dataset, harness.run_selection.dataset_key)
         exported = []
         exported_batches = []
         harness.export_selected_runs_csv = lambda: exported_batches.append(
@@ -416,7 +417,7 @@ def test_non_single_run_list_selection_cannot_reuse_plot_or_export_target(tmp_pa
                 )
             seed_run_selection(harness, run_id=dataset.run_id)
             harness.run_idBox.setText(str(dataset.run_id))
-            harness._dataset_for_plot_target = lambda: dataset
+            harness._dataset_for_plot_target = lambda: (dataset, harness.run_selection.dataset_key)
 
         run_list.selected.connect(select_dataset)
         def clear_selection_target():

@@ -22,6 +22,7 @@ from qplot.windows._window_controls import (
 from qplot.windows.plot2d import plot2d
 from tests.support.windows.pending_close_all_publication import _protected_artifacts
 from tests.support.windows.plot_integration import build_line_database, wait_for
+from tests.support.windows.run_actions import RunActionHost
 from tests.support.windows.typed_run_keyboard_launch import (
     typed_run_window as typed_run_window,
 )
@@ -53,11 +54,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
             )
 
     def test_refresh_interval_rolls_back_widget_and_exact_timer_state(self):
-        class Harness:
-            monitorIntervalChanged = RunControlsMixin.monitorIntervalChanged
-            _save_refresh_interval = RunControlsMixin._save_refresh_interval
-            _apply_refresh_interval = RunControlsMixin._apply_refresh_interval
-
+        class Harness(RunActionHost, RunControlsMixin):
             def __init__(self, config_object):
                 self.config = config_object
                 self.spinBox = qtw.QDoubleSpinBox()
@@ -70,7 +67,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
                     (),
                     {"identity": (1, 1)},
                 )()
-                self._database_load_generation = 0
+                self.database_load_generation = 0
                 self.errors = []
                 self.empty_state_syncs = 0
 

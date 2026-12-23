@@ -38,9 +38,17 @@ from typing import TYPE_CHECKING, Protocol
 from ._fenced_work import WorkFence
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from qcodes.dataset.descriptions.param_spec import ParamSpec
+
     from qplot.datahandling.file_identity import DatabaseInstance
 
     from ._dataset_handle import DatasetKey
+
+
+# Bound repair when a Qt setter resumes after publishing another selection.
+MAX_SELECTION_RESTORE_ATTEMPTS = 4
 
 
 def measurement_number(text: str, *, count: int | None = None) -> int | None:
@@ -58,6 +66,18 @@ def measurement_number(text: str, *, count: int | None = None) -> int | None:
     return number
 
 
+class RunDataset(Protocol):
+    """The common selection surface of snapshot and broker datasets."""
+
+    @property
+    def guid(self) -> str: ...
+
+    @property
+    def run_id(self) -> int: ...
+
+    def get_parameters(self) -> Sequence[ParamSpec]: ...
+
+
 class CloseDataset(Protocol):
     """The window's policy for a dataset the selection no longer holds."""
 
@@ -69,12 +89,20 @@ PREVIOUS_DATASET_CLEANUP = "Previous selected dataset cleanup failed"
 
 
 @dataclass(frozen=True, slots=True)
+class RunTableSelection:
+    """Qt's current row may differ from its selected rows and the typed run."""
+
+    current: str | None
+    selected: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RunSelectionSnapshot:
     """A selection captured for verbatim restoration."""
 
     run_id: int | None = None
     guid: str | None = None
-    dataset: object | None = None
+    dataset: RunDataset | None = None
     dataset_key: DatasetKey | None = None
 
 
@@ -87,7 +115,7 @@ class RunSelection:
         self._close_dataset = close_dataset
         self._run_id: int | None = None
         self._guid: str | None = None
-        self._dataset: object | None = None
+        self._dataset: RunDataset | None = None
         self._dataset_key: DatasetKey | None = None
         self._fence = WorkFence()
         self._target_generation = self._fence.generation
@@ -101,7 +129,7 @@ class RunSelection:
         return self._guid
 
     @property
-    def dataset(self) -> object | None:
+    def dataset(self) -> RunDataset | None:
         return self._dataset
 
     @property
@@ -150,7 +178,7 @@ class RunSelection:
         """Select nothing and release the dataset."""
         return self._target(None, None)
 
-    def attach_dataset(self, dataset: object, dataset_key: DatasetKey) -> None:
+    def attach_dataset(self, dataset: RunDataset, dataset_key: DatasetKey) -> None:
         """Hold the selected run's opened dataset and adopt its key's GUID."""
         if self._guid != dataset_key.guid:
             self.invalidate_publication()

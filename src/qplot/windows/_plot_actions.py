@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import os
 from collections.abc import Callable
-from functools import wraps
+from functools import partial, wraps
 from inspect import signature
+from typing import TYPE_CHECKING
 
 from PyQt6 import QtCore
 
@@ -27,12 +30,9 @@ from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     load_by_guid_read_only,
 )
-from qplot.datahandling.trusted_live_service import (
-    SNAPSHOT_FALLBACK_MODE,
-    TRUSTED_LIVE_MODE,
-)
 from qplot.diagnostics import log_exception
 
+from ._auto_plot import AutoPlotQueue
 from ._axis_edit_session import AxisEditSession
 from ._csv_filenames import csv_filename
 from ._dataset_handle import (
@@ -51,12 +51,13 @@ from ._export_names import suggested_export_filename
 from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
 from ._plot_drop_axes import approved_drop_axes, window_display_unit
+from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
 from ._plot_tiling import place_plot_window
 from ._plotWin import plotWidget
 from ._refresh_interval import refresh_interval_value
-from ._run_selection import RunSelection, measurement_number
+from ._run_selection import RunDataset, RunSelection, measurement_number
 from ._signal_blocking import blocked_signals
 from ._subplots.subplot1d import (
     _subplot_axis_order,
@@ -120,7 +121,53 @@ def _combo_index_for_data(combo, value):
     return -1
 
 
-class PlotActionsMixin:
+if TYPE_CHECKING:
+    from PyQt6 import QtWidgets as qtw
+    from qcodes.dataset.descriptions.param_spec import ParamSpec
+
+    from qplot.configuration.config import config as Config
+    from qplot.datahandling.trusted_live_service import TrustedLiveReadService
+
+    from ._widgets import RunList as RunTable
+
+    # MainWindow supplies the Qt base and the database action interface.
+    class _PlotActionsBase(qtw.QMainWindow):
+        config: Config
+        RunList: RunTable
+        windows: list[plotWidget]
+        fileTextbox: qtw.QLineEdit
+        spinBox: qtw.QDoubleSpinBox
+        threadPool: QtCore.QThreadPool
+        _loaded_database_instance: DatabaseInstance | None
+
+        @property
+        def shutdown_started(self) -> bool: ...
+
+        @property
+        def committed_reader(self) -> TrustedLiveReadService | None: ...
+
+        @property
+        def database_load_generation(self) -> int: ...
+
+        @property
+        def trusted_live(self) -> bool: ...
+
+        def active_trusted_service_for_instance(
+            self, instance: DatabaseInstance | None = None,
+        ) -> TrustedLiveReadService | None: ...
+        def reload_if_database_instance_changed(self, database_path: str) -> bool: ...
+        def run_action_allowed(self, database_path: str | None = None, *,
+                               operation: str = ..., notify: bool = ...) -> bool: ...
+        def database_generation_read_allowed(self, database_path: str | None = None, *,
+                                             operation: str = ..., notify: bool = ...) -> bool: ...
+        def _reload_replaced_database(self, database_path: str) -> bool: ...
+        def show_status(self, message: str, timeout: int = ...) -> None: ...
+        def show_error(self, title: str, message: str, details: str | None = ...) -> None: ...
+else:
+    _PlotActionsBase = object
+
+
+class PlotActionsMixin(_PlotActionsBase):
     """
     Plot launching, preview plotting, CSV export, and plot dataset tracking.
 
@@ -132,121 +179,75 @@ class PlotActionsMixin:
     run_selection: RunSelection
     dataset_holder: DatasetRegistry
 
-    def _cancel_pending_plot_launches(self):
-        """Retire requests accepted before Close All, retaining future launches."""
-        self._plot_launch_generation = getattr(self, "_plot_launch_generation", 0) + 1
-        pending = getattr(self, "_trusted_plot_pending", set())
-        for request in tuple(pending):
-            request.cancel()
-        pending.clear()
-        queue = getattr(self, "_auto_plot_queue", None)
-        if queue is not None:
-            queue.discard_pending()
+    auto_plot_queue: AutoPlotQueue | None = None
+    plot_launches: PlotLaunches
+
+    def _sync_plot_actions(self) -> None:
         sync_close_all_plots_actions(self)
 
-    def _defer_trusted_plot_action(self, target, resume, *, target_window=None):
-        if getattr(self, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
+    def _cancel_pending_plot_launches(self) -> None:
+        self.plot_launches.cancel()
+        queue = self.auto_plot_queue
+        if queue is not None:
+            queue.discard_pending()
+
+    def _defer_trusted_plot_action(
+            self, target: DatasetKey | str | None, resume: Callable[[], None], *,
+            target_window: plotWidget | None = None,
+            ) -> bool:
+        if not self.trusted_live:
             return False
         # Qt's str signal converts the run table's None argument to "".
-        # Both spellings select the current run, just as openPlot does.
-        if target == "":
-            target = None
         selected = self.run_selection
-        selection_generation = selected.target_generation if target is None else None
-        if target is None:
-            metadata = self._run_metadata_for_id(selected.run_id)
-            target = metadata.get("guid") or selected.guid
+        selection_generation = None
+        if not target:
+            selection_generation = selected.target_generation
+            metadata = self.RunList.metadata_for_id(selected.run_id)
+            target = str(metadata["guid"]) if metadata.get("guid") else selected.guid
         if not target:
             return False
         key = target if isinstance(target, DatasetKey) else self._current_dataset_key(target)
+        if not self.run_action_allowed(key.database_path, operation="opening plots"):
+            return True
         if selected.dataset is not None and selected.dataset_key == key:
             return False
-        if not self._generation_gate_allows_action(key.database_path, "opening plots"):
-            return True
-        ready = getattr(self, "_trusted_plot_ready", {})
+        launches = self.plot_launches
         try:
             self._ensure_dataset_key_can_be_read(key)
-            prepared = key in ready or self._dataset_handle_for_key(key) is not None
+            if launches.dataset(key) is not None or self._dataset_handle_for_key(key) is not None:
+                return False
         except Exception as error:
             self.show_error("Plot Load Failed", "Could not open the selected source.", str(error))
             return True
-        if prepared:
-            return False
-        service = getattr(self, "_trusted_read_service", None)
-        if (service is None or service.closing or service.closed
-                or service.database_instance.identity != key.database_identity):
+        service = self.active_trusted_service_for_instance(key.database_instance)
+        if service is None:
             self.show_error("Plot Load Failed", "The trusted plot session is unavailable.",
                             "Reopen the source to start a new trusted session.")
             return True
-        pending = getattr(self, "_trusted_plot_pending", None)
-        if pending is None:
-            pending = self._trusted_plot_pending = set()
-        if len(pending) >= 16:
+        if launches.pending >= MAX_PENDING_LAUNCHES:
             self.show_status("Wait for the pending plots to open.", 5000)
             return True
-        try:
-            request = service.submit_plot_dataset(key.guid)
-        except Exception as error:
-            self.show_error("Plot Load Failed", "Could not load plot metadata.", str(error))
-            return True
-        pending.add(request)
-        sync_close_all_plots_actions(self)
-        launch_generation = getattr(self, "_plot_launch_generation", 0)
-        timer = QtCore.QTimer(self)
-        timer.setInterval(10)
 
-        def poll():
-            stale = (getattr(self, "_shutdown_started", False)
-                     or launch_generation != getattr(self, "_plot_launch_generation", 0)
-                     or getattr(target_window, "_closed", False)
-                     or service is not getattr(self, "_trusted_read_service", None)
-                     or (selection_generation is not None
-                         and selected.target_generation != selection_generation)
-                     or not self._dataset_key_is_current(key))
-            if stale:
-                request.cancel()
-            if not stale and not request.done:
-                return
-            timer.stop()
-            timer.deleteLater()
-            pending.discard(request)
-            if stale:
-                sync_close_all_plots_actions(self)
-                return
-            try:
-                dataset = request.wait(0)
-                self._resume_trusted_plot_action(key, dataset, resume)
-            except Exception as error:
-                log_exception("Trusted plot launch failed", error, __name__)
-                self.show_error("Plot Load Failed", "Could not load the selected run.", str(error))
-            finally:
-                sync_close_all_plots_actions(self)
+        def current() -> bool:
+            return (service is self.active_trusted_service_for_instance(key.database_instance)
+                    and not getattr(target_window, "_closed", False)
+                    and (selection_generation is None or selected.target_generation == selection_generation)
+                    and self.plot_source_current(key))
 
-        timer.timeout.connect(poll)
-        timer.start()
-        self.show_status("Loading plot metadata...", 0)
+        launches.submit(
+            service, key, current=current,
+            paused=lambda: not self.run_action_allowed(key.database_path, notify=False),
+            resume=resume,
+            failed=lambda error: self.show_error(
+                "Plot Load Failed", "Could not load the selected run.", str(error),
+            ),
+        )
+        if launches.pending:
+            self.show_status("Loading plot metadata...", 0)
         return True
 
-    def _resume_trusted_plot_action(self, key, dataset, resume):
-        """Share broker metadata with the existing plot construction path."""
-        ready = self.__dict__.setdefault("_trusted_plot_ready", {})
-        ready[key] = dataset
-        try:
-            resume()
-        finally:
-            ready.pop(key, None)
-
-    def _generation_gate_allows_action(self, database_path=None, operation=None):
-        gate = getattr(self, "_database_generation_read_allowed", None)
-        if not callable(gate):
-            return True
-        return gate(
-            database_path,
-            operation=operation or "using run data",
-        )
-
     @staticmethod
-    def _dataset_key_is_current(dataset_key):
+    def plot_source_current(dataset_key: DatasetKey) -> bool:
         return dataset_key_matches_current_source(
             dataset_key,
             allow_new_sidecars=True,
@@ -263,36 +264,21 @@ class PlotActionsMixin:
     def _request_plot_source_recovery(self, dataset_key):
         """Retire a plot source without trusting the controller baseline."""
 
-        replacement_handler = getattr(
-            self,
-            "_handle_plot_database_replaced",
-            None,
-        )
-        if callable(replacement_handler):
-            replacement_handler(dataset_key.database_path)
-            return
-
-        reload_replaced = getattr(self, "_reload_replaced_database", None)
-        if callable(reload_replaced):
-            reload_replaced(dataset_key.database_path)
+        self._handle_plot_database_replaced(dataset_key.database_path)
 
 
     def _ensure_bound_plot_dataset_key_can_be_read(self, dataset_key):
         """Reject a retained plot key unless every accepted identity matches."""
 
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                dataset_key.database_path,
-                "using run data",
-                ):
+        if not self.database_generation_read_allowed(dataset_key.database_path, operation="using run data"):
             raise RuntimeError(
                 "Test-database generation owns this database path until its "
                 "released view has recovered."
             )
-        if PlotActionsMixin._bound_plot_dataset_key_is_current(dataset_key):
+        if self._bound_plot_dataset_key_is_current(dataset_key):
             return
 
-        PlotActionsMixin._request_plot_source_recovery(self, dataset_key)
+        self._request_plot_source_recovery(dataset_key)
         raise RuntimeError(
             "The database or its SQLite sidecars were replaced before the "
             "plot could use its dataset."
@@ -304,7 +290,7 @@ class PlotActionsMixin:
 
         bound_key = bind_dataset_key_to_current_source(dataset_key)
         if bound_key is None:
-            PlotActionsMixin._request_plot_source_recovery(self, dataset_key)
+            self._request_plot_source_recovery(dataset_key)
             return None
         try:
             self.dataset_holder.bind(dataset_key, bound_key)
@@ -312,10 +298,7 @@ class PlotActionsMixin:
             self._request_plot_source_recovery(error.key)
             raise
         try:
-            PlotActionsMixin._ensure_bound_plot_dataset_key_can_be_read(
-                self,
-                bound_key,
-            )
+            self._ensure_bound_plot_dataset_key_can_be_read(bound_key)
         except RuntimeError:
             return None
         return bound_key
@@ -324,8 +307,7 @@ class PlotActionsMixin:
     def _dataset_key_targets_loaded_database(self, dataset_key):
         """Return whether a key names the database currently shown in the UI."""
 
-        file_textbox = getattr(self, "fileTextbox", None)
-        current_path = file_textbox.text() if file_textbox is not None else ""
+        current_path = self.fileTextbox.text()
         return bool(
             current_path
             and logical_database_path(current_path) == dataset_key.database_path
@@ -335,31 +317,20 @@ class PlotActionsMixin:
     def _ensure_dataset_key_can_be_read(self, dataset_key):
         """Reject a plot read until an atomically replaced source is reloaded."""
 
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                dataset_key.database_path,
-                "using run data",
-                ):
+        if not self.database_generation_read_allowed(dataset_key.database_path, operation="using run data"):
             raise RuntimeError(
                 "Test-database generation owns this database path until its "
                 "released view has recovered."
             )
 
-        if self._dataset_key_targets_loaded_database(dataset_key):
-            reload_if_changed = getattr(
-                self,
-                "_reload_if_database_instance_changed",
-                None,
+        if (self._dataset_key_targets_loaded_database(dataset_key)
+                and self.reload_if_database_instance_changed(dataset_key.database_path)):
+            raise RuntimeError(
+                "The database was replaced and is being reloaded before "
+                "its dataset can be opened."
             )
-            if callable(reload_if_changed) and reload_if_changed(
-                    dataset_key.database_path,
-                    ):
-                raise RuntimeError(
-                    "The database was replaced and is being reloaded before "
-                    "its dataset can be opened."
-                )
 
-        if not self._dataset_key_is_current(dataset_key):
+        if not self.plot_source_current(dataset_key):
             raise RuntimeError(
                 "The database was replaced before its dataset could be loaded."
             )
@@ -368,7 +339,7 @@ class PlotActionsMixin:
     def _dataset_handle_for_key(self, dataset_key):
         """Resolve the source at the caller's read boundary and retire stale plots."""
         try:
-            return self.dataset_holder.lookup(dataset_key, current=self._dataset_key_is_current(dataset_key))
+            return self.dataset_holder.lookup(dataset_key, current=self.plot_source_current(dataset_key))
         except ActiveDatasetChanged as error:
             self._request_plot_source_recovery(error.key)
             raise
@@ -388,11 +359,7 @@ class PlotActionsMixin:
         unused or failed action releases its unowned dataset here; ordinary
         row selection never owns plot data.
         """
-        if (
-                dataset is None
-                or getattr(self, "_database_access_mode", None)
-                != TRUSTED_LIVE_MODE
-                ):
+        if dataset is None or not self.trusted_live:
             return False
         self.run_selection.detach_dataset(dataset)
         return self._close_dataset_if_unowned(
@@ -536,21 +503,7 @@ class PlotActionsMixin:
     def _handle_plot_database_replaced(self, database_path, source_window=None):
         """Reload the current source, or retire a stale plot from another DB."""
 
-        file_textbox = getattr(self, "fileTextbox", None)
-        if file_textbox is None:
-            # Lightweight PlotActionsMixin hosts do not own MainWindow's path
-            # field.  Let their normal instance-change hook perform recovery
-            # instead of entering controller-specific invalidation code.
-            reload_if_changed = getattr(
-                self,
-                "_reload_if_database_instance_changed",
-                None,
-            )
-            if callable(reload_if_changed):
-                return reload_if_changed(database_path)
-            return False
-
-        current_path = file_textbox.text()
+        current_path = self.fileTextbox.text()
         source_key = getattr(source_window, "_dataset_key", None)
         logical_source_path = (
             source_key.database_path
@@ -664,6 +617,7 @@ class PlotActionsMixin:
             dataset_key: DatasetKey | None = None,
             sweep_source=None,
             place: Callable[[object, plotWidget], None] = place_plot_window,
+            launch_current: Callable[[], bool] | None = None,
             **kargs,
             ):
         """
@@ -780,6 +734,10 @@ class PlotActionsMixin:
                             win.remove_sweep.connect(item.remove_sweep)
                             item.sweep_moved.connect(win.update_sweep_line)
                             break
+                # Initialisation can enter Qt callbacks before this window
+                # is visible to Close All. Roll back its provisional handle.
+                if launch_current is not None and not launch_current():
+                    raise InterruptedError("Plot launch was superseded.")
                 self._ensure_bound_plot_dataset_key_can_be_read(dataset_key)
                 win.closed.connect(self.onClose)
         except Exception:
@@ -801,6 +759,8 @@ class PlotActionsMixin:
             if show:
                 win.update_theme(self.config)
                 place(self, win)
+                if win not in self.windows:
+                    return
                 win.show()
                 from ._desktop_prompt import schedule_first_launch_invitation
 
@@ -826,81 +786,12 @@ class PlotActionsMixin:
 
             try:
                 same_source = item.ds == source_win.ds and item.param == source_win.param
-                should_close = same_source and item.sweep_id in target_ids
+                should_close = same_source and getattr(item, "sweep_id", None) in target_ids
             except (AttributeError, RuntimeError):
                 continue
 
             if should_close:
                 item.close()
-
-
-    @QtCore.pyqtSlot(str)
-    def updateSelected(self, guid):
-        """
-        Dispatch ordinary selection to one accepted, DataSet-free reader.
-
-        """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="selecting a run",
-                ):
-            return
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-            update_trusted = getattr(self, "_update_trusted_selected_run", None)
-            if callable(update_trusted):
-                update_trusted(guid)
-            else:
-                self.show_error(
-                    "Trusted Selection Unavailable",
-                    "The accepted trusted live-reader selection path is unavailable.",
-                    "Reload the database to start a new trusted session. qPlot did "
-                    "not fall back to loading a snapshot DataSet.",
-                )
-            return
-        if (
-                getattr(self, "_database_access_mode", None)
-                == SNAPSHOT_FALLBACK_MODE
-                ):
-            update_snapshot = getattr(self, "_update_snapshot_selected_run", None)
-            if callable(update_snapshot):
-                update_snapshot(guid)
-            else:
-                self.show_error(
-                    "Snapshot Selection Unavailable",
-                    "The accepted snapshot selection path is unavailable.",
-                    "Reload the database to start a new snapshot session. qPlot "
-                    "did not load a QCoDeS DataSet for ordinary selection.",
-                )
-            return
-        self.show_error(
-            "Selection Unavailable",
-            "No accepted database reader is bound to the current selection.",
-            "Reload the database to establish a trusted live or snapshot "
-            "session. qPlot did not load a QCoDeS DataSet.",
-        )
-
-
-    def _run_metadata_for_guid(self, guid):
-        run_list = getattr(self, "RunList", None)
-        if run_list is None or not hasattr(run_list, "_item_for_guid"):
-            return {}
-
-        item = run_list._item_for_guid(guid)
-        if item is None:
-            return {}
-        return dict(getattr(item, "run_metadata", {}) or {})
-
-
-    def _run_point_count(self, metadata):
-        for key in ("result_count", "setpoint_count", "expected_results"):
-            value = metadata.get(key)
-            if value is None:
-                continue
-            try:
-                return int(value)
-            except (TypeError, ValueError):
-                continue
-        return None
 
 
     @QtCore.pyqtSlot()
@@ -914,14 +805,13 @@ class PlotActionsMixin:
     @_trusted_plot_action
     def _open_entered_measurement(self, measurement):
         """Resolve the captured number or wildcard against this run's descriptor."""
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="opening a plot",
-                ):
+        if not self.run_action_allowed(operation="opening a plot"):
             return
-        ds = self._dataset_for_plot_target()
-        if ds is None:
+        generation = self.run_selection.target_generation
+        target = self._dataset_for_plot_target()
+        if target is None:
             return
+        ds, key = target
 
         try:
             params = self._selected_measurement_params(ds, measurement)
@@ -938,13 +828,14 @@ class PlotActionsMixin:
             self._close_dataset_if_unowned(ds)
             return
 
-        dataset_key = self._accepted_plot_target_key(ds)
+        dataset_key = self._accepted_plot_target_key(key, generation)
         if dataset_key is None:
             self._close_dataset_if_unowned(ds)
             return
         self._replace_selected_dataset(ds, dataset_key)
         try:
-            self.openPlot(params=params)
+            if self.run_selection.dataset is ds:
+                self.openPlot(params=params)
         finally:
             self._release_trusted_action_dataset(ds)
 
@@ -956,17 +847,14 @@ class PlotActionsMixin:
         Opens every plottable measurement in the currently selected table row.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="opening plots",
-                ):
+        if not self.run_action_allowed(operation="opening plots"):
             return
         guid = self.run_selection.guid
         if self.run_selection.dataset is None and not guid:
             self.show_status("Select a run before plotting all measurements.", 5000)
             return
 
-        self.openPlot(guid)
+        self.openPlot()
 
 
     @QtCore.pyqtSlot()
@@ -975,10 +863,7 @@ class PlotActionsMixin:
         Exports the requested run and measurement data to a CSV file.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="exporting run data",
-                ):
+        if not self.run_action_allowed(operation="exporting run data"):
             return
         request = self._run_csv_export_request()
         if request is None:
@@ -1033,15 +918,14 @@ class PlotActionsMixin:
     def _show_preview_stats(self, dataset_key, parameter_name):
         from ._statistics_task import start_statistics
 
-        if not self._generation_gate_allows_action(operation="generating statistics"):
+        if not self.run_action_allowed(operation="generating statistics"):
             return
         try:
             key = self._bind_one_shot_dataset_key(dataset_key)
             service = None
-            if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-                service = getattr(self, "_trusted_read_service", None)
-                if (service is None or service.database_instance.logical_path != key.database_path
-                        or service.database_instance.identity != key.database_identity):
+            if self.trusted_live:
+                service = self.active_trusted_service_for_instance(key.database_instance)
+                if service is None:
                     raise DatabaseInstanceChangedError("The live statistics reader is no longer available.")
             start_statistics(self, key, parameter_name, service)
         except Exception as err:
@@ -1054,10 +938,7 @@ class PlotActionsMixin:
         Exports the measurement represented by a selected-run preview image.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="exporting preview data",
-                ):
+        if not self.run_action_allowed(operation="exporting preview data"):
             return
         selection = self.run_selection
         guid = selection.guid
@@ -1067,7 +948,10 @@ class PlotActionsMixin:
 
         dataset_key = selection.dataset_key
         if dataset_key is None:
-            dataset_key = self._current_dataset_key(guid or selection.dataset.guid)
+            if guid is None:
+                assert selection.dataset is not None
+                guid = selection.dataset.guid
+            dataset_key = self._current_dataset_key(guid)
         self._export_preview_csv(dataset_key, parameter_name)
 
 
@@ -1077,10 +961,7 @@ class PlotActionsMixin:
         Exports the measurement represented by a run-table preview image.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="exporting preview data",
-                ):
+        if not self.run_action_allowed(operation="exporting preview data"):
             return
         if not guid:
             self.show_status("Select a run before exporting a preview.", 5000)
@@ -1151,13 +1032,7 @@ class PlotActionsMixin:
 
     def _handle_run_csv_source_replaced(self, dataset_key):
         """Request replacement recovery without reporting a generic CSV error."""
-        reload_if_changed = getattr(
-            self,
-            "_reload_if_database_instance_changed",
-            None,
-        )
-        if callable(reload_if_changed):
-            reload_if_changed(dataset_key.database_path)
+        self.reload_if_database_instance_changed(dataset_key.database_path)
         self.show_status(
             "CSV export stopped because the database was replaced; "
             "reloading the source. No CSV was written.",
@@ -1192,18 +1067,14 @@ class PlotActionsMixin:
 
     @QtCore.pyqtSlot(str)
     @_trusted_plot_action
-    def openPlot(self, guid: str | DatasetKey = None, params: list = None, show: bool = True):
+    def openPlot(self, guid: str | DatasetKey | None = None, params: list[ParamSpec] | None = None, show: bool = True) -> None:
         """
         Opens plot windows for the selected or requested run.
 
         """
         retained_dataset_key = isinstance(guid, DatasetKey)
-        target_path = guid.database_path if retained_dataset_key else None
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                target_path,
-                "opening plots",
-                ):
+        target_path = guid.database_path if isinstance(guid, DatasetKey) else None
+        if not self.run_action_allowed(target_path, operation="opening plots"):
             return
 
         # ``DataSet`` implements truthiness through ``__len__``, which queries
@@ -1213,18 +1084,45 @@ class PlotActionsMixin:
         # of a selected dataset is the relevant check here, not its row count.
         selection = self.run_selection
         selected_guid = selection.guid
+        if not selected_guid and selection.dataset is not None:
+            selected_guid = selection.dataset.guid
         if selection.dataset is None and not guid and not selected_guid:
             self.show_status("Select a run before opening plots.", 5000)
             return
 
-        self.show_status("Opening plots...", 0)
-
+        # Only implicit targets follow the selection. Explicit GUIDs and
+        # retained keys survive unrelated row changes, including auto-plot.
+        target_generation = None if guid else selection.target_generation
+        launch_generation = self.plot_launches.generation
+        load_generation = self.database_load_generation
+        reader = self.committed_reader
         if isinstance(guid, DatasetKey):
             dataset_key = guid
-            guid = dataset_key.guid
         else:
-            target_guid = guid or selected_guid or getattr(selection.dataset, "guid", "")
+            target_guid = guid or selected_guid
+            assert target_guid is not None
             dataset_key = self._current_dataset_key(target_guid)
+
+        def current() -> bool:
+            return (
+                launch_generation == self.plot_launches.generation
+                and (target_generation is None or selection.target_generation == target_generation)
+                and (retained_dataset_key or (
+                    load_generation == self.database_load_generation
+                    and reader is self.committed_reader
+                ))
+                and self.run_action_allowed(target_path, notify=False)
+            )
+
+        def should_report(error: Exception) -> bool:
+            # A stale in-use handle starts recovery before the registry
+            # error reaches us. That reload invalidates this launch, but the
+            # user still needs to know why their plot could not open.
+            return isinstance(error, ActiveDatasetChanged) or current()
+
+        self.show_status("Opening plots...", 0)
+        if not current():
+            return
 
         loaded_by_open_plot = False
         try:
@@ -1256,13 +1154,14 @@ class PlotActionsMixin:
                         "the plot dataset was being acquired."
                     )
                 selection.rebind_dataset_key(ds, prior_key, dataset_key)
-                self._plot_target_dataset_key = dataset_key
         except Exception as err:
             if loaded_by_open_plot and "ds" in locals():
                 self._close_dataset_if_unowned(
                     ds,
                     context="Unused plot dataset cleanup failed",
                 )
+            if not should_report(err):
+                return
             log_exception("Plot run load failed", err, __name__)
             self.show_error("Run Load Failed", "Could not load the selected run.", str(err))
             return
@@ -1271,10 +1170,14 @@ class PlotActionsMixin:
         skipped = 0
         unsupported = []
         try:
+            if not current():
+                return
             if not params:
                 params = ds.get_parameters()
 
             for param in params:
+                if not current():
+                    return
                 if param.depends_on == "":
                     continue
 
@@ -1305,10 +1208,15 @@ class PlotActionsMixin:
                     refrate=refresh_interval_value(self.spinBox),
                     show=show,
                     dataset_key=dataset_key,
+                    launch_current=current,
                 )
                 opened += 1
 
+            if not current():
+                return
             self.post_admin()
+            if not current():
+                return
 
             if opened and show:
                 preview = getattr(getattr(self, "infoBox", None), "preview", None)
@@ -1330,6 +1238,8 @@ class PlotActionsMixin:
                 self.show_status("No plottable parameters found for this run.", 5000)
 
         except Exception as err:
+            if not should_report(err):
+                return
             log_exception("Plot open failed", err, __name__)
             self.show_error("Plot Open Failed", "Could not open plot windows.", str(err))
         finally:
@@ -1346,31 +1256,19 @@ class PlotActionsMixin:
         Open the indexed dependent parameter for the selected run.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="opening a plot",
-                ):
+        if not self.run_action_allowed(operation="opening a plot"):
             return
-        if self.run_selection.dataset is None:
-            dataset = self._dataset_for_plot_target()
-            if dataset is None:
-                return
-            dataset_key = self._accepted_plot_target_key(dataset)
-            if dataset_key is None:
-                self._close_dataset_if_unowned(dataset)
-                return
-            self._replace_selected_dataset(
-                dataset,
-                dataset_key,
-            )
-        action_dataset = self.run_selection.dataset
+        action_dataset = self._selected_action_dataset()
+        if action_dataset is None:
+            return
         try:
             params = dependent_measurement_params(action_dataset)
             if index >= len(params):
                 self.show_status(f"Run has no parameter {index + 1}.", 5000)
                 return
 
-            self.openPlot(params=[params[index]])
+            if self.run_selection.dataset is action_dataset:
+                self.openPlot(params=[params[index]])
         finally:
             self._release_trusted_action_dataset(action_dataset)
 
@@ -1382,28 +1280,16 @@ class PlotActionsMixin:
         Open the plot represented by a double-clicked preview image.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="opening a preview plot",
-                ):
+        if not self.run_action_allowed(operation="opening a preview plot"):
             return
-        if self.run_selection.dataset is None:
-            dataset = self._dataset_for_plot_target()
-            if dataset is None:
-                return
-            dataset_key = self._accepted_plot_target_key(dataset)
-            if dataset_key is None:
-                self._close_dataset_if_unowned(dataset)
-                return
-            self._replace_selected_dataset(
-                dataset,
-                dataset_key,
-            )
-        action_dataset = self.run_selection.dataset
+        action_dataset = self._selected_action_dataset()
+        if action_dataset is None:
+            return
         try:
             for param in action_dataset.get_parameters():
                 if param.name == parameter_name and param.depends_on != "":
-                    self.openPlot(params=[param])
+                    if self.run_selection.dataset is action_dataset:
+                        self.openPlot(params=[param])
                     return
 
             self.show_status(f"No preview plot found for {parameter_name}.", 5000)
@@ -1423,10 +1309,7 @@ class PlotActionsMixin:
         Open the plot represented by a double-clicked run-table preview image.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="opening a preview plot",
-                ):
+        if not self.run_action_allowed(operation="opening a preview plot"):
             return
         if not guid:
             self.show_status("Select a run before opening a preview plot.", 5000)
@@ -1469,7 +1352,7 @@ class PlotActionsMixin:
             if preview.get("database_path") else self._current_dataset_key(preview["guid"]),
             preview["parameter"],
         ) for preview in previews)
-        launch_generation = getattr(self, "_plot_launch_generation", 0)
+        launch_generation = self.plot_launches.generation
 
         def add_remaining(index=0, target=target_win):
             while index < len(sources):
@@ -1481,11 +1364,11 @@ class PlotActionsMixin:
                         return
                 if (getattr(target, "_closed", False)
                         or getattr(self, "_shutdown_started", False)
-                        or launch_generation != getattr(self, "_plot_launch_generation", 0)):
+                        or launch_generation != self.plot_launches.generation):
                     return
                 key, parameter = sources[index]
                 if self._defer_trusted_plot_action(
-                    key, lambda index=index, target=target: add_remaining(index, target),
+                    key, partial(add_remaining, index, target),
                     target_window=target,
                 ):
                     return
@@ -1534,11 +1417,7 @@ class PlotActionsMixin:
             if isinstance(source_identity, DatasetKey)
             else None
         )
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                source_path,
-                "adding a preview trace",
-                ):
+        if not self.run_action_allowed(source_path, operation="adding a preview trace"):
             return False
         if target_win is None or not (
             hasattr(target_win, "option_boxes") or getattr(target_win, "operation_kind", None) == "plot2d"
@@ -1725,11 +1604,7 @@ class PlotActionsMixin:
             if isinstance(source_identity, DatasetKey)
             else None
         )
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                source_path,
-                "adding a preview heatmap",
-                ):
+        if not self.run_action_allowed(source_path, operation="adding a preview heatmap"):
             return False
 
         add_heatmap = getattr(target_win, "add_heatmap", None)
@@ -1985,19 +1860,6 @@ class PlotActionsMixin:
         return run_export_request(self)
 
 
-    def _run_metadata_for_id(self, run_id):
-        """Return already-loaded run metadata without opening SQLite."""
-        run_list = getattr(self, "RunList", None)
-        all_run_metadata = getattr(run_list, "all_run_metadata", None)
-        if not callable(all_run_metadata):
-            return {}
-        runs = all_run_metadata()
-        metadata = runs.get(run_id)
-        if metadata is None:
-            metadata = runs.get(str(run_id))
-        return dict(metadata or {})
-
-
     def _measurement_params_by_names(self, dataset, parameter_names):
         """Resolve captured measurement names against a freshly loaded run."""
         parameters = {
@@ -2015,15 +1877,12 @@ class PlotActionsMixin:
         return resolved
 
 
-    def _dataset_for_plot_target(self):
+    def _dataset_for_plot_target(self) -> tuple[RunDataset, DatasetKey] | None:
         """
         Loads the dataset requested by the Run field.
 
         """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="loading the selected run",
-                ):
+        if not self.run_action_allowed(operation="loading the selected run"):
             return None
         if not self.fileTextbox.text():
             self.show_status("Load a database before plotting or exporting.", 5000)
@@ -2033,12 +1892,7 @@ class PlotActionsMixin:
             self.show_status("Enter a Run ID before plotting or exporting.", 5000)
             return None
 
-        reload_if_changed = getattr(
-            self,
-            "_reload_if_database_instance_changed",
-            None,
-        )
-        if callable(reload_if_changed) and reload_if_changed(self.fileTextbox.text()):
+        if self.reload_if_database_instance_changed(self.fileTextbox.text()):
             self.show_status(
                 "Database was replaced; reloading before opening the run.",
                 5000,
@@ -2046,7 +1900,7 @@ class PlotActionsMixin:
             return None
 
         run_id = self.run_selection.run_id
-        metadata = self._run_metadata_for_id(run_id)
+        metadata = self.RunList.metadata_for_id(run_id)
         guid = metadata.get("guid")
         if not guid:
             self.show_status(
@@ -2055,7 +1909,6 @@ class PlotActionsMixin:
             )
             return None
         dataset_key = self._current_dataset_key(str(guid))
-        self._plot_target_dataset_key = None
         try:
             dataset = self._load_dataset(dataset_key)
             if getattr(dataset, "guid", None) != dataset_key.guid or int(
@@ -2065,20 +1918,10 @@ class PlotActionsMixin:
                 raise RuntimeError(
                     "The selected GUID did not resolve to the requested run ID."
                 )
-            self._plot_target_dataset_key = dataset_key
-            return dataset
-        except DatabaseInstanceChangedError:
-            if callable(reload_if_changed):
-                reload_if_changed(self.fileTextbox.text())
-            self.show_status(
-                "Database was replaced; reloading before opening the run.",
-                5000,
-            )
-            return None
+            return dataset, dataset_key
         except Exception as error:
-            if not self._dataset_key_is_current(dataset_key):
-                if callable(reload_if_changed):
-                    reload_if_changed(self.fileTextbox.text())
+            if isinstance(error, DatabaseInstanceChangedError) or not self.plot_source_current(dataset_key):
+                self.reload_if_database_instance_changed(self.fileTextbox.text())
                 self.show_status(
                     "Database was replaced; reloading before opening the run.",
                     5000,
@@ -2093,27 +1936,37 @@ class PlotActionsMixin:
             return None
 
 
-    def _accepted_plot_target_key(self, dataset):
-        """Bind first sidecars and recheck before plot UI publication."""
-
-        dataset_key = getattr(self, "_plot_target_dataset_key", None)
-        if not isinstance(dataset_key, DatasetKey) or dataset_key.guid != str(
-                getattr(dataset, "guid", "")
-                ):
-            dataset_key = self._current_dataset_key(str(dataset.guid))
+    def _accepted_plot_target_key(self, dataset_key: DatasetKey, generation: int) -> DatasetKey | None:
+        """Bind the original key only while its selected target still owns the result."""
+        if self.run_selection.target_generation != generation:
+            return None
         try:
-            bound_key = PlotActionsMixin._bind_plot_dataset_key(self, dataset_key)
+            bound_key = self._bind_plot_dataset_key(dataset_key)
         except RuntimeError as error:
             self.show_error("Run Load Failed", "Could not load the selected run.", str(error))
             return None
-        if bound_key is not None:
-            self._plot_target_dataset_key = bound_key
-            return bound_key
-        self.show_status(
-            "Database was replaced; reloading before opening the run.",
-            5000,
-        )
-        return None
+        if self.run_selection.target_generation != generation:
+            return None
+        if bound_key is None:
+            self.show_status("Database was replaced; reloading before opening the run.", 5000)
+        return bound_key
+
+
+    def _selected_action_dataset(self) -> RunDataset | None:
+        selection = self.run_selection
+        if selection.dataset is not None:
+            return selection.dataset
+        generation = selection.target_generation
+        target = self._dataset_for_plot_target()
+        if target is None:
+            return None
+        dataset, key = target
+        bound = self._accepted_plot_target_key(key, generation)
+        if bound is None:
+            self._close_dataset_if_unowned(dataset)
+            return None
+        self._replace_selected_dataset(dataset, bound)
+        return dataset if selection.dataset is dataset else None
 
 
     def _measurement_dataframe(self, dataset, params):
@@ -2162,7 +2015,7 @@ class PlotActionsMixin:
         filename = self._safe_filename(
             f"run_{run_identifier}_{measurement}.csv"
         )
-        metadata = PlotActionsMixin._run_metadata_for_guid(self, dataset_key.guid)
+        metadata = self.RunList.metadata_for_guid(dataset_key.guid)
         filename = csv_filename(
             getattr(self, "config", None), filename,
             guid=dataset_key.guid, captured_run_id=metadata.get("captured_run_id"),
@@ -2188,7 +2041,7 @@ class PlotActionsMixin:
         filename = self._safe_filename(
             f"run_{run_identifier}_{parameter_name}.csv",
         )
-        metadata = PlotActionsMixin._run_metadata_for_guid(self, dataset_key.guid)
+        metadata = self.RunList.metadata_for_guid(dataset_key.guid)
         filename = csv_filename(
             getattr(self, "config", None), filename,
             guid=dataset_key.guid, captured_run_id=metadata.get("captured_run_id"),
@@ -2244,7 +2097,7 @@ class PlotActionsMixin:
 
     def _current_dataset_key(self, guid: str) -> DatasetKey:
         database_path = self.fileTextbox.text()
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        loaded_instance = self._loaded_database_instance
         if (
                 isinstance(loaded_instance, DatabaseInstance)
                 and loaded_instance.logical_path
@@ -2263,10 +2116,10 @@ class PlotActionsMixin:
     def _load_dataset(self, dataset_key: DatasetKey):
         self._ensure_dataset_key_can_be_read(dataset_key)
 
-        prepared = getattr(self, "_trusted_plot_ready", {}).get(dataset_key)
-        if prepared is not None:
-            return prepared
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
+        if self.trusted_live:
+            prepared = self.plot_launches.dataset(dataset_key)
+            if prepared is not None:
+                return prepared
             handle = self._dataset_handle_for_key(dataset_key)
             if handle is not None:
                 return handle.dataset

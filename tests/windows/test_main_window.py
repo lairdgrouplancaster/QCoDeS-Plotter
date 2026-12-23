@@ -53,12 +53,13 @@ from qplot.windows._window_controls import (
 )
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot3d import plot3d
-from tests._database_load_fakes import LoadObservations, seed_load
+from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, seed_refresh
 from tests._shutdown_harness import attach_shutdown
 from tests.support.fences import advance_to
 from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.run_actions import RunActionHost
 from tests.support.windows.run_selection import run_selection, seed_run_selection
 
 
@@ -95,13 +96,13 @@ class _RejectedTrustedService:
         return self.closed
 
 
-class _CsvTaskHarness(qtw.QMainWindow, PlotActionsMixin):
+class _CsvTaskHarness(qtw.QMainWindow, RunActionHost, PlotActionsMixin):
     """Exercise CSV routing with a real task owner and injected backend reads."""
 
     def __init__(self, database_path):
         super().__init__()
         self.fileTextbox = qtw.QLineEdit(str(database_path), self)
-        self.RunList = SimpleNamespace(run_id_for_guid=lambda _guid: 3)
+        self.RunList = SimpleNamespace(run_id_for_guid=lambda _guid: 3, metadata_for_guid=lambda _guid: {})
         self.threadPool = QtCore.QThreadPool(self)
         self.status_messages = []
         self.error_messages = []
@@ -192,7 +193,7 @@ class MeasurementExportDataFrameTestCase(unittest.TestCase):
             def text(self):
                 return str(Path("C:/data/source.db"))
 
-        class Host(PlotActionsMixin):
+        class Host(RunActionHost, PlotActionsMixin):
             fileTextbox = Field()
 
         class Dataset:
@@ -397,7 +398,7 @@ class DatasetHandleTestCase(unittest.TestCase):
                 old_key.resolved_database_path,
                 canonical_database_path(target_a),
             )
-            self.assertFalse(PlotActionsMixin._dataset_key_is_current(old_key))
+            self.assertFalse(PlotActionsMixin.plot_source_current(old_key))
             self.assertNotEqual(old_key, DatasetKey(view_path, "shared-guid"))
 
     def test_dataset_key_distinguishes_explicit_empty_sidecar_baseline(self):
@@ -416,7 +417,7 @@ class DatasetHandleTestCase(unittest.TestCase):
 
             self.assertTrue(captured.sidecar_identities)
             self.assertEqual(explicitly_empty.sidecar_identities, frozenset())
-            self.assertTrue(PlotActionsMixin._dataset_key_is_current(explicitly_empty))
+            self.assertTrue(PlotActionsMixin.plot_source_current(explicitly_empty))
 
     def test_dataset_key_rejects_accepted_sidecar_removal_or_replacement(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -428,11 +429,11 @@ class DatasetHandleTestCase(unittest.TestCase):
             replacement_wal.write_bytes(b"replacement wal")
             accepted = DatasetKey(database_path, "guid")
 
-            self.assertTrue(PlotActionsMixin._dataset_key_is_current(accepted))
+            self.assertTrue(PlotActionsMixin.plot_source_current(accepted))
             wal_path.unlink()
-            self.assertFalse(PlotActionsMixin._dataset_key_is_current(accepted))
+            self.assertFalse(PlotActionsMixin.plot_source_current(accepted))
             os.replace(replacement_wal, wal_path)
-            self.assertFalse(PlotActionsMixin._dataset_key_is_current(accepted))
+            self.assertFalse(PlotActionsMixin.plot_source_current(accepted))
 
     def test_current_dataset_key_uses_loaded_sidecars_without_recapturing(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -441,7 +442,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             accepted = database_instance(database_path)
             Path(f"{database_path}-wal").write_bytes(b"later wal")
 
-            harness = type("Harness", (PlotActionsMixin,), {})()
+            harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
             run_selection(harness)
             harness.fileTextbox = type(
                 "Field",
@@ -462,22 +463,21 @@ class DatasetHandleTestCase(unittest.TestCase):
             def close(self):
                 self.closed = True
 
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self, database_path, accepted):
                 self.fileTextbox = SimpleNamespace(text=lambda: str(database_path))
                 seed_run_selection(self, run_id=7)
                 self.RunList = SimpleNamespace(
-                    all_run_metadata=lambda: {7: {"guid": "selected-guid"}}
+                    metadata_for_id=lambda run_id: {"guid": "selected-guid"} if run_id == 7 else {}
                 )
                 self._loaded_database_instance = accepted
-                self._loaded_database_identity = accepted.identity
                 self.dataset_holder = registry_for(self)
                 seed_run_selection(self, dataset=None)
                 self.reload_checks = []
                 self.status_messages = []
                 self.error_messages = []
 
-            def _reload_if_database_instance_changed(self, path):
+            def reload_if_database_instance_changed(self, path):
                 self.reload_checks.append(path)
                 return False
 
@@ -527,10 +527,11 @@ class DatasetHandleTestCase(unittest.TestCase):
             self.assertEqual(harness.error_messages, [])
 
     def test_open_run_rechecks_plot_source_after_parameter_enumeration(self):
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self, dataset, dataset_key, wal_path, replacement_wal):
                 self.dataset = dataset
-                self._plot_target_dataset_key = dataset_key
+                self.key = dataset_key
+                seed_run_selection(self, run_id=7, guid=dataset_key.guid)
                 self.wal_path = wal_path
                 self.replacement_wal = replacement_wal
                 self.replaced_datasets = []
@@ -540,7 +541,7 @@ class DatasetHandleTestCase(unittest.TestCase):
                 self.status_messages = []
 
             def _dataset_for_plot_target(self):
-                return self.dataset
+                return self.dataset, self.key
 
             def _selected_measurement_params(self, _dataset, _measurement):
                 os.replace(self.replacement_wal, self.wal_path)
@@ -555,7 +556,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             def _close_dataset_if_unowned(self, dataset, **_kwargs):
                 self.closed.append(dataset)
 
-            def _reload_if_database_instance_changed(self, path):
+            def _handle_plot_database_replaced(self, path):
                 self.reload_checks.append(path)
                 return False
 
@@ -587,11 +588,12 @@ class DatasetHandleTestCase(unittest.TestCase):
             self.assertIn("replaced", harness.status_messages[-1][0].lower())
 
     def test_open_preview_plot_keeps_the_guarded_plot_target_key(self):
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self, dataset, dataset_key, wal_path, replacement_wal):
                 seed_run_selection(self, dataset=None)
                 self.dataset = dataset
-                self._plot_target_dataset_key = dataset_key
+                self.key = dataset_key
+                seed_run_selection(self, run_id=7, guid=dataset_key.guid)
                 self.wal_path = wal_path
                 self.replacement_wal = replacement_wal
                 self.replaced_datasets = []
@@ -601,7 +603,7 @@ class DatasetHandleTestCase(unittest.TestCase):
 
             def _dataset_for_plot_target(self):
                 os.replace(self.replacement_wal, self.wal_path)
-                return self.dataset
+                return self.dataset, self.key
 
             def _replace_selected_dataset(self, *args):
                 self.replaced_datasets.append(args)
@@ -609,7 +611,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             def _close_dataset_if_unowned(self, dataset, **_kwargs):
                 self.closed.append(dataset)
 
-            def _reload_if_database_instance_changed(self, path):
+            def _handle_plot_database_replaced(self, path):
                 self.reload_checks.append(path)
                 return False
 
@@ -676,7 +678,7 @@ class DatasetHandleTestCase(unittest.TestCase):
         class Dataset:
             guid = "guid"
 
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self):
                 run_selection(self)
                 self.dataset_holder = registry_for(self)
@@ -716,7 +718,7 @@ class DatasetHandleTestCase(unittest.TestCase):
                 self.closed = True
 
         dataset = type("Dataset", (), {"guid": "guid", "conn": Connection()})()
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.config = Config()
         harness.dataset_holder = registry_for(harness)
@@ -746,7 +748,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             old_key = DatasetKey(database_path, "shared-guid")
             dataset = type("Dataset", (), {"conn": Connection()})()
             # Its plot has closed; the handle waits out its grace period.
-            harness = type("Harness", (PlotActionsMixin,), {})()
+            harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
             harness.dataset_holder = registry_for(harness)
             old_handle = harness.dataset_holder.retain(old_key, dataset)
             harness.dataset_holder.release(old_key, lambda: 60)
@@ -763,7 +765,7 @@ class DatasetHandleTestCase(unittest.TestCase):
 
     def test_failed_plot_close_preserves_handle_until_release(self):
         key = DatasetKey("database-a.db", "guid-a")
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.dataset_holder = registry_for(harness)
         handle = harness.dataset_holder.retain(key, object())
@@ -808,7 +810,7 @@ class DatasetHandleTestCase(unittest.TestCase):
         dataset_b = type("Dataset", (), {"conn": Connection()})()
         window_a = Window(key_a)
         window_b = Window(key_b)
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         seed_run_selection(harness, run_id=1, dataset=dataset_a, dataset_key=key_a)
         harness.dataset_holder = registry_for(harness, {key_a: dataset_a, key_b: dataset_b})
@@ -834,7 +836,7 @@ class DatasetHandleTestCase(unittest.TestCase):
 
         old_dataset = type("Dataset", (), {"conn": Connection()})()
         new_dataset = type("Dataset", (), {"conn": Connection()})()
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         seed_run_selection(harness, dataset=old_dataset)
         harness.dataset_holder = registry_for(harness)
@@ -870,7 +872,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             def __init__(self):
                 self.conn = Connection()
 
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self, dataset_key, dataset):
                 self.config = object()
                 self.dataset_holder = registry_for(self, {dataset_key: dataset}, timer_factory=lambda: timer)
@@ -933,7 +935,7 @@ class OpenPlotDatasetOwnershipTestCase(unittest.TestCase):
             self.depends_on = depends_on
             self.depends_on_ = ("x",) if depends_on else ()
 
-    class Harness(PlotActionsMixin):
+    class Harness(RunActionHost, PlotActionsMixin):
         def __init__(self, dataset, selected=False):
             self.fileTextbox = OpenPlotDatasetOwnershipTestCase.Field()
             self.spinBox = OpenPlotDatasetOwnershipTestCase.SpinBox()
@@ -1091,7 +1093,8 @@ class OpenPlotDatasetOwnershipTestCase(unittest.TestCase):
         dataset_key = harness._current_dataset_key(dataset.guid)
         opened = []
 
-        def open_volume(widget, opened_dataset, opened_param, **kwargs):
+        def open_volume(widget, opened_dataset, opened_param, *, launch_current, **kwargs):
+            self.assertTrue(launch_current())
             opened.append((widget, opened_dataset, opened_param, kwargs))
             harness.dataset_holder.retain(dataset_key, opened_dataset)
 
@@ -1186,7 +1189,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
                 self.sweep_moved = Signal()
                 self.remove_sweep = Signal()
 
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self):
                 self.config = DatabaseAwareDatasetCacheTestCase.Config()
                 self.threadPool = object()
@@ -1225,7 +1228,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         self.assertEqual(direct, aliased)
 
     def test_same_guid_in_two_databases_creates_distinct_cache_entries(self):
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.dataset_holder = registry_for(harness)
         harness.config = self.Config()
@@ -1240,42 +1243,6 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         self.assertEqual(len(harness.dataset_holder), 2)
         self.assertIs(harness.dataset_holder[key_a].dataset, dataset_a)
         self.assertIs(harness.dataset_holder[key_b].dataset, dataset_b)
-
-    def test_snapshot_selection_dispatches_plain_controller_path(self):
-        harness = type("Harness", (PlotActionsMixin,), {})()
-        run_selection(harness)
-        harness._database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
-        harness.dispatched = []
-        harness._update_snapshot_selected_run = harness.dispatched.append
-        harness._load_dataset = lambda *_args: self.fail(
-            "ordinary snapshot selection loaded a QCoDeS DataSet"
-        )
-        harness.show_error = lambda *args, **kwargs: self.fail(str(args))
-
-        harness.updateSelected("snapshot-guid")
-
-        self.assertEqual(harness.dispatched, ["snapshot-guid"])
-
-    def test_unknown_selection_modes_never_materialize_dataset(self):
-        for access_mode in (None, "unknown-reader-mode"):
-            with self.subTest(access_mode=access_mode):
-                harness = type("Harness", (PlotActionsMixin,), {})()
-                run_selection(harness)
-                harness._database_access_mode = access_mode
-                errors = []
-                harness.show_error = lambda *args, errors=errors: errors.append(args)
-                harness._load_dataset = lambda *_args: self.fail(
-                    "unrecognized selection mode loaded a QCoDeS DataSet"
-                )
-
-                with patch(
-                    "qplot.windows._plot_actions.load_by_guid_read_only",
-                    side_effect=AssertionError("selection opened QCoDeS"),
-                ) as load_dataset:
-                    harness.updateSelected("shared-guid")
-
-                load_dataset.assert_not_called()
-                self.assertEqual(errors[0][0], "Selection Unavailable")
 
     def test_clear_selected_run_state_releases_previous_selected_row(self):
         class RunList:
@@ -1302,7 +1269,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
             def clear(self):
                 self.cleared = True
 
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         old_dataset = self.Dataset("database.db", run_id=7)
         old_key = DatasetKey("database.db", old_dataset.guid)
@@ -1341,7 +1308,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         window_a._dataset_key = key_a
         window_a.param = param
 
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.fileTextbox = self.Field("database-b.db")
         harness.dataset_holder = registry_for(harness, {key_b: dataset_b})
@@ -1401,7 +1368,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         param.depends_on = "x"
         param.depends_on_ = ("x",)
 
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.fileTextbox = self.Field(key_b.database_path)
         harness.spinBox = SpinBox()
@@ -1457,7 +1424,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         source.label = target.label
         source.axis_dropdown = {"x": Combo("x"), "y": Combo("signal")}
 
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.windows = [target, source]
 
@@ -1513,7 +1480,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         candidates = []
         target.update_line_picker = lambda wins: candidates.extend(wins)
 
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.windows = [target, first_cut, second_cut]
 
@@ -1523,7 +1490,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         self.assertEqual(candidates, [second_cut])
 
     def test_closing_one_database_plot_keeps_other_database_handle(self):
-        harness = type("Harness", (PlotActionsMixin,), {})()
+        harness = type("Harness", (RunActionHost, PlotActionsMixin), {})()
         run_selection(harness)
         harness.config = self.Config()
         harness.status_messages = []
@@ -1574,7 +1541,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
             def __init__(self):
                 self.conn = Connection()
 
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self):
                 self.config = object()
                 self.dataset_holder = registry_for(self)
@@ -1617,7 +1584,7 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
             def __init__(self):
                 self.conn = Connection()
 
-        class Harness(PlotActionsMixin):
+        class Harness(RunActionHost, PlotActionsMixin):
             def __init__(self):
                 self.config = object()
                 self.dataset_holder = registry_for(self)
@@ -1717,7 +1684,7 @@ class OptionsMenuTestCase(unittest.TestCase):
 
     class Harness(qtw.QMainWindow):
         initMenu = main_window.MainWindow.initMenu
-        _sync_database_generation_controls = main_window.MainWindow._sync_database_generation_controls
+        sync_database_actions = main_window.MainWindow.sync_database_actions
 
         def __init__(self):
             super().__init__()
@@ -1955,11 +1922,12 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             def close(self):
                 closed.append(self)
 
-        class Harness:
+        class Harness(PlotActionsMixin):
             closeAll = main_window.MainWindow.closeAll
             close_plot_windows = main_window.MainWindow.close_plot_windows
 
             def __init__(self):
+                self.plot_launches = main_window.PlotLaunches(QtCore.QObject(), lambda: None)
                 self.config = FakeConfig()
                 self.windows = [FakeWindow()]
                 self.status_messages = []
@@ -1998,11 +1966,12 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             def close(self):
                 closed.append(self)
 
-        class Harness:
+        class Harness(PlotActionsMixin):
             closeAll = main_window.MainWindow.closeAll
             close_plot_windows = main_window.MainWindow.close_plot_windows
 
             def __init__(self):
+                self.plot_launches = main_window.PlotLaunches(QtCore.QObject(), lambda: None)
                 self.config = FakeConfig()
                 self.windows = [FakeWindow(), FakeWindow()]
                 self.status_messages = []
@@ -2350,7 +2319,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             "Harness",
             (),
             {
-                "_retired_trusted_read_services": {service},
+                "database_read_services": lambda self: {service},
                 "infoBox": type("InfoBox", (), {"preview": preview})(),
             },
         )()
@@ -2389,7 +2358,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
         holder.start()
         self.assertTrue(lock_held.wait(1.0))
         harness = SimpleNamespace(
-            _retired_trusted_read_services={Service()},
+            database_read_services=lambda: {Service()},
             infoBox=SimpleNamespace(preview=SimpleNamespace(_workers={})),
         )
         started = time.monotonic()
@@ -2666,6 +2635,8 @@ class CloseAllPlotsTestCase(unittest.TestCase):
 
             def clear(self):
                 self.cleared = True
+                self.watching = []
+                self.maxRunId = 0
 
             def scrollToTop(self):
                 self.scrolled = True
@@ -2701,7 +2672,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             def scrollToTop(self):
                 self.scrolled = True
 
-        class Harness(database_actions.DatabaseActionsMixin):
+        class Harness(database_actions.DatabaseActionsMixin, RunActionHost):
             _sync_empty_state = main_window.MainWindow._sync_empty_state
 
             def __init__(self):
@@ -2709,12 +2680,20 @@ class CloseAllPlotsTestCase(unittest.TestCase):
                 self.fileTextbox = Field("test.db")
                 self.run_idBox = Field("7")
                 self.measurementBox = Field("x")
-                seed_run_selection(self, run_id=7, dataset=object())
+                self.connection = Mock()
+                dataset = SimpleNamespace(conn=self.connection)
+                key = DatasetKey("test.db", "guid")
+                seed_run_selection(
+                    self, run_id=7, dataset=dataset, dataset_key=key,
+                    close_dataset=lambda ds, *, context: self.dataset_holder.close_unowned(ds, context=context),
+                )
                 self.localLastFile = "test.db"
                 self.timer = QtCore.QTimer()
-                key = DatasetKey("test.db", "guid")
-                self.dataset_holder = registry_for(self, {key: object()}, timer_factory=lambda: self.timer)
+                self.dataset_holder = registry_for(self, {key: dataset}, timer_factory=lambda: self.timer)
                 self.dataset_holder.release(key, lambda: 60)
+                self.reader_retirement = database_actions.ReaderRetirement(
+                    self.dataset_holder.retains_service, QtCore.QTimer(),
+                )
                 self.RunList = RunList()
                 self.infoBox = InfoBox()
                 self.emptyStateFrame = EmptyState()
@@ -2736,6 +2715,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
         self.assertIsNone(harness.run_selection.dataset)
         self.assertIsNone(harness.localLastFile)
         self.assertFalse(harness.timer.isActive())
+        harness.connection.close.assert_called_once_with()
         self.assertEqual(harness.dataset_holder, {})
         self.assertTrue(harness.RunList.selection_cleared)
         self.assertTrue(harness.RunList.cleared)
@@ -2880,6 +2860,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
 
         def clear(self):
             self.runs = {}
+            self.watching = []
+            self.maxRunId = 0
 
         def addRuns(self, runs, *, continue_loading=None):
             if callable(continue_loading) and not continue_loading():
@@ -2958,7 +2940,11 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 return 30
             return self.values[key]
 
-    class Harness(database_actions.DatabaseActionsMixin, QtCore.QObject):
+    class Harness(database_actions.DatabaseActionsMixin, RunActionHost, QtCore.QObject):
+        def apply_database_availability(self, *, reads_enabled, generation_enabled):
+            for button in (self.refreshDatabaseButton, self.databaseInfoButton):
+                button.setEnabled(reads_enabled)
+
         _sync_empty_state = main_window.MainWindow._sync_empty_state
         _sync_no_database_empty_state = (
             main_window.MainWindow._sync_no_database_empty_state
@@ -2972,6 +2958,11 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         )
         _current_refresh_interval = main_window.MainWindow._current_refresh_interval
         _apply_refresh_interval = main_window.MainWindow._apply_refresh_interval
+        _update_automatic_refresh_timer = main_window.MainWindow._update_automatic_refresh_timer
+        _stop_automatic_refresh_timer = main_window.MainWindow._stop_automatic_refresh_timer
+        _update_refresh_state_label = main_window.MainWindow._update_refresh_state_label
+        _committed_refresh_database_instance = main_window.MainWindow._committed_refresh_database_instance
+        _automatic_refresh_should_run = main_window.MainWindow._automatic_refresh_should_run
 
         def __init__(self):
             super().__init__()
@@ -3007,12 +2998,25 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             self.config = DatabaseLoadUiTestCase.Config()
             self.databaseLoadThreadPool = DatabaseLoadUiTestCase.ThreadPool()
             self.dataset_holder = registry_for(self)
+            self.reader_retirement = database_actions.ReaderRetirement(
+                self.dataset_holder.retains_service, QtCore.QTimer(self),
+            )
             self.localLastFile = None
             self.startup_database_path = None
             self.status_messages = []
             self.error_messages = []
             self.remembered_databases = []
             self.detail_loads = []
+            self.invalidated = []
+
+        def _stop_automatic_refresh_timer(self):
+            self.monitor.stop()
+
+        def _invalidate_database_runtime_state(self, source):
+            self.invalidated.append(source)
+
+        def _cancel_plot_work(self):
+            pass
 
         def show_status(self, message, timeout=5000):
             self.status_messages.append((message, timeout))
@@ -3137,7 +3141,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
 
             harness = self.Harness()
             self.assertTrue(harness.load_file(str(view_path)))
-            generation = harness._database_load_generation
+            generation = harness.database_load_generation
             stale_runs = {1: {"guid": "stale-guid"}}
             os.replace(next_link, view_path)
 
@@ -3299,7 +3303,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             )
 
             harness.database_load_finished(
-                harness._database_load_generation,
+                harness.database_load_generation,
                 database_path,
                 {},
                 error,
@@ -3327,7 +3331,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 )
 
                 self.assertTrue(harness.load_startup_database())
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     database_path,
@@ -3353,7 +3357,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(database_path))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(generation, database_path, {}, None)
                 started_workers = list(harness.databaseLoadThreadPool.started)
 
@@ -3369,6 +3373,21 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             finally:
                 set_qcodes_database_location(active_database)
 
+    def test_generation_reserves_output_without_releasing_an_unrelated_view(self):
+        with tempfile.NamedTemporaryFile(suffix=".db") as output:
+            harness = self.Harness()
+            harness.fileTextbox.setText("unrelated.db")
+            job = harness.database_generation
+            token = job.begin(output.name)
+
+            self.assertFalse(harness.load_file(output.name))
+            self.assertFalse(harness.databaseLoadThreadPool.started)
+            self.assertIsNone(job.replacement)
+            self.assertFalse(job.blocks(harness.fileTextbox.text()))
+
+            job.finish(token, replaced=False, guarded=False)
+            self.assertFalse(job.blocks(output.name))
+
     def test_generation_gate_blocks_released_same_file_reload(self):
         active_database = get_DB_location()
         with tempfile.NamedTemporaryFile(suffix=".db") as database:
@@ -3377,7 +3396,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(database_path))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     database_path,
@@ -3386,10 +3405,12 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 )
                 started_workers = len(harness.databaseLoadThreadPool.started)
 
+                harness.database_generation.begin(database_path)
                 harness._prepare_test_database_replacement(database_path)
                 self.assertEqual(harness.RunList.runs, {})
 
                 self.assertFalse(harness.load_file(database_path))
+                self.assertFalse(harness.load_file(database_path, generation_recovery=True))
 
                 self.assertFalse(harness._database_load_active)
                 self.assertEqual(
@@ -3403,6 +3424,102 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             finally:
                 set_qcodes_database_location(active_database)
 
+    def test_cancelled_generation_recovery_does_not_restart_the_same_load(self):
+        with tempfile.NamedTemporaryFile(suffix=".db") as database:
+            path = os.path.abspath(database.name)
+            harness = self.Harness()
+            harness.fileTextbox.setText(path)
+            retained_key = DatasetKey("unrelated.db", "retained")
+            reader = Mock()
+            dataset = SimpleNamespace(service=reader)
+            harness.dataset_holder.retain(retained_key, dataset)
+            harness.retire_database_reader(reader)
+            job = harness.database_generation
+            token = job.begin(path)
+            harness._prepare_test_database_replacement(path)
+            job.finish(token, replaced=False, guarded=False)
+            self.assertTrue(harness.load_file(path, force=True, generation_recovery=True))
+
+            harness.cancel_database_load()
+
+            self.assertFalse(harness._database_load_active)
+            self.assertEqual(len(harness.databaseLoadThreadPool.started), 1)
+            self.assertIsNone(job.replacement)
+            self.assertFalse(harness.fileTextbox.text())
+            self.assertTrue(harness.dataset_holder.holds(dataset))
+            reader.close_async.assert_not_called()
+
+    def test_generation_recovery_can_be_cancelled_during_staging_or_retry(self):
+        for stage in ("staging", "retry", "identity"):
+            with self.subTest(stage=stage), tempfile.NamedTemporaryFile(suffix=".db") as database:
+                path = os.path.abspath(database.name)
+                harness = self.Harness()
+                harness.fileTextbox.setText(path)
+                job = harness.database_generation
+                token = job.begin(path)
+                harness._prepare_test_database_replacement(path)
+                job.finish(token, replaced=False, guarded=False)
+                if stage == "identity":
+                    from dataclasses import replace
+
+                    unknown = replace(database_actions.database_instance(path), identity=None)
+                    with patch.object(database_actions, "database_instance", return_value=unknown):
+                        self.assertFalse(harness.load_file(path, force=True, generation_recovery=True))
+                    self.assertEqual(harness.error_messages[-1][0], "Database Identity Unavailable")
+                else:
+                    self.assertTrue(harness.load_file(path, force=True, generation_recovery=True))
+                    generation = harness.database_load_generation
+                    if stage == "retry":
+                        error = database_actions.DatabaseInstanceChangedError("source changed")
+                        harness.database_load_finished(generation, path, {}, error)
+                        harness.cancel_database_load()
+                    else:
+                        add_runs = harness.RunList.addRuns
+
+                        def cancel_loading(runs, harness=harness, add_runs=add_runs, **kwargs):
+                            if runs:
+                                harness.cancel_database_load()
+                            return add_runs(runs, **kwargs)
+
+                        with patch.object(harness.RunList, "addRuns", side_effect=cancel_loading):
+                            harness.database_load_finished(generation, path, {1: {"guid": "one"}}, None)
+                    self.assertEqual(len(harness.databaseLoadThreadPool.started), 1)
+                    self.assertFalse(harness.error_messages)
+                self.assertFalse(job.reserved)
+                self.assertFalse(harness.fileTextbox.text())
+                self.assertTrue(harness.load_file(path))
+                harness.cancel_database_load()
+
+    def test_queued_commands_after_shutdown_cannot_submit_database_work(self):
+        class ClosingWindow(self.Harness):
+            _shutdown_started = True
+
+            def __init__(self):
+                super().__init__()
+                self.databaseDetailThreadPool = self.databaseLoadThreadPool
+                self.databaseRefreshThreadPool = self.databaseLoadThreadPool
+
+        with tempfile.NamedTemporaryFile(suffix=".db") as database:
+            window = ClosingWindow()
+            window.fileTextbox.setText(database.name)
+            window.show_database_info()
+            window.refreshMain()
+            window.load_database_path(database.name)
+            window.load_file(database.name)
+            self.assertFalse(window.databaseLoadThreadPool.started)
+
+    def test_database_information_startup_failure_releases_worker(self):
+        with tempfile.NamedTemporaryFile(suffix=".db") as database:
+            window = self.Harness()
+            window.fileTextbox.setText(database.name)
+            window.databaseDetailThreadPool = window.databaseLoadThreadPool
+            with patch.object(window.databaseDetailThreadPool, "start", side_effect=RuntimeError("pool failed")):
+                window.show_database_info()
+            self.assertFalse(window.database_info_active)
+            self.assertIn("pool failed", window.error_messages[-1][-1])
+            window.show_database_info()
+            self.assertEqual(len(window.databaseDetailThreadPool.started), 1)
+
     def test_generation_release_records_the_accepted_database_instance(self):
         active_database = get_DB_location()
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -3413,7 +3530,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(str(database_path)))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     str(database_path),
@@ -3423,6 +3540,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 accepted_instance = harness._loaded_database_instance
 
                 os.replace(replacement_path, database_path)
+                harness.database_generation.begin(database_path)
                 state = harness._prepare_test_database_replacement(database_path)
 
                 self.assertEqual(state.original_instance, accepted_instance)
@@ -3443,7 +3561,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(str(database_path)))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     str(database_path),
@@ -3452,8 +3570,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 )
                 old_instance = harness._loaded_database_instance
                 started_workers = len(harness.databaseLoadThreadPool.started)
-                invalidated = []
-                harness._invalidate_database_runtime_state = invalidated.append
+                invalidated = harness.invalidated
 
                 os.replace(replacement_path, database_path)
                 self.assertTrue(harness.load_database_path(str(database_path)))
@@ -3463,7 +3580,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                     started_workers + 1,
                 )
                 self.assertTrue(harness._database_load_state.reload_same_path)
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     str(database_path),
@@ -3482,7 +3599,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(database_path))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(generation, database_path, {}, None)
 
                 harness.close_database(status=False)
@@ -3513,6 +3630,26 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         finally:
             set_qcodes_database_location(active_database)
 
+    def test_close_from_loaded_status_cannot_start_snapshot_details(self):
+        class CloseOnStatus(self.Harness):
+            def show_status(self, message, timeout=5000):
+                super().show_status(message, timeout)
+                if message.startswith("Loaded 1 run"):
+                    self.close_database(status=False)
+
+        active_database = get_DB_location()
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".db") as database:
+                window = CloseOnStatus()
+                self.assertTrue(window.load_file(database.name))
+                window.database_load_finished(
+                    window.database_load_generation, database.name, {1: {"guid": "one"}}, None,
+                )
+                self.assertFalse(window.fileTextbox.text())
+                self.assertFalse(window.detail_loads)
+        finally:
+            set_qcodes_database_location(active_database)
+
     def test_successful_load_commits_path_runs_and_previews_together(self):
         active_database = get_DB_location()
         new_runs = {9: {"guid": "guid-9", "run_timestamp": 456.0}}
@@ -3520,7 +3657,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         try:
             harness = self._active_database_harness()
             harness.load_file("database-b.db")
-            generation = harness._database_load_generation
+            generation = harness.database_load_generation
 
             harness.database_load_finished(
                 generation,
@@ -3567,7 +3704,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             harness = self._active_database_harness()
             previous_view = self._database_view(harness)
             harness.load_file("database-b.db")
-            generation = harness._database_load_generation
+            generation = harness.database_load_generation
 
             harness.database_load_finished(
                 generation,
@@ -3645,15 +3782,10 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             def __init__(self):
                 self.preview = Preview()
 
-        class Harness:
-            database_detail_batch_ready = (
-                main_window.MainWindow.database_detail_batch_ready
-            )
-            _apply_database_detail_batch = (
-                main_window.MainWindow._apply_database_detail_batch
-            )
+        class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self):
+                seed_load(self)
                 advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
@@ -3682,12 +3814,10 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 self.updated_runs.append(runs)
                 return runs
 
-        class Harness:
-            database_detail_batch_ready = (
-                main_window.MainWindow.database_detail_batch_ready
-            )
+        class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self):
+                seed_load(self)
                 advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self._loaded_database_instance = DatabaseInstance(
@@ -3722,18 +3852,15 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 self.updated_runs.append(runs)
                 return runs
 
-        class Harness:
-            database_detail_batch_ready = (
-                main_window.MainWindow.database_detail_batch_ready
-            )
+        class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self, view_path):
+                seed_load(self)
                 advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self._loaded_database_instance = database_actions.database_instance(
                     view_path
                 )
-                self._loaded_database_identity = self._loaded_database_instance.identity
                 self.fileTextbox = DatabaseLoadUiTestCase.Field(str(view_path))
                 self.RunList = RunList()
                 self.reloads = []
@@ -3789,7 +3916,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         harness.cancel_database_load()
 
         self.assertTrue(worker.cancelled)
-        self.assertEqual(harness._database_load_generation, 3)
+        self.assertEqual(harness.database_load_generation, 3)
         self.assertFalse(harness._database_load_active)
         self.assertIsNone(harness._database_load_state)
         self.assertIsNone(harness._database_load_worker)
@@ -3875,7 +4002,7 @@ class RefreshMainEmptyDatabaseTestCase(unittest.TestCase):
         def topLevelItemCount(self):
             return 0
 
-    class Harness(QtCore.QObject, RefreshObservations):
+    class Harness(QtCore.QObject, RefreshObservations, RunActionHost):
         refreshMain = main_window.MainWindow.refreshMain
         database_refresh_finished = main_window.MainWindow.database_refresh_finished
         _apply_database_refresh_result = (
@@ -3890,7 +4017,7 @@ class RefreshMainEmptyDatabaseTestCase(unittest.TestCase):
         def __init__(self):
             super().__init__()
             run_selection(self)
-            seed_refresh(self)
+            seed_load(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("empty.db")
             self.RunList = RefreshMainEmptyDatabaseTestCase.RunList()
             self.spinBox = DatabaseLoadUiTestCase.SpinBox(1.5)
@@ -3987,7 +4114,6 @@ class RefreshMainEmptyDatabaseTestCase(unittest.TestCase):
             replacement_path.write_bytes(b"replacement")
             harness = self.Harness()
             harness.fileTextbox.setText(str(database_path))
-            harness._loaded_database_identity = database_file_identity(database_path)
             reloads = []
 
             def reload_replacement(path, **_kwargs):
@@ -4059,7 +4185,7 @@ class RefreshMainPreviewUpdateTestCase(unittest.TestCase):
         def __init__(self):
             self.preview = RefreshMainPreviewUpdateTestCase.Preview()
 
-    class Harness(QtCore.QObject, RefreshObservations):
+    class Harness(QtCore.QObject, RefreshObservations, RunActionHost):
         refreshMain = main_window.MainWindow.refreshMain
         database_refresh_finished = main_window.MainWindow.database_refresh_finished
         _apply_database_refresh_result = (
@@ -4072,7 +4198,7 @@ class RefreshMainPreviewUpdateTestCase(unittest.TestCase):
         def __init__(self, updated_runs):
             super().__init__()
             run_selection(self)
-            seed_refresh(self)
+            seed_load(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
             self.RunList = RefreshMainPreviewUpdateTestCase.RunList(updated_runs)
             self.infoBox = RefreshMainPreviewUpdateTestCase.InfoBox()
@@ -4175,6 +4301,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             self.details.update_live_run_details(metadata)
 
     class Harness(RefreshObservations):
+        _database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
         database_refresh_finished = main_window.MainWindow.database_refresh_finished
         _apply_database_refresh_result = (
             main_window.MainWindow._apply_database_refresh_result
@@ -4189,10 +4316,11 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             self.infoBox = RefreshMainLiveDetailsTestCase.InfoBox()
             dataset = RefreshMainLiveDetailsTestCase.StaleDataset()
             seed_run_selection(
-                self, dataset=dataset, dataset_key=SimpleNamespace(guid=dataset.guid),
+                self, guid=dataset.guid, dataset=dataset, dataset_key=SimpleNamespace(guid=dataset.guid),
             )
             self.status_messages = []
             self.sync_count = 0
+            seed_load(self)
             seed_refresh(self, generation=4)
             seed_refresh(self, active=True)
 
@@ -4254,7 +4382,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             "completed_timestamp": None,
         }
         harness.RunList.updated_runs = {7: running_metadata}
-        harness._apply_database_refresh_result({}, {"selected-guid": running_metadata})
+        harness._apply_database_refresh_result({}, {"selected-guid": running_metadata}, is_current=lambda: True)
 
         running_overview = harness.overview_values(details)
         self.assertEqual(running_overview["Status"], "Running (unknown)")
@@ -4271,7 +4399,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
         }
         harness.RunList.updated_runs = {7: completed_metadata}
         harness._apply_database_refresh_result(
-            {}, {"selected-guid": completed_metadata}
+            {}, {"selected-guid": completed_metadata}, is_current=lambda: True,
         )
 
         completed_overview = harness.overview_values(details)
@@ -4310,15 +4438,15 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             "completed_timestamp": 200.0,
         }
         harness.RunList.updated_runs = {8: unrelated}
-        harness._apply_database_refresh_result({}, {"other-guid": unrelated})
+        harness._apply_database_refresh_result({}, {"other-guid": unrelated}, is_current=lambda: True)
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
         self.assertEqual(harness.infoBox.live_updates, [])
 
         harness.RunList.updated_runs = {}
-        harness._apply_database_refresh_result({}, {})
+        harness._apply_database_refresh_result({}, {}, is_current=lambda: True)
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
 
-        seed_run_selection(harness, dataset=None, dataset_key=None)
+        harness.run_selection.clear()
         harness.RunList.updated_runs = {
             7: {
                 "guid": "selected-guid",
@@ -4328,7 +4456,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
                 "completed_timestamp": 130.0,
             }
         }
-        harness._apply_database_refresh_result({}, {})
+        harness._apply_database_refresh_result({}, {}, is_current=lambda: True)
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
 
     def test_refresh_result_from_previous_database_path_is_ignored(self):
@@ -4367,8 +4495,15 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
             self.checked_watching = True
             return {}
 
-        def addRuns(self, runs):
+        def addRuns(self, runs, *, continue_loading, commit_check):
+            if not continue_loading() or (commit_check and not commit_check()):
+                return False
             self.added_runs = runs
+            self.maxRunId = max(self.maxRunId, max(runs))
+            return True
+
+        def all_run_metadata(self):
+            return self.added_runs or {}
 
         def topLevelItemCount(self):
             return 1
@@ -4391,7 +4526,7 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
         def isChecked(self):
             return self.checked
 
-    class Harness(QtCore.QObject, RefreshObservations):
+    class Harness(QtCore.QObject, RefreshObservations, RunActionHost):
         refreshMain = main_window.MainWindow.refreshMain
         database_refresh_finished = main_window.MainWindow.database_refresh_finished
         _apply_database_refresh_result = (
@@ -4401,9 +4536,10 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
         def __init__(self, auto_plot_checked):
             super().__init__()
             run_selection(self)
-            seed_refresh(self)
+            seed_load(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
             self.RunList = RefreshMainAutoPlotTestCase.RunList()
+            self.details = []
             self.infoBox = RefreshMainAutoPlotTestCase.InfoBox()
             self.autoPlotBox = RefreshMainAutoPlotTestCase.AutoPlotBox(
                 auto_plot_checked
@@ -4427,6 +4563,67 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
 
         def openPlot(self, guid):
             self.plotted_guids.append(guid)
+
+        def _start_database_detail_load(self, path, runs):
+            self.details.append((path, runs))
+
+        def switch_view(self, path):
+            self._cancel_database_refresh()
+            self.fileTextbox.setText(path)
+            self.RunList.clear()
+
+    def test_snapshot_refresh_abandons_rows_when_the_view_changes(self):
+        additions = {
+            run_id: {"guid": f"old-{run_id}", "is_completed": False}
+            for run_id in range(11, 12 + treeWidgets.RUN_LIST_EVENT_YIELD_ROWS)
+        }
+        for change, cursor, watching in (
+            ("close", 0, []),
+            ("switch", 3, ["replacement"]),
+            ("change path", 10, ["original"]),
+        ):
+            with self.subTest(change=change):
+                harness = self.Harness(auto_plot_checked=True)
+                tree = treeWidgets.RunList()
+                self.addCleanup(tree.deleteLater)
+                harness.RunList = tree
+                tree.addRuns({10: {"guid": "original", "is_completed": False}})
+                harness.refreshMain()
+
+                def switch(*_args, change=change, harness=harness):
+                    if change == "change path":
+                        # Keep the original tree. Only its staged rows must be removed.
+                        harness.fileTextbox.setText("other.db")
+                    elif change == "close":
+                        harness.switch_view("")
+                    else:
+                        harness.switch_view("other.db")
+                        harness.RunList.addRuns({3: {"guid": "replacement", "is_completed": False}})
+
+                with patch.object(QtCore.QCoreApplication, "processEvents", side_effect=switch):
+                    harness.database_refresh_finished(
+                        harness._database_refresh_generation, "loaded.db", additions, {}, None,
+                    )
+
+                self.assertEqual(tree.topLevelItemCount(), len(watching))
+                self.assertEqual(tree.maxRunId, cursor)
+                self.assertEqual([item.guid for item in tree.watching], watching)
+                self.assertTrue(tree.isSortingEnabled())
+                self.assertIsNone(harness.infoBox.preview.added_runs)
+                self.assertEqual(harness.details, [])
+                self.assertEqual(harness.plotted_guids, [])
+                self.assertEqual(harness.sync_count, 0)
+
+    def test_snapshot_refresh_rechecks_ownership_after_status_before_auto_plot(self):
+        harness = self.Harness(auto_plot_checked=True)
+        harness.refreshMain()
+        harness.RunList = treeWidgets.RunList()
+        self.addCleanup(harness.RunList.deleteLater)
+        with patch.object(harness, "show_status", side_effect=lambda *_: harness.switch_view("other.db")):
+            harness.database_refresh_finished(
+                harness._database_refresh_generation, "loaded.db", {11: {"guid": "old"}}, {}, None,
+            )
+        self.assertEqual(harness.plotted_guids, [])
 
     def test_refresh_auto_plots_new_runs_when_enabled(self):
         new_runs = {
@@ -4491,7 +4688,7 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
         }
         harness = self.Harness(auto_plot_checked=True)
         harness._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-        harness._apply_database_refresh_result(new_runs, {})
+        harness._apply_database_refresh_result(new_runs, {}, is_current=lambda: True)
 
         enqueue.assert_called_once_with(harness, ["guid-11"])
 
@@ -4516,7 +4713,7 @@ class AutoPlotToggleTestCase(unittest.TestCase):
         def all_run_metadata(self):
             return self.metadata
 
-    class Harness:
+    class Harness(RunActionHost):
         _auto_plot_changed = main_window.MainWindow._auto_plot_changed
         _auto_plot_current_running_run = (
             main_window.MainWindow._auto_plot_current_running_run
@@ -4524,6 +4721,7 @@ class AutoPlotToggleTestCase(unittest.TestCase):
 
         def __init__(self, metadata, auto_plot=False, access_mode=None):
             self.config = AutoPlotToggleTestCase.Config(auto_plot)
+            self.autoPlotBox = SimpleNamespace(isChecked=lambda: self.config.get(AUTO_PLOT_KEY))
             self.RunList = AutoPlotToggleTestCase.RunList(metadata)
             self.plotted_guids = []
             self._database_access_mode = access_mode
@@ -5270,10 +5468,9 @@ class DatabaseLoadWorkerTestCase(unittest.TestCase):
 
 class DatabaseLoadRequestTestCase(unittest.TestCase):
     def test_load_database_path_rejects_missing_file_before_starting_worker(self):
-        class Harness:
-            load_database_path = main_window.MainWindow.load_database_path
-
+        class Harness(database_actions.DatabaseActionsMixin, RunActionHost):
             def __init__(self):
+                seed_load(self)
                 self.errors = []
 
             def show_error(self, title, message, details=None):

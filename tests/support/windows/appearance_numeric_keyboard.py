@@ -18,12 +18,39 @@ from tests.support.windows.typed_run_keyboard_launch import (
 __all__ = [
     '_replace_text',
     '_select_line',
+    'selection_modifier',
     'trace_editor',
     'typed_run_window',
 ]
 
 
 typed_run_window = _typed_run_window
+
+
+@pytest.fixture(params=[
+    QtCore.Qt.KeyboardModifier.NoModifier,
+    QtCore.Qt.KeyboardModifier.ControlModifier,
+    QtCore.Qt.KeyboardModifier.ShiftModifier,
+], ids=["none", "ctrl", "shift"])
+def selection_modifier(request, qapplication):
+    receiver = qtw.QWidget()
+    receiver.show()
+    qapplication.processEvents()
+
+    def hold_modifier():
+        # QWindow input updates Qt's process-wide modifier state, as a real
+        # Ctrl/Shift mouse click does; QWidget-only key events do not.
+        QtTest.QTest.mouseClick(
+            receiver.windowHandle(), QtCore.Qt.MouseButton.LeftButton, request.param,
+        )
+        assert qapplication.keyboardModifiers() == request.param
+
+    try:
+        yield hold_modifier
+    finally:
+        QtTest.QTest.mouseClick(receiver.windowHandle(), QtCore.Qt.MouseButton.LeftButton)
+        receiver.deleteLater()
+        qapplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 @pytest.fixture

@@ -14,13 +14,13 @@ from ._database_load_state import DatabaseLoadSession
 if TYPE_CHECKING:
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 
-    from .main import MainWindow
+    from ._database_actions import DatabaseActionsMixin
 
 
 class DatabaseLoadUi:
     """All widget access and Qt signal connections stay on the GUI side."""
 
-    def __init__(self, window: MainWindow) -> None:
+    def __init__(self, window: DatabaseActionsMixin) -> None:
         self.window = window
 
     def create_worker(self, generation: int, session: DatabaseLoadSession) -> DatabaseLoadWorker:
@@ -45,10 +45,10 @@ class DatabaseLoadUi:
         self.window.databaseLoadThreadPool.start(worker)
 
     def is_committed_service(self, service: TrustedLiveReadService) -> bool:
-        return service is getattr(self.window, "_trusted_read_service", None)
+        return service is self.window.committed_reader
 
     def retire_service(self, service: TrustedLiveReadService, *, force: bool = False) -> None:
-        self.window._retire_trusted_read_service(service, force=force)
+        self.window.retire_database_reader(service, force=force)
 
     def show_loading(self, message: str) -> None:
         self._apply_refresh_interval()
@@ -65,8 +65,8 @@ class DatabaseLoadUi:
     def show_status(self, message: str, timeout: int) -> None:
         self.window.show_status(message, timeout)
 
-    def _resume(self) -> None:
-        self.window._resume_test_database_generation_recovery()
+    def _resume(self, session: DatabaseLoadSession) -> None:
+        self.window._resume_test_database_generation_recovery(session)
         self._apply_refresh_interval()
 
     def _apply_refresh_interval(self) -> None:
@@ -74,13 +74,13 @@ class DatabaseLoadUi:
         if callable(apply_interval):
             apply_interval(self.window._main_refresh_interval())
 
-    def load_failed(self, title: str, message: str, details: str) -> None:
+    def load_failed(self, session: DatabaseLoadSession, title: str, message: str, details: str) -> None:
         self.window.show_error(title, message, details)
-        self._resume()
+        self._resume(session)
 
-    def load_cancelled(self) -> None:
+    def load_cancelled(self, session: DatabaseLoadSession) -> None:
         self.window.show_status("Database load cancelled.", 3000)
-        self._resume()
+        self._resume(session)
 
     def publish(self, result: AcceptedDatabaseLoad) -> None:
         publication = DatabaseLoadPublication(

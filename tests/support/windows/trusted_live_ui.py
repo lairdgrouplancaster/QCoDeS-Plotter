@@ -5,12 +5,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from _database_load_fakes import PreviewPublicationGate
+from PyQt6 import QtCore
 
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
     logical_database_path,
 )
 from qplot.windows import _database_actions as database_actions
+from qplot.windows._reader_retirement import ReaderRetirement
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.windows.dataset_registry import registry_for
@@ -151,6 +153,8 @@ class _LifecycleRunList(PreviewPublicationGate):
     def clear(self) -> None:
         for watcher in self.watching:
             watcher.valid = False
+        self.watching = []
+        self.maxRunId = 0
         self.runs = {}
 
     def addRuns(self, runs, *, continue_loading=None) -> bool:
@@ -189,6 +193,10 @@ class _FakeService:
     def close_async(self) -> None:
         self.close_async_calls += 1
 
+    def wait_closed(self, timeout):
+        assert timeout == 0
+        return self.closed
+
 
 class _FakeLoadWorker:
     def __init__(self, service: _FakeService) -> None:
@@ -211,37 +219,33 @@ class _Config:
 
 
 class _LifecycleHarness(database_actions.DatabaseActionsMixin):
+    _shutdown_started = False
+    _shutdown_ready = False
+
+    def apply_database_availability(self, *, reads_enabled, generation_enabled):
+        for control in (self.refreshDatabaseButton, self.databaseInfoButton, self.RunList, self.infoBox):
+            control.setEnabled(reads_enabled)
+
     def __init__(
         self,
         instance: DatabaseInstance,
-        service: _FakeService,
+        service: _FakeService | None,
         *,
         derived_bridge=None,
+        close_dataset=None,
     ) -> None:
-        runs = {1: {"guid": "guid-a", "run_timestamp": 1.0}}
+        runs = {} if service is None else {1: {"guid": "guid-a", "run_timestamp": 1.0}}
         seed_load(self, generation=4)
-        seed_load(self, active=False)
-        seed_load(self, state=None)
-        seed_load(self, worker=None)
         seed_refresh(self, generation=1)
-        seed_refresh(self, active=False)
-        seed_refresh(self, pending=False)
-        seed_refresh(self, worker=None)
-        run_selection(self)
-        self._trusted_read_service = service
+        run_selection(self, close_dataset=close_dataset)
         self._trusted_derived_bridge = derived_bridge
-        seed_load(self, pending_services={})
-        self._retired_trusted_read_services = set()
-        self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-        self._database_fallback_reason = None
-        self._loaded_database_identity = instance.identity
-        self._loaded_database_instance = instance
-        self._test_database_replacement_state = None
-        self._database_view_released_for_generation = False
-        self._test_database_generation_active = False
+        if service is not None:
+            self._trusted_read_service = service
+            self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
+            self._loaded_database_instance = instance
         self._apply_refresh_interval = None
 
-        self.fileTextbox = _Field(instance.logical_path)
+        self.fileTextbox = _Field(instance.logical_path if service is not None else "")
         self.run_idBox = _Field("1")
         self.measurementBox = _Field("signal")
         self.RunList = _LifecycleRunList(runs)
@@ -256,8 +260,10 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self.databaseLoadThreadPool = _ThreadPool()
         self.config = _Config()
 
-        seed_run_selection(self, run_id=1, guid="guid-a", dataset=object(), dataset_key=object())
+        if service is not None:
+            seed_run_selection(self, run_id=1, guid="guid-a", dataset=object(), dataset_key=object())
         self.dataset_holder = registry_for(self)
+        self.reader_retirement = ReaderRetirement(self.dataset_holder.retains_service, QtCore.QTimer())
         self.localLastFile = instance.logical_path
         self.status_messages = []
         self.error_messages = []
@@ -266,6 +272,15 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self.default_selections = 0
         self.empty_state_syncs = 0
         self.cancelled_detail_loads = 0
+
+    def _stop_automatic_refresh_timer(self):
+        self.monitor.stop()
+
+    def _invalidate_database_runtime_state(self, source):
+        pass
+
+    def _cancel_plot_work(self):
+        pass
 
     def close_plot_windows(self, *, confirm, status) -> bool:
         assert not confirm and not status

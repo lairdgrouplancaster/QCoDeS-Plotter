@@ -12,6 +12,23 @@ from tests.support.windows.mixed_plot_drops import (
 )
 
 
+def _capture_drop(main, target, run, monkeypatch):
+    service = main.committed_reader
+    submit = service.submit_plot_dataset
+    pending = []
+
+    def capture(guid):
+        request = submit(guid)
+        pending.append(request)
+        return request
+
+    with monkeypatch.context() as capture_requests:
+        capture_requests.setattr(service, "submit_plot_dataset", capture)
+        _drop(target, run)
+    request, = pending
+    return request
+
+
 @pytest.mark.parametrize("source_name", ["other_line", "other_heatmap"])
 @pytest.mark.parametrize("close_action", ["window", "all"])
 def test_closed_target_discards_pending_drop(mixed_plot, monkeypatch, source_name, close_action):  # noqa: F811
@@ -22,9 +39,8 @@ def test_closed_target_discards_pending_drop(mixed_plot, monkeypatch, source_nam
     source_key = main._current_dataset_key(runs[source_name].guid)
     direct_children = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
     timers_before = set(main.findChildren(QtCore.QTimer, options=direct_children))
-    _drop(target, runs[source_name])
+    request = _capture_drop(main, target, runs[source_name], monkeypatch)
     timer, = set(main.findChildren(QtCore.QTimer, options=direct_children)) - timers_before
-    request, = main._trusted_plot_pending
     cancellations = []
     cancel = type(request).cancel
 
@@ -42,7 +58,7 @@ def test_closed_target_discards_pending_drop(mixed_plot, monkeypatch, source_nam
     assert target not in main.windows
     # Close All cancels immediately; the deferred poll may cancel again before
     # retiring. Wait for that callback before checking that nothing published.
-    _wait_for(lambda: not main._trusted_plot_pending
+    _wait_for(lambda: not main.plot_launches.pending
               and (sip.isdeleted(timer) or not timer.isActive()))
     qtw.QApplication.processEvents()
 
@@ -52,7 +68,7 @@ def test_closed_target_discards_pending_drop(mixed_plot, monkeypatch, source_nam
     assert source_key not in main.dataset_holder
     assert all(handle.users == 0 for handle in main.dataset_holder.values())
     assert not main.windows
-    assert not main.__dict__.get("_trusted_plot_ready")
+    assert main.plot_launches.dataset(source_key) is None
 
 
 @pytest.mark.parametrize("source_name", ["other_line", "other_heatmap"])
@@ -61,17 +77,16 @@ def test_completed_unpublished_drop_is_discarded_after_target_closes(mixed_plot,
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
     original_items = target.plot_item_order
     source_key = main._current_dataset_key(runs[source_name].guid)
-    _drop(target, runs[source_name])
-    request, = main._trusted_plot_pending
+    request = _capture_drop(main, target, runs[source_name], monkeypatch)
     # Let the real broker finish before the GUI handles its next timer tick.
     # This is also reachable when Qt is busy while the backend finishes.
     request.wait(10)
     assert request.done
     target.close()
-    _wait_for(lambda: not main._trusted_plot_pending)
+    _wait_for(lambda: not main.plot_launches.pending)
     assert target.plot_item_order == original_items
     assert source_key not in main.dataset_holder
-    assert not main.__dict__.get("_trusted_plot_ready")
+    assert main.plot_launches.dataset(source_key) is None
 
 
 @pytest.mark.parametrize("source_name", ["other_line", "other_heatmap"])
@@ -86,16 +101,16 @@ def test_other_target_keeps_its_pending_drop(mixed_plot, monkeypatch, source_nam
     source_key = main._current_dataset_key(runs[source_name].guid)
     _drop(target, runs[source_name])
     _drop(other, runs[source_name])
-    assert len(main._trusted_plot_pending) == 2
+    assert main.plot_launches.pending == 2
     target.close()
     layer = _added(other, runs[source_name])
-    _wait_for(lambda: not main._trusted_plot_pending)
+    _wait_for(lambda: not main.plot_launches.pending)
 
     assert target.plot_item_order == original_items
     assert main.windows == [other]
     assert layer.from_win._merged_trace_users == 1
     assert main.dataset_holder[source_key].users == 1
-    assert not main.__dict__.get("_trusted_plot_ready")
+    assert main.plot_launches.dataset(source_key) is None
 
 
 def test_promotion_discards_drop_to_replaced_window(mixed_plot, monkeypatch):  # noqa: F811
@@ -105,13 +120,14 @@ def test_promotion_discards_drop_to_replaced_window(mixed_plot, monkeypatch):  #
     _drop(target, runs["other_line"])
     _added(target, runs["other_line"])
     _drop(target, runs["other_heatmap"])
-    assert main._trusted_plot_pending
+    assert main.plot_launches.pending
     replacement = target.remove_plot_items([primary])
     assert replacement is not target
     qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
-    _wait_for(lambda: not main._trusted_plot_pending
+    _wait_for(lambda: not main.plot_launches.pending
               and not replacement.worker.running and not replacement._refresh_pending)
     assert main.windows == [replacement]
     assert not replacement.__dict__.get("heatmaps")
-    assert main._current_dataset_key(runs["other_heatmap"].guid) not in main.dataset_holder
-    assert not main.__dict__.get("_trusted_plot_ready")
+    source_key = main._current_dataset_key(runs["other_heatmap"].guid)
+    assert source_key not in main.dataset_holder
+    assert main.plot_launches.dataset(source_key) is None

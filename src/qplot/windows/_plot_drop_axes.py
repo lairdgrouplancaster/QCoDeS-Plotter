@@ -6,6 +6,7 @@ from typing import Any
 from PyQt6 import QtWidgets as qtw
 
 from ._config_persistence import persist_config_value
+from ._plot_axes import X_SIDES, Y_SIDES
 from ._plot_transform_labels import native_axis_quantities
 from ._window_controls import CONFIRM_INCOMPATIBLE_AXES_KEY
 
@@ -254,7 +255,7 @@ def plan_drop_axes(target: Any, source: Any) -> DropAxisPlan:
                 parameters["x"], parameters["y"], next(iter(target.lines.values())).opts,
             )
         for axis, source_axis, choices in zip(
-            ("x", "y"), order, (("Bottom", "Top"), ("Left", "Right")), strict=True,
+            ("x", "y"), order, (X_SIDES, Y_SIDES), strict=True,
         ):
             parameter = parameters[axis]
             identity = _axis_identity(source, source_axis, parameter)

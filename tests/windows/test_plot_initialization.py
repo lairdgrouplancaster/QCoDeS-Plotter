@@ -24,6 +24,7 @@ from tests.support.windows.plot_integration import (
     trusted_database_artifact_state,
     wait_for,
 )
+from tests.support.windows.run_actions import RunActionHost
 
 
 @pytest.fixture
@@ -114,7 +115,7 @@ def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
     delete_timer = QtCore.QTimer()
     delete_timer.start(60_000)
 
-    class Owner(PlotActionsMixin):
+    class Owner(RunActionHost, PlotActionsMixin):
         def __init__(self):
             self.config = settings
             self.threadPool = pool

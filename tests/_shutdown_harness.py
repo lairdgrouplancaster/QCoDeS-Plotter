@@ -2,8 +2,11 @@
 
 from time import monotonic
 
+from PyQt6 import QtCore
+
 from qplot import _process_shutdown as process_shutdown
 from qplot.windows import main as main_window
+from qplot.windows._reader_retirement import ReaderRetirement
 from qplot.windows._shutdown_coordinator import (
     ShutdownCoordinator,
     ShutdownPhase,
@@ -16,8 +19,12 @@ from tests.support.windows.run_selection import run_selection
 
 def attach_shutdown(window, *, waiting=False):
     """Register only the pools/workers supplied by this test's window double."""
+    if not hasattr(window, "reader_retirement"):
+        window.reader_retirement = ReaderRetirement(lambda _: False, QtCore.QTimer())
+    if not hasattr(window, "database_read_services"):
+        window.database_read_services = lambda: set(window.reader_retirement.services)
     if "_database_loader" not in window.__dict__:
-        seed_load(window, generation=getattr(window, "_database_load_generation", 0))
+        seed_load(window, generation=getattr(window, "database_load_generation", 0))
     seed_refresh(window)
     run_selection(window)
     if not hasattr(window, "_shutdown"):

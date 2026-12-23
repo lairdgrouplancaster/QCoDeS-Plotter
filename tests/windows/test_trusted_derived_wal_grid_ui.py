@@ -422,7 +422,7 @@ def test_real_wal_partial_two_dependent_grid_populates_detail_before_images(
             _process_until(
                 lambda: (
                     not window._trusted_derived_bridge.background_active()
-                    and not window._retired_trusted_read_services
+                    and not window.reader_retirement.services
                 ),
                 timeout=30.0,
             )

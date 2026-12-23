@@ -1,7 +1,7 @@
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from typing import Any, Protocol, cast, overload
+from typing import Protocol, cast, overload
 
 from PyQt6 import (
     QtCore,
@@ -39,16 +39,22 @@ class OperationsState:
 
 
 class OperationsDock(Protocol):
-    event_filter: QtCore.QObject
+    @property
+    def event_filter(self) -> QtCore.QObject: ...
 
-    def VBox_context(self, *args: Any) -> qtw.QVBoxLayout: ...
+    @property
+    def VBox_context(self) -> Callable[[QtCore.QObject, qtw.QWidget], qtw.QVBoxLayout]: ...
 
-    def HBox_context(self, *args: Any) -> qtw.QHBoxLayout: ...
+    @property
+    def HBox_context(self) -> Callable[[QtCore.QObject], qtw.QHBoxLayout]: ...
 
 
 class OperationsWindow(Protocol):
-    oper_dock: OperationsDock
-    operation_kind: OperationKind
+    @property
+    def oper_dock(self) -> OperationsDock: ...
+
+    @property
+    def operation_kind(self) -> OperationKind: ...
 
     @property
     def axis_options(self) -> dict[str, str]: ...

@@ -35,7 +35,7 @@ def _choose_database_destination(window, title, suggested):
 
 
 def export_database(window, *, selected=False):
-    if not window._generation_gate_allows_action(operation="exporting a database copy"):
+    if not window.run_action_allowed(operation="exporting a database copy"):
         return
     instance = getattr(window, "_loaded_database_instance", None)
     if instance is None:
@@ -46,7 +46,7 @@ def export_database(window, *, selected=False):
         window.show_status("Select runs in the table before exporting.", 5000)
         return
     title = f"Export {len(run_ids)} selected runs as database" if selected else "Save a copy of the database"
-    generation = window._database_load_generation
+    generation = window.database_load_generation
     live = getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE
     try:
         instance = require_source(instance)
@@ -57,7 +57,7 @@ def export_database(window, *, selected=False):
 
         def validate_source():
             loaded = getattr(window, "_loaded_database_instance", None)
-            if (generation != window._database_load_generation
+            if (generation != window.database_load_generation
                     or database_instances_differ(instance, loaded)):
                 raise InterruptedError("The selected database changed during export.")
             # Compare both baselines against the same observation. The view
@@ -65,6 +65,8 @@ def export_database(window, *, selected=False):
             observed = require_source(instance)
             return require_source(loaded, observed=observed)
 
+        if not window.run_action_allowed(instance.logical_path, operation="exporting a database copy"):
+            return
         instance = validate_source()
 
         def write(filename, cancelled, progress):

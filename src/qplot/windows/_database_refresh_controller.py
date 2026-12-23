@@ -124,6 +124,9 @@ class DatabaseRefreshController:
     def _current(self, session: RefreshSession) -> bool:
         return self.session is session and self._fence.current(session.generation)
 
+    def _can_publish(self, session: RefreshSession) -> bool:
+        return self._current(session) and self.host.can_refresh(session.path)
+
     def _callback_session(
         self, generation: int, path: str, worker: DatabaseRefreshWorker | None,
     ) -> RefreshSession | None:
@@ -220,7 +223,7 @@ class DatabaseRefreshController:
             session.staged_runs.update(runs or {})
             self.host.publish_page(
                 session, runs or {},
-                lambda: self._current(session) and self.host.can_refresh(path),
+                lambda: self._can_publish(session),
             )
         except Exception as caught:
             error = caught
@@ -266,7 +269,7 @@ class DatabaseRefreshController:
             effective_runs = {**session.staged_runs, **(runs or {})}
             self.host.finish(
                 session, effective_runs, statuses or {}, session.publication_error or error,
-                lambda: self._current(session),
+                lambda: self._can_publish(session),
             )
         except Exception as caught:
             log_exception("Database refresh completion failed", caught, __name__)

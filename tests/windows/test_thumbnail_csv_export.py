@@ -192,7 +192,7 @@ def test_preview_export_selection_survives_progressive_run_details(
     window.RunList.setCurrentItem(window.RunList._item_for_guid(guid), 0, select_one)
     wait_for(lambda: window.run_selection.guid == guid)
     wait_for(lambda: held, 40)
-    wait_for(lambda: guid in preview.cache and guid in bridge._metadata_by_guid)
+    wait_for(lambda: guid in preview.cache and bridge.derived_metadata(guid) is not None)
     wait_for(lambda: not coordinator.active and not coordinator.snapshot().pending_count, 40)
     targets = ((guid, "signal"), (guid, "reference"))
     _select_labels([_label(preview, name) for _, name in targets])

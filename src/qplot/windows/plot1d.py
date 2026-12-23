@@ -44,16 +44,13 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
             ) -> None:
         self.mergable = None
         self.line = None
-        self.right_vb = None
-        self.top_vb = None
-        self.top_right_vb = None
         super().__init__(*args, **kargs)
         
         
     @QtCore.pyqtSlot(object)
     def mouseMoved(self, pos):
         """Use snap-to-trace readout before the base plot's free cursor."""
-        Plot1DSnapMixin.mouseMoved(self, pos)
+        super().mouseMoved(pos)
 
 
     def initFrame(self) -> None:

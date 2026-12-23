@@ -278,8 +278,8 @@ file protection, cleanup and writer checkpoint progress after termination.
 
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 201 of the 232 application
-modules. The other 31 have individual reasons in `[tool.qplot.typing.deferred]`.
+The explicit mypy targets in `pyproject.toml` cover 212 of the 236 application
+modules. The other 24 have individual reasons in `[tool.qplot.typing.deferred]`.
 `follow_imports = "silent"` allows mypy to use imported types while suppressing
 diagnostics from modules outside the explicit targets; this is partial coverage,
 not a claim that every function is fully annotated.
@@ -340,9 +340,11 @@ so clear counted patterns before renaming a file. The check also rejects any imp
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
 `qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
 
-The same check reserves the small set of fields in `PLOT_STATE_OWNERS` for
+The same check reserves the small set of fields in `STATE_OWNERS` for
 their defining modules. This catches a mixin using the same `self` to read or
-write another mixin's plot order, renderer registries or refresh owners. It
+write another owner's plot order, renderer registries, axis ranges and link
+revisions, refresh state or selected-run publication records. Read accepted derived metadata through
+`TrustedDerivedQtBridge.derived_metadata`. It
 checks attribute names, assignment targets (including class defaults) and
 exact string literals, including dictionary keys.
 It does not resolve computed names or aliases of the underlying objects.
@@ -571,7 +573,7 @@ check each controller's own policy.
 `test_run_selection.py` checks each operation of the main window's selected run
 and the invariants it keeps, without Qt. Window tests seed a selection with
 `seed_run_selection` from `tests/support/windows/run_selection.py`, which
-restores the named fields without closing a dataset or moving the fence, and
+restores the named fields and advances the fence without closing a dataset, and
 read it back through `window.run_selection`.
 
 Database-loading lifecycle tests have two boundaries:

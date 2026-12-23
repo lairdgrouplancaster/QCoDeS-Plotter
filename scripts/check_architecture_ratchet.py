@@ -60,7 +60,15 @@ SQLITE_MODES = ("mode=ro", "mode=rw")
 
 # Mixins share a receiver, so a private access through self can cross an
 # ownership boundary. Reserve only state with an established single owner.
-PLOT_STATE_OWNERS = {
+STATE_OWNERS = {
+    "_metadata_by_guid": "qplot.windows._trusted_derived_qt",
+    "_selected_detail_publication": "qplot.windows._trusted_derived_qt",
+    "_selected_detail_attempt": "qplot.windows._trusted_derived_qt",
+    "_restoring_selected_run_publication": "qplot.windows._database_actions",
+    "_axis_range_states": "qplot.windows._plot_axis_scaling",
+    "_axis_range_revisions": "qplot.windows._plot_axis_scaling",
+    "_axis_scale_custom_auto_axes": "qplot.windows._plot_axis_scaling",
+    "_paused_axis_links": "qplot.windows._plot_axis_scaling",
     "_plot_item_order": "qplot.windows._mixed_plots",
     "_trace_controls": "qplot.windows._plot1d_traces",
     "_heatmap_renderer_viewboxes": "qplot.windows._plot2d_layers",
@@ -324,7 +332,7 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             # Includes annotated and unannotated class defaults in a mixin.
             name = node.id
-        owner = PLOT_STATE_OWNERS.get(name)
+        owner = STATE_OWNERS.get(name)
         if owner is not None and current != owner:
             report.layering.append(
                 f"{relative_path}:{node.lineno}: {name} belongs to {owner}"

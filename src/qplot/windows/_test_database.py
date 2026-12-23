@@ -10,9 +10,11 @@ widgets, configuration, worker pool and error/status presentation as well.
 import os
 import stat
 import threading
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from time import monotonic
+from typing import TYPE_CHECKING
 
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
@@ -30,7 +32,6 @@ from qplot.datahandling.file_identity import (
     database_instance,
     database_instances_differ,
     database_publication_guard_path,
-    logical_database_path,
 )
 from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
 from qplot.diagnostics import log_exception
@@ -44,11 +45,13 @@ from qplot.testdata import (
 )
 
 from ._config_persistence import persist_config_value
+from ._database_generation import DatabaseGeneration
 from ._export_paths import (
     choose_export_path,
     prepare_export_destination,
     write_export_atomically,
 )
+from ._fenced_work import cancel_quietly, quietly
 from ._file_manager import reveal_file_in_file_manager
 from ._generation_dialog import GenerationProgress, GenerationReview
 
@@ -200,22 +203,33 @@ class TestDatabaseGenerationWorker(QtCore.QRunnable):
                     break
 
 
-class SyntheticDatabaseActionsMixin:
+if TYPE_CHECKING:
+    from ._database_actions import DatabaseActionsMixin
+
+    class _SyntheticDatabaseBase(DatabaseActionsMixin):
+        testDatabaseGenerationThreadPool: QtCore.QThreadPool
+else:
+    _SyntheticDatabaseBase = object
+
+
+class SyntheticDatabaseActionsMixin(_SyntheticDatabaseBase):
     """User-requested synthetic generation composed into the main window."""
 
-    _test_database_generation_worker: TestDatabaseGenerationWorker | None
+    database_generation: DatabaseGeneration
+    _generation_progress: GenerationProgress | None = None
 
     def protected_generation_instances(self) -> tuple[DatabaseInstance, ...]:
-        worker = self._test_database_generation_worker
-        return () if worker is None else (database_instance(worker.database_path),)
+        target = self.database_generation.target
+        return () if target is None else (database_instance(target),)
 
     @QtCore.pyqtSlot()
     def open_bundled_test_database_csv_folder(self):
         """Open the installed CSV templates for inspection in the file manager."""
         try:
-            directory = os.fspath(
-                resources.files("qplot").joinpath("resources", "testdata")
-            )
+            templates = resources.files("qplot").joinpath("resources", "testdata")
+            if not isinstance(templates, os.PathLike):
+                raise FileNotFoundError(str(templates))
+            directory = os.fspath(templates)
             if not os.path.isdir(directory):
                 raise FileNotFoundError(directory)
             if not QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(directory)):
@@ -334,9 +348,7 @@ class SyntheticDatabaseActionsMixin:
             ):
                 write_export_atomically(
                     destination,
-                    lambda temporary, data=content: _write_export_bytes(
-                        temporary, data
-                    ),
+                    partial(_write_export_bytes, content=content),
                 )
             output_paths = tuple(
                 Path(destination.filename) for destination in destinations
@@ -370,23 +382,9 @@ class SyntheticDatabaseActionsMixin:
     @QtCore.pyqtSlot()
     def generate_test_database_from_csv(self):
         """Choose a CSV and generate its QCoDeS database in the background."""
-        if getattr(self, "_database_load_publication_active", False):
-            self.show_status(
-                "Wait for the current database view to finish loading before "
-                "generating a test database.",
-                5000,
-            )
-            return False
-        if getattr(self, "_test_database_generation_active", False):
-            self.show_status("A test database is already being generated.", 5000)
-            return False
-        if getattr(self, "_database_load_active", False) or getattr(
-            self, "_database_view_released_for_generation", False
-        ):
-            self.show_status(
-                "Wait for the current database recovery to finish.",
-                5000,
-            )
+        reason = self._database_generation_block_reason()
+        if reason:
+            self.show_status(reason, 5000)
             return False
 
         review = GenerationReview(self)
@@ -399,64 +397,43 @@ class SyntheticDatabaseActionsMixin:
             confirmed_destination = review.confirmed_destination
         finally:
             review.deleteLater()
-        if (
-            getattr(self, "_shutdown_started", False)
-            or getattr(self, "_database_load_active", False)
-            or getattr(self, "_test_database_replacement_state", None) is not None
-            or getattr(self, "_test_database_generation_active", False)
-        ):
+        if self._database_generation_block_reason():
             self.show_status("The database view changed. Review generation again after loading finishes.", 5000)
             return False
 
+        token = self.database_generation.begin(database_path)
         try:
             self._start_test_database_generation(
-                specifications, database_path, confirmed_destination
+                specifications, database_path, confirmed_destination, token
             )
         except Exception as error:
-            # Construction, signal wiring and pool submission all precede a
-            # worker-owned outcome. Recover through the same terminal path as
-            # a failed generation so a released source cannot stay stranded.
-            worker = getattr(self, "_test_database_generation_worker", None)
-            if worker is not None:
-                worker.cancel()
+            worker = self.database_generation.worker
+            completion = self.database_generation.take_start_failure(token)
+            if completion is None:
+                return False
+            cancel_quietly(worker, "Generation startup cancellation failed", __name__)
             log_exception("Test database generation could not start", error, __name__)
-            self.test_database_generation_finished(
-                database_path,
-                specifications,
-                error,
-                False,
+            self._complete_test_database_generation(
+                completion, worker, database_path, specifications, error, False,
             )
             return False
         return True
 
-    def _start_test_database_generation(self, specifications, database_path, confirmed_destination):
+    def _start_test_database_generation(self, specifications, database_path, confirmed_destination, token):
         """Release matching readers and hand generation to the worker pool."""
-        file_textbox = getattr(self, "fileTextbox", None)
-        current_database = file_textbox.text() if file_textbox is not None else ""
-        read_services = ()
-        if current_database and canonical_database_path(
-            current_database
-        ) == canonical_database_path(database_path):
-            # Capture the accepted source before releasing its handles. The
-            # worker stages elsewhere, so this is only a reversible release:
-            # the terminal callback alone may confirm replacement/quarantine.
-            prepare_replacement = getattr(
-                self,
-                "_prepare_test_database_replacement",
-                None,
-            )
-            if callable(prepare_replacement):
-                prepare_replacement(database_path)
-                resolved_path = canonical_database_path(database_path)
-                read_services = tuple(
-                    service
-                    for service in getattr(self, "_retired_trusted_read_services", ())
-                    if getattr(service, "database_instance", None) is not None
-                    and service.database_instance.resolved_path == resolved_path
-                )
-
-        self._test_database_generation_active = True
-        self._sync_database_generation_controls()
+        current_database = self.fileTextbox.text()
+        resolved_path = canonical_database_path(database_path)
+        if current_database and canonical_database_path(current_database) == resolved_path:
+            # Capture the accepted instance before releasing its readers. Only
+            # the terminal callback may confirm replacement and quarantine.
+            self._prepare_test_database_replacement(database_path)
+        read_services = tuple(
+            service for service in self.reader_retirement.services
+            if service.database_instance.resolved_path == resolved_path
+        )
+        self.sync_database_actions()
+        if not self.database_generation.is_current(token):
+            return
         worker = TestDatabaseGenerationWorker(
             specifications,
             database_path,
@@ -469,7 +446,10 @@ class SyntheticDatabaseActionsMixin:
                 else DATABASE_CLOUD_SYNC_TIMEOUT_SECONDS
             ),
         )
-        self._test_database_generation_worker = worker
+        if not self.database_generation.is_current(token):
+            worker.cancel()
+            return
+        self.database_generation.attach(worker)
         worker.signals.status.connect(self.test_database_generation_status)
         worker.signals.run_started.connect(self.test_database_generation_run_started)
         worker.signals.finished.connect(self.test_database_generation_finished)
@@ -477,44 +457,61 @@ class SyntheticDatabaseActionsMixin:
             f"Generating test database {os.path.basename(database_path)}...",
             0,
         )
-        previous = getattr(self, "_generation_progress", None)
+        if self.database_generation.worker is not worker:
+            return
+        previous = self._generation_progress
         if previous is not None:
             previous.close()
+        if self.database_generation.worker is not worker:
+            return
         progress = GenerationProgress(self, database_path, worker)
         self._generation_progress = progress
-        progress.finished.connect(lambda: setattr(self, "_generation_progress", None))
+
+        def dismissed():
+            if self._generation_progress is progress:
+                self._generation_progress = None
+
+        progress.finished.connect(dismissed)
         progress.show()
-        self.testDatabaseGenerationThreadPool.start(worker)
+        if self.database_generation.worker is worker:
+            self.testDatabaseGenerationThreadPool.start(worker)
+
+    def _report_generation_status(self, message: str) -> GenerationProgress | None:
+        worker = self.database_generation.worker
+        if worker is None or self.sender() is not worker.signals:
+            return None
+        self.show_status(message, 0)
+        progress = self._generation_progress
+        if (
+            self.database_generation.worker is worker and progress is not None
+            and progress.worker is worker and progress.dismiss.isEnabled()
+        ):
+            progress.status.setText(message)
+            return progress
+        return None
 
     @QtCore.pyqtSlot(str)
     def test_database_generation_status(self, message):
-        if getattr(self, "_test_database_generation_active", False):
-            self.show_status(message, 0)
-            progress = getattr(self, "_generation_progress", None)
-            if progress is not None and progress.dismiss.isEnabled():
-                progress.status.setText(message)
+        self._report_generation_status(message)
 
     @QtCore.pyqtSlot(str, int, int)
     def test_database_generation_run_started(self, message, run_number, total_runs):
-        self.test_database_generation_status(message)
-        progress = getattr(self, "_generation_progress", None)
-        if progress is not None and progress.worker is not None:
+        progress = self._report_generation_status(message)
+        if progress is not None:
             progress.bar.setRange(0, total_runs)
             unit = "run" if total_runs == 1 else "runs"
             progress.bar.setFormat(f"%v of %m {unit} complete")
             progress.bar.setValue(run_number - 1)
 
-    def _release_generation_worker(self) -> None:
-        self._test_database_generation_active = False
-        self._test_database_generation_worker = None
-
     def shutdown_test_database_generation(self) -> None:
         """Invalidate generation even when the worker cannot accept cancellation."""
-        worker = self._test_database_generation_worker
-        self._release_generation_worker()
-        self._release_database_generation_path()
-        if worker is not None:
-            worker.cancel()
+        try:
+            self.database_generation.shutdown()
+        finally:
+            progress = self._generation_progress
+            if progress is not None and progress.worker is not None:
+                progress.finish("Generation cancelled.", False)
+                progress.close()
 
     @QtCore.pyqtSlot(str, object, object, bool)
     def test_database_generation_finished(
@@ -522,28 +519,64 @@ class SyntheticDatabaseActionsMixin:
         database_path,
         specifications,
         error,
-        publication_completed=False,
+        publication_completed,
     ):
-        """Apply the result of background test-database generation."""
-        self._release_generation_worker()
+        """Accept only the attached worker's own terminal signal."""
+        worker = self.database_generation.worker
+        token = self.database_generation.take_result(database_path, self.sender())
+        if token is not None:
+            self._complete_test_database_generation(
+                token, worker, database_path, specifications, error, publication_completed,
+            )
 
-        shutting_down = bool(
-            getattr(self, "_shutdown_started", False)
-            or getattr(self, "_shutdown_ready", False)
+    def _complete_test_database_generation(
+        self, token, worker, database_path, specifications, error, publication_completed,
+    ):
+        job = self.database_generation
+        if not job.is_current(token):
+            return
+        quietly(
+            partial(self._report_generation_outcome, token, worker, database_path, specifications, error),
+            "Generation result feedback failed", __name__,
         )
+        # Feedback can close the application or start loading another database.
+        if not job.is_current(token):
+            return
+        view = job.replacement
+        current = self.fileTextbox.text()
+        current_matches = bool(
+            current and canonical_database_path(current) == canonical_database_path(database_path)
+        )
+        replaced = error is None or publication_completed or (
+            view is not None and database_instances_differ(view.original_instance, database_instance(database_path))
+        )
+        guarded = _database_publication_is_guarded(database_path)
+        if replaced and (view is not None or current_matches):
+            quarantine_wal_for_replaced_database(database_path)
+        job.finish(token, replaced=replaced, guarded=guarded)
+        if view is not None:
+            self._resume_test_database_generation_recovery()
+        elif guarded or not current_matches or self._database_load_active:
+            self.sync_database_actions()
+        elif replaced:
+            self._reload_replaced_database(database_path)
+        else:
+            self.load_file(database_path, force=True)
+
+    def _report_generation_outcome(self, token, worker, database_path, specifications, error):
         cancelled = isinstance(error, GenerationCancelled)
-        progress = getattr(self, "_generation_progress", None)
-        if progress is not None:
+        progress = self._generation_progress
+        if worker is not None and progress is not None and progress.worker is worker:
             outcome = "Database ready."
             if cancelled:
                 outcome = "Generation cancelled."
             elif error is not None:
                 outcome = "Database generation failed."
-            progress.finish(outcome, error is None)
-            if shutting_down:
-                progress.close()
-        if shutting_down:
-            self._clear_test_database_generation_transaction()
+            quietly(
+                partial(progress.finish, outcome, error is None),
+                "Generation progress update failed", __name__,
+            )
+        if not self.database_generation.is_current(token):
             return
 
         if cancelled:
@@ -554,8 +587,7 @@ class SyntheticDatabaseActionsMixin:
                 "Could not generate the test database.",
                 str(error),
             )
-
-        if error is None:
+        else:
             run_count = len(specifications)
             point_count = sum(
                 specification.point_count for specification in specifications
@@ -566,101 +598,3 @@ class SyntheticDatabaseActionsMixin:
                 f"{run_word} and {point_count} points.",
                 7000,
             )
-
-        replacement_state = getattr(
-            self,
-            "_test_database_replacement_state",
-            None,
-        )
-        state_matches = bool(
-            replacement_state is not None
-            and logical_database_path(replacement_state.database_path)
-            == logical_database_path(database_path)
-        )
-        file_textbox = getattr(self, "fileTextbox", None)
-        current_database = file_textbox.text() if file_textbox is not None else ""
-        current_matches = bool(
-            current_database
-            and (
-                self._database_generation_transaction_blocks_path(
-                    current_database,
-                )
-                if state_matches
-                else canonical_database_path(current_database)
-                == canonical_database_path(database_path)
-            )
-        )
-        pending_unrelated_load = self._pending_database_load_targets_another_path(
-            database_path,
-        )
-        if not state_matches and not current_matches:
-            self._sync_database_generation_controls()
-            return
-
-        instance_changed = False
-        if state_matches:
-            current_instance = database_instance(database_path)
-            instance_changed = database_instances_differ(
-                replacement_state.original_instance,
-                current_instance,
-            )
-
-        replacement_confirmed = bool(
-            error is None or publication_completed or instance_changed
-        )
-        guarded = _database_publication_is_guarded(database_path)
-        if replacement_confirmed:
-            # This transition is intentionally the first quarantine point.
-            # It covers success as well as an exception raised after commit.
-            quarantine_wal_for_replaced_database(database_path)
-            if state_matches:
-                replacement_state.outcome = "replacement"
-            if guarded:
-                if state_matches:
-                    replacement_state.outcome = "ambiguous"
-                self._sync_database_generation_controls()
-                return
-            if state_matches and (not current_matches or pending_unrelated_load):
-                if not current_matches and not pending_unrelated_load:
-                    self._clear_test_database_generation_transaction()
-                else:
-                    self._sync_database_generation_controls()
-                return
-            # The guards above returned for every unrelated current database.
-            if state_matches:
-                self._reload_replaced_database(
-                    database_path,
-                    generation_recovery=True,
-                )
-            else:
-                self._reload_replaced_database(database_path)
-            return
-
-        if guarded:
-            # The publisher retained a guard because it could not prove a safe
-            # rollback. Keep the released view invalid and do not guess which
-            # main any sidecar belongs to.
-            if state_matches:
-                replacement_state.outcome = "ambiguous"
-            self._sync_database_generation_controls()
-            return
-
-        if state_matches:
-            replacement_state.outcome = "recovering-original"
-            if not current_matches and not pending_unrelated_load:
-                self._clear_test_database_generation_transaction()
-                return
-            if pending_unrelated_load:
-                self._sync_database_generation_controls()
-                return
-        # A rejected/cancelled publication left the accepted instance in
-        # place. Force bypasses the ordinary same-file shortcut while the
-        # released controller session is rebuilt from its read-only view.
-        if state_matches:
-            self.load_file(
-                database_path,
-                force=True,
-                generation_recovery=True,
-            )
-        else:
-            self.load_file(database_path, force=True)

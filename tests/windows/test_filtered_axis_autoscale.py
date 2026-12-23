@@ -57,7 +57,7 @@ def edit_limits(window, axis, limits):
 @pytest.mark.parametrize("change", ["dialog", "pan", "zoom", "linked"])
 def test_visible_auto_follows_perpendicular_range(loaded_plot, sides, dimension, change):
     window = loaded_plot
-    window._ensure_trace_axis_viewboxes(top=True, right=True)
+    window.ensure_axis_views(top=True, right=True)
     owner = overlays._assign_trace_axes(window, window.label, *sides)
     other_key = next(key for key in window.lines if key != window.label)
     opposite = (
@@ -65,9 +65,7 @@ def test_visible_auto_follows_perpendicular_range(loaded_plot, sides, dimension,
         "Right" if sides[1] == "Left" else "Left",
     )
     overlays._assign_trace_axes(window, other_key, *opposite)
-    for vb in (window.vb, window.top_vb, window.right_vb, window.top_right_vb):
-        vb.enableAutoRange(enable=False)
-    window._axis_scale_custom_auto_axes.clear()
+    window.disable_axes_autoscale()
     x_axis = "x" if sides[0] == "Bottom" else "x2"
     y_axis = "y" if sides[1] == "Left" else "y2"
     auto_axis, perpendicular = (y_axis, x_axis) if dimension == 0 else (x_axis, y_axis)
@@ -153,12 +151,10 @@ def test_visible_auto_follows_perpendicular_range(loaded_plot, sides, dimension,
 @pytest.mark.parametrize("hold_span", [False, True])
 def test_multiple_visible_auto_axes_keep_options_and_empty_regions(loaded_plot, hold_span):
     window = loaded_plot
-    window._ensure_trace_axis_viewboxes(top=True, right=True)
+    window.ensure_axis_views(top=True, right=True)
     other_key = next(key for key in window.lines if key != window.label)
     overlays._assign_trace_axes(window, other_key, "Bottom", "Right")
-    for vb in (window.vb, window.top_vb, window.right_vb, window.top_right_vb):
-        vb.enableAutoRange(enable=False)
-    window._axis_scale_custom_auto_axes.clear()
+    window.disable_axes_autoscale()
     edit_limits(window, "x", [0, 10])
     for axis in ("y", "y2"):
         window.open_axis_scale_dialog(axis)
@@ -226,9 +222,7 @@ def test_opening_controls_preserves_both_visible_filters(loaded_plot, reopen_wit
 def test_mutually_dependent_visible_auto_axes_settle_without_feedback(loaded_plot):
     window = loaded_plot
     overlays._assign_trace_axes(window, window.label, "Bottom", "Right")
-    window.vb.enableAutoRange(enable=False)
-    window.right_vb.enableAutoRange(enable=False)
-    window._axis_scale_custom_auto_axes.clear()
+    window.disable_axes_autoscale()
     edit_limits(window, "x", [0, 63])
     edit_limits(window, "y2", [10, 73])
     for axis in ("x", "y2"):
@@ -275,8 +269,7 @@ def test_mutually_dependent_visible_auto_axes_settle_without_feedback(loaded_plo
 @pytest.mark.parametrize("gesture", ["pan", "zoom"])
 def test_visible_auto_follows_qt_navigation(loaded_plot, gesture):
     window = loaded_plot
-    window.vb.enableAutoRange(enable=False)
-    window._axis_scale_custom_auto_axes.clear()
+    window.disable_axes_autoscale()
     edit_limits(window, "x", [20, 40])
     window.open_axis_scale_dialog("y")
     controls = window._axis_scale_controls["y"]
@@ -329,15 +322,12 @@ def test_visible_auto_follows_qt_navigation(loaded_plot, gesture):
 @pytest.mark.parametrize("option", ["span", "autoVisibleOnly"])
 def test_filtered_options_persist_and_control_ranges(loaded_plot, axis, sides, option):
     window = loaded_plot
-    window._ensure_trace_axis_viewboxes(top=True, right=True)
+    window.ensure_axis_views(top=True, right=True)
     owner = overlays._assign_trace_axes(window, window.label, *sides)
     other_key = next(key for key in window.lines if key != window.label)
     opposite = ("Top", "Right") if sides[0] == "Bottom" else ("Bottom", "Left")
     overlays._assign_trace_axes(window, other_key, *opposite)
-    viewboxes = [window.vb, window.top_vb, window.right_vb, window.top_right_vb]
-    for viewbox in viewboxes:
-        viewbox.enableAutoRange(enable=False)
-    window._axis_scale_custom_auto_axes.clear()
+    window.disable_axes_autoscale()
     window.lines[other_key].setData(x=[-1e6, 1e6], y=[-1e6, 1e6])
     x, y = np.array([0., 1., 2., 3.]), np.array([10., 20., 1000., 2000.])
     window.line.setData(x=x, y=y)
@@ -350,6 +340,7 @@ def test_filtered_options_persist_and_control_ranges(loaded_plot, axis, sides, o
     viewbox = window._axis_scale_viewbox(axis)
     dimension = window._axis_scale_axis_number(axis)
     checkbox = controls.rangeEntry.locks["span"] if option == "span" else controls.visibleOnlyCheck
+    viewboxes = [window.vb, window.top_vb, window.right_vb, window.top_right_vb]
     before_options = [vb.state["autoVisibleOnly"][:] for vb in viewboxes]
     before_links = [vb.linkedView(0) for vb in viewboxes], [vb.linkedView(1) for vb in viewboxes]
     before_other_ranges = {

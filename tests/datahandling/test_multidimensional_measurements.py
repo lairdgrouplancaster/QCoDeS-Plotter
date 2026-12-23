@@ -41,7 +41,7 @@ from qplot.windows import _plot_marquee
 from qplot.windows._dataset_handle import DatasetKey, dataset_key_matches_current_source
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._plotWin import plotWidget
-from qplot.windows._trusted_derived_qt import TrustedDerivedQtBridge
+from qplot.windows._trusted_derived_qt import decode_trusted_previews
 from qplot.windows._widgets.preview import (
     DraggablePreviewImageLabel,
     PreviewCard,
@@ -51,6 +51,7 @@ from qplot.windows._widgets.preview import (
 from qplot.windows._widgets.run_list_items import RunPreviewCell
 from tests._shutdown_harness import attach_shutdown
 from tests._window_lifecycle import wait_for_exports
+from tests.support.windows.run_actions import RunActionHost
 
 
 def _write_csv(path, rows):
@@ -474,10 +475,7 @@ def test_trusted_previews_keep_all_higher_dimensional_targets(only_high_dimensio
     )
     if only_high_dimensions:
         parameters = parameters[1:]
-    bridge = SimpleNamespace(_parameters_by_guid={"guid": parameters})
-    previews, error = TrustedDerivedQtBridge._decode_images(
-        bridge, "guid", {"images": ()}
-    )
+    previews, error = decode_trusted_previews(parameters, {"images": ()})
     assert error is None
     assert [p["parameter"] for p in previews] == [parameter.name for parameter in parameters]
     assert [p["dimension_count"] for p in previews] == [len(parameter.depends_on) for parameter in parameters]
@@ -494,7 +492,7 @@ def test_high_dimension_csv_and_stats_actions_read_every_sample_and_axis(
     before = _artifact_state(path)
     dialogs, errors = [], []
 
-    class Host(PlotActionsMixin, qtw.QWidget):
+    class Host(RunActionHost, PlotActionsMixin, qtw.QWidget):
         destination = tmp_path / "export.csv"
 
         def _bound_plot_dataset_key_is_current(self, requested):

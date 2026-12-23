@@ -43,11 +43,13 @@ from ._export_sources import DatabaseSourceOwner
 from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._plot_actions import PlotActionsMixin
+from ._plot_launches import PlotLaunches
 from ._preferences import (
     MAX_THREADS_KEY,
     PreferencesDialog,
     create_preferences_action,
 )
+from ._reader_retirement import ReaderRetirement
 from ._run_controls import AUTO_PLOT_KEY, PREVIEW_SIZE_KEY, RunControlsMixin
 from ._run_selection import RunSelection
 from ._shared_refresh import iter_plot_sources
@@ -162,10 +164,10 @@ class DatabasePathLineEdit(qtw.QLineEdit):
 
 
 class MainWindow(
-    DatabaseActionsMixin,
     SyntheticDatabaseActionsMixin,
-    PlotActionsMixin,
+    DatabaseActionsMixin,
     RunControlsMixin,
+    PlotActionsMixin,
     qtw.QMainWindow,
     ):
     """
@@ -206,7 +208,8 @@ class MainWindow(
         self.run_selection = RunSelection(self._close_dataset_if_unowned)
         self.preview_size = self._configured_preview_size()
         self.dataset_holder = DatasetRegistry(self.run_selection)
-        self.monitor = QtCore.QTimer()
+        self.plot_launches = PlotLaunches(self, self._sync_plot_actions)
+        self.monitor = QtCore.QTimer(self)
         self._init_database_loader()
         self._init_database_refresher()
         self._database_detail_loader = detail_controller(self)
@@ -220,6 +223,7 @@ class MainWindow(
             persist_diagnostics=persist_shutdown_diagnostics,
         )
         resources = self._shutdown.resources
+        resources.watch_worker("deferred plots", cancel=self.plot_launches.cancel)
         self.threadPool = resources.create_pool(
             "threadPool",
             max_threads=self.config.get(MAX_THREADS_KEY),
@@ -250,35 +254,13 @@ class MainWindow(
             "testDatabaseGenerationThreadPool", parent=self,
         )
         resources.watch_worker("test database generation", cancel=self.shutdown_test_database_generation)
-        self._database_info_generation = 0
-        self._database_info_worker = None
-        self._database_info_instance = None
-        self._database_info_active = False
-        self._loaded_database_identity = None
-        self._loaded_database_instance = None  # type: ignore[assignment]
-        self._restoring_selected_run_publication = False
-        self._selected_run_restore_pending = False
         self._snapshot_setpoint_summary_cache = {}
-        self._trusted_read_service = None
-        self._retired_trusted_read_services = set()
-        self._retired_service_reap_diagnostics: dict[int, str] = {}
-        self._database_access_mode = None
-        self._database_fallback_reason = None
-        self._test_database_generation_active = False
-        self._test_database_generation_worker: TestDatabaseGenerationWorker | None = None
-        self._test_database_replacement_state = None
-        self._database_view_released_for_generation = False
+        reaper_timer = QtCore.QTimer(self)
+        reaper_timer.setInterval(_RETIRED_SERVICE_REAPER_INTERVAL_MS)
+        self.reader_retirement = ReaderRetirement(self.dataset_holder.retains_service, reaper_timer)
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setInterval(25)
         self._shutdown_timer.timeout.connect(self._finish_deferred_shutdown)
-        self._retired_service_reaper_timer = QtCore.QTimer(self)
-        self._retired_service_reaper_timer.setInterval(
-            _RETIRED_SERVICE_REAPER_INTERVAL_MS
-        )
-        self._retired_service_reaper_timer.timeout.connect(
-            self._reap_retired_trusted_read_services
-        )
-        self.localLastFile = None
         self.startup_database_path = startup_database_path
         
         # Set GUI color and style from user choice in qplot.configuration.themes
@@ -302,7 +284,7 @@ class MainWindow(
         ))
         self._trusted_derived_bridge = TrustedDerivedQtBridge(self)
         self.initShortcuts()
-        self.startupDatabaseTimer = QtCore.QTimer(self)
+        self.startupDatabaseTimer: QtCore.QTimer = QtCore.QTimer(self)
         self.startupDatabaseTimer.setSingleShot(True)
         self.startupDatabaseTimer.timeout.connect(self.load_startup_database)
         
@@ -397,7 +379,7 @@ class MainWindow(
         export_database_action.triggered.connect(lambda: export_database(self))
         fileMenu.addAction(export_database_action)
         self.exportDatabaseAction = export_database_action
-        fileMenu.aboutToShow.connect(self._sync_database_generation_controls)
+        fileMenu.aboutToShow.connect(self.sync_database_actions)
         exports_progress = create_action("exports.show", self)
         exports_progress.triggered.connect(self.show_csv_exports)
         fileMenu.addAction(exports_progress)
@@ -642,6 +624,12 @@ class MainWindow(
 
 
     @property
+    def shutdown_started(self) -> bool:
+        """Confirmed shutdown includes both draining and final teardown."""
+        return self._shutdown_started or self._shutdown_ready
+
+
+    @property
     def _shutdown_started(self) -> bool:
         return self._shutdown.waiting
 
@@ -688,7 +676,7 @@ class MainWindow(
         """
         plot_windows = self.windows.copy()
         if not plot_windows:
-            PlotActionsMixin._cancel_pending_plot_launches(self)
+            self._cancel_pending_plot_launches()
             if status:
                 self.show_status("No plot windows to close.", 3000)
             return True
@@ -715,7 +703,7 @@ class MainWindow(
                     self.show_status("Close all plot windows cancelled.", 3000)
                 return False
 
-        PlotActionsMixin._cancel_pending_plot_launches(self)
+        self._cancel_pending_plot_launches()
         # Auto-plot and pending plot loads can publish while the modal
         # confirmation runs its nested event loop. Close those windows too,
         # before Close Database releases their dataset handles and readers.

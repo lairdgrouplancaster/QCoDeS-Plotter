@@ -278,7 +278,7 @@ def promote_plot_source(
         dialog.adopt_preview(replacement)
         replacement.show()
         return replacement
-    with owner._pause_following_range_links(replacement=replacement):
+    with owner.pause_following_range_links(replacement=replacement):
         if not owner.close():
             replacement.close()
             return None

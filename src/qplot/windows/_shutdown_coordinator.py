@@ -216,9 +216,7 @@ class ShutdownCoordinator:
         """Stop GUI polling; the process entry point still verifies quiescence."""
         window = self.window
         window._shutdown_timer.stop()
-        reaper_timer = getattr(window, "_retired_service_reaper_timer", None)
-        if reaper_timer is not None:
-            reaper_timer.stop()
+        window.reader_retirement.stop_polling()
         if deadline_exhausted:
             diagnostics = self.state.diagnostics or (
                 "background work remained active without diagnostics",

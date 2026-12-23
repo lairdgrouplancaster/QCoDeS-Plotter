@@ -49,7 +49,7 @@ def test_auto_plot_keeps_published_runs_after_status_failure(
     wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
     window.spinBox.setValue(0)
     window.autoPlotBox.setChecked(True)
-    service = window._trusted_read_service
+    service = window.committed_reader
     new_guids = [make_run(path, dimensions=1)[1] for _ in range(2)]
     before = protected_state(path)
     published, release = threading.Event(), threading.Event()
@@ -77,14 +77,14 @@ def test_auto_plot_keeps_published_runs_after_status_failure(
     assert [error[0] for error in errors] == ([] if action == "cancel" else ["Refresh Failed"])
     window.refreshMain()
     wait_for(lambda: not window._database_refresh_active)
-    assert window._trusted_read_service is service
+    assert window.committed_reader is service
     if action == "retry":
         wait_for(lambda: len(window.windows) == 2 and all(
             not plot.worker.running for plot in window.windows))
         assert [plot._dataset_key.guid for plot in window.windows] == new_guids
-        assert window._auto_plot_queue.finished == set(new_guids)
+        assert window.auto_plot_queue.finished == set(new_guids)
     else:
-        assert not window.windows and getattr(window, "_auto_plot_queue", None) is None
+        assert not window.windows and window.auto_plot_queue is None
     assert protected_state(path) == before
 
 
@@ -182,9 +182,8 @@ def test_auto_plot_delayed_description_and_completed_batch(
         from qplot.windows import _auto_plot
         monkeypatch.setattr(_auto_plot, "RETRY_DELAYS", (0.05,))
         window.refreshMain()
-        wait_for(lambda: getattr(window, "_auto_plot_queue", None) is not None and
-                 late_guid in window._auto_plot_queue.runs and
-                 window._auto_plot_queue.runs[late_guid].due == float("inf"))
+        wait_for(lambda: window.auto_plot_queue is not None and
+                 window.auto_plot_queue.waiting_for_metadata)
         wait_for(lambda: len(window.windows) == 1 and not window.windows[0].worker.running)
         assert window.windows[0]._dataset_key.guid == complete_guid
         assert protected_state(path) == before
@@ -237,9 +236,9 @@ def test_same_run_update_preserves_pending_selection(tmp_path, auto_plot_window)
     window.monitor.stop()
     window.measurementBox.setText("*")
     window.openRun()
-    assert window._trusted_plot_pending
+    assert window.plot_launches.pending
     window.updateSelected(guid)
-    wait_for(lambda: not window._trusted_plot_pending)
+    wait_for(lambda: not window.plot_launches.pending)
     assert len(window.windows) == 1 and not errors
 
 
@@ -258,12 +257,12 @@ def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, au
         window.measurementBox.setText("*")
         window.openRun()
     # Both transitions happen before Qt can deliver the metadata callback.
-    assert window._trusted_plot_pending
+    assert window.plot_launches.pending
     window.updateSelected(other)
     assert window.run_selection.guid == other
     window.updateSelected(guid)
     assert window.run_selection.guid == guid
-    wait_for(lambda: not window._trusted_plot_pending)
+    wait_for(lambda: not window.plot_launches.pending)
     assert len(window.windows) == int(explicit)
     assert not errors
 
@@ -279,7 +278,7 @@ def test_auto_plot_pending_metadata_is_cancelled_by_lifecycle(
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
     window.monitor.stop()
-    service = window._trusted_read_service
+    service = window.committed_reader
     submit = service.submit_plot_dataset
     held = []
 
@@ -323,7 +322,7 @@ def test_auto_plot_pending_metadata_is_cancelled_by_lifecycle(
     else:
         window._cancel_plot_work()
     assert held[0].cancelled
-    assert window._auto_plot_queue is None
+    assert window.auto_plot_queue is None
     held[0].done = True
     QtWidgets.QApplication.instance().processEvents()
     assert len(window.windows) == (1 if action == "disable" else 0)
@@ -350,7 +349,7 @@ def test_auto_plot_toggle_uses_newest_incomplete_run_and_manual_plot_still_works
         assert window.windows[0]._dataset_key.guid == new_guid
         assert protected_state(path) == before
         window.autoPlotBox.setChecked(False)
-        assert window._auto_plot_queue is None
+        assert window.auto_plot_queue is None
         _, disabled_guid, _ = make_run(path, dimensions=1)
         after_write = protected_state(path)
         window.refreshMain()
@@ -439,7 +438,7 @@ def test_trusted_launch_and_refresh_never_copy_database(tmp_path, monkeypatch, a
                 retained_service = plot.ds.service
                 assert window.load_file(str(second))
                 wait_for(lambda: not window._database_load_active)
-                assert retained_service is not window._trusted_read_service
+                assert retained_service is not window.committed_reader
                 assert not retained_service.closing and not retained_service.closed
             writer.executemany(f'INSERT INTO "{table}" (x,y,z) VALUES (?,?,?)',
                                [(3, y, 30 + y) for y in range(4)])
@@ -575,3 +574,149 @@ def test_small_plot_and_refresh_progress_during_another_capture(tmp_path, monkey
         release.set()
         close_main_window(window)
         writer.close()
+
+
+@pytest.mark.parametrize("interrupt", ["submit", "wait", "reselect"])
+@pytest.mark.parametrize("automatic", [False, True])
+def test_nested_callback_cannot_revive_a_retired_launch(
+        tmp_path, monkeypatch, auto_plot_window, interrupt, automatic):
+    from qplot.windows._auto_plot import enqueue_auto_plot
+
+    window, errors = auto_plot_window
+    path = tmp_path / "retire.db"
+    _, other, _ = make_run(path, dimensions=1)
+    run_id, guid, _ = make_run(path, dimensions=1)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
+    window.monitor.stop()
+    observed = []
+    submit = window.committed_reader.submit_plot_dataset
+
+    class Request:
+        def __init__(self, real):
+            self.real = real
+
+        @property
+        def done(self):
+            return self.real.done
+
+        def wait(self, timeout):
+            result = self.real.wait(timeout)
+            if interrupt == "wait":
+                window.closeAll()
+            if interrupt == "reselect":
+                window.updateSelected(other)
+                window.updateSelected(guid)
+            observed.append("wait")
+            return result
+
+        def cancel(self):
+            observed.append("cancel")
+            self.real.cancel()
+
+    def submit_and_interrupt(guid):
+        request = Request(submit(guid))
+        if interrupt == "submit":
+            window.closeAll()
+        return request
+
+    monkeypatch.setattr(window.committed_reader, "submit_plot_dataset", submit_and_interrupt)
+    if automatic:
+        window.autoPlotBox.setChecked(True)
+        enqueue_auto_plot(window, [guid])
+    else:
+        window.openRun()
+    wait_for(lambda: observed)
+    # Auto-plot targets an explicit run independently of the row selection.
+    assert len(window.windows) == int(automatic and interrupt == "reselect")
+    assert not errors
+
+
+@pytest.mark.parametrize("stage", ["feedback", "construction"])
+@pytest.mark.parametrize("interrupt", ["close", "reselect"])
+def test_retirement_during_synchronous_launch_cannot_publish(
+        tmp_path, monkeypatch, auto_plot_window, interrupt, stage):
+    from qplot.windows.plot1d import plot1d
+
+    window, errors = auto_plot_window
+    path = tmp_path / "nested.db"
+    _, other, _ = make_run(path, dimensions=1)
+    run_id, guid, _ = make_run(path, dimensions=1)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
+    window.monitor.stop()
+    interrupted = []
+
+    def retire():
+        interrupted.append(stage)
+        if interrupt == "close":
+            window.closeAll()
+        else:
+            window.updateSelected(other)
+            window.updateSelected(guid)
+
+    show_status = window.show_status
+    initialise = plot1d.initialize_plot_window
+
+    def feedback(message, timeout=5000):
+        show_status(message, timeout)
+        if message == "Opening plots...":
+            retire()
+
+    def construction(plot):
+        initialise(plot)
+        retire()
+
+    if stage == "feedback":
+        monkeypatch.setattr(window, "show_status", feedback)
+    else:
+        monkeypatch.setattr(plot1d, "initialize_plot_window", construction)
+    window.openRun()
+    wait_for(lambda: interrupted)
+    assert not window.windows
+    assert not window.plot_launches.pending
+    assert not window.dataset_holder
+    assert not errors
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_snapshot_close_during_launch_preserves_only_retained_key(tmp_path, monkeypatch, retained):
+    from qplot.windows._dataset_handle import DatasetKey
+    from tests.support.windows.plot_integration import (
+        configure_temp_qplot,
+        force_snapshot_fallback,
+    )
+
+    configure_temp_qplot(monkeypatch, tmp_path)
+    force_snapshot_fallback(monkeypatch)
+    path = tmp_path / "snapshot.db"
+    run_id, guid, _ = make_run(path, dimensions=1)
+    window = MainWindow()
+    errors = []
+    monkeypatch.setattr(window, "show_error", lambda *args: errors.append(args))
+    window.startupDatabaseTimer.stop()
+    window.config.config["user_preference"]["confirm_close"] = False
+    window.close_database(status=False)
+    window.autoPlotBox.setChecked(False)
+    try:
+        assert window.load_file(str(path))
+        wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
+        assert window.committed_reader is None
+        window.monitor.stop()
+        before = protected_state(path)
+        show_status = window.show_status
+
+        def feedback(message, timeout=5000):
+            show_status(message, timeout)
+            if message == "Opening plots...":
+                window.close_database(status=False)
+
+        monkeypatch.setattr(window, "show_status", feedback)
+        window.openPlot(DatasetKey(str(path), guid) if retained else guid)
+        assert not window.fileTextbox.text()
+        assert len(window.windows) == int(retained)
+        assert len(window.dataset_holder) == int(retained)
+        assert not errors
+        assert protected_state(path) == before
+    finally:
+        close_main_window(window)

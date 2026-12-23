@@ -32,7 +32,7 @@ from qplot.testdata import (
 from qplot.windows import _database_actions as database_actions
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
-from tests._database_load_fakes import LoadObservations, seed_load
+from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, seed_refresh
 from tests.support.fences import advance_to
 
@@ -1078,7 +1078,7 @@ def test_load_instance_error_invalidates_generation_and_uses_replacement_reload(
         DatabaseInstanceChangedError("injected ABA mismatch"),
     )
 
-    assert harness._database_load_generation == 91
+    assert harness.database_load_generation == 91
     assert not harness._database_load_active
     assert harness._database_load_state is None
     assert harness._database_load_worker is None
@@ -1116,6 +1116,7 @@ def test_refresh_instance_error_discards_results_invalidates_and_reloads(tmp_pat
 
         def __init__(self):
             self.fileTextbox = Field()
+            seed_load(self)
             seed_refresh(self, generation=100)
             seed_refresh(self, active=True)
             seed_refresh(self, pending=True)
@@ -1177,15 +1178,9 @@ def test_detail_instance_error_invalidates_both_workers_and_reloads(
         def cancel(self):
             self.cancelled = True
 
-    class Harness:
-        database_detail_finished = (
-            database_actions.DatabaseActionsMixin.database_detail_finished
-        )
-        database_expensive_detail_finished = (
-            database_actions.DatabaseActionsMixin.database_expensive_detail_finished
-        )
-
+    class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self):
+            seed_load(self)
             self.fileTextbox = Field()
             advance_to(detail_channel(self).fence, 110)
             detail_channel(self).active = True

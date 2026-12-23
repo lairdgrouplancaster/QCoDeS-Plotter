@@ -17,6 +17,8 @@ from PyQt6 import QtCore
 from ._auto_plot import cancel_auto_plot
 
 if TYPE_CHECKING:
+    from qplot.datahandling.trusted_live_service import TrustedLiveReadService
+
     from .main import MainWindow
 
 
@@ -102,15 +104,9 @@ class ShutdownResources:
                         worker.cancel()
         return tuple(diagnostics)
 
-    def read_services(self):
-        """Include active, pending, and retired readers, without duplicate probes."""
-        window = self.window
-        services = set(getattr(window, "_retired_trusted_read_services", ()))
-        active_service = getattr(window, "_trusted_read_service", None)
-        if active_service is not None:
-            services.add(active_service)
-        services.update(getattr(window, "_pending_trusted_read_services", {}).values())
-        return services
+    def read_services(self) -> set[TrustedLiveReadService]:
+        """Observe current membership again after each cancellation or poll."""
+        return self.window.database_read_services()
 
     def cancel_plot_work(self, *, diagnostics: list[str] | None = None) -> None:
         from ._shared_refresh import iter_plot_sources
@@ -169,20 +165,11 @@ class ShutdownResources:
                 active = True
                 diagnostics.append(f"export poll raised {shutdown_error(error)}")
 
-        reap_services = getattr(
-            self.window, "_reap_retired_trusted_read_services", None
-        )
-        if callable(reap_services):
-            try:
-                reap_services()
-            except BaseException as error:
-                active = True
-                diagnostics.append(
-                    f"retired-service reaper raised {shutdown_error(error)}"
-                )
-        diagnostics.extend(
-            getattr(self.window, "_retired_service_reap_diagnostics", {}).values()
-        )
+        retirement = self.window.reader_retirement
+        retirement.reap()
+        if retirement.diagnostics:
+            active = True
+            diagnostics.extend(retirement.diagnostics)
         for service in self.read_services():
             service_label = (
                 f"{type(service).__module__}.{type(service).__qualname__}"
@@ -270,17 +257,14 @@ class ShutdownResources:
                     "trusted derived bridge liveness raised "
                     f"{shutdown_error(error)}"
                 )
-        if not active and callable(reap_services):
+        if not active:
             # A broker can finish after the initial reap but before its
             # liveness snapshot. Reap that newly closed reader before the
             # shutdown path stops the reaper timer and accepts the close.
-            try:
-                reap_services()
-            except BaseException as error:
+            retirement.reap()
+            if retirement.services:
                 active = True
-                diagnostics.append(
-                    f"final retired-service reap raised {shutdown_error(error)}"
-                )
+                diagnostics.extend(retirement.diagnostics or ("waiting for retired reader exit",))
         return ResourceStatus(active, tuple(diagnostics))
 
     def escalate_cleanup(self) -> tuple[str, ...]:
@@ -315,7 +299,5 @@ class ShutdownResources:
                         escalate()
 
         with shutdown_step(escalation_diagnostics, "retired-service escalation reap"):
-            reap_services = getattr(self.window, "_reap_retired_trusted_read_services", None)
-            if callable(reap_services):
-                reap_services()
+            self.window.reader_retirement.reap()
         return tuple(escalation_diagnostics)

@@ -16,10 +16,12 @@ from qplot.windows._dragdrop import (
     run_preview_payload_from_mime,
     run_preview_payloads_from_mime,
 )
+from qplot.windows._plot_launches import PlotLaunches
 from qplot.windows._plotWin import plotWidget
+from tests.support.windows.run_actions import RunActionHost
 
 
-class _PlotActionHarness:
+class _PlotActionHarness(RunActionHost):
     _defer_trusted_plot_action = main_window.MainWindow._defer_trusted_plot_action
 
 
@@ -71,6 +73,7 @@ def test_group_add_waits_for_metadata_without_hitting_pending_request_limit():
         return True
 
     harness = SimpleNamespace(
+        plot_launches=PlotLaunches(QtCore.QObject(), lambda: None),
         _current_dataset_key=lambda guid: DatasetKey("database.db", guid),
         _defer_trusted_plot_action=defer,
         add_dropped_preview_to_plot=lambda target, key, name: added.append((target, key.guid, name)),
@@ -90,6 +93,7 @@ def test_group_add_follows_promoted_window_and_stops_after_source_switch(cancel)
     original, replacement = SimpleNamespace(), SimpleNamespace()
     added = []
     harness = SimpleNamespace(
+        plot_launches=PlotLaunches(QtCore.QObject(), lambda: None),
         _current_dataset_key=lambda guid: DatasetKey("database.db", guid),
         _defer_trusted_plot_action=lambda *args, **kwargs: False,
     )
@@ -100,7 +104,7 @@ def test_group_add_follows_promoted_window_and_stops_after_source_switch(cancel)
             original._preview_drop_replacement = lambda: replacement
             original._closed = True
             if cancel:
-                harness._plot_launch_generation = 1
+                harness.plot_launches.cancel()
 
     harness.add_dropped_preview_to_plot = add
     main_window.MainWindow.add_dropped_previews_to_plot(harness, original, [

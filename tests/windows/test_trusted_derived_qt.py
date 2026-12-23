@@ -1401,7 +1401,7 @@ def test_fast_baseline_commits_before_bridge_start_and_legacy_enrichment() -> No
         ),
     ):
         assert harness.load_file(second.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         new_service.accepted = True
         runs = {9: {"guid": "guid-b", "run_timestamp": 9.0}}
         harness.database_load_finished(
@@ -2092,7 +2092,7 @@ def test_large_run_list_discards_hidden_decoded_thumbnails(tmp_path) -> None:
     bridge.bind_database(instance, runs, service)
     coordinator = _FakeCoordinator.created[-1]
 
-    with patch.object(bridge, "_decode_images", wraps=bridge._decode_images) as decode:
+    with patch.object(bridge_module, "decode_trusted_previews", wraps=bridge_module.decode_trusted_previews) as decode:
         for index in runs:
             bridge._publish(
                 _image_publication(
@@ -2143,6 +2143,148 @@ def test_selecting_evicted_preview_requests_one_preview_only_replay(
     assert window.infoBox.preview.displayed is not None
     assert window.infoBox.preview.threads[-1] == owner
     assert not window.infoBox.preview.__dict__.get("_workers", {})
+
+
+def test_derived_metadata_replaced_as_one_read_only_result(bound_bridge):
+    _window, bridge, coordinator, _runs = bound_bridge
+    guid = "guid-1"
+    assert bridge.derived_metadata(guid) is None
+    publication = _publication(bridge, coordinator, guid, TrustedWorkKind.METADATA)
+    coordinator.on_publish(publication)
+    first = bridge.derived_metadata(guid)
+    assert first.fields["guid"] == guid
+    assert first.parameters
+    with pytest.raises(TypeError):
+        first.fields["guid"] = "different"
+    coordinator.on_publish(publication)
+    assert bridge.derived_metadata(guid) is not first
+    bridge.clear_database()
+    assert bridge.derived_metadata(guid) is None
+    assert first.fields["guid"] == guid
+
+
+@pytest.mark.parametrize("replacement", ["close", "snapshot"])
+@pytest.mark.parametrize("boundary", [
+    "set_trusted_run_loading", "set_current_guid", "set_trusted_derived_metadata",
+    "set_trusted_run_error", "set_snapshot_run_detail", "update_live_run_details",
+])
+def test_late_trusted_setter_cannot_overwrite_retired_view(bound_bridge, monkeypatch, boundary, replacement):
+    window, bridge, coordinator, runs = bound_bridge
+    info = _TrackingSnapshotInfoBox(window)
+    window.infoBox = info
+    window.layout().addWidget(info)
+    info.preview.set_trusted_derived_runs(runs)
+    window.run_selection.select_run(1, "guid-1")
+    immediate = boundary in {"set_trusted_run_loading", "set_current_guid"}
+    if not immediate:
+        bridge.select_run("guid-1")
+    target = info.preview if boundary == "set_current_guid" else info
+    setter = getattr(target, boundary)
+    nested = False
+
+    def replace_then_resume(*args):
+        nonlocal nested
+        if not nested:
+            nested = True
+            bridge.clear_database()
+            window.run_selection.clear()
+            info.clear()
+            if replacement == "snapshot":
+                window.run_selection.select_run(2, "guid-2")
+                info.set_snapshot_run_unavailable(runs[2])
+        setter(*args)
+
+    monkeypatch.setattr(target, boundary, replace_then_resume)
+    if immediate:
+        bridge.select_run("guid-1")
+    elif boundary in {"set_snapshot_run_detail", "update_live_run_details"}:
+        coordinator.on_selected_detail(_selected_detail_publication(
+            bridge, coordinator, _rich_selected_detail(1, "guid-1"),
+        ))
+    else:
+        coordinator.on_publish(_publication(
+            bridge, coordinator, "guid-1", TrustedWorkKind.METADATA,
+            status="error" if boundary == "set_trusted_run_error" else "ok",
+        ))
+
+    assert nested
+    if replacement == "close":
+        assert info.overview.rowCount() == 0
+        assert info.preview.current_guid is None
+    else:
+        assert info.overview.item(0, 0).text() == "Snapshot mode"
+        assert info.preview.current_guid == "guid-2"
+    assert window.restorations == [window.run_selection.guid]
+
+
+@pytest.mark.parametrize("transition", ["shutdown", "suspend"])
+def test_late_loading_does_not_repaint_during_shutdown_or_staging(bound_bridge, monkeypatch, transition):
+    window, bridge, _coordinator, _runs = bound_bridge
+    setter = window.infoBox.set_trusted_run_loading
+
+    def disarm_then_resume(run):
+        if transition == "shutdown":
+            bridge.shutdown()
+        else:
+            bridge.suspend_publications()
+        setter(run)
+
+    monkeypatch.setattr(window.infoBox, "set_trusted_run_loading", disarm_then_resume)
+    window.run_selection.select_run(1, "guid-1")
+    bridge.select_run("guid-1")
+    assert not bridge.accepting_publications
+    assert window.restorations == []
+
+
+@pytest.mark.parametrize("boundary", ["loading", "preview"])
+def test_immediate_selection_cannot_overwrite_a_newer_row(bound_bridge, monkeypatch, boundary):
+    window, bridge, _coordinator, _runs = bound_bridge
+    info = window.infoBox
+    target, name = ((info, "set_trusted_run_loading") if boundary == "loading"
+                    else (info.preview, "set_current_guid"))
+    setter = getattr(target, name)
+    nested = False
+
+    def late_setter(value):
+        nonlocal nested
+        if not nested:
+            nested = True
+            window.run_selection.select_run(2, "guid-2")
+            bridge.select_run("guid-2")
+        setter(value)
+
+    monkeypatch.setattr(target, name, late_setter)
+    window.run_selection.select_run(1, "guid-1")
+    bridge.select_run("guid-1")
+
+    assert nested
+    assert window.run_selection.guid == "guid-2"
+    assert info.preview.current_guid == "guid-2"
+    assert info.loading[-1][0]["guid"] == "guid-2"
+
+
+@pytest.mark.parametrize("status", ["ok", "error"])
+def test_delayed_metadata_cannot_reselect_a_superseded_run(bound_bridge, monkeypatch, status):
+    window, bridge, coordinator, _runs = bound_bridge
+    window.run_selection.select_run(1, "guid-1")
+    bridge.select_run("guid-1")
+    info = window.infoBox
+    name = "set_trusted_derived_metadata" if status == "ok" else "set_trusted_run_error"
+    setter = getattr(info, name)
+
+    def late_setter(*args):
+        window.run_selection.select_run(2, "guid-2")
+        bridge.select_run("guid-2")
+        setter(*args)
+
+    monkeypatch.setattr(info, name, late_setter)
+    coordinator.on_publish(_publication(
+        bridge, coordinator, "guid-1", TrustedWorkKind.METADATA, status=status,
+    ))
+
+    assert window.run_selection.guid == "guid-2"
+    assert info.preview.current_guid == "guid-2"
+    assert info.loading[-1][0]["guid"] == "guid-2"
 
 
 @pytest.mark.parametrize("boundary", ["rows", "details"])

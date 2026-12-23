@@ -12,6 +12,8 @@ from qplot.windows._plot2d_layers import (
     DEFAULT_OVERLAY_OPACITY,
     Plot2DLayerMixin,
 )
+from qplot.windows._plot_axis_scaling import PlotAxisScalingMixin
+from qplot.windows._subplots import custom_viewbox
 
 __all__ = [
     '_Host',
@@ -27,6 +29,7 @@ class _Layer:
         self.label = label
         self.from_win = SimpleNamespace(
             param=SimpleNamespace(name=key.parameter_name),
+            axis_options={"x": "field", "y": "gate"},
         )
         self.data_grid = np.array([[0.0, 1.0], [2.0, 3.0]])
         self.geometry = None
@@ -34,6 +37,9 @@ class _Layer:
         self.heatmap_mesh = pg.PColorMeshItem()
         self.opacity = DEFAULT_OVERLAY_OPACITY
         self.visible = True
+
+    def source_axis_order(self):
+        return ("x", "y")
 
     def render_items(self):
         return [self.image, self.heatmap_mesh]
@@ -49,9 +55,16 @@ class _Layer:
         self.heatmap_mesh.setVisible(visible)
 
 
-class _Host(Plot2DLayerMixin, qtw.QMainWindow):
+class _Host(Plot2DLayerMixin, PlotAxisScalingMixin, qtw.QMainWindow):
+    operation_kind = "plot2d"
+
     def __init__(self):
         super().__init__()
+        self.widget = pg.GraphicsLayoutWidget()
+        self.setCentralWidget(self.widget)
+        self.vb = custom_viewbox()
+        self.plot = self.widget.addPlot(viewBox=self.vb)
+        self.vb.setParent(self.plot)
         database_key = DatasetKey("database.db", "host-guid")
         self._dataset_key = database_key
         self._trace_key = TraceKey(database_key, "signal")
@@ -71,6 +84,8 @@ class _Host(Plot2DLayerMixin, qtw.QMainWindow):
         self._axis_selection = self.axis_options
         self.refreshes = []
         self._colour_map = "viridis"
+        self.plot.addItem(self.image)
+        self.plot.addItem(self.heatmap_mesh)
         self._init_heatmap_layers()
 
     @property
@@ -79,6 +94,9 @@ class _Host(Plot2DLayerMixin, qtw.QMainWindow):
             axis: dropdown.currentText()
             for axis, dropdown in self.axis_dropdown.items()
         }
+
+    def _view_range_changed_programmatically(self):
+        pass
 
     def _heatmap_geometry(self):
         return None

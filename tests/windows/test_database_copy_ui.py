@@ -39,8 +39,7 @@ def prepare(window, tmp_path, monkeypatch):
     window._loaded_database_instance = database_instance(source)
     window.fileTextbox.setText(str(source))
     window.RunList.addRuns({197: {"guid": "export-run"}})
-    window._sync_database_generation_controls()
-    monkeypatch.setattr(window, "_generation_gate_allows_action", lambda **_: True)
+    window.sync_database_actions()
     target = tmp_path / "copy.db"
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
     return source, target
@@ -136,7 +135,7 @@ def test_selected_database_action_captures_only_run_selection(export_window, tmp
     window, errors = export_window
     _, target = prepare(window, tmp_path, monkeypatch)
     monkeypatch.setattr(window.RunList, "selected_run_ids", lambda: [197])
-    window._sync_database_generation_controls()
+    window.sync_database_actions()
     captured = []
     def write(filename, **kwargs):
         captured.append(kwargs["run_ids"])

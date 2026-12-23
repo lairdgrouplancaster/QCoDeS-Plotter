@@ -18,6 +18,22 @@ from qplot.windows._widgets.preview import (
 )
 
 
+def test_metadata_lookup_returns_independent_fields_for_the_current_row():
+    tree = treeWidgets.RunList()
+    try:
+        tree.addRuns({7: {"guid": "one", "result_count": 12}})
+        fields = tree.metadata_for_guid("one")
+        fields["result_count"] = -1
+        assert tree.metadata_for_guid("one")["result_count"] == 12
+        tree.updateRuns({7: {"guid": "one", "result_count": 18}})
+        assert tree.metadata_for_guid("one")["result_count"] == 18
+        assert fields["result_count"] == -1
+        tree.clear()
+        assert tree.metadata_for_guid("one") == {}
+    finally:
+        tree.deleteLater()
+
+
 class RunListTooltipTestCase(unittest.TestCase):
     def test_hovered_pending_selection_uses_the_same_colours_as_ordinary_cells(self):
         tree = treeWidgets.RunList()

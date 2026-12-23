@@ -92,7 +92,7 @@ def test_cancel_restores_limits_when_reusing_an_unassigned_axis(merged_plots, ax
     controls.rangeEntry.locks["max"].click()
     assert controls.rangeEntry.state.held == pytest.approx(987)
     dialog.reject()
-    assert not plot._axis_scale_axis_is_used(axis)
+    assert not plot.uses_axis(axis)
 
     plot.open_plot_appearance_dialog()
     assignment.setCurrentText(side)
@@ -226,14 +226,14 @@ def test_swap_moves_primary_and_secondary_scale_behaviour(mixed_plot):
     left.rangeEntry.locks["span"].click()
     left.visibleOnlyCheck.click()
     dialog.accept()
-    left_state = plot._capture_axis_settings("y")
-    top_state = plot._capture_axis_settings("x2")
+    left_state = plot.capture_axis_settings("y")
+    top_state = plot.capture_axis_settings("x2")
 
     dialog = plot.open_plot_appearance_dialog()
     dialog.swap_axes.click()
     wait_for(lambda: not plot.worker.running)
-    assert plot._capture_axis_settings("y2") == top_state
-    bottom = plot._capture_axis_settings("x")
+    assert plot.capture_axis_settings("y2") == top_state
+    bottom = plot.capture_axis_settings("x")
     assert bottom.filtered_auto and bottom.visible_only
     assert bottom.editor.lock == "span" and bottom.editor.held == left_state.editor.held
     assert bottom.limits[1] - bottom.limits[0] == pytest.approx(left_state.limits[1] - left_state.limits[0])
@@ -241,8 +241,8 @@ def test_swap_moves_primary_and_secondary_scale_behaviour(mixed_plot):
     dialog.accept()
     assert plot.set_plot_axes_swapped(False)
     wait_for(lambda: not plot.worker.running)
-    assert plot._capture_axis_settings("x2") == top_state
-    assert plot._capture_axis_settings("y").filtered_auto
+    assert plot.capture_axis_settings("x2") == top_state
+    assert plot.capture_axis_settings("y").filtered_auto
 
 
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
