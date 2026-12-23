@@ -385,11 +385,16 @@ same visibility predicate as annotation and snapping. It checks their
 published units and view boxes, then uses the physical transformations of
 `TransformedTrace`. Generated curves belong to the drawing view only. They
 cannot enter source registration, CSV selection or the native trace limit.
-Clipping and log mapping act on the completed mean.
+Clipping and log mapping act on the completed mean. The mean follows the
+drawing view's zoom without recalculating the full trace. Source data,
+visibility, display availability, mappings or controls can require a rebuild.
 
 The viewport controller compares normalised query bounds exactly. Its timer
 coalesces user interaction. `AxisGeometry` requires strictly interior cell
-centres so a rounded mesh boundary cannot take a sample from a neighbour.
+centres with a representable gap to each boundary. Scaling adjacent
+floating-point values in Qt can produce identical positions. Hover tests
+project cell edges into scene space to avoid losing low bits when inverting
+a large translation.
 Colour labelling and fitting use the drawn layers. The reference for accepting
 an overlay remains stable when a layer is hidden. Each overlay retains its
 quantity with the CSV metadata captured at publication.

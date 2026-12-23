@@ -10,6 +10,7 @@ from qplot.tools.plot_csv import TransformedTrace
 from qplot.tools.trace_average import physical_average
 
 from ._native_transforms import NativePlotDataItem
+from ._plot_transform_labels import displays_spectrum
 
 
 def visible_trace(curve: pg.PlotDataItem) -> bool:
@@ -140,11 +141,11 @@ class NativePlotItem(pg.PlotItem):
             self._remove_averages()
             self._qplot_average_display_sources = self._average_display_sources()
             groups: dict[tuple, list[Any]] = {}
-            for curve, x, y in self._qplot_average_display_sources:
+            for curve, available, _ in self._qplot_average_display_sources:
                 key = self._group_key(curve)
                 if key is None:
                     continue
-                if x is None or y is None or not len(y):
+                if not available:
                     self._set_average_error("A visible trace has no displayable samples.")
                     return
                 groups.setdefault(key, []).append(curve)
@@ -192,14 +193,28 @@ class NativePlotItem(pg.PlotItem):
                 phase=opts["phasemapMode"], subtract_mean=opts["subtractMeanMode"],
             ).values())
         x, y = physical_average(traces)
-        if (first.opts["fftMode"] and not first.opts["phasemapMode"] and first.opts["logMode"][0]):
+        if displays_spectrum(first.opts) and first.opts["logMode"][0]:
             return x[1:], y[1:]
         return x, y
 
     def _average_display_sources(self):
-        return tuple((curve, *curve.getData()) for curve in self.curves
-                     if is_native_source_curve(curve)
-                     and curve not in self._skipped and visible_trace(curve))
+        # Data changes use sigPlotChanged. A viewport change only needs a
+        # rebuild if it changed availability or the mapping controls. The
+        # average item handles its own view clipping and downsampling.
+        sources = []
+        for curve in self.curves:
+            if not is_native_source_curve(curve) or curve in self._skipped or not visible_trace(curve):
+                continue
+            x, y = curve.getData()
+            available = x is not None and y is not None and len(y) > 0
+            opts = curve.opts
+            controls = (
+                opts["fftMode"], opts["derivativeMode"], opts["phasemapMode"], opts["subtractMeanMode"],
+                tuple(opts["logMode"]), opts["dynamicRangeLimit"], opts["clipToView"],
+                opts["downsample"], opts["autoDownsample"], opts["downsampleMethod"],
+            )
+            sources.append((curve, available, controls))
+        return tuple(sources)
 
     def _queue_view_averages(self, *_args):
         if (self.ctrl.averageGroup.isChecked()
@@ -209,11 +224,7 @@ class NativePlotItem(pg.PlotItem):
     def _refresh_view_averages(self):
         if not self.ctrl.averageGroup.isChecked():
             return
-        current = self._average_display_sources()
-        previous = self._qplot_average_display_sources
-        if (len(current) == len(previous)
-                and all(all(now is old for now, old in zip(current_row, previous_row, strict=True))
-                        for current_row, previous_row in zip(current, previous, strict=True))):
+        if self._average_display_sources() == self._qplot_average_display_sources:
             return
         self.recomputeAverages()
 

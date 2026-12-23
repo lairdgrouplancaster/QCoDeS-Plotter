@@ -37,6 +37,17 @@ TIMING = (
 # Each change must break one specific assertion in a single named test.
 # A missing target, collection failure, skip, crash or timeout is inconclusive.
 FAULTS = {
+    "sweep-direction": (
+        "tools/trace_average.py", "y = y[::-1]", "y = y.copy()",
+        "tests/tools/test_trace_average.py::test_opposite_hall_sweeps_preserve_the_slope",
+        "assert_array_equal(y, 4 * field)",
+    ),
+    "edge-owner": (
+        "tools/heatmap_geometry.py", 'np.searchsorted(self.thresholds, np.asarray(values, dtype=float), side="right")',
+        'np.searchsorted(self.thresholds, np.asarray(values, dtype=float), side="left")',
+        "tests/workers/test_heatmap_routes.py::test_interior_edges_and_adjacent_floats_against_rational_intervals[0.0-10.0]",
+        "assert_array_equal(bins.indices(probes), expected)",
+    ),
     "shift-bin": (
         "tools/heatmap_gridding.py", "columns = exact_axis_indices(x, unique_x)",
         "columns = (exact_axis_indices(x, unique_x) + 1) % unique_x.size",
