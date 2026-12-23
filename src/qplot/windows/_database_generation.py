@@ -73,11 +73,24 @@ class DatabaseGeneration:
     def target(self) -> str | None:
         return self._target
 
+    @property
+    def reserved(self) -> bool:
+        return self.active or self._replacement is not None
+
+    def blocks(self, path: str) -> bool:
+        """Reserve the destination even when generation leaves the current view intact."""
+        if self._replacement is not None:
+            return self._replacement.owns(path)
+        return bool(
+            self._target is not None and path
+            and canonical_database_path(path) == canonical_database_path(self._target)
+        )
+
     def is_current(self, generation: int) -> bool:
         return self.active and self._fence.current(generation)
 
     def begin(self, path: str) -> int:
-        if self.active or self._replacement is not None:
+        if self.reserved:
             raise RuntimeError("A test database is already being generated or recovered.")
         self._target = logical_database_path(path)
         return self._fence.advance()

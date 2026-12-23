@@ -431,11 +431,10 @@ class DatabaseActionsMixin:
         return self._database_load_publication_active or self._database_refresh_publication_active
 
     def _database_generation_transaction_blocks_path(self, database_path=None) -> bool:
-        """Publication blocks every path. Generation retains its released source only."""
+        """Publication blocks every path. Generation reserves its output and released view."""
         if self._database_publication_active:
             return True
-        view = self.database_generation.replacement
-        return view is not None and view.owns(
+        return self.database_generation.reserved and self.database_generation.blocks(
             self.fileTextbox.text() if database_path is None else database_path,
         )
 

@@ -138,8 +138,9 @@ unrelated load failure instead allows deferred recovery to proceed.
 
 `_database_actions.py` combines this owner's path check with publication
 gates from the load and refresh controllers. These block every path during
-staging, whereas a released source blocks its logical path and resolved
-aliases. Only a terminal recovery of the exact output path can pass its own
+staging. Generation reserves its output, including when another database
+remains open. A released source also blocks its original resolved path
+even if the link changes. Only terminal recovery of the output can pass its own
 gate. The same generation admission decision controls the command and its
 checks before and after review. The accepted `DatabaseInstance` is the sole
 source of the loaded main file identity.

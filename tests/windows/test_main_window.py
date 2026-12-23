@@ -3358,6 +3358,21 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             finally:
                 set_qcodes_database_location(active_database)
 
+    def test_generation_reserves_output_without_releasing_an_unrelated_view(self):
+        with tempfile.NamedTemporaryFile(suffix=".db") as output:
+            harness = self.Harness()
+            harness.fileTextbox.setText("unrelated.db")
+            job = harness.database_generation
+            job.begin(output.name)
+
+            self.assertFalse(harness.load_file(output.name))
+            self.assertFalse(harness.databaseLoadThreadPool.started)
+            self.assertIsNone(job.replacement)
+            self.assertFalse(job.blocks(harness.fileTextbox.text()))
+
+            job.finish(job.take_result(output.name), replaced=False, guarded=False)
+            self.assertFalse(job.blocks(output.name))
+
     def test_generation_gate_blocks_released_same_file_reload(self):
         active_database = get_DB_location()
         with tempfile.NamedTemporaryFile(suffix=".db") as database:
