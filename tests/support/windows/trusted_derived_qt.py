@@ -523,10 +523,20 @@ class _Window(QtWidgets.QWidget):
         self._shutdown_started = False
         self._shutdown_ready = False
         self.reloads: list[str] = []
+        self.restorations: list[str | None] = []
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.RunList)
         self.resize(500, 220)
         self.show()
+
+    def restore_current_selected_run_view(self) -> None:
+        """The window owns the empty view or selected snapshot after bridge retirement."""
+        guid = self.run_selection.guid
+        self.restorations.append(guid)
+        if guid is None:
+            self.infoBox.clear()
+        else:
+            self.infoBox.set_snapshot_run_unavailable(self.RunList.metadata_for_guid(guid))
 
     def _reload_replaced_database(self, path: str) -> None:
         self.reloads.append(path)

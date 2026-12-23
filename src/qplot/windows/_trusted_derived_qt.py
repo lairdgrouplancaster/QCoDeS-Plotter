@@ -547,10 +547,9 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         metadata = self._metadata_by_guid.get(guid)
 
         def current() -> bool:
-            if not self._accepting_publications:
-                return False
             if (
-                binding == self._binding_serial
+                self._accepting_publications
+                and binding == self._binding_serial
                 and selection.is_current(generation)
                 and attempt is self._selected_detail_attempt
                 and metadata is self._metadata_by_guid.get(guid)
@@ -681,6 +680,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         self._index_by_run_id = {}
         self._metadata_by_guid = {}
         self._selected_guid = ""
+        self._selected_detail_attempt = None
         self._selected_detail_publication = None
         self._detail_display_guid = ""
         self._last_errors = {}
@@ -993,14 +993,14 @@ class TrustedDerivedQtBridge(QtCore.QObject):
 
     def _restore_selected_detail_after_reentry(self) -> None:
         """Boundedly repair a setter that resumed after a newer publication."""
-        if self._restoring_selected_detail:
+        if self._restoring_selected_detail or self._shutting_down:
             return
         self._restoring_selected_detail = True
         selection = self._window.run_selection
         try:
             for _ in range(MAX_SELECTION_RESTORE_ATTEMPTS):
-                if self._shutting_down or not self._accepting_publications:
-                    return
+                if not self._accepting_publications:
+                    break
                 attempt = self._selected_detail_attempt
                 generation = selection.generation
                 guid = self._selected_guid
@@ -1010,7 +1010,8 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                     attempt=attempt, guid=guid, publication=publication, generation=generation,
                 ) -> bool:
                     if (
-                        attempt is not self._selected_detail_attempt
+                        not self._accepting_publications
+                        or attempt is not self._selected_detail_attempt
                         or guid != self._selected_guid
                         or not selection.is_current(generation)
                     ):
@@ -1045,7 +1046,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                         continue
                 else:
                     if not self._accepting_publications:
-                        return
+                        break
                     self._detail_display_guid = ""
                     if guid:
                         self.select_run(guid)
@@ -1053,6 +1054,13 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                         self._window.infoBox.clear()
                     if not current():
                         continue
+                return
+            if not self._accepting_publications:
+                # A suspended coordinator still owns its staged transaction.
+                # After retirement only the window can restore a different
+                # access mode or the cleared selection without another read.
+                if self._coordinator is None and not self._shutting_down and not sip.isdeleted(self._window):
+                    self._window.restore_current_selected_run_view()
                 return
             # Pathological repeated reentry must not leave the last stale setter
             # visible. A newer snapshot session remains owned by its publication.

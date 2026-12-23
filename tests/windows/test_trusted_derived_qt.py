@@ -2163,6 +2163,79 @@ def test_derived_metadata_replaced_as_one_read_only_result(bound_bridge):
     assert first.fields["guid"] == guid
 
 
+@pytest.mark.parametrize("replacement", ["close", "snapshot"])
+@pytest.mark.parametrize("boundary", [
+    "set_trusted_run_loading", "set_current_guid", "set_trusted_derived_metadata",
+    "set_trusted_run_error", "set_snapshot_run_detail", "update_live_run_details",
+])
+def test_late_trusted_setter_cannot_overwrite_retired_view(bound_bridge, monkeypatch, boundary, replacement):
+    window, bridge, coordinator, runs = bound_bridge
+    info = _TrackingSnapshotInfoBox(window)
+    window.infoBox = info
+    window.layout().addWidget(info)
+    info.preview.set_trusted_derived_runs(runs)
+    window.run_selection.select_run(1, "guid-1")
+    immediate = boundary in {"set_trusted_run_loading", "set_current_guid"}
+    if not immediate:
+        bridge.select_run("guid-1")
+    target = info.preview if boundary == "set_current_guid" else info
+    setter = getattr(target, boundary)
+    nested = False
+
+    def replace_then_resume(*args):
+        nonlocal nested
+        if not nested:
+            nested = True
+            bridge.clear_database()
+            window.run_selection.clear()
+            info.clear()
+            if replacement == "snapshot":
+                window.run_selection.select_run(2, "guid-2")
+                info.set_snapshot_run_unavailable(runs[2])
+        setter(*args)
+
+    monkeypatch.setattr(target, boundary, replace_then_resume)
+    if immediate:
+        bridge.select_run("guid-1")
+    elif boundary in {"set_snapshot_run_detail", "update_live_run_details"}:
+        coordinator.on_selected_detail(_selected_detail_publication(
+            bridge, coordinator, _rich_selected_detail(1, "guid-1"),
+        ))
+    else:
+        coordinator.on_publish(_publication(
+            bridge, coordinator, "guid-1", TrustedWorkKind.METADATA,
+            status="error" if boundary == "set_trusted_run_error" else "ok",
+        ))
+
+    assert nested
+    if replacement == "close":
+        assert info.overview.rowCount() == 0
+        assert info.preview.current_guid is None
+    else:
+        assert info.overview.item(0, 0).text() == "Snapshot mode"
+        assert info.preview.current_guid == "guid-2"
+    assert window.restorations == [window.run_selection.guid]
+
+
+@pytest.mark.parametrize("transition", ["shutdown", "suspend"])
+def test_late_loading_does_not_repaint_during_shutdown_or_staging(bound_bridge, monkeypatch, transition):
+    window, bridge, _coordinator, _runs = bound_bridge
+    setter = window.infoBox.set_trusted_run_loading
+
+    def disarm_then_resume(run):
+        if transition == "shutdown":
+            bridge.shutdown()
+        else:
+            bridge.suspend_publications()
+        setter(run)
+
+    monkeypatch.setattr(window.infoBox, "set_trusted_run_loading", disarm_then_resume)
+    window.run_selection.select_run(1, "guid-1")
+    bridge.select_run("guid-1")
+    assert not bridge.accepting_publications
+    assert window.restorations == []
+
+
 @pytest.mark.parametrize("boundary", ["loading", "preview"])
 def test_immediate_selection_cannot_overwrite_a_newer_row(bound_bridge, monkeypatch, boundary):
     window, bridge, _coordinator, _runs = bound_bridge
