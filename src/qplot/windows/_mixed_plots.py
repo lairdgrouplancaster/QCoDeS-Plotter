@@ -24,6 +24,7 @@ from ._plot_drop_axes import (
 )
 from ._plot_host import PlotHost
 from ._plot_source_promotion import plan_removal
+from ._plot_transform_labels import AxisQuantity
 
 if TYPE_CHECKING:
     from ._axis_edit_session import AxisEditSession
@@ -384,10 +385,15 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _set_layer_visibility(self, layer, visible):
         super()._set_layer_visibility(layer, visible)
+        self._sync_colorbar_axis_scaling()
         self._update_plot_annotation()
 
     def _set_layer_opacity(self, layer, opacity):
+        before = self.heatmap_contributes(layer)
         super()._set_layer_opacity(layer, opacity)
+        if before != self.heatmap_contributes(layer):
+            self._sync_heatmap_colorbar_items(rescale=True)
+            self._sync_colorbar_axis_scaling()
         self._update_plot_annotation()
 
     def can_swap_plot_axes(self):
@@ -527,10 +533,26 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self._sync_heatmap_colorbar_items(rescale=True)
 
     def _colorbar_display_parameter(self):
-        if self.operation_kind == "plot2d":
-            return self.__dict__.get("display_param", self.__dict__.get("param"))
-        source = heatmap_colour_source(self)
-        return (getattr(source, "display_param", None) or source.param) if source is not None else None
+        quantities = []
+        for key in self.heatmap_keys:
+            layer = self.heatmaps[key]
+            if not self.heatmap_contributes(layer):
+                continue
+            if layer is self:
+                param = self.__dict__.get("display_param", self.__dict__.get("param"))
+                quantities.append(AxisQuantity.from_parameter(param))
+            else:
+                quantities.append(layer.csv_metadata.quantity)
+        if not quantities:
+            return AxisQuantity("", "")
+        if len({item.unit for item in quantities}) > 1:
+            # The user approved a mixed-unit overlay. Never present one
+            # layer's unit as applying to the other layers.
+            return AxisQuantity(", ".join(dict.fromkeys(
+                f"{item.label} ({item.unit or 'unitless'})" for item in quantities
+            )), "")
+        labels = dict.fromkeys(quantity.label for quantity in quantities)
+        return AxisQuantity(", ".join(labels), quantities[0].unit)
 
     def _sync_heatmap_colorbar_items(self, *, rescale=False):
         line_host = self.operation_kind == "plot1d"

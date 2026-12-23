@@ -61,7 +61,7 @@ from ._plot_export_controls import (
     MAX_IMAGE_DIMENSION,
     PlotExportControls,
 )
-from ._plot_transform_labels import native_axis_quantities, quantity_text
+from ._plot_transform_labels import AxisQuantity, native_axis_quantities, quantity_text
 from ._preferences import (
     COPY_PLOT_IMAGE_RESOLUTION_300_DPI,
     COPY_PLOT_IMAGE_RESOLUTION_KEY,
@@ -143,6 +143,7 @@ class HeatmapCsvMetadata:
 
     names: tuple[str, str, str]
     descriptions: tuple[str, str, str]
+    quantity: AxisQuantity
     constants: tuple[tuple[str, object], ...]
 
 
@@ -164,7 +165,7 @@ def capture_heatmap_csv_metadata(source: Any, order: tuple[str, str]) -> Heatmap
         _quantity_header(source, y, names[1]),
         _quantity_header(source, value, names[2]),
     )
-    return HeatmapCsvMetadata(names, descriptions, constants)
+    return HeatmapCsvMetadata(names, descriptions, AxisQuantity.from_parameter(value), constants)
 
 
 def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | TransformedCsv,

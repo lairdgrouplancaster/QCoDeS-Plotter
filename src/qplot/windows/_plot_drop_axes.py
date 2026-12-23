@@ -39,7 +39,7 @@ def window_display_unit(window: Any) -> str | None:
 
 
 def heatmap_colour_source(target: Any) -> Any:
-    """Line plots use the first heatmap for both the label and unit comparisons."""
+    """Line plots use the first heatmap as the reference for unit comparisons."""
     if getattr(target, "operation_kind", None) != "plot1d":
         return target
     first = next(iter(target.__dict__.get("heatmaps", {}).values()), None)
@@ -155,7 +155,8 @@ def dataset_axis_warning_details(target: Any, kind: str, key: Any) -> tuple[Axis
     if kind == "heatmap":
         source = target.plot_source(kind, key)
         parameter = getattr(source, "display_param", None) or source.param
-        plot_parameter = target._colorbar_display_parameter()
+        reference_map = heatmap_colour_source(target)
+        plot_parameter = getattr(reference_map, "display_param", None) or reference_map.param
         if heatmap_colour_unit_error(*heatmap_colour_units(target, source)):
             reasons.append(AxisWarning(
                 "colour_scale",

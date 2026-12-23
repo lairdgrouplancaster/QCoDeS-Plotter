@@ -739,6 +739,11 @@ class Plot2DLayerMixin(PlotHost):
             return float(self.__dict__.get("_primary_heatmap_opacity", 1.0))
         return float(getattr(layer, "opacity", DEFAULT_OVERLAY_OPACITY))
 
+    def heatmap_contributes(self, layer: Any) -> bool:
+        """A shared source, colour and annotation decision for a drawn map."""
+        return (self._heatmap_is_visible(layer) and self._heatmap_opacity(layer) > 0
+                and (layer is self or (layer.geometry is not None and not layer.compatibility_error)))
+
     def _set_layer_visibility(self, layer: Any, visible: bool) -> None:
         changed = self._heatmap_is_visible(layer) != bool(visible)
         if layer is not self:
@@ -1209,10 +1214,10 @@ class Plot2DLayerMixin(PlotHost):
         visible_only, _ = self._colour_fit_options()
         overlays = (layer for layer in self.__dict__.get("heatmaps", {}).values() if layer is not self)
         for layer in (self, *overlays):
-            if not self._heatmap_is_visible(layer):
+            if not self.heatmap_contributes(layer):
                 continue
             data = self.__dict__.get("dataGrid") if layer is self else getattr(layer, "data_grid", None)
-            if data is None or (layer is not self and getattr(layer, "geometry", None) is None):
+            if data is None:
                 continue
             values = np.asarray(data)
             if visible_only:

@@ -881,6 +881,8 @@ def test_appearance_warns_for_colorscale_even_on_spare_axes(mixed_plot, monkeypa
     assert not item.icon().isNull()
     assert "Colour scale:" in item.toolTip()
     assert "q (V)" in item.toolTip() and "z (A)" in item.toolTip()
+    colour_label = target.bar.axis.label.toPlainText()
+    assert "q (V)" in colour_label and "z (A)" in colour_label
     assert "Bottom axis:" not in item.toolTip()
     assert "Left axis:" not in item.toolTip()
     for row in range(dialog.table.rowCount()):
@@ -1286,3 +1288,18 @@ def test_removed_source_can_be_added_again(mixed_plot, monkeypatch, add_method):
     assert renderer.from_win is not target
     assert replacement._plot_appearance_dialog.table.rowCount() == 2
     _assert_scene_data_order(replacement)
+
+
+@pytest.mark.parametrize("mixed_plot", ["layer_labels"], indirect=True)
+@pytest.mark.parametrize("hidden", [dict(visible=False), dict(opacity=0.)])
+def test_colour_label_uses_drawn_measurement(mixed_plot, hidden):
+    _, plot, runs = mixed_plot
+    primary = next(iter(plot.heatmaps))
+    _drop(plot, runs["drain"])
+    _added(plot, runs["drain"])
+    original = plot.heatmap_style(primary)
+    plot.set_heatmap_style(primary, replace(original, **hidden))
+    assert plot.bar.axis.label.toPlainText().strip() == "drain (A)"
+    plot.set_heatmap_style(primary, original)
+    label = plot.bar.axis.label.toPlainText()
+    assert "drain" in label and "z" in label
