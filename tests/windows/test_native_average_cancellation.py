@@ -34,10 +34,10 @@ def test_native_average_matches_source_oracle(qapplication, samples):
         plot.clear()
 
 
-def test_average_nonfinite_and_shape_replacement(qapplication):
+def test_average_missing_partner_leaves_a_gap(qapplication):
     plot = NativePlotItem()
     try:
-        for values in ([9., 9.], [1e16, np.nan, np.inf, -np.inf],
+        for values in ([1e16, 0., 1., 1.], [1e16, np.nan, np.inf, -np.inf],
                        [1., 2., 1., -1.], [-2e16, 3., -np.inf, -1.]):
             source = NativePlotDataItem(np.arange(len(values)), np.array(values))
             source.setDynamicRangeLimit(None)
@@ -45,6 +45,6 @@ def test_average_nonfinite_and_shape_replacement(qapplication):
         click_average(SimpleNamespace(plot=plot))
         count, average = next(iter(plot.avgCurves.values()))
         assert count == 4
-        np.testing.assert_array_equal(average.getData()[1], [.25, np.nan, np.nan, -np.inf])
+        np.testing.assert_array_equal(average.getData()[1], [.25, np.nan, np.nan, np.nan])
     finally:
         plot.clear()

@@ -170,10 +170,6 @@
     "self-dict-get": 22,
     "self-getattr-default": 1
   },
-  "src/qplot/windows/_native_averaging.py": {
-    "foreign-private-access": 22,
-    "self-getattr-default": 1
-  },
   "src/qplot/windows/_native_transforms.py": {
     "cross-package-private-import": 8,
     "self-getattr-default": 6,
@@ -222,7 +218,7 @@
   },
   "src/qplot/windows/_plot_annotation.py": {
     "foreign-private-access": 1,
-    "self-dict-get": 6
+    "self-dict-get": 5
   },
   "src/qplot/windows/_plot_appearance.py": {
     "foreign-private-access": 8
@@ -245,7 +241,7 @@
     "self-getattr-default": 3
   },
   "src/qplot/windows/_plot_drop_axes.py": {
-    "foreign-private-access": 3
+    "foreign-private-access": 2
   },
   "src/qplot/windows/_plot_export.py": {
     "foreign-private-access": 23,

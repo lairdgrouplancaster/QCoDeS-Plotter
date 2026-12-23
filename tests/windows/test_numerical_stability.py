@@ -204,7 +204,7 @@ def test_native_average_wide_and_nonfinite_cells(values, no_callback_errors):
         if np.isfinite(values).all():
             expected = float(sum(Fraction(*value.as_integer_ratio()) for value in values) / len(values))
         else:
-            expected = np.mean(values)
+            expected = np.nan
         np.testing.assert_allclose(
             average.getData()[1], np.full(2, expected), rtol=2e-15
         )

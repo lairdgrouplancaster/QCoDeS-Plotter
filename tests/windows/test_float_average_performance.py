@@ -5,15 +5,16 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-import qplot.windows._native_averaging as averaging
+import qplot.tools.trace_average as averaging
+from qplot.windows._native_averaging import NativePlotItem
 from qplot.windows._native_transforms import NativePlotDataItem
 
 
-@pytest.mark.parametrize("replacement", [False, True])
+@pytest.mark.parametrize("repeat_first", [False, True])
 @pytest.mark.parametrize("first_negative", [1, 6])
 @pytest.mark.parametrize("missing", [False, True])
 def test_large_mixed_sign_float_average_avoids_per_cell_replay(
-        qapplication, monkeypatch, replacement, first_negative, missing):
+        qapplication, monkeypatch, repeat_first, first_negative, missing):
     def forbidden_replay(_values):
         raise AssertionError("Ordinary floating traces replayed each cell on the GUI thread")
 
@@ -21,13 +22,13 @@ def test_large_mixed_sign_float_average_avoids_per_cell_replay(
     values = [(-1.) ** index * (1. + index / 10) for index in range(12)]
     values[:first_negative] = [abs(value) for value in values[:first_negative]]
     values[first_negative] = -abs(values[first_negative])
-    weights = [2 if replacement else 1, *([1] * 11)]
+    weights = [2 if repeat_first else 1, *([1] * 11)]
     expected = float(sum(weight * Fraction(value) for weight, value in zip(weights, values, strict=True))
                      / sum(weights))
-    plot = averaging.NativePlotItem()
+    plot = NativePlotItem()
     try:
-        if replacement:
-            plot.addItem(NativePlotDataItem(np.arange(7), np.zeros(7)))
+        if repeat_first:
+            plot.addItem(NativePlotDataItem(np.arange(300_000), np.full(300_000, values[0])))
         for value in values:
             samples = np.full(300_000, value)
             if missing:
@@ -55,17 +56,13 @@ def test_large_mixed_sign_float_average_avoids_per_cell_replay(
         plot.clear()
 
 
-@pytest.mark.parametrize("replacement", [False, True])
-def test_float_average_keeps_extreme_dynamic_range_fallback(qapplication, replacement):
+@pytest.mark.parametrize("repeat_first", [False, True])
+def test_float_average_keeps_extreme_dynamic_range_fallback(qapplication, repeat_first):
     values = [np.array([1e308, 1e-308]), np.array([-1e308, 2e-308]), np.array([1., -3e-308])]
-    weights = [2 if replacement else 1, 1, 1]
-    plot = averaging.NativePlotItem()
+    weights = [2 if repeat_first else 1, 1, 1]
+    plot = NativePlotItem()
     try:
-        if replacement:
-            source = NativePlotDataItem(np.arange(1), np.zeros(1))
-            plot.addItem(source)
-            plot.addAvgCurve(source)
-        for samples in values:
+        for samples in ([values[0]] if repeat_first else []) + values:
             source = NativePlotDataItem(np.arange(2), samples)
             source.setDynamicRangeLimit(None)
             plot.addItem(source)
@@ -82,7 +79,7 @@ def test_float_average_keeps_extreme_dynamic_range_fallback(qapplication, replac
 
 @pytest.mark.parametrize("last", [np.nan, np.inf, -np.inf])
 def test_nonfinite_float_trace_invalidates_previously_promoted_total(qapplication, last):
-    plot = averaging.NativePlotItem()
+    plot = NativePlotItem()
     try:
         for value in (1., -1., last):
             source = NativePlotDataItem(np.arange(2), np.full(2, value))
@@ -91,14 +88,13 @@ def test_nonfinite_float_trace_invalidates_previously_promoted_total(qapplicatio
             plot.addAvgCurve(source)
         count, average = next(iter(plot.avgCurves.values()))
         assert count == 3
-        np.testing.assert_array_equal(average.getData()[1], np.full(2, last))
-        assert average._qplot_integer_total is None
+        np.testing.assert_array_equal(average.getData()[1], np.full(2, np.nan))
     finally:
         plot.clear()
 
 
 def test_clear_skips_discarded_averages_but_single_removal_and_reuse_work(qapplication, monkeypatch):
-    plot = averaging.NativePlotItem()
+    plot = NativePlotItem()
     try:
         sources = [NativePlotDataItem(np.arange(3), np.full(3, value)) for value in (1., -2., 4.)]
         for source in sources:

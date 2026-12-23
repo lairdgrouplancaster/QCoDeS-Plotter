@@ -232,6 +232,9 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         if line is self.__dict__.get("line"):
             self._marquee_axis_assignment_changed()
 
+    def _average_units(self, trace: Any) -> tuple[str, str]:
+        return self._trace_axis_parameter(trace, "x").unit, self._trace_axis_parameter(trace, "y").unit
+
     def _trace_axis_parameter(self, trace: Any, display_axis: str) -> Any:
         """Describe this trace's actual native mapping of published samples."""
         return native_axis_quantities(
@@ -1198,6 +1201,10 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                 sync_log_mode(label, line)
 
         self._sync_trace_axis_labels()
+        if isinstance(line, pg.PlotDataItem):
+            self.plot.average_units = self._average_units
+            self.plot.recomputeAverages()
+            self._update_plot_annotation()
 
         z = style.order
         set_z = getattr(line, "setZValue", None)

@@ -41,16 +41,14 @@ def test_same_sign_integer_averages_round_once(qapplication, baseline, sign, mix
 
 
 @pytest.mark.parametrize("baseline", [2**52, 2**62])
-def test_integer_average_shape_replacement_keeps_native_weights(qapplication, baseline):
+def test_integer_average_rejects_shorter_source(qapplication, baseline):
     plot = NativePlotItem()
     try:
         for size, value in [(2, 0), (4, baseline), (4, baseline + 1), (4, baseline + 1)]:
             plot.addItem(NativePlotDataItem(np.arange(size), np.full(size, value, dtype=np.int64)))
         click_average(SimpleNamespace(plot=plot))
-        count, average = next(iter(plot.avgCurves.values()))
-        assert count == 4
-        expected = float(Fraction(4 * baseline + 2, 4))
-        np.testing.assert_array_equal(average.getData()[1], np.full(4, expected))
+        assert not plot.avgCurves
+        assert "coordinates" in plot.average_error
     finally:
         plot.clear()
 

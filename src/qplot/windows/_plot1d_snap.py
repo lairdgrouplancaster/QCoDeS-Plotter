@@ -9,6 +9,7 @@ from PyQt6 import QtWidgets as qtw
 
 from ._commands import command_spec, command_with_status, create_action
 from ._complex_plots import set_cursor_value, show_complex_line_readout
+from ._native_averaging import visible_trace
 from ._native_transforms import NativePlotDataItem
 from ._plot_host import PlotHost
 from ._trace_snap_geometry import TraceSnapGeometry
@@ -123,6 +124,8 @@ def _line_is_snap_visible(line: object) -> bool:
     Return whether a plotted line should participate in snap selection.
 
     """
+    if isinstance(line, NativePlotDataItem):
+        return visible_trace(line)
     is_visible = getattr(line, "isVisible", None)
     if callable(is_visible):
         return bool(is_visible())
