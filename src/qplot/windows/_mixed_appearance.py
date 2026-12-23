@@ -412,12 +412,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         super().resizeEvent(event)
         resize_appearance_panes(self)
 
-    @staticmethod
-    def _entry_identity(owner, entry):
-        kind, key = entry
-        source = owner.plot_source(kind, key)
-        return kind, source._dataset_key, source.param.name
-
     def _set_plot_title(self, title: str) -> None:
         self.setWindowTitle(f"{title} — Plot settings")
 
@@ -446,14 +440,14 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
     def adopt_preview(self, replacement):
         """Retain the original source while a volume previews new controls."""
         assert self.axis_edits is not None
-        removed = {self._entry_identity(self.owner, entry): visible
+        removed = {self.owner.plot_item_identity(entry): visible
                    for entry, visible in self._preview_removed.items()}
         self.owner.suspend_appearance()
         self.axis_edits.adopt(replacement)
         self._bind_owner(replacement)
-        self._preview_removed = {entry: removed[self._entry_identity(replacement, entry)]
+        self._preview_removed = {entry: removed[replacement.plot_item_identity(entry)]
                                  for entry in replacement.plot_item_order
-                                 if self._entry_identity(replacement, entry) in removed}
+                                 if replacement.plot_item_identity(entry) in removed}
         self.refresh_rows()
         self._activate_settings_page(self.pages.currentIndex())
         self.show()
@@ -611,8 +605,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             self._building = False
         if select_first and self.table.rowCount() and not self._selected_entries():
             self.table.selectRow(0)
-        self._sync_controls_from_selection()
         self.refresh_available_items()
+        self._sync_controls_from_selection()
         self.refresh_axis_warnings()
 
     def _populate_rows(self, selected, current):
@@ -720,12 +714,16 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
 
     def refresh_available_items(self):
         previous = self.add_item_combo.currentData()
-        blocked = self.add_item_combo.blockSignals(True)
-        try:
+        with blocked_signals(self.add_item_combo):
             self.add_item_combo.clear()
             self.add_item_combo.addItem(self.add_item_combo.placeholderText(), None)
-            for kind, key in self._preview_removed:
+            # A source can be detached while this modeless editor is open.
+            # Candidate signals can precede the next drawing-order update.
+            for kind, key in tuple(self._preview_removed):
                 registry = self.owner.lines if kind == "trace" else self.owner.heatmaps
+                if key not in registry:
+                    del self._preview_removed[kind, key]
+                    continue
                 label = (self.owner._trace_display_label if kind == "trace" else self.owner._heatmap_display_label)(key, registry[key])
                 self.add_item_combo.addItem(f"{label} ({kind})", (kind, key, label))
             for kind, provider, registry in (
@@ -742,8 +740,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             if not available:
                 self.add_item_combo.setItemText(0, "No measurements to add")
             self.add_item_combo.setCurrentIndex(max(0, self.add_item_combo.findData(previous)))
-        finally:
-            self.add_item_combo.blockSignals(blocked)
         self._add_item_selection_changed()
 
     def _add_item_selection_changed(self, *_args):

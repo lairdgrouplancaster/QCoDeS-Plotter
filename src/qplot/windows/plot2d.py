@@ -337,12 +337,6 @@ class plot2d(
             return
 
 
-    @QtCore.pyqtSlot(bool)
-    def closeEvent(self, event: object) -> None:
-        self.close_secondary_heatmaps()
-        super().closeEvent(event)
-      
-
     def initContextMenu(self) -> None:
         super().initContextMenu()
         # Opening a popup clears the transient hover readout. Keep the cut

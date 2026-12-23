@@ -37,12 +37,17 @@ def window_display_unit(window: Any) -> str | None:
     return None if unit is None else str(unit).strip()
 
 
+def heatmap_colour_source(target: Any) -> Any:
+    """Line plots use the first heatmap for both the label and unit comparisons."""
+    if getattr(target, "operation_kind", None) != "plot1d":
+        return target
+    first = next(iter(target.__dict__.get("heatmaps", {}).values()), None)
+    return first.from_win if first is not None else None
+
+
 def heatmap_colour_units(target: Any, source: Any) -> tuple[str | None, str | None]:
-    """The first heatmap owns the colour scale on a line-primary plot."""
-    if getattr(target, "operation_kind", None) == "plot1d":
-        first = next(iter(target.__dict__.get("heatmaps", {}).values()), None)
-        target = source if first is None else first.from_win
-    return window_display_unit(target), window_display_unit(source)
+    reference = heatmap_colour_source(target)
+    return window_display_unit(reference if reference is not None else source), window_display_unit(source)
 
 
 def heatmap_colour_unit_error(target_unit: str | None, source_unit: str | None) -> str | None:
@@ -147,13 +152,10 @@ def dataset_axis_warning_details(target: Any, kind: str, key: Any) -> tuple[Axis
                 reason += f" Coordinate names differ (dataset: {identity.name}; plot: {reference.name})."
             reasons.append(AxisWarning(side.lower(), reason))
     if kind == "heatmap":
-        layer = target.heatmaps[key]
-        source = target if layer is target else layer.from_win
+        source = target.plot_source(kind, key)
         parameter = getattr(source, "display_param", None) or source.param
         plot_parameter = target._colorbar_display_parameter()
-        unit = getattr(parameter, "unit", None)
-        plot_unit = getattr(plot_parameter, "unit", None)
-        if unit is None or plot_unit is None or str(unit).strip() != str(plot_unit).strip():
+        if heatmap_colour_unit_error(*heatmap_colour_units(target, source)):
             reasons.append(AxisWarning(
                 "colour_scale",
                 f"Colour scale: dataset {quantity(parameter)} does not match plot {quantity(plot_parameter)}.",

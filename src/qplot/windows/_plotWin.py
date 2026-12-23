@@ -834,6 +834,11 @@ class plotWidget(
 
     
     @property
+    def dataset_key(self) -> DatasetKey:
+        """The source identity bound at construction, without opening the dataset."""
+        return self._dataset_key
+
+    @property
     def ds(self):
         """Observe a retained dataset without acquiring a user or changing its lifetime."""
         return self._dataset_holder[self._dataset_key].dataset

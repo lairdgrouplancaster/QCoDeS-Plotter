@@ -15,7 +15,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.datahandling.numeric_samples import numeric_isfinite
 
 from ._axis_edit_session import AxisEditSession
-from ._plot_data_viewbox import coordinate_viewbox
+from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
 from ._plot_host import PlotHost
 from ._range_controls import RangeControls, RangeFitError, RangeState
 
@@ -204,6 +204,7 @@ if TYPE_CHECKING:
         vbMenu: Any
         dataGrid: Any
 
+        def _heatmap_render_items(self, layer: Any) -> list[Any]: ...
         def _heatmap_axis_sides(self, layer: Any) -> tuple[str, str]: ...
         def _heatmap_is_visible(self, layer: Any) -> bool: ...
         def _heatmap_geometry(self) -> HeatmapGeometry | None: ...
@@ -1175,68 +1176,44 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     ) -> list[tuple[Any, list[Any] | None]]:
         """Group plot items assigned to an axis by their containing ViewBox."""
 
+        spec = _AXIS_BY_NAME[axis]
         styles = self.__dict__.get("_trace_styles")
         lines = self.__dict__.get("lines")
-        if not isinstance(styles, dict) or not isinstance(lines, dict):
-            assignments = self.__dict__.get("_heatmap_axis_assignments")
-            heatmaps = self.__dict__.get("heatmaps")
-            axis_sides = getattr(self, "_heatmap_axis_sides", None)
-            render_items = getattr(self, "_heatmap_render_items", None)
-            axis_viewbox = getattr(self, "_heatmap_axis_viewbox", None)
-            if (
-                isinstance(assignments, dict)
-                and isinstance(heatmaps, dict)
-                and callable(axis_sides)
-                and callable(render_items)
-                and callable(axis_viewbox)
-            ):
-                dimension = self._axis_scale_dimension(axis)
-                expected = {
-                    "x": "Bottom",
-                    "x2": "Top",
-                    "y": "Left",
-                    "y2": "Right",
-                }[axis]
-                heatmap_groups: dict[Any, list[Any]] = {}
-                for layer in heatmaps.values():
-                    x_side, y_side = axis_sides(layer)
-                    selected = x_side if dimension == "x" else y_side
-                    if selected != expected:
-                        continue
-                    viewbox = axis_viewbox(layer)
-                    heatmap_groups.setdefault(viewbox, []).extend(
-                        render_items(layer)
-                    )
-                return list(heatmap_groups.items())
+        heatmaps = self.__dict__.get("heatmaps")
+        grouped: dict[Any, list[Any]] = {}
+        if isinstance(styles, dict) and isinstance(lines, dict):
+            for key, line in lines.items():
+                style = styles.get(key)
+                if line is None or getattr(style, spec.trace_attribute, None) != spec.assignment_side:
+                    continue
+                get_viewbox = getattr(line, "getViewBox", None)
+                viewbox = get_viewbox() if callable(get_viewbox) else None
+                if viewbox is None:
+                    top = getattr(style, "x_axis", "Bottom") == "Top"
+                    right = getattr(style, "y_axis", "Left") == "Right"
+                    if top and right:
+                        viewbox = self.__dict__.get("top_right_vb")
+                    elif top:
+                        viewbox = self.__dict__.get("top_vb")
+                    elif right:
+                        viewbox = self.__dict__.get("right_vb")
+                    viewbox = viewbox or self.vb
+                grouped.setdefault(viewbox, []).append(line)
+        elif not isinstance(heatmaps, dict):
             return [(self._axis_scale_viewbox(axis), None)]
 
-        attribute, value = {
-            "x": ("x_axis", "Bottom"),
-            "y": ("y_axis", "Left"),
-            "x2": ("x_axis", "Top"),
-            "y2": ("y_axis", "Right"),
-        }[axis]
-        grouped: dict[Any, list[Any]] = {}
-        for trace_key, line in lines.items():
-            style = styles.get(trace_key)
-            if (
-                line is None
-                or getattr(style, attribute, None) != value
-                ):
-                continue
-            get_viewbox = getattr(line, "getViewBox", None)
-            viewbox = get_viewbox() if callable(get_viewbox) else None
-            if viewbox is None:
-                uses_top = getattr(style, "x_axis", "Bottom") == "Top"
-                uses_right = getattr(style, "y_axis", "Left") == "Right"
-                if uses_top and uses_right:
-                    viewbox = self.__dict__.get("top_right_vb")
-                elif uses_top:
-                    viewbox = self.__dict__.get("top_vb")
-                elif uses_right:
-                    viewbox = self.__dict__.get("right_vb")
-                viewbox = viewbox or self.vb
-            grouped.setdefault(viewbox, []).append(line)
+        if isinstance(heatmaps, dict):
+            dimension = 0 if spec.dimension == "x" else 1
+            for layer in heatmaps.values():
+                if self._heatmap_axis_sides(layer)[dimension] != spec.assignment_side:
+                    continue
+                for item in self._heatmap_render_items(layer):
+                    viewbox = item.getViewBox() or self._heatmap_axis_viewbox(layer)
+                    grouped.setdefault(viewbox, []).append(item)
+
+        for viewbox in grouped:
+            if isinstance(viewbox, PlotDataViewBox):
+                viewbox.sync_view()
         return list(grouped.items())
 
     def _axis_scale_full_heatmap_bounds(
@@ -1745,23 +1722,20 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _axis_scale_axis_is_used(self, axis: _AxisName) -> bool:
         """Return whether the plot currently has an item on this axis."""
 
+        spec = _AXIS_BY_NAME[axis]
+        assignments = self.__dict__.get("_heatmap_axis_assignments")
+        if isinstance(assignments, dict) and any(
+            assignment.get(spec.dimension) == spec.assignment_side
+            for assignment in assignments.values()
+        ):
+            return True
         styles = self.__dict__.get("_trace_styles")
         lines = self.__dict__.get("lines")
         if not isinstance(styles, dict) or not isinstance(lines, dict):
-            assignments = self.__dict__.get("_heatmap_axis_assignments")
-            if isinstance(assignments, dict):
-                spec = _AXIS_BY_NAME[axis]
-                return any(
-                    assignment.get(spec.dimension) == spec.assignment_side
-                    for assignment in assignments.values()
-                )
-            return axis in ("x", "y")
-
-        spec = _AXIS_BY_NAME[axis]
+            return not isinstance(assignments, dict) and axis in ("x", "y")
         return any(
-            line is not None
-            and getattr(styles.get(trace_key), spec.trace_attribute, None) == spec.assignment_side
-            for trace_key, line in lines.items()
+            line is not None and getattr(styles.get(key), spec.trace_attribute, None) == spec.assignment_side
+            for key, line in lines.items()
         )
 
     def _create_axis_scale_editor(self) -> qtw.QWidget:

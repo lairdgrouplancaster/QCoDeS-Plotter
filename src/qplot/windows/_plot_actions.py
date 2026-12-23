@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable
 from functools import wraps
 from inspect import signature
 
@@ -491,48 +492,9 @@ class PlotActionsMixin:
                     ):
                 continue
 
-            for registry_name, main_item_name, remove_name in (
-                    ("lines", "line", "remove_line"),
-                    ("heatmaps", None, "remove_heatmap"),
-                    ):
-                registry = getattr(host, registry_name, None)
-                remover = getattr(host, remove_name, None)
-                if not isinstance(registry, dict) or not callable(remover):
-                    continue
-
-                main_item = host if main_item_name is None else getattr(
-                    host,
-                    main_item_name,
-                    None,
-                    )
-                stale_layers = [
-                    (trace_key, layer)
-                    for trace_key, layer in list(registry.items())
-                    if (
-                        layer is not None
-                        and layer is not main_item
-                        and getattr(
-                            getattr(layer, "from_win", None),
-                            "_dataset_key",
-                            None,
-                            ) is not None
-                        and source_matches(layer.from_win._dataset_key)
-                        )
-                    ]
-                for trace_key, layer in stale_layers:
-                    source = layer.from_win
-                    try:
-                        remover(
-                            getattr(source, "label", ""),
-                            trace_key=trace_key,
-                            )
-                    except Exception as err:
-                        log_exception(
-                            "Replaced database secondary-plot cleanup failed",
-                            err,
-                            __name__,
-                        )
-
+            detach = getattr(host, "detach_secondary_sources", None)
+            if callable(detach):
+                detach(source_matches)
 
     def _invalidate_database_runtime_state(self, database_source):
         """Close datasets and plot windows backed by a replaced database."""
@@ -700,6 +662,7 @@ class PlotActionsMixin:
             show=True,
             dataset_key: DatasetKey | None = None,
             sweep_source=None,
+            place: Callable[[object, plotWidget], None] = place_plot_window,
             **kargs,
             ):
         """
@@ -830,19 +793,20 @@ class PlotActionsMixin:
             raise
 
         self.windows.append(win)
-        sync_close_all_plots_actions(self)
-        if window_type == "sweeper":
-            self.post_admin()
+        try:
+            sync_close_all_plots_actions(self)
+            if window_type == "sweeper":
+                self.post_admin()
+            if show:
+                win.update_theme(self.config)
+                place(self, win)
+                win.show()
+                from ._desktop_prompt import schedule_first_launch_invitation
 
-        if show:
-            win.update_theme(self.config)
-
-            place_plot_window(self, win)
-            win.show()
-            from ._desktop_prompt import schedule_first_launch_invitation
-
-            schedule_first_launch_invitation(self)
-
+                schedule_first_launch_invitation(self)
+        except Exception:
+            win.close()
+            raise
 
     @QtCore.pyqtSlot(object, object)
     def close_sweeps_from_plot(self, source_win, sweep_ids):

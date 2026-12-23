@@ -1,19 +1,26 @@
 """Shared trace and heatmap ownership for plots containing both data types."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pyqtgraph as pg
 from PyQt6 import QtGui
 
+from qplot.diagnostics import log_exception
+
+from ._dataset_handle import DatasetKey
 from ._mixed_appearance import PlotAppearanceDialog
 from ._plot1d_traces import Plot1DTraceMixin, TraceStyle
 from ._plot2d_colorbar import Plot2DColorbarMixin
 from ._plot2d_layers import HeatmapStyle, Plot2DLayerMixin
 from ._plot_appearance import PlotAppearance, PlotEntry, install_registry_order
 from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
-from ._plot_drop_axes import plot_axis_entries, window_display_unit
+from ._plot_drop_axes import (
+    heatmap_colour_source,
+    plot_axis_entries,
+    window_display_unit,
+)
 from ._plot_host import PlotHost
 from ._plot_source_promotion import plan_removal
 
@@ -26,6 +33,13 @@ if TYPE_CHECKING:
 else:
     class _MixedPlotBase(PlotHost):
         pass
+
+
+def _restored_order[Key](saved: Sequence[Key], current: Collection[Key]) -> tuple[Key, ...]:
+    """Keep surviving entries in opening order, then any later additions."""
+    remaining = set(current)
+    previous = set(saved)
+    return tuple(key for key in saved if key in remaining) + tuple(key for key in current if key not in previous)
 
 
 class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _MixedPlotBase):
@@ -110,6 +124,24 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             return self
         return (self.lines if kind == "trace" else self.heatmaps)[key].from_win
 
+    def plot_item_identity(self, entry: PlotEntry) -> PlotEntry:
+        """A primary can become an overlay. Keep the source key including any cut ID."""
+        return entry[0], self._window_trace_key(self.plot_source(*entry))
+
+    def detach_secondary_sources(self, matches: Callable[[DatasetKey], bool]) -> None:
+        """Release matching overlays before the main window evicts their handles."""
+        self.sync_plot_item_order()
+        for entry in self.plot_item_order:
+            # An earlier removal can rebuild the registries through a signal.
+            if entry not in self.plot_item_order or self.is_primary(*entry):
+                continue
+            source = self.plot_source(*entry)
+            if matches(source.dataset_key):
+                try:
+                    self.remove_plot_items([entry])
+                except Exception as error:
+                    log_exception("Replaced database secondary-plot cleanup failed", error, __name__)
+
     def remove_line(self, label, trace_key=None):
         key = trace_key if trace_key is not None else label
         line = self.__dict__.get("lines", {}).get(key)
@@ -151,7 +183,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     def capture_appearance(self) -> PlotAppearance:
         return replace(
             super().capture_appearance(), order=self.plot_item_order,
-            heatmaps=tuple((key, self.heatmap_style(key)) for kind, key in self.plot_item_order if kind == "heatmap"),
+            heatmaps=tuple((key, self.heatmap_style(key)) for key in self.heatmaps),
             colour=self._current_colorbar_colormap_name(),
             colour_scale=self._capture_colour_range_settings() if "colorbar_range_entry" in self.__dict__ else None,
         )
@@ -168,9 +200,13 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self.setColorbarColorMap(saved.colour)
         if saved.colour_scale is not None:
             self._restore_colour_range_settings(saved.colour_scale)
-        order = [entry for entry in saved.order if entry in self.plot_item_order]
-        order.extend(entry for entry in self.plot_item_order if entry not in saved.order)
-        self.set_plot_item_order(order)
+        # New overlays draw at the front but append to their registry. Keep
+        # the original axis/colour label priority independent of the Z order.
+        self._install_plot_order(
+            _restored_order(saved.order, self.plot_item_order),
+            _restored_order([key for key, _ in saved.traces], self.lines),
+            _restored_order([key for key, _ in saved.heatmaps], self.heatmaps),
+        )
         return True
 
     def dataset_style(self, kind: str, key: Any) -> TraceStyle | HeatmapStyle:
@@ -188,12 +224,32 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def set_plot_item_order(self, entries: Sequence[PlotEntry]) -> None:
         """Commit both projections before any dependent controls can observe them."""
+        order = self._validated_order(entries)
+        self._install_plot_order(
+            order,
+            [key for kind, key in order if kind == "trace"],
+            [key for kind, key in order if kind == "heatmap"],
+        )
+
+    def _validated_order(self, entries: Sequence[PlotEntry]) -> tuple[PlotEntry, ...]:
         order = tuple(entries)
         if len(order) != len(self.plot_item_order) or set(order) != set(self.plot_item_order):
             raise ValueError("The order must include each dataset exactly once.")
-        install_registry_order(self.lines, [key for kind, key in order if kind == "trace"])
+        return order
+
+    def _install_plot_order(
+        self, order: tuple[PlotEntry, ...], traces: Sequence[Any], heatmaps: Sequence[Any],
+    ) -> None:
+        install_registry_order(self.lines, traces)
         if "heatmaps" in self.__dict__:
-            install_registry_order(self.heatmaps, [key for kind, key in order if kind == "heatmap"])
+            install_registry_order(self.heatmaps, heatmaps)
+        self._apply_drawing_order(order)
+
+    def restore_drawing_order(self, entries: Sequence[PlotEntry]) -> None:
+        """Retain the rebuilt sources' axis and colour priority during promotion."""
+        self._apply_drawing_order(self._validated_order(entries))
+
+    def _apply_drawing_order(self, order: tuple[PlotEntry, ...]) -> None:
         self._plot_item_order = order
         self.sync_plot_item_order()
         self._sync_mixed_axis_labels()
@@ -439,36 +495,6 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                     viewbox.sigRangeChanged.connect(self._heatmap_overlay_range_changed)
                     viewbox._qplot_heatmap_range_connected = True
 
-    def _axis_scale_bound_item_groups(self, axis):
-        groups: dict[Any, list[Any]] = {}
-        for viewbox, items in super()._axis_scale_bound_item_groups(axis):
-            if isinstance(viewbox, PlotDataViewBox):
-                viewbox.sync_view()
-            if items is not None:
-                groups.setdefault(viewbox, []).extend(items)
-        dimension = self._axis_scale_dimension(axis)
-        side = {"x": "Bottom", "x2": "Top", "y": "Left", "y2": "Right"}[axis]
-        # The base implementation chooses traces when that registry exists.
-        # Include heatmaps as well so axis autoscaling sees all assigned data.
-        if isinstance(self.__dict__.get("lines"), dict):
-            for layer in self.__dict__.get("heatmaps", {}).values():
-                x_side, y_side = self._heatmap_axis_sides(layer)
-                if (x_side if dimension == "x" else y_side) == side:
-                    for item in self._heatmap_render_items(layer):
-                        viewbox = item.getViewBox() or self._heatmap_axis_viewbox(layer)
-                        if isinstance(viewbox, PlotDataViewBox):
-                            viewbox.sync_view()
-                        groups.setdefault(viewbox, []).append(item)
-        return list(groups.items())
-
-    def _axis_scale_axis_is_used(self, axis):
-        if super()._axis_scale_axis_is_used(axis):
-            return True
-        dimension = "x" if axis in ("x", "x2") else "y"
-        side = {"x": "Bottom", "x2": "Top", "y": "Left", "y2": "Right"}[axis]
-        return any(assignment.get(dimension) == side for assignment in
-                   self.__dict__.get("_heatmap_axis_assignments", {}).values())
-
     def _set_layer_axes(self, layer, x_axis, y_axis, *, auto_range=True):
         previous = self._heatmap_axis_sides(layer)
         if auto_range and previous != (x_axis, y_axis):
@@ -509,11 +535,8 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     def _colorbar_display_parameter(self):
         if self.operation_kind == "plot2d":
             return self.__dict__.get("display_param", self.__dict__.get("param"))
-        layer = next(iter(self.__dict__.get("heatmaps", {}).values()), None)
-        if layer is None:
-            return None
-        source = layer.from_win
-        return getattr(source, "display_param", None) or source.param
+        source = heatmap_colour_source(self)
+        return (getattr(source, "display_param", None) or source.param) if source is not None else None
 
     def _sync_heatmap_colorbar_items(self, *, rescale=False):
         line_host = self.operation_kind == "plot1d"
@@ -527,7 +550,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                 return
             # This window has no heatmap of its own. When the first source's
             # colour unit changes, its peers must recheck the shared scale.
-            unit = window_display_unit(next(iter(layers.values())).from_win)
+            unit = window_display_unit(heatmap_colour_source(self))
             if unit != self.__dict__.get("_shared_heatmap_unit"):
                 self._shared_heatmap_unit = unit
                 for layer in layers.values():

@@ -286,6 +286,56 @@ def _add_ordering_data(target, runs):
         _assert_scene_data_order(target)
 
 
+@pytest.mark.parametrize("name", ["other_line", "other_heatmap"])
+def test_external_removal_during_removal_preview(mixed_plot, monkeypatch, name):
+    _window, target, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    _drop(target, runs[name])
+    _added(target, runs[name])
+    entry = target.plot_item_order[0]
+    dialog = target.open_plot_appearance_dialog()
+    dialog.table.selectRow(0)
+    dialog.remove_item_button.click()
+    assert dialog.table.rowCount() == 1
+    assert entry in target.plot_item_order
+    # The source can disappear independently while settings are open.
+    target.detach_secondary_sources(lambda key: key == entry[1].dataset_key)
+    assert entry not in target.plot_item_order
+    assert dialog.table.rowCount() == 1
+    dialog.accept()
+    assert not dialog.isVisible()
+
+
+def test_close_with_a_pending_heatmap_removal(mixed_plot, monkeypatch):
+    window, target, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    _drop(target, runs["other_heatmap"])
+    _added(target, runs["other_heatmap"])
+    dialog = target.open_plot_appearance_dialog()
+    dialog.table.selectRow(0)
+    dialog.remove_item_button.click()
+    assert dialog.table.rowCount() == 1
+    assert target.close()
+    assert target not in window.windows
+
+
+@pytest.mark.parametrize("reorder", [False, True])
+def test_cancel_preserves_registry_priority_and_drawing_order(mixed_plot, monkeypatch, reorder):
+    _window, target, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    _add_ordering_data(target, runs)
+    order = target.plot_item_order
+    lines, heatmaps = tuple(target.lines), tuple(target.heatmaps)
+    dialog = target.open_plot_appearance_dialog()
+    if reorder:
+        target.set_plot_item_order(order[1:] + order[:1])
+    dialog.reject()
+    assert target.plot_item_order == order
+    assert tuple(target.lines) == lines
+    assert tuple(target.heatmaps) == heatmaps
+    _assert_scene_data_order(target)
+
+
 def test_new_data_is_on_top_before_dialog_opens_and_after_removal(mixed_plot, monkeypatch):
     _window, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
@@ -804,7 +854,7 @@ def test_approved_colour_units_survive_only_the_original_mismatch(mixed_plot, mo
     colour_source = host
     if host.operation_kind == "plot1d":
         _window.openPlot(guid=runs["heatmap"].guid)
-        _wait_for(lambda: len(_window.windows) == 2 and _window.windows[-1]._qplot_display_synchronized)
+        _wait_for(lambda: len(_window.windows) == 2 and _window.windows[-1].display_synchronized)
         _drop(host, runs["heatmap"])
         colour_source = _added(host, runs["heatmap"]).from_win
     _drop(host, runs["other_heatmap"])
@@ -1032,7 +1082,7 @@ def test_removing_source_promotes_bottom_remaining_dataset(
         assert not final._plot_appearance_dialog.remove_item_button.isEnabled()
 
 
-@pytest.mark.parametrize("failure_stage", ["construction", "layer-appearance", "display-controls"])
+@pytest.mark.parametrize("failure_stage", ["construction", "layer-appearance", "display-controls", "nested"])
 def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, monkeypatch, failure_stage):
     window, target, runs = mixed_plot
     errors = []
@@ -1056,7 +1106,14 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
             fail()
         replacement = next(win for win in window.windows if win not in original_windows)
         if failure_stage == "layer-appearance":
-            monkeypatch.setattr(replacement, "_apply_trace_style", fail)
+            monkeypatch.setattr(replacement, "set_trace_style", fail)
+        elif failure_stage == "nested":
+            def open_unrelated_then_fail(*args):
+                open_window(type(target), target.dataset_key, target.param, show=False)
+                original_windows.append(window.windows[-1])
+                users[target.dataset_key] += 1
+                fail()
+            monkeypatch.setattr(replacement, "set_trace_style", open_unrelated_then_fail)
         elif failure_stage == "display-controls":
             monkeypatch.setattr(replacement.plot.ctrl.alphaSlider, "setValue", fail)
     monkeypatch.setattr(window, "openWin", fail_after_construction)
@@ -1072,13 +1129,32 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
     assert dialog.isVisible()
 
 
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_promotion_keeps_approved_heatmap_reference(mixed_plot, monkeypatch):
+    _window, target, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    original = target.plot_item_order[0]
+    for name in ("other_line", "heatmap", "other_heatmap"):
+        _drop(target, runs[name])
+        _added(target, runs[name])
+    assert [layer.from_win.display_param.unit for layer in target.heatmaps.values()] == ["A", "V"]
+    replacement = target.remove_plot_items([original])
+    _wait_for(lambda: not replacement.worker.running)
+    assert replacement.operation_kind == "plot1d"
+    assert [layer.from_win.display_param.unit for layer in replacement.heatmaps.values()] == ["A", "V"]
+    replacement.refresh_secondary_heatmaps()
+    for layer in replacement.heatmaps.values():
+        assert layer.compatibility_error is None
+        assert layer.image.image is not None
+
+
 def test_source_promotion_cancels_pending_old_refresh(mixed_plot, monkeypatch):
     window, target, runs = mixed_plot
     errors = []
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
     monkeypatch.setattr(qtw.QMessageBox, "critical", lambda *args: errors.append(args))
     original_entry = target.plot_item_order[0]
-    original_key = target._dataset_key
+    original_key = target.dataset_key
     _drop(target, runs["other_line"])
     source = _added(target, runs["other_line"]).from_win
     target.open_plot_appearance_dialog()
@@ -1086,14 +1162,29 @@ def test_source_promotion_cancels_pending_old_refresh(mixed_plot, monkeypatch):
     dialog.table.clearSelection()
     dialog.table.selectRow(next(row for row in range(2) if dialog._row_entry(row) == original_entry))
     source.refreshWindow(force=True)
-    target.refreshWindow(force=True)
+    held = []
+    with monkeypatch.context() as patch:
+        patch.setattr(type(target.worker), "start", lambda worker, pool: held.append(worker))
+        target.refreshWindow(force=True)
     old_worker = target.worker
+    assert held == [old_worker]
     assert old_worker.running
-    _commit_removal(dialog)
+    try:
+        _commit_removal(dialog)
+        qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        assert not sip.isdeleted(target)
+        assert target.refresh_blocks_retirement
+    finally:
+        old_worker.start(window.threadPool)
     assert errors == []
     replacement = next(win for win in window.windows if win.visible)
     _wait_for(lambda: not replacement.worker.running and not getattr(replacement, "_refresh_pending", False))
     assert old_worker.is_cancelled()
+    def retired():
+        qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        return sip.isdeleted(target)
+    _wait_for(retired)
+    assert not old_worker.running
     assert window.dataset_holder[original_key].users == 0
     assert replacement._trace_key == source._trace_key
     assert len(replacement.lines) == 1

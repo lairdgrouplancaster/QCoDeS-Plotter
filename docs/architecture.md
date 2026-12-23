@@ -384,7 +384,9 @@ Only a committed display publishes this observation, after the dependent
 views have finished. An invalid heatmap geometry remains retryable. Supported
 empty results and deliberate range or precision warnings can settle normally.
 Rejection follows the generation, cancellation and source checks, so a worker
-does not carry GUI acceptance flags.
+does not carry GUI acceptance flags. The public read-only properties
+`display_synchronized` and `display_uses_direct_sql` expose this decision
+to tests and capture tools.
 
 The `DisplaySamples` record installs
 the worker's axes, grid, parameters and complex samples. Its `PlotSnapshot`
@@ -443,7 +445,11 @@ data and completion signals remain separate from publication ownership.
 overlay/cut consumer and refresh callbacks have finished. The window's
 `refresh_blocks_retirement` property combines session and Qt callback lifetimes
 through the refresh controller. Disposal waits for startup and publication to
-unwind, including nested Qt event loops.
+unwind, including nested Qt event loops. The controller tracks active startup
+and Qt callback frames independently of the current session, since a callback
+can synchronously replace or retire its own job. Promotion supplies a placement
+callback to `openWin` so rollback closes only the replacement and leaves the
+tiling cursor alone. All closed replacements use the same retirement guard.
 Closed retained sources stay usable; final consumer release requests retirement
 again. Refresh timers are children of their plot windows. This releases native
 widgets and their signal closures during repeated opening and closing, rather
@@ -570,14 +576,23 @@ synchronisation and cleanup of hidden trace windows.
 
 `_mixed_plots.py` owns primary identification, source lookup and the immutable
 front-to-back `plot_item_order`. New datasets appear at the front. Reordering,
-restoration and promotion use `set_plot_item_order` to install both renderer
-registries before synchronising drawing layers, axis labels and the colour bar.
+restoration and promotion share one update of the drawing layers, axis labels
+and colour bar. A deliberate reorder installs both renderer registries in the
+new order. New overlays append to the registries, so their label priority
+can differ from the drawing order. Cancel restores both priorities and
+promotion keeps the order in which the replacement rebuilt the sources.
+The first heatmap supplies the shared colour unit on a line plot.
+The axis owner groups traces and heatmaps together for automatic limits,
+using the same side definitions that control which axes can be edited.
 `_plot_appearance.py` shares row movement and permutation validation with
 standalone editors. The trace and heatmap owners provide detached style
 values and apply edits to their own renderers. The dialogue retains an opening
 `PlotAppearance` and previews removals by changing visibility. Cancel removes
 additions and restores styles and order before linked axis settings. Deferred
 additions check the original edit session's cancellation decision.
+A preview identifies each source by its full trace key, including the cut
+number. Database replacement asks each plot to release matching overlays
+and the dialogue drops any pending removals for sources that disappeared.
 During a preview the plot binds the dialogue to its editors. The axis owner
 attaches its controls and identifies the axes whose settings need saving.
 

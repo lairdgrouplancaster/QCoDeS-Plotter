@@ -141,7 +141,7 @@ def _restore_datasets(
         else:
             replacement.set_heatmap_style(key, dataset.style)
         remapped_order.append((dataset.kind, key))
-    replacement.set_plot_item_order(remapped_order[::-1])
+    replacement.restore_drawing_order(remapped_order[::-1])
 
 
 def _restore_display(owner: Any, replacement: Any) -> None:
@@ -195,13 +195,19 @@ def promote_plot_source(
     dialog = owner.__dict__.get("_plot_appearance_dialog")
     show_dialog = dialog is not None and dialog.isVisible()
     dialog_geometry = dialog.saveGeometry() if show_dialog else None
-    previous_windows = set(main.windows)
-    next_position = main._plot_tile_grid, main._next_plot_tile
     replacement = None
+
+    def place_replacement(_main: Any, window: Any) -> None:
+        # A nested event loop can open other windows. Keep the exact window
+        # being placed and leave the normal tiling cursor alone.
+        nonlocal replacement
+        replacement = window
+        _copy_window_layout(owner, window)
+
     try:
         if volume is None:
             assert source is not None
-            widget, key = type(source), source._dataset_key
+            widget, key = type(source), source.dataset_key
             # Detached plots must start with their original snapshot, before
             # any later operations restored by _restore_source_controls.
             frozen_args = getattr(source, "_frozen_plot_args", None)
@@ -211,15 +217,13 @@ def promote_plot_source(
             widget, (key, param) = plot3d, volume
             args = (param,)
         main.openWin(widget, key, *args,
-                     refrate=refresh_interval_value(owner.spinBox), show=True)
-        replacement = next(win for win in main.windows if win not in previous_windows)
-        _copy_window_layout(owner, replacement)
+                     refrate=refresh_interval_value(owner.spinBox), show=True, place=place_replacement)
+        assert replacement is not None
         replacement.snap_to_trace_action.setChecked(owner.snap_to_trace_action.isChecked())
         if volume is not None:
             plan = plan_drop_axes(owner, replacement)
             if not plan.approve(owner, replacement):
                 replacement.close()
-                replacement.deleteLater()
                 return None
             primary = _DatasetAppearance(
                 "heatmap", replacement._primary_heatmap_key, replacement, plan,
@@ -234,13 +238,9 @@ def promote_plot_source(
             replacement._set_locked_mode()
         replacement.refreshWindow(force=True)
     except Exception:
-        for win in list(main.windows):
-            if win not in previous_windows:
-                win.close()
-                win.deleteLater()
+        if replacement is not None and replacement in main.windows:
+            replacement.close()
         raise
-    finally:
-        main._plot_tile_grid, main._next_plot_tile = next_position
     if volume is not None and dialog is not None and dialog.can_adopt_preview():
         owner._preview_drop_replacement = ref(replacement)
         dialog.adopt_preview(replacement)
@@ -251,8 +251,6 @@ def promote_plot_source(
             replacement.close()
             return None
     owner._preview_drop_replacement = ref(replacement)
-    if owner._merged_trace_users <= 0:
-        owner.deleteLater()
     replacement.show()
     if show_dialog:
         replacement.open_plot_appearance_dialog().restoreGeometry(dialog_geometry)

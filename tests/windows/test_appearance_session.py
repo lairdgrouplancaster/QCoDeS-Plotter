@@ -527,6 +527,39 @@ def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeyp
     assert peer.vb.viewRange()[0] == (changed if action == "keep" else expected)
 
 
+def test_volume_preview_keeps_distinct_cuts_of_one_measurement(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan, plan_drop_axes
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "preview-cuts.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[2][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    host = window.windows[-1]
+    cuts = []
+    for index in range(2):
+        host.z_index = [index, 0]
+        host.openSweep("h")
+        cut = window.windows[-1]
+        _wait_for(lambda cut=cut: loaded(cut))
+        assert host.add_preview_trace(cut, plan_drop_axes(host, cut))
+        cuts.append(host.plot_item_order[0])
+    assert cuts[0] != cuts[1]
+    editor = host.open_plot_appearance_dialog()
+    assert editor.select_trace(cuts[0][1])
+    editor.remove_item_button.click()
+    add(editor, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: editor.owner is not host and loaded(editor.owner))
+    replacement = editor.owner
+    editor.accept()
+    assert cuts[0] not in replacement.plot_item_order
+    assert cuts[1] in replacement.plot_item_order
+    assert not errors
+
+
 @pytest.mark.parametrize("commit", [False, True])
 def test_volume_addition_is_a_cancellable_preview(volume_main, tmp_path, monkeypatch, commit):
     from qplot.windows._plot_drop_axes import DropAxisPlan
