@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import numpy as np
 import pytest
+from PyQt6 import QtCore
 from pyqtgraph.exporters import CSVExporter
 
 from qplot.windows._display_precision import float_display_loses_distinctions
@@ -92,12 +93,28 @@ def test_ordinary_heatmap_values_still_render(tmp_path, monkeypatch, dtype):
         np.testing.assert_array_equal(plot.image.image, values)
 
 
-def test_adjacent_timestamps_explain_why_the_mesh_cannot_be_drawn(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ticks", [(0, 64, 65, 128), (0, 4, 6, 10)])
+def test_adjacent_timestamps_explain_why_the_mesh_cannot_be_drawn(tmp_path, monkeypatch, ticks):
     epoch = 1_700_000_000.
-    x = epoch + np.array([0, 64, 65, 128]) * np.spacing(epoch)
+    x = epoch + np.array(ticks) * np.spacing(epoch)
     records = [{"x": x, "slow": np.full(4, row), "signal": np.array([0., 10., 99., 7.]) + row}
                for row in range(2)]
     with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (_, plot):
         assert not plot.image.isVisible() and not plot.heatmap_mesh.isVisible()
         assert plot.heatmap_sample_at(x[1], 0.) is None
         assert "display precision" in plot.plot_state_overlay.detail_label.text()
+
+
+def test_nearby_epoch_centres_hit_the_painted_cell(tmp_path, monkeypatch, qapplication):
+    epoch = 1_700_000_000.
+    x = epoch + np.array([0, 8, 12, 20]) * np.spacing(epoch)
+    z = np.array([0., 10., 99., 7.])
+    records = [{"x": x, "slow": np.full(4, row), "signal": z + row} for row in range(2)]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (_, plot):
+        for width in (770, 960, 1150):
+            plot.resize(width, 600)
+            qapplication.processEvents()
+            for index, value in enumerate(x):
+                point = plot.vb.mapViewToScene(QtCore.QPointF(value, 0.))
+                plot.mouseMoved(point)
+                assert float(plot.pos_labels["z"].text()) == z[index]

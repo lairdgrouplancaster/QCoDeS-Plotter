@@ -1012,6 +1012,19 @@ class plot2d(
             )
 
 
+    def heatmap_scene_sample(
+        self, view: pg.ViewBox, point: QtCore.QPointF,
+    ) -> tuple[int, int, float, float, float | complex] | None:
+        """Look up the same cell whose transformed boundaries are painted."""
+        geometry = self._heatmap_geometry()
+        if geometry is None:
+            return None
+        i = geometry.x.index_at(point.x(), project=lambda x: view.mapViewToScene(QtCore.QPointF(x, 0.)).x())
+        j = geometry.y.index_at(point.y(), project=lambda y: view.mapViewToScene(QtCore.QPointF(0., y)).y())
+        if i is None or j is None:
+            return None
+        return self.heatmap_sample_at(geometry.x.centre(i), geometry.y.centre(j))
+
     def heatmap_sample_at(
             self,
             x_value: float,

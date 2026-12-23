@@ -209,7 +209,7 @@
     "cross-package-private-import": 3,
     "foreign-private-access": 4,
     "self-dict-get": 20,
-    "self-getattr-default": 26,
+    "self-getattr-default": 25,
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {

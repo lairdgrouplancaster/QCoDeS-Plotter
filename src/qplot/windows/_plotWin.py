@@ -1799,6 +1799,12 @@ class plotWidget(
             self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
 
 
+    def heatmap_scene_sample(
+        self, view: pg.ViewBox, point: QtCore.QPointF,
+    ) -> tuple[int, int, float, float, float | complex] | None:
+        """Only plots with a primary heatmap supply a cell under the cursor."""
+        return None
+
     @QtCore.pyqtSlot(object)
     def mouseMoved(self, pos):
         """
@@ -1874,12 +1880,7 @@ class plotWidget(
             self.pos_labels["z"].show()
         # For 2d plots.
         if self.pos_labels.get("z", 0):
-            sample_at = getattr(self, "heatmap_sample_at", None)
-            sample = (
-                sample_at(mousePoint.x(), mousePoint.y())
-                if callable(sample_at)
-                else None
-                )
+            sample = self.heatmap_scene_sample(coordinate_viewbox, pos)
             if sample is not None:
                 self._highlight_cursor_heatmap()
                 i, j, x, y, z = sample

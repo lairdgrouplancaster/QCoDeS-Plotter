@@ -854,9 +854,10 @@ shown numerically without unit conversion. Cuts break at missing cells.
 
 Viewport requests use the physical bounds in the selected units. For a single
 isolated sample in a detailed crop, the query width supplies a display width
-when neighbouring spacing is unknown. If the display cannot represent a
-boundary between two centres, qPlot declines that mesh. Use coordinates
-relative to a nearby origin to resolve small differences at a large offset.
+when neighbouring spacing is unknown. qPlot declines a mesh if a boundary
+coincides with a centre or is just one floating-point step away. Scaling
+the view can draw both at the same position. Use coordinates relative to
+a nearby origin to resolve small differences at a large offset.
 
 Colour-scale controls:
 
