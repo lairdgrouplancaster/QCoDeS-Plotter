@@ -42,6 +42,8 @@ def _mean(samples):
         return np.full(finite.shape, np.nan)
     if len(samples) == 1 and finite.all():
         return samples[0]
+    if len(samples) == 2 and all(v.dtype.kind == "f" and v.dtype.itemsize <= 8 for v in samples):
+        return _float_pair_mean(samples[0], samples[1], finite)
 
     # Encode each finite binary value in common integer units, then round
     # only the final ratio. This keeps small signals through cancellation.
@@ -59,6 +61,21 @@ def _mean(samples):
             return result
     result = _integer_average(total, len(samples) * (1 << shift))
     result[~finite] = np.nan
+    return result
+
+
+def _float_pair_mean(left: np.ndarray, right: np.ndarray, finite: np.ndarray) -> np.ndarray:
+    # Halving commutes with rounding a normal sum. If the mean is
+    # subnormal, its sum is already exact in units of the least subnormal.
+    # Only an overflowing sum requires halving the (then large) inputs first.
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        result = np.add(left, right, dtype=float)
+        result[~finite] = np.nan
+        overflow = np.isinf(result)
+        result[result == 0] = 0.  # Exact cancellation has positive zero.
+        result *= .5
+        if np.any(overflow):
+            result[overflow] = left[overflow] * .5 + right[overflow] * .5
     return result
 
 

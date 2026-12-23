@@ -42,3 +42,34 @@ def test_displaced_resonances_one_clock_tick_apart_are_incompatible():
     y = np.array([0., 1., 7., 1., 0.])
     with pytest.raises(ValueError, match="coordinates"):
         physical_average([(x, y), (x + 1, y)])
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_pair_mean_rounds_once_at_overflow_subnormal_and_halfway_values(dtype):
+    info = np.finfo(dtype)
+    largest, tiny = info.max, info.smallest_subnormal
+    a = np.array([largest, largest, -largest, largest, tiny, -tiny, tiny, -0.,
+                  1., 1 + info.eps, 3., np.inf, 1.], dtype=dtype)
+    b = np.array([largest, np.nextafter(largest, dtype(0)), -largest, -largest,
+                  0., -0., 2 * tiny, -0., 1 + info.eps, 1 + 2 * info.eps, np.nan, 0., -np.inf],
+                 dtype=dtype)
+    a.flags.writeable = b.flags.writeable = False
+    expected = [
+        float((Fraction(float(left)) + Fraction(float(right))) / 2)
+        if np.isfinite(left) and np.isfinite(right) else np.nan
+        for left, right in zip(a, b, strict=True)
+    ]
+    axis = np.arange(len(a))
+    _, result = physical_average([(axis, a), (axis[::-1], b[::-1])])
+    np.testing.assert_array_equal(result, expected)
+    np.testing.assert_array_equal(np.signbit(result), np.signbit(expected))
+
+
+@pytest.mark.parametrize("other", [
+    np.arange(2**53, 2**53 + 3, dtype=np.uint64).astype(float),
+    np.array([2**53, 2**53, 2**53 + 2], dtype=np.uint64),
+])
+def test_mixed_coordinates_do_not_round_away_a_single_tick(other):
+    x = np.arange(2**53, 2**53 + 3, dtype=np.int64)
+    with pytest.raises(ValueError, match="coordinates"):
+        physical_average([(x, np.ones(3)), (other, np.ones(3))])

@@ -38,9 +38,23 @@ def shared_coordinates_match(reference, candidate, *, cancelled=lambda: False) -
     reference, candidate = np.asarray(reference), np.asarray(candidate)
     if reference.ndim != 1 or candidate.ndim != 1 or candidate.size > reference.size:
         return False
-    for index, (left, right) in enumerate(zip(reference, candidate, strict=False)):
-        if index % 1024 == 0:
-            _check(cancelled)
+    for start in range(0, candidate.size, 1024):
+        _check(cancelled)
+        stop = min(start + 1024, candidate.size)
+        if not _matching_block(reference[start:stop], candidate[start:stop]):
+            return False
+    return True
+
+
+def _matching_block(reference: np.ndarray, candidate: np.ndarray) -> bool:
+    if reference.dtype.kind == candidate.dtype.kind and reference.dtype.kind in "biuf":
+        return np.array_equal(reference, candidate, equal_nan=True)
+    if all(v.dtype.kind in "biuf" and v.dtype.itemsize <= 8 for v in (reference, candidate)):
+        # Mixed signed/unsigned or integer/float comparisons in NumPy can
+        # round distinct integers to the same float. Compare Python scalars
+        # instead. At least one side is integral, so NaNs can never pair.
+        return reference.tolist() == candidate.tolist()
+    for left, right in zip(reference, candidate, strict=True):
         if isinstance(left, np.generic):
             left = left.item()
         if isinstance(right, np.generic):
