@@ -208,35 +208,41 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
 
         def after_label(*args, **kwargs):
             result = set_label(*args, **kwargs)
-            if kwargs.get("axis") == "left" and axis.labelUnits == "nA/mV":
+            if kwargs.get("axis") == "left" and axis.labelUnits == requested_units:
                 interrupted.append(plot.worker)
                 if failure:
                     raise RuntimeError("injected label failure")
                 plot.worker.cancel()
             return result
 
-        with monkeypatch.context() as fault:
-            fault.setattr(plot.plot, "setLabel", after_label)
-            plot.refresh_plot_data()
-            wait_for(lambda: interrupted and not plot.worker.running)
-        assert plot.plot_retry_required is failure
-        if not failure:
+        slope = np.full(8, 3.)
+        for name, label, units, requested_units, accepted, retry in (
+            ("current", "Current", "nA", "nA/mV", previous, slope),
+            ("derivative", "d(Current)/d(Gate)", "nA/mV", "nA", slope, previous),
+        ):
+            interrupted.clear()
+            with monkeypatch.context() as fault:
+                fault.setattr(plot.plot, "setLabel", after_label)
+                plot.refresh_plot_data()
+                wait_for(lambda: interrupted and not plot.worker.running)
+            assert plot.plot_retry_required is failure
             assert plot.plot_update_failed
-            assert "cancelled" in plot.plot_status.message
-        np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], previous)
-        assert plot.display_param.unit == "nA"
-        assert (axis.labelText, axis.labelUnits) == ("Current", "nA")
-        assert "nA" in axis.label.toPlainText() and "nA/mV" not in axis.label.toPlainText()
-        svg = ET.fromstring(plot._plot_svg_bytes())
-        text = "".join("".join(node.itertext()) for node in svg.iter("{http://www.w3.org/2000/svg}text"))
-        assert "Current" in text and "nA" in text and "nA/mV" not in text
-        assert plot._plot_image_at_size(QtCore.QSize(800, 600)).save(str(tmp_path / "accepted.png"))
-        target = tmp_path / "accepted.csv"
-        assert export_real_plot_csv(monkeypatch, plot, target)
-        np.testing.assert_array_equal(np.array(csv_rows(target)[1:], dtype=float)[:, 1], previous)
-        plot.refresh_plot_data()
-        wait_for(lambda: plot.display_synchronized and not plot.worker.running)
-        assert not plot.plot_update_failed
-        assert axis.labelUnits == plot.display_param.unit == "nA/mV"
-        np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], np.full(8, 3.))
-
+            if not failure:
+                assert "cancelled" in plot.plot_status.message
+            np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], accepted)
+            assert plot.display_param.unit == units
+            assert (axis.labelText, axis.labelUnits) == (label, units)
+            assert f"({units})" in axis.label.toPlainText()
+            svg = ET.fromstring(plot._plot_svg_bytes())
+            text = "".join("".join(node.itertext()) for node in svg.iter("{http://www.w3.org/2000/svg}text"))
+            assert label in text and f"({units})" in text and f"({requested_units})" not in text
+            assert plot._plot_image_at_size(QtCore.QSize(800, 600)).save(str(tmp_path / f"{name}.png"))
+            target = tmp_path / f"{name}.csv"
+            assert export_real_plot_csv(monkeypatch, plot, target)
+            np.testing.assert_array_equal(np.array(csv_rows(target)[1:], dtype=float)[:, 1], accepted)
+            plot.refresh_plot_data()
+            wait_for(lambda: plot.display_synchronized and not plot.worker.running)
+            assert not plot.plot_update_failed
+            assert axis.labelUnits == plot.display_param.unit == requested_units
+            np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], retry)
+            plot.oper_widget.restore_state(OperationsState((), 0))
