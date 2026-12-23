@@ -18,7 +18,7 @@ def test_closed_target_discards_pending_drop(mixed_plot, monkeypatch, source_nam
     main, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
     assert main._database_access_mode == "trusted_live"
-    original_items = list(target._plot_item_order)
+    original_items = target.plot_item_order
     source_key = main._current_dataset_key(runs[source_name].guid)
     direct_children = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
     timers_before = set(main.findChildren(QtCore.QTimer, options=direct_children))
@@ -48,7 +48,7 @@ def test_closed_target_discards_pending_drop(mixed_plot, monkeypatch, source_nam
 
     assert cancellations
     assert request.done
-    assert target._plot_item_order == original_items
+    assert target.plot_item_order == original_items
     assert source_key not in main.dataset_holder
     assert all(handle.users == 0 for handle in main.dataset_holder.values())
     assert not main.windows
@@ -59,7 +59,7 @@ def test_closed_target_discards_pending_drop(mixed_plot, monkeypatch, source_nam
 def test_completed_unpublished_drop_is_discarded_after_target_closes(mixed_plot, monkeypatch, source_name):  # noqa: F811
     main, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
-    original_items = list(target._plot_item_order)
+    original_items = target.plot_item_order
     source_key = main._current_dataset_key(runs[source_name].guid)
     _drop(target, runs[source_name])
     request, = main._trusted_plot_pending
@@ -69,7 +69,7 @@ def test_completed_unpublished_drop_is_discarded_after_target_closes(mixed_plot,
     assert request.done
     target.close()
     _wait_for(lambda: not main._trusted_plot_pending)
-    assert target._plot_item_order == original_items
+    assert target.plot_item_order == original_items
     assert source_key not in main.dataset_holder
     assert not main.__dict__.get("_trusted_plot_ready")
 
@@ -82,7 +82,7 @@ def test_other_target_keeps_its_pending_drop(mixed_plot, monkeypatch, source_nam
     _wait_for(lambda: len(main.windows) == 2)
     other = main.windows[-1]
     _wait_for(lambda: not other.worker.running)
-    original_items = list(target._plot_item_order)
+    original_items = target.plot_item_order
     source_key = main._current_dataset_key(runs[source_name].guid)
     _drop(target, runs[source_name])
     _drop(other, runs[source_name])
@@ -91,7 +91,7 @@ def test_other_target_keeps_its_pending_drop(mixed_plot, monkeypatch, source_nam
     layer = _added(other, runs[source_name])
     _wait_for(lambda: not main._trusted_plot_pending)
 
-    assert target._plot_item_order == original_items
+    assert target.plot_item_order == original_items
     assert main.windows == [other]
     assert layer.from_win._merged_trace_users == 1
     assert main.dataset_holder[source_key].users == 1
@@ -101,7 +101,7 @@ def test_other_target_keeps_its_pending_drop(mixed_plot, monkeypatch, source_nam
 def test_promotion_discards_drop_to_replaced_window(mixed_plot, monkeypatch):  # noqa: F811
     main, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
-    primary = target._plot_item_order[0]
+    primary = target.plot_item_order[0]
     _drop(target, runs["other_line"])
     _added(target, runs["other_line"])
     _drop(target, runs["other_heatmap"])

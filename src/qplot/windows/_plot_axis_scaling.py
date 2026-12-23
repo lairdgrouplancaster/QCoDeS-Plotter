@@ -753,12 +753,13 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         ui.logCheck.toggled.connect(lambda checked: self._axis_scale_log_toggled(axis, checked, from_editor=True))
         return ui
 
-    def _axis_edit_session(self) -> AxisEditSession | None:
+    @property
+    def appearance_session(self) -> AxisEditSession | None:
         dialog = self.__dict__.get("_plot_appearance_dialog")
         return dialog.axis_edits if dialog is not None else None
 
     def _remember_axis_edit(self, axis: _AxisName) -> None:
-        session = self._axis_edit_session()
+        session = self.appearance_session
         if session is not None:
             session.remember(self, axis, edited=True)
 
@@ -893,7 +894,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 continue
             # A modeless editor can have temporarily detached its link.
             # Cancel must still find the plot after a source promotion.
-            session = window._axis_edit_session()
+            session = window.appearance_session
             if replacement is not None and session is not None:
                 sessions.append(session)
             for axis in _TRANSPOSED_AXIS:
@@ -946,7 +947,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                  if axis in used or other in used}
         invalid = {axis: ui.rangeEntry.invalid_edits() for axis, ui in self._axis_scale_controls.items()
                    if axis in saved}
-        session = self._axis_edit_session()
+        session = self.appearance_session
         if session is not None:
             for axis in used:
                 session.remember(self, axis, edited=True)
@@ -979,6 +980,38 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                     self._swapping_axis_scales = False
                     for axis in self._axis_scale_controls:
                         self._sync_axis_scale_controls(axis)
+
+    def promotion_axes(self) -> dict[_AxisName, _AxisSettings]:
+        """Transfer displayed ranges, leaving draft edits and unused links behind."""
+        result = {}
+        for axis in _AXIS_BY_NAME:
+            saved = self._capture_axis_settings(axis)
+            limits = self._axis_scale_viewbox(axis).viewRange()[self._axis_scale_axis_number(axis)]
+            result[axis] = replace(saved, limits=tuple(limits),
+                                   linked=saved.linked if self._axis_scale_axis_is_used(axis) else None)
+        return result
+
+    def inherit_plot_axes(self, source: "PlotAxisScalingMixin") -> None:
+        axes = source.promotion_axes()
+        for axis, saved in axes.items():
+            if not self._axis_scale_axis_is_used(axis):
+                continue
+            view = self._axis_scale_viewbox(axis)
+            number = self._axis_scale_axis_number(axis)
+            dimension = self._axis_scale_dimension(axis)
+            self._axis_scale_log_toggled(axis, saved.log)
+            view.setRange(**{f"{dimension}Range": saved.limits}, padding=0)
+            view.enableAutoRange(number, saved.auto)
+            view.state["autoVisibleOnly"][number] = saved.visible_only
+            view.setMouseEnabled(**{dimension: saved.mouse})
+            if dimension == "x":
+                view.invertX(saved.inverted)
+            else:
+                view.invertY(saved.inverted)
+            if saved.linked is not None:
+                self._apply_range_link(axis, saved.linked)
+        self._axis_scale_custom_auto_axes = {axis for axis, saved in axes.items() if saved.filtered_auto}
+        self._axis_range_states = {axis: saved.editor for axis, saved in axes.items() if saved.editor is not None}
 
     def _capture_axis_settings(self, axis: _AxisName) -> _AxisSettings:
         number = self._axis_scale_axis_number(axis)
@@ -1382,7 +1415,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     @contextmanager
     def _preview_linked_axis(self, axis: _AxisName) -> Iterator[None]:
         """Track only synchronous peer changes caused by an active axis edit."""
-        session = self._axis_edit_session()
+        session = self.appearance_session
         if session is None or not session.tracks_preview(self, axis) or axis in self._paused_axis_links:
             yield
             return

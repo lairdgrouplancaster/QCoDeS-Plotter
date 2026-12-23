@@ -1,21 +1,21 @@
 """Shared trace and heatmap ownership for plots containing both data types."""
 
+from collections.abc import Collection, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pyqtgraph as pg
 from PyQt6 import QtGui
 
 from ._mixed_appearance import PlotAppearanceDialog
-from ._plot1d_traces import Plot1DTraceMixin
+from ._plot1d_traces import Plot1DTraceMixin, TraceStyle
 from ._plot2d_colorbar import Plot2DColorbarMixin
-from ._plot2d_layers import Plot2DLayerMixin
+from ._plot2d_layers import HeatmapStyle, Plot2DLayerMixin
+from ._plot_appearance import PlotAppearance, PlotEntry, install_registry_order
 from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
 from ._plot_drop_axes import plot_axis_entries, window_display_unit
 from ._plot_host import PlotHost
-from ._plot_source_promotion import (
-    can_promote_plot_source,
-    source_promotion_operation_error,
-)
+from ._plot_source_promotion import plan_removal
 
 if TYPE_CHECKING:
     from ._plot_axis_scaling import PlotAxisScalingMixin
@@ -29,8 +29,9 @@ else:
 
 
 class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _MixedPlotBase):
-    _appearance_action_token: dict[str, bool] | None = None
     _appearance_preview_hidden: bool = False
+    _plot_item_order: tuple[PlotEntry, ...] = ()
+    _plot_appearance_dialog: PlotAppearanceDialog | None = None
 
     def initMenu(self):
         self._ensure_colorbar_scale_action()
@@ -39,15 +40,29 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self.appearance_action.triggered.connect(lambda _checked: self.open_plot_appearance_dialog())
         super().initMenu()
 
+    def bind_appearance_dialog(self, dialog: PlotAppearanceDialog | None) -> None:
+        self._plot_appearance_dialog = dialog
+        self._trace_appearance_dialog = dialog
+        self._heatmap_appearance_dialog = dialog
+
+    def suspend_appearance(self) -> None:
+        """Move the editor to a temporary volume without releasing its source."""
+        self._appearance_preview_hidden = True
+        self.hide()
+
+    def finish_preview(self, *, restore: bool) -> None:
+        self._appearance_preview_hidden = False
+        if restore:
+            self.__dict__.pop("_preview_drop_replacement", None)
+            self.show()
+
     def open_plot_appearance_dialog(self, key=None, *, kind=None, page="Datasets"):
-        dialog = self.__dict__.get("_plot_appearance_dialog")
+        dialog = self._plot_appearance_dialog
         if dialog is None:
             if "heatmaps" not in self.__dict__:
                 self._init_heatmap_layers()
             dialog = PlotAppearanceDialog(self)
-            self._plot_appearance_dialog = dialog
-            self._trace_appearance_dialog = dialog
-            self._heatmap_appearance_dialog = dialog
+            self.bind_appearance_dialog(dialog)
         self.get_mergables.emit()
         dialog.refresh_rows()
         if key is not None:
@@ -69,100 +84,157 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def add_line(self, label, trace_key=None, *, axis_plan=None):
         super().add_line(label, trace_key, axis_plan=axis_plan)
-        self._sync_plot_item_order()
-        dialog = self.__dict__.get("_plot_appearance_dialog")
+        self.sync_plot_item_order()
+        dialog = self._plot_appearance_dialog
         if dialog is not None:
             dialog.refresh_rows()
+
+    @property
+    def plot_item_order(self) -> tuple[PlotEntry, ...]:
+        """Front to back, independent of the renderer type."""
+        return self._plot_item_order
+
+    def is_primary(self, kind: str, key: Any) -> bool:
+        if kind == "trace":
+            line = self.__dict__.get("line")
+            return line is not None and self.__dict__.get("lines", {}).get(key) is line
+        return self.__dict__.get("heatmaps", {}).get(key) is self
+
+    def plot_source(self, kind: str, key: Any) -> Any:
+        if self.is_primary(kind, key):
+            return self
+        return (self.lines if kind == "trace" else self.heatmaps)[key].from_win
 
     def remove_line(self, label, trace_key=None):
         key = trace_key if trace_key is not None else label
         line = self.__dict__.get("lines", {}).get(key)
-        if line is self.__dict__.get("line") and line is not None:
+        if self.is_primary("trace", key):
             self.remove_plot_items([("trace", key)])
             return
         if line is not None:
             self._restore_data_coordinate_parent(line)
         super().remove_line(label, trace_key)
-        self._sync_plot_item_order()
+        self.sync_plot_item_order()
         self._sync_mixed_axis_labels()
 
     def remove_heatmap(self, label="", trace_key=None):
         key = trace_key
         if key is None and label == self.__dict__.get("label"):
             key = self.__dict__.get("_primary_heatmap_key")
-        if self.__dict__.get("heatmaps", {}).get(key) is self:
+        if self.is_primary("heatmap", key):
             return self.remove_plot_items([("heatmap", key)]) is not self
         return super().remove_heatmap(label, trace_key)
 
-    def remove_plot_items(self, selected):
-        self._sync_plot_item_order()
-        entries = set(self._plot_item_order)
-        if not set(selected) or not set(selected) < entries:
+    def remove_plot_items(self, selected: Sequence[PlotEntry]) -> Any:
+        self.sync_plot_item_order()
+        plan = plan_removal(self, selected)
+        if plan.error:
+            self.show_status(plan.error, 5000)
             return self
-        removal_error = self.plot_item_removal_error(selected)
-        if removal_error:
-            self.show_status(removal_error, 5000)
-            return self
-        primary_selected = any(
-            (self.lines.get(key) is self.__dict__.get("line") if kind == "trace"
-             else self.heatmaps.get(key) is self)
-            for kind, key in selected
-        )
-        if primary_selected:
+        if plan.replacement is not None:
             return self.__dict__["_plot_source_replacement_request"](selected)
-        for kind, key in selected:
+        for kind, key in dict.fromkeys(selected):
             if kind == "trace":
                 self.remove_line(self._trace_display_label(key, self.lines[key]), key)
             else:
                 self.remove_heatmap(trace_key=key)
         return self
 
-    def plot_item_removal_error(self, selected):
-        """Cuts may remain overlays, but cannot own a mixed plot's controls."""
-        selected = set(selected)
-        primary_selected = any(
-            (self.lines.get(key) is self.__dict__.get("line") if kind == "trace"
-             else self.heatmaps.get(key) is self)
-            for kind, key in selected
+    def plot_item_removal_error(self, selected: Collection[PlotEntry]) -> str | None:
+        return plan_removal(self, selected).error
+
+    def capture_appearance(self) -> PlotAppearance:
+        return replace(
+            super().capture_appearance(), order=self.plot_item_order,
+            heatmaps=tuple((key, self.heatmap_style(key)) for kind, key in self.plot_item_order if kind == "heatmap"),
+            colour=self._current_colorbar_colormap_name(),
+            colour_scale=self._capture_colour_range_settings() if "colorbar_range_entry" in self.__dict__ else None,
         )
-        if primary_selected:
-            for kind, key in reversed(self._plot_item_order):
-                if (kind, key) in selected:
-                    continue
-                item = self.lines[key] if kind == "trace" else self.heatmaps[key]
-                source = item.from_win
-                if can_promote_plot_source(source):
-                    return source_promotion_operation_error(source, item.source_axis_order())
-            return "Keep a full line or heatmap dataset in this plot; cuts cannot be its primary source."
-        return None
+
+    def restore_appearance(self, saved: PlotAppearance) -> bool:
+        if not super().restore_appearance(saved):
+            return False
+        # AxisEditSession restores linked views after assignments. Fitting
+        # now would reset ranges in plots linked to the original sides.
+        for key, style in saved.heatmaps:
+            if key in self.heatmaps:
+                self.set_heatmap_style(key, style, auto_range=False)
+        if saved.colour is not None:
+            self.setColorbarColorMap(saved.colour)
+        if saved.colour_scale is not None:
+            self._restore_colour_range_settings(saved.colour_scale)
+        order = [entry for entry in saved.order if entry in self.plot_item_order]
+        order.extend(entry for entry in self.plot_item_order if entry not in saved.order)
+        self.set_plot_item_order(order)
+        return True
+
+    def dataset_style(self, kind: str, key: Any) -> TraceStyle | HeatmapStyle:
+        return self.trace_style(key) if kind == "trace" else self.heatmap_style(key)
+
+    def set_dataset_property(self, kind: str, key: Any, name: str, value: Any) -> None:
+        if kind == "trace":
+            style = self.trace_style(key)
+            if name in ("x_axis", "y_axis") and getattr(style, name) != value:
+                # A later swap can overwrite the side vacated by the last trace.
+                self._remember_axis_edit(self._axis_scale_normalise_axis(getattr(style, name)))
+            self.set_trace_style(key, replace(style, **{name: value}))
+        else:
+            self.set_heatmap_style(key, replace(self.heatmap_style(key), **{name: value}))
+
+    def set_plot_item_order(self, entries: Sequence[PlotEntry]) -> None:
+        """Commit both projections before any dependent controls can observe them."""
+        order = tuple(entries)
+        if len(order) != len(self.plot_item_order) or set(order) != set(self.plot_item_order):
+            raise ValueError("The order must include each dataset exactly once.")
+        install_registry_order(self.lines, [key for kind, key in order if kind == "trace"])
+        if "heatmaps" in self.__dict__:
+            install_registry_order(self.heatmaps, [key for kind, key in order if kind == "heatmap"])
+        self._plot_item_order = order
+        self.sync_plot_item_order()
+        self._sync_mixed_axis_labels()
+        self._sync_heatmap_colorbar_items()
+
+    def set_trace_order(self, keys: Sequence[Any]) -> None:
+        self._set_kind_order("trace", keys)
+
+    def set_heatmap_order(self, keys: Sequence[Any]) -> None:
+        self._set_kind_order("heatmap", keys)
+
+    def _set_kind_order(self, kind: str, keys: Sequence[Any]) -> None:
+        """A standalone editor can move only the rows of its own kind."""
+        entries = list(self.plot_item_order)
+        rows = [index for index, entry in enumerate(entries) if entry[0] == kind]
+        for row, key in zip(rows, keys, strict=True):
+            entries[row] = entries[row][0], key
+        self.set_plot_item_order(entries)
+
+    def sync_trace_order(self) -> None:
+        self.sync_plot_item_order()
 
     def _add_plot_overlay(self, item, viewbox=None):
         if viewbox is None:
             viewbox = self._marquee_viewbox()
         super()._add_plot_overlay(item, coordinate_viewbox(viewbox))
 
-    def _sync_plot_item_order(self):
+    def sync_plot_item_order(self) -> None:
         lines = self.__dict__.get("lines", {})
         heatmaps = self.__dict__.get("heatmaps", {})
-        existing = [("trace", key) for key in lines] + [("heatmap", key) for key in heatmaps]
-        order = [entry for entry in self.__dict__.get("_plot_item_order", []) if entry in existing]
-        for entry in existing:
-            if entry in order:
-                continue
-            order.insert(0, entry)
-        self._plot_item_order = order
-        styles = self._ensure_trace_styles()
-        renderers = {}
-        for index, (kind, key) in enumerate(order):
-            z = len(order) - index - 1
+        existing: list[PlotEntry] = [("trace", key) for key in lines]
+        existing.extend(("heatmap", key) for key in heatmaps)
+        previous = set(self.plot_item_order)
+        current = set(existing)
+        if previous != current:
+            added = [entry for entry in reversed(existing) if entry not in previous]
+            retained = [entry for entry in self.plot_item_order if entry in current]
+            self._plot_item_order = (*added, *retained)
+        renderers: dict[PlotEntry, tuple[Any, list[Any]]] = {}
+        for index, (kind, key) in enumerate(self.plot_item_order):
+            z = len(self.plot_item_order) - index - 1
             if kind == "trace":
-                styles.setdefault(key, self._initial_trace_style()).order = z
                 line = lines[key]
-                set_z = getattr(line, "setZValue", None)
-                if callable(set_z):
-                    set_z(z)
+                style = self._set_trace_z(key, line, z)
                 if "vb" in self.__dict__ and line is not None:
-                    renderers[(kind, key)] = (self._trace_axis_viewbox(styles[key]), [line])
+                    renderers[(kind, key)] = (self._trace_axis_viewbox(style), [line])
             else:
                 layer = heatmaps[key]
                 items = self._heatmap_render_items(layer)
@@ -228,11 +300,10 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _init_heatmap_layers(self):
         super()._init_heatmap_layers()
-        self._sync_plot_item_order()
+        self.sync_plot_item_order()
 
     def _sync_heatmap_layer_order(self):
-        super()._sync_heatmap_layer_order()
-        self._sync_plot_item_order()
+        self.sync_plot_item_order()
         self._ensure_colorbar_scale_action()
 
     def _set_layer_visibility(self, layer, visible):
@@ -315,7 +386,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                 axis.setLabel(text="", units="")
 
     def _refresh_appearance_axis_warnings(self):
-        dialog = self.__dict__.get("_plot_appearance_dialog")
+        dialog = self._plot_appearance_dialog
         if dialog is not None:
             dialog.refresh_axis_warnings()
 
@@ -346,7 +417,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         super()._apply_trace_style(label, line)
         if displayed and (current_view is not line.getViewBox() or visible != line.isVisible()):
             self._refresh_trace_axis_auto_ranges()
-        self._sync_plot_item_order()
+        self.sync_plot_item_order()
 
     def _ensure_trace_axis_viewboxes(self, *, top=False, right=False):
         if self.operation_kind == "plot2d":
@@ -418,7 +489,17 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             if self._axis_scale_log_mode(axis):
                 self._remember_axis_edit(axis)
                 self._axis_scale_log_toggled(axis, False)
-        self._sync_plot_item_order()
+        self.sync_plot_item_order()
+
+    def inherit_plot_display(self, source: "MixedPlotMixin") -> None:
+        if source.colour_map_name is not None:
+            self.setColorbarColorMap(source.colour_map_name)
+        self.inherit_plot_axes(source)
+        # Preserve shared controls while leaving volume-specific scope alone.
+        colour = source.shared_colour_range()
+        if colour is not None and "colorbar_range_entry" in self.__dict__:
+            self.restore_shared_colour_range(colour)
+        self._sync_heatmap_colorbar_items(rescale=True)
 
     def _colorbar_display_parameter(self):
         if self.operation_kind == "plot2d":
@@ -453,9 +534,9 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                 self._init_colorbar_scale_controls()
                 # The first heatmap can create these controls after Plot
                 # settings opened. Cancel must also undo their preview edits.
-                dialog = self.__dict__.get("_plot_appearance_dialog")
-                if dialog is not None and dialog.axis_edits is not None and dialog.axis_edits.root is self:
-                    dialog._opening_colour_scale = self._capture_colour_range_settings()
+                dialog = self._plot_appearance_dialog
+                if dialog is not None:
+                    dialog.capture_initial_colour_scale(self, self._capture_colour_range_settings())
             items = self._heatmap_colorbar_items()
             self.bar = self._add_heatmap_colorbar(items, self._data_colorbar_rounding())
             self._heatmap_colorbar_item_ids = tuple(id(item) for item in items)

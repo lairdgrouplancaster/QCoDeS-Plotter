@@ -71,9 +71,9 @@ def test_cancel_follows_transposed_and_promoted_axes_across_temporary_owners():
     assert not session.tracks_preview(volume, "y")
     session.resume()
     assert session.tracks_preview(volume, "y")
-    assert not session.action_token["cancelled"]
+    assert not session.cancelled
     session.begin_finish(keep=False)
-    assert session.action_token["cancelled"]
+    assert session.cancelled
     session.restore()
     assert replacement.axes == {"x2": _Settings(5)}
     assert replacement.restored == [("x2", False)]

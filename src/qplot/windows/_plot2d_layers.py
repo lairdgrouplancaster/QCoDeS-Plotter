@@ -9,6 +9,8 @@ All layers attached to one host deliberately share its colour map and levels.
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 import numpy as np
@@ -37,6 +39,7 @@ from ._plot_appearance import (
     configure_appearance_table,
     configure_opacity_spinbox,
     dataset_axes_group,
+    install_registry_order,
     reordered_rows,
     visibility_opacity_row,
 )
@@ -556,6 +559,14 @@ class HeatmapLayer:
             show_status(f"{self.label} hidden because {error}.", 5000)
 
 
+@dataclass(frozen=True, slots=True)
+class HeatmapStyle:
+    x_axis: str
+    y_axis: str
+    opacity: float
+    visible: bool
+
+
 class Plot2DLayerMixin(PlotHost):
     """Registry, controls, colour-bar sync, and cleanup for heatmap layers."""
 
@@ -727,6 +738,25 @@ class Plot2DLayerMixin(PlotHost):
         if (changed and self.__dict__.get("bar") is not None
                 and self.__dict__.get("_colorbar_manual_levels") is None):
             self.scaleColorbar()
+
+    def heatmap_style(self, key: Any) -> HeatmapStyle:
+        layer = self.heatmaps[key]
+        return HeatmapStyle(*self._heatmap_axis_sides(layer), self._heatmap_opacity(layer),
+                            self._heatmap_is_visible(layer))
+
+    def set_heatmap_style(self, key: Any, style: HeatmapStyle, *, auto_range: bool = True) -> None:
+        layer = self.heatmaps[key]
+        previous = self.heatmap_style(key)
+        if previous.visible != style.visible:
+            self._set_layer_visibility(layer, style.visible)
+        if previous.opacity != style.opacity:
+            self._set_layer_opacity(layer, style.opacity)
+        if (previous.x_axis, previous.y_axis) != (style.x_axis, style.y_axis):
+            self._set_layer_axes(layer, style.x_axis, style.y_axis, auto_range=auto_range)
+
+    def set_heatmap_order(self, keys: Sequence[Any]) -> None:
+        install_registry_order(self.heatmaps, keys)
+        self._sync_heatmap_layer_order()
 
     def _sync_heatmap_layer_order(self) -> None:
         """Map table/registry order onto heatmap renderer Z values."""
@@ -2134,11 +2164,7 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         reordered = reordered_rows(keys, source_rows, destination_row)
         if reordered == keys:
             return
-        heatmaps = self.owner.heatmaps
-        reordered_layers = [(key, heatmaps[key]) for key in reordered]
-        heatmaps.clear()
-        heatmaps.update(reordered_layers)
-        self.owner._sync_heatmap_layer_order()
+        self.owner.set_heatmap_order(reordered)
         self.refresh_rows()
 
     def _sync_controls_from_selection(self) -> None:
@@ -2149,24 +2175,21 @@ class _HeatmapAppearanceControls(qtw.QWidget):
             self.selection_feedback = ""
             self._update_control_enabled_states(False)
             return
-        layer = self.owner.heatmaps[keys[0]]
+        styles = [self.owner.heatmap_style(key) for key in keys]
+        style = styles[0]
         self._building = True
         try:
-            self.visible.setChecked(self.owner._heatmap_is_visible(layer))
-            self.opacity.setValue(
-                round(self.owner._heatmap_opacity(layer) * 100)
-            )
-            x_axis, y_axis = self.owner._heatmap_axis_sides(layer)
-            self.x_axis.setCurrentText(x_axis)
-            self.y_axis.setCurrentText(y_axis)
+            self.visible.setChecked(style.visible)
+            self.opacity.setValue(round(style.opacity * 100))
+            self.x_axis.setCurrentText(style.x_axis)
+            self.y_axis.setCurrentText(style.y_axis)
         finally:
             self._building = False
-        layers = [self.owner.heatmaps[key] for key in keys]
         mixed = mixed_values([
-            ("Visible", self.visible, [self.owner._heatmap_is_visible(item) for item in layers]),
-            ("Opacity", self.opacity, [self.owner._heatmap_opacity(item) for item in layers]),
-            ("Horizontal axis", self.x_axis, [self.owner._heatmap_axis_sides(item)[0] for item in layers]),
-            ("Vertical axis", self.y_axis, [self.owner._heatmap_axis_sides(item)[1] for item in layers]),
+            ("Visible", self.visible, [item.visible for item in styles]),
+            ("Opacity", self.opacity, [item.opacity for item in styles]),
+            ("Horizontal axis", self.x_axis, [item.x_axis for item in styles]),
+            ("Vertical axis", self.y_axis, [item.y_axis for item in styles]),
         ])
         self.selection_feedback = "Mixed values: " + ", ".join(mixed) + "." if mixed else ""
         self._update_control_enabled_states(True)
@@ -2187,14 +2210,11 @@ class _HeatmapAppearanceControls(qtw.QWidget):
             return
         keys = self._selected_keys()
         self._update_control_enabled_states(bool(keys))
-        visible = self.visible.isChecked()
-        opacity = self.opacity.value() / 100
         for key in keys:
-            layer = self.owner.heatmaps[key]
-            if property_name == "visible":
-                self.owner._set_layer_visibility(layer, visible)
-            else:
-                self.owner._set_layer_opacity(layer, opacity)
+            current = self.owner.heatmap_style(key)
+            style = (replace(current, visible=self.visible.isChecked()) if property_name == "visible"
+                     else replace(current, opacity=self.opacity.value() / 100))
+            self.owner.set_heatmap_style(key, style)
         self.refresh_rows()
 
     def _apply_axis_selection(self, axis: str) -> None:
@@ -2204,13 +2224,10 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         self._update_control_enabled_states(bool(keys))
         selected_side = self.x_axis.currentText() if axis == "x" else self.y_axis.currentText()
         for key in keys:
-            layer = self.owner.heatmaps[key]
-            x_side, y_side = self.owner._heatmap_axis_sides(layer)
-            self.owner._set_layer_axes(
-                layer,
-                selected_side if axis == "x" else x_side,
-                selected_side if axis == "y" else y_side,
-            )
+            current = self.owner.heatmap_style(key)
+            style = (replace(current, x_axis=selected_side) if axis == "x"
+                     else replace(current, y_axis=selected_side))
+            self.owner.set_heatmap_style(key, style)
 
 
 class _HeatmapAppearanceDialog(_HeatmapAppearanceControls, qtw.QDialog):

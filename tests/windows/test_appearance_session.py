@@ -1,7 +1,6 @@
 """OK commits and Cancel restores the complete live appearance preview."""
 
 import threading
-from copy import deepcopy
 from weakref import ref
 
 import pytest
@@ -120,18 +119,18 @@ def test_keep_changes_returns_to_invalid_range(mixed_plot, qapplication):
 
 def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
     _window, plot, runs = mixed_plot
-    primary = plot._plot_item_order[0]
+    primary = plot.plot_item_order[0]
     foreign = runs["heatmap" if plot.operation_kind == "plot1d" else "line"]
     plot.open_plot_appearance_dialog()
     editor = plot._plot_appearance_dialog
     add(editor, foreign, "heatmap" if plot.operation_kind == "plot1d" else "trace")
     _added(plot, foreign)
-    before = tuple(plot._plot_item_order)
+    before = tuple(plot.plot_item_order)
     table = editor.table
     table.setFocus()
     table.clearSelection()
     QtTest.QTest.keyClick(table, QtCore.Qt.Key.Key_Up, QtCore.Qt.KeyboardModifier.AltModifier)
-    assert tuple(plot._plot_item_order) == before
+    assert tuple(plot.plot_item_order) == before
     table.selectRow(1)
     for key, expected_order in (
         (QtCore.Qt.Key.Key_Down, before),
@@ -140,7 +139,7 @@ def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
         (QtCore.Qt.Key.Key_Down, before),
     ):
         QtTest.QTest.keyClick(table, key, QtCore.Qt.KeyboardModifier.AltModifier)
-        assert tuple(plot._plot_item_order) == expected_order
+        assert tuple(plot.plot_item_order) == expected_order
         assert editor._selected_entries() == [before[1]]
     table.selectAll()
     assert editor.controls_stack.currentWidget() is editor.trace_controls_panel
@@ -170,7 +169,7 @@ def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
     for row in range(table.rowCount()):
         assert table.item(row, editor._COL_MEASUREMENT).font().strikeOut() == (row != added_row)
     editor.reject()
-    assert list(plot._plot_item_order) == [primary]
+    assert plot.plot_item_order == (primary,)
     assert all(style.visible for style in plot._trace_styles.values())
     assert all(plot._heatmap_is_visible(layer) for layer in plot.heatmaps.values())
 
@@ -376,8 +375,8 @@ def test_cancel_discards_colour_limits_created_with_first_heatmap(mixed_plot):
 def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatch, exit_action):
     _main, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
-    before_order = list(target._plot_item_order)
-    before_styles = deepcopy(target._trace_styles)
+    before_order = target.plot_item_order
+    before_styles = [target.dataset_style(*entry) for entry in before_order]
     before_axes = dict(target.axis_options)
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
@@ -399,8 +398,8 @@ def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatc
         dialog.close()
     assert not dialog.isVisible()
     assert dialog.result() == qtw.QDialog.DialogCode.Rejected
-    assert target._plot_item_order == before_order
-    assert target._trace_styles == before_styles
+    assert target.plot_item_order == before_order
+    assert [target.dataset_style(*entry) for entry in target.plot_item_order] == before_styles
     assert target.axis_options == before_axes
     assert not target._closed
     _wait_for(lambda: not target.worker.running)
@@ -409,7 +408,7 @@ def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatc
 def test_ok_commits_added_and_removed_datasets(mixed_plot, monkeypatch):
     main, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
-    primary = target._plot_item_order[0]
+    primary = target.plot_item_order[0]
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
     add(dialog, runs["other_line"], "trace")
@@ -421,7 +420,7 @@ def test_ok_commits_added_and_removed_datasets(mixed_plot, monkeypatch):
     replacement = main.windows[-1]
     _wait_for(lambda: not replacement.worker.running)
     assert target._closed
-    assert len(replacement._plot_item_order) == 1
+    assert len(replacement.plot_item_order) == 1
     assert replacement.param.name == runs["other_line"].name
     assert not replacement.__dict__.get("_plot_appearance_dialog")
 
@@ -444,7 +443,7 @@ def test_cancel_prevents_deferred_addition_from_publishing(mixed_plot, monkeypat
     main, target, runs = mixed_plot
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
-    before = list(target._plot_item_order)
+    before = target.plot_item_order
     resumes = []
 
     def defer(_target, resume, **_kwargs):
@@ -458,7 +457,7 @@ def test_cancel_prevents_deferred_addition_from_publishing(mixed_plot, monkeypat
     for resume in list(resumes):
         resume()
     assert len(resumes) == 1
-    assert target._plot_item_order == before
+    assert target.plot_item_order == before
 
 
 def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
@@ -540,7 +539,7 @@ def test_volume_addition_is_a_cancellable_preview(volume_main, tmp_path, monkeyp
     window.openPlot(runs[1][0])
     _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
     original = window.windows[-1]
-    original_order = list(original._plot_item_order)
+    original_order = original.plot_item_order
     original.open_plot_appearance_dialog()
     dialog = original._plot_appearance_dialog
     add(dialog, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
@@ -575,7 +574,7 @@ def test_volume_addition_is_a_cancellable_preview(volume_main, tmp_path, monkeyp
     else:
         assert not original._closed
         assert original.isVisible()
-        assert original._plot_item_order == original_order
+        assert original.plot_item_order == original_order
         assert window.windows == [original]
         assert replacement._closed
     assert not dialog.isVisible()

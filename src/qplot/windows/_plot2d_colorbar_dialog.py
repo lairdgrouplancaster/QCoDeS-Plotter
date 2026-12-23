@@ -144,10 +144,22 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         if self.__dict__.get("_colorbar_manual_levels") is None:
             self.scaleColorbar()
 
-    def _capture_colour_range_settings(self):
+    @property
+    def colour_map_name(self) -> str | None:
+        return self._colorbar_colormap_name if "_colorbar_colormap_name" in self.__dict__ else None
+
+    def shared_colour_range(self) -> tuple[RangeState, bool, int] | None:
+        if "colorbar_range_entry" not in self.__dict__:
+            return None
         return self._colour_range_state, *self._colour_filter_settings
 
+    def _capture_colour_range_settings(self):
+        return self.shared_colour_range()
+
     def _restore_colour_range_settings(self, saved):
+        self.restore_shared_colour_range(saved)
+
+    def restore_shared_colour_range(self, saved: tuple[RangeState, bool, int]) -> None:
         state, visible, percent = saved
         self.colorbar_range_entry.restore()
         self._colour_filter_settings = visible, percent

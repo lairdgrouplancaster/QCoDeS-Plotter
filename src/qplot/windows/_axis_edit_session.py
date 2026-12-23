@@ -36,8 +36,15 @@ class AxisEditSession:
         self._opening: dict[_AxisName, _AxisSettings] = {}
         self._edited: set[_AxisName] = set()
         self._linked: dict[_RangeLink, _LinkedPreview] = {}
-        self.finishing = False
-        self.action_token = {"cancelled": False}
+        self._keep: bool | None = None
+
+    @property
+    def finishing(self) -> bool:
+        return self._keep is not None
+
+    @property
+    def cancelled(self) -> bool:
+        return self._keep is False
 
     @property
     def root(self) -> MixedPlotMixin | None:
@@ -53,13 +60,11 @@ class AxisEditSession:
 
     def begin_finish(self, *, keep: bool) -> None:
         """Ignore changes from teardown and guard any deferred dataset additions."""
-        self.finishing = True
-        self.action_token["cancelled"] = not keep
+        self._keep = keep
 
     def resume(self) -> None:
         """A failed or declined source promotion leaves the edit history intact."""
-        self.finishing = False
-        self.action_token["cancelled"] = False
+        self._keep = None
 
     def adopt(self, replacement: MixedPlotMixin) -> None:
         self._owners.append(ref(replacement))

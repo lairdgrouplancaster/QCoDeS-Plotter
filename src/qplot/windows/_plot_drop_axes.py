@@ -83,8 +83,8 @@ def dataset_axis_entries(target: Any, kind: str, key: Any):
     """Yield the axes currently assigned to one dataset."""
     if kind == "trace":
         trace = target.lines[key]
-        style = target._ensure_trace_styles()[key]
-        source = target if trace is target.__dict__.get("line") else trace.from_win
+        style = target.trace_style(key)
+        source = target.plot_source(kind, key)
         order = getattr(trace, "choose_from", None) or ("x", "y")
         for axis, side, source_axis in zip(
             ("x", "y"), (style.x_axis, style.y_axis), order, strict=True,
@@ -93,8 +93,8 @@ def dataset_axis_entries(target: Any, kind: str, key: Any):
             yield side, _axis_identity(source, source_axis, parameter), parameter
     else:
         layer = target.heatmaps[key]
-        source = target if layer is target else layer.from_win
-        order = ("x", "y") if layer is target else layer.source_axis_order()
+        source = target.plot_source(kind, key)
+        order = ("x", "y") if source is target else layer.source_axis_order()
         if order is not None:
             for side, source_axis in zip(target._heatmap_axis_sides(layer), order, strict=True):
                 parameter = displayed_axis_parameter(source, source_axis)

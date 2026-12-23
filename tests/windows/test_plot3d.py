@@ -1320,7 +1320,7 @@ def test_mixed_dimensions_any_order(tmp_path, main, monkeypatch, order):
         axes = {1: ["gate"], 2: ["bias", "gate"], 3: ["field", "bias", "gate"]}[dimension]
         event = _PreviewDropEvent(make_run_preview_mime(guid, name, axes))
         assert target._handle_preview_drag_drop(event)
-        wait_for(lambda count=count: len(window.windows) == 1 and len(window.windows[0]._plot_item_order) == count)
+        wait_for(lambda count=count: len(window.windows) == 1 and len(window.windows[0].plot_item_order) == count)
         target = window.windows[0]
         wait_for(lambda target=target: loaded(target))
     assert isinstance(target, plot3d)
@@ -1356,7 +1356,7 @@ def test_mixed_dimensions_any_order(tmp_path, main, monkeypatch, order):
     # Reject another volume without creating a source or altering the window.
     assert not window.add_trace_to_plot(target, *runs[3], axes_from_drop=True)
     assert window.windows == [target]
-    assert len(target._plot_item_order) == 3
+    assert len(target.plot_item_order) == 3
     # A separate viewer of the same volume retains its own navigation.
     window.openWin(plot3d, target._dataset_key, target.param)
     independent = window.windows[-1]
@@ -1370,7 +1370,7 @@ def test_mixed_dimensions_any_order(tmp_path, main, monkeypatch, order):
     wait_for(lambda: len(window.windows) == 1 and not isinstance(window.windows[0], plot3d))
     replacement = window.windows[0]
     wait_for(lambda: loaded(replacement))
-    assert len(replacement._plot_item_order) == 2
+    assert len(replacement.plot_item_order) == 2
     assert not hasattr(replacement, "slice_toolbar")
     assert_database_artifacts_unchanged_except_trusted_shm(path, artifacts)
     assert errors == []
@@ -1391,7 +1391,7 @@ def test_adding_volume_rolls_back_without_losing_existing_plot(tmp_path, main, m
     wait_for(lambda: bool(window.windows))
     target = window.windows[0]
     wait_for(lambda: loaded(target))
-    original_items = list(target._plot_item_order)
+    original_items = target.plot_item_order
     key = window._current_dataset_key(runs[3][0])
     # Resolve broker metadata via a normal viewer before exercising the rebuild.
     window.openPlot(runs[3][0])
@@ -1411,7 +1411,7 @@ def test_adding_volume_rolls_back_without_losing_existing_plot(tmp_path, main, m
         assert promotion.promote_plot_source(window, target, [], volume=(key, param)) is None
     assert window.windows == [target]
     assert target.isVisible()
-    assert target._plot_item_order == original_items
+    assert target.plot_item_order == original_items
     assert target._merged_trace_users == 0
     assert errors == []
 
@@ -1440,7 +1440,7 @@ def test_group_drop_follows_volume_promotion_for_remaining_measurements(tmp_path
     ]))
     assert original._handle_preview_drag_drop(event)
     wait_for(lambda: len(window.windows) == 1 and isinstance(window.windows[0], plot3d)
-             and len(window.windows[0]._plot_item_order) == 3 and loaded(window.windows[0]))
+             and len(window.windows[0].plot_item_order) == 3 and loaded(window.windows[0]))
     replacement = window.windows[0]
     assert replacement is not original
     assert original._preview_drop_replacement() is replacement

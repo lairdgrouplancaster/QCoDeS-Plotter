@@ -3,10 +3,39 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
 
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
+
+if TYPE_CHECKING:
+    from ._plot1d_traces import TraceStyle
+    from ._plot2d_layers import HeatmapStyle
+
+
+type PlotEntry = tuple[Literal["trace", "heatmap"], Any]
+
+
+@dataclass(frozen=True, slots=True)
+class PlotAppearance:
+    """Detached values for the opening view. No renderer or source references."""
+
+    swapped: bool
+    traces: tuple[tuple[Any, TraceStyle], ...]
+    order: tuple[PlotEntry, ...] = ()
+    heatmaps: tuple[tuple[Any, HeatmapStyle], ...] = ()
+    colour: str | None = None
+    colour_scale: Any = None  # Volumes extend the shared scale with slice scope.
+
+
+def install_registry_order[Key, Item](registry: dict[Key, Item], keys: Sequence[Key]) -> None:
+    """Only accept a permutation. Preserve references to the registry itself."""
+    if len(keys) != len(registry) or set(keys) != registry.keys():
+        raise ValueError("The order must include each dataset exactly once.")
+    items = [(key, registry[key]) for key in keys]
+    registry.clear()
+    registry.update(items)
 
 
 def compact_spinbox_size_hint(spin, size):

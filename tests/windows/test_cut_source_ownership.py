@@ -25,7 +25,7 @@ def _open_cut(window, source, side):
 def test_cut_from_promoted_heatmap_uses_its_exact_source(mixed_plot, monkeypatch, side):  # noqa: F811
     window, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
-    original_entry = target._plot_item_order[0]
+    original_entry = target.plot_item_order[0]
     previous_count = len(window.windows)
     window.openPlot(guid=runs["other_heatmap"].guid, show=True)
     _wait_for(lambda: len(window.windows) > previous_count)

@@ -26,7 +26,7 @@ def _process_source(source, operation, value=None):
 
 
 def _primary_entry(target):
-    return next(entry for entry in target._plot_item_order
+    return next(entry for entry in target.plot_item_order
                 if entry[1] == (target.label if target.operation_kind == "plot1d"
                                 else target._primary_heatmap_key))
 

@@ -1,18 +1,22 @@
 """Rebuild a composition when adding a volume or removing its primary source."""
 
-from copy import deepcopy
+from collections.abc import Collection
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from weakref import ref
 
 from PyQt6 import QtWidgets as qtw
 
-from ._plot2d_colorbar_dialog import ColorbarScaleDialogMixin
-from ._plot2d_layers import DEFAULT_OVERLAY_OPACITY
+from ._plot1d_traces import TraceStyle
+from ._plot2d_layers import DEFAULT_OVERLAY_OPACITY, HeatmapStyle
+from ._plot_appearance import PlotEntry
 from ._plot_drop_axes import DropAxisPlan, plan_drop_axes
 from ._plot_title import inherit_plot_title
 from ._refresh_interval import refresh_interval_value
 from ._signal_blocking import blocked_signals
+
+if TYPE_CHECKING:
+    from ._mixed_plots import MixedPlotMixin
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,34 +25,27 @@ class _DatasetAppearance:
     key: Any
     source: Any
     plan: DropAxisPlan
-    style: Any = None
-    opacity: float = 1.0
-    visible: bool = True
+    style: TraceStyle | HeatmapStyle
+
+
+def _source_order(owner: "MixedPlotMixin", kind: str, key: Any) -> tuple[str, str]:
+    if owner.is_primary(kind, key):
+        return "x", "y"
+    item = (owner.lines if kind == "trace" else owner.heatmaps)[key]
+    return item.source_axis_order() or ("x", "y")
 
 
 def _remaining_datasets(
-    owner: Any, selected: list[tuple[str, Any]],
+    owner: "MixedPlotMixin", selected: Collection[PlotEntry],
 ) -> list[_DatasetAppearance]:
     datasets = []
-    for kind, key in owner._plot_item_order:
+    for kind, key in owner.plot_item_order:
         if (kind, key) in selected:
             continue
-        if kind == "trace":
-            item = owner.lines[key]
-            style = deepcopy(owner._ensure_trace_styles()[key])
-            is_primary = item is owner.__dict__.get("line")
-            order = ("x", "y") if is_primary else item.source_axis_order() or ("x", "y")
-            plan = DropAxisPlan(order, style.x_axis, style.y_axis, ())
-            datasets.append(_DatasetAppearance(kind, key, owner if is_primary else item.from_win, plan, style))
-        else:
-            item = owner.heatmaps[key]
-            sides = owner._heatmap_axis_sides(item)
-            order = ("x", "y") if item is owner else item.source_axis_order() or ("x", "y")
-            plan = DropAxisPlan(order, sides[0], sides[1], (), getattr(item, "colour_unit_override", None))
-            datasets.append(_DatasetAppearance(
-                kind, key, owner if item is owner else item.from_win, plan,
-                opacity=owner._heatmap_opacity(item), visible=owner._heatmap_is_visible(item),
-            ))
+        style = owner.dataset_style(kind, key)
+        override = getattr(owner.heatmaps[key], "colour_unit_override", None) if kind == "heatmap" else None
+        plan = DropAxisPlan(_source_order(owner, kind, key), style.x_axis, style.y_axis, (), override)
+        datasets.append(_DatasetAppearance(kind, key, owner.plot_source(kind, key), plan, style))
     return datasets
 
 
@@ -68,26 +65,6 @@ def source_promotion_operation_error(
     return None
 
 
-def _copy_view(owner: Any, replacement: Any) -> None:
-    for axis in ("x", "y", "x2", "y2"):
-        if not replacement._axis_scale_axis_is_used(axis):
-            continue
-        old = owner._axis_scale_viewbox(axis)
-        new = replacement._axis_scale_viewbox(axis)
-        dimension = 0 if axis in ("x", "x2") else 1
-        replacement._axis_scale_log_toggled(axis, owner._axis_scale_log_mode(axis))
-        new.setRange(**{"xRange" if dimension == 0 else "yRange": old.viewRange()[dimension]}, padding=0)
-        new.enableAutoRange(dimension, old.state["autoRange"][dimension])
-        new.state["autoVisibleOnly"][dimension] = old.state["autoVisibleOnly"][dimension]
-        new.setMouseEnabled(**{"x" if dimension == 0 else "y": old.state["mouseEnabled"][dimension]})
-        if dimension == 0:
-            new.invertX(old.state["xInverted"])
-        else:
-            new.invertY(old.state["yInverted"])
-        if owner._axis_scale_axis_is_used(axis):
-            replacement._apply_range_link(axis, owner._range_link(axis))
-    replacement._axis_scale_custom_auto_axes = set(owner._axis_scale_custom_auto_axes)
-    replacement._axis_range_states = dict(owner._axis_range_states)
 
 
 def _copy_window_layout(owner: Any, replacement: Any) -> None:
@@ -106,18 +83,29 @@ def can_promote_plot_source(source: Any) -> bool:
             and not getattr(source, "_requires_volume_source", False))
 
 
-def _promotion_primary(datasets: list[_DatasetAppearance]) -> _DatasetAppearance:
-    """Validate the surviving source before constructing a replacement."""
-    # Cuts have their own linked controls and cannot host a mixed plot. Keep
-    # their overlays in place while choosing the bottom eligible full source.
-    primary = next((dataset for dataset in reversed(datasets)
-                    if can_promote_plot_source(dataset.source)), None)
-    if primary is None:
-        raise ValueError("Keep a full line or heatmap dataset in this plot; cuts cannot be its primary source.")
-    operation_error = source_promotion_operation_error(primary.source, primary.plan.axis_order)
-    if operation_error:
-        raise ValueError(operation_error)
-    return primary
+@dataclass(frozen=True, slots=True)
+class RemovalPlan:
+    replacement: PlotEntry | None = None
+    error: str | None = None
+
+
+def plan_removal(owner: "MixedPlotMixin", selected: Collection[PlotEntry]) -> RemovalPlan:
+    """Use the bottom full source. Never silently bypass incompatible operations."""
+    removed = set(selected)
+    if not removed or not removed <= set(owner.plot_item_order):
+        return RemovalPlan(error="Select a dataset in this plot to remove it.")
+    if len(removed) == len(owner.plot_item_order):
+        return RemovalPlan(error="Keep at least one dataset in this plot.")
+    if not any(owner.is_primary(*entry) for entry in removed):
+        return RemovalPlan()
+    for entry in reversed(owner.plot_item_order):
+        if entry in removed:
+            continue
+        source = owner.plot_source(*entry)
+        if can_promote_plot_source(source):
+            error = source_promotion_operation_error(source, _source_order(owner, *entry))
+            return RemovalPlan(entry, error)
+    return RemovalPlan(error="Keep a full line or heatmap dataset in this plot; cuts cannot be its primary source.")
 
 
 def _restore_source_controls(replacement: Any, primary: _DatasetAppearance) -> None:
@@ -141,30 +129,22 @@ def _restore_datasets(
     primary: _DatasetAppearance,
 ) -> None:
     """Rebuild retained layers from bottom to top, keeping their appearance."""
-    remapped_order: list[tuple[str, Any]] = []
+    remapped_order: list[PlotEntry] = []
     for dataset in reversed(datasets):
+        key = dataset.key
         if dataset is primary:
             key = replacement.label if dataset.kind == "trace" else replacement._primary_heatmap_key
-            item = replacement.line if dataset.kind == "trace" else replacement
+        elif dataset.kind == "trace":
+            replacement.add_preview_trace(dataset.source, dataset.plan)
+            key = replacement._window_trace_key(dataset.source)
         else:
-            key = dataset.key
-            if dataset.kind == "trace":
-                replacement.add_preview_trace(dataset.source, dataset.plan)
-                key = replacement._window_trace_key(dataset.source)
-                item = replacement.lines[key]
-            else:
-                replacement.add_heatmap(dataset.source, axis_plan=dataset.plan)
-                item = replacement.heatmaps[key]
-        if dataset.kind == "trace":
-            replacement._ensure_trace_styles()[key] = dataset.style
-            replacement._apply_trace_style(key, item)
+            replacement.add_heatmap(dataset.source, axis_plan=dataset.plan)
+        if isinstance(dataset.style, TraceStyle):
+            replacement.set_trace_style(key, dataset.style)
         else:
-            replacement._set_layer_axes(item, dataset.plan.x_side, dataset.plan.y_side)
-            replacement._set_layer_opacity(item, dataset.opacity)
-            replacement._set_layer_visibility(item, dataset.visible)
-        remapped_order.insert(0, (dataset.kind, key))
-    replacement._plot_item_order = remapped_order
-    replacement._sync_plot_item_order()
+            replacement.set_heatmap_style(key, dataset.style)
+        remapped_order.append((dataset.kind, key))
+    replacement.set_plot_item_order(remapped_order[::-1])
 
 
 def _restore_display(owner: Any, replacement: Any) -> None:
@@ -185,18 +165,7 @@ def _restore_display(owner: Any, replacement: Any) -> None:
             "autoAlphaCheck", "xGridCheck", "yGridCheck",
             ):
         getattr(replacement.plot.ctrl, name).setChecked(getattr(owner.plot.ctrl, name).isChecked())
-    if "_colorbar_colormap_name" in owner.__dict__:
-        replacement._colorbar_colormap_name = owner._colorbar_colormap_name
-        bar = replacement.__dict__.get("bar")
-        if bar is not None:
-            bar.setColorMap(replacement._colorbar_colormap())
-    _copy_view(owner, replacement)
-    if all("colorbar_range_entry" in win.__dict__ for win in (owner, replacement)):
-        # The new primary can have a different dimensionality. Transfer the
-        # shared colour settings, leaving the new source's own volume scope.
-        colour = ColorbarScaleDialogMixin._capture_colour_range_settings(owner)
-        ColorbarScaleDialogMixin._restore_colour_range_settings(replacement, colour)
-    replacement._sync_heatmap_colorbar_items(rescale=True)
+    replacement.inherit_plot_display(owner)
     # Rebuild averages only after the surviving curves have their final
     # mapping and viewport; never transfer the old generated average.
     replacement.plot.ctrl.averageGroup.setChecked(owner.plot.ctrl.averageGroup.isChecked())
@@ -207,7 +176,7 @@ def _restore_display(owner: Any, replacement: Any) -> None:
 
 
 def promote_plot_source(
-    main: Any, owner: Any, selected: list[tuple[str, Any]], *, volume=None,
+    main: Any, owner: Any, selected: list[PlotEntry], *, volume=None,
 ) -> Any:
     """Rebuild the source-specific controls and release the old plot owner.
 
@@ -217,7 +186,14 @@ def promote_plot_source(
     overlays. Removing it promotes an ordinary source, removing slice controls.
     """
     datasets = _remaining_datasets(owner, selected)
-    primary = _promotion_primary(datasets) if volume is None else None
+    primary = None
+    if volume is None:
+        removal = plan_removal(owner, selected)
+        if removal.error:
+            raise ValueError(removal.error)
+        if removal.replacement is None:
+            raise ValueError("Select the primary dataset to replace its source.")
+        primary = next(item for item in datasets if (item.kind, item.key) == removal.replacement)
     source = primary.source if primary is not None else None
     dialog = owner.__dict__.get("_plot_appearance_dialog")
     show_dialog = dialog is not None and dialog.isVisible()
@@ -250,7 +226,7 @@ def promote_plot_source(
                 return None
             primary = _DatasetAppearance(
                 "heatmap", replacement._primary_heatmap_key, replacement, plan,
-                opacity=DEFAULT_OVERLAY_OPACITY,
+                HeatmapStyle(plan.x_side, plan.y_side, DEFAULT_OVERLAY_OPACITY, True),
             )
             datasets.insert(0, primary)
         assert primary is not None
@@ -282,6 +258,5 @@ def promote_plot_source(
         owner.deleteLater()
     replacement.show()
     if show_dialog:
-        replacement.open_plot_appearance_dialog()
-        replacement._plot_appearance_dialog.restoreGeometry(dialog_geometry)
+        replacement.open_plot_appearance_dialog().restoreGeometry(dialog_geometry)
     return replacement

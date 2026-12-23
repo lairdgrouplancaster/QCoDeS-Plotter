@@ -489,8 +489,15 @@ rules, including selected-filter precedence, without Qt or filesystem access.
 `_export_paths.py` resolves the name before approving its destination and retains
 all publication protections.
 
-`_plot_source_promotion.py` validates the surviving primary source and restores
-its controls, retained datasets, then rendering settings through named phases.
+`_plot_source_promotion.py` owns `plan_removal`. The settings dialogue checks
+the entire pending selection, including hidden previews, for both its Remove
+button and its explanation. The window checks again on removal and promotion
+revalidates before constructing a replacement. The bottom surviving full
+source takes over. Cuts can stay as overlays, and a transposed line with
+active operations blocks promotion rather than changing their input axis.
+The replacement restores source controls, retained datasets, then rendering
+settings. The axis owner supplies displayed ranges and links. Colour transfer
+uses the shared range and filters without copying the old volume scope.
 The outer operation retains replacement-window ownership and rollback. Restore
 averages after layer mappings and viewport, and trace limits after averages.
 Adding a 3D dataset uses the same transaction to rebuild the composition with
@@ -539,9 +546,18 @@ readout, and snap marker display.
 owns secondary trace controls, added-trace refresh handling, right-axis viewbox
 synchronization, and cleanup of hidden trace windows.
 
-`_plot_appearance.py` shares the row-order calculation used by trace, heatmap,
-and mixed appearance dialogs. Each dialog still owns registry mutation and its
-refresh policy. `_plot_drop_axes.py` uses named axis identities and candidate
+`_mixed_plots.py` owns primary identification, source lookup and the immutable
+front-to-back `plot_item_order`. New datasets appear at the front. Reordering,
+restoration and promotion use `set_plot_item_order` to install both renderer
+registries before synchronising drawing layers, axis labels and the colour bar.
+`_plot_appearance.py` shares row movement and permutation validation with
+standalone editors. The trace and heatmap owners provide detached style
+values and apply edits to their own renderers. The dialogue retains an opening
+`PlotAppearance` and previews removals by changing visibility. Cancel removes
+additions and restores styles and order before linked axis settings. Deferred
+additions check the original edit session's cancellation decision.
+
+`_plot_drop_axes.py` uses named axis identities and candidate
 priorities to select compatible axes before mutating the target plot.
 
 `_axis_edit_session.py` keeps the opening axis settings and the edits owned

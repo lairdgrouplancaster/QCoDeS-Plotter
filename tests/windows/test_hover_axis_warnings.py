@@ -45,7 +45,8 @@ def _metadata_host(
         key: SimpleNamespace(x_axis=sides[0], y_axis=sides[1])
         for key, sides in (("main", main_sides), ("incoming", incoming_sides))
     }
-    host._ensure_trace_styles = lambda: styles
+    host.trace_style = styles.__getitem__
+    host.plot_source = lambda kind, key: host if key == "main" else incoming
     host._trace_axis_parameter = lambda item, axis: item.axis_param[axis]
     return host
 

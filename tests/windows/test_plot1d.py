@@ -15,6 +15,7 @@ from qplot.windows._plot1d_snap import _nearest_trace_sample
 from qplot.windows._plot1d_traces import (
     TRACE_COLOR_PALETTE,
     Plot1DTraceMixin,
+    TraceStyle,
     _TraceAppearanceDialog,
 )
 from qplot.windows._plot_axis_scaling import PlotAxisScalingMixin
@@ -1764,7 +1765,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             secondary_label = "secondary"
             secondary_line = pg.PlotDataItem()
             secondary_picker = picker_1d(host, host.config, [secondary_label])
-            secondary_style = host._TraceStyle(
+            secondary_style = TraceStyle(
                 line_color="#654321",
                 line_width=4.5,
                 line_style="Dot",
@@ -1851,8 +1852,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             secondary.from_win = Source()
             host.lines = {host.label: host.line, secondary_key: secondary}
             host._trace_styles = {
-                host.label: host._TraceStyle(),
-                secondary_key: host._TraceStyle(),
+                host.label: TraceStyle(),
+                secondary_key: TraceStyle(),
                 }
 
             host._install_trace_appearance_click_handler(secondary_key, secondary)
@@ -1891,7 +1892,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             host.line = pg.PlotDataItem()
             host.lines = {host.label: host.line}
             host._trace_styles = {
-                host.label: host._TraceStyle(line_color="#d62728", markers_enabled=True, markers_size=6.0)
+                host.label: TraceStyle(line_color="#d62728", markers_enabled=True, markers_size=6.0)
                 }
 
             dialog = _TraceAppearanceDialog(host)
@@ -2393,7 +2394,7 @@ class SnapToTraceTestCase(unittest.TestCase):
                 "trace c": Line(source),
             }
             host._trace_styles = {
-                label: host._TraceStyle(order=-1)
+                label: TraceStyle(order=-1)
                 for label in host.lines
                 }
 
