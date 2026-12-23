@@ -1237,6 +1237,10 @@ Plot CSV values are captured from the plot after the destination is chosen;
 later refreshes do not change the queued export. No plot CSV mode reads fresh
 database data. Use the main-window CSV action for raw measurements.
 
+If an operation is interrupted before drawing, the previous plot retains
+its values, labels and units. The Operations panel can still show your
+requested change. Retry the update and check the axes before exporting.
+
 Plot windows can export plot images and data through **File → Export figure or plot data…**
 or `Ctrl+E` (`Cmd+E` on macOS). On the **Figure** tab, choose **PNG image**,
 **SVG**, or **Plot-sized PDF**. Each format retains its settings when you switch

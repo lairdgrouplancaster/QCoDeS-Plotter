@@ -494,7 +494,10 @@ Volume and frozen snapshots extend the record with colour state and frozen
 operation metadata respectively. Volume mode controls and the replacement
 range scan follow a committed change of units.
 Source rejection restores the plot fields and conditionally restores shared
-cache slots, preserving any newer cache publication. Rendering failure instead
+cache slots, preserving any newer cache publication. Once a candidate has
+started updating labels, rollback also rebuilds the Qt axis labels, cursor
+context and complex-axis controls from the restored samples. This includes
+interruption before the concrete renderer starts. Rendering failure instead
 retains valid shared cache data, restores plot fields and leaves the display
 retryable. The Qt adapter clears the incomplete renderer and presents the error.
 A nested newer publication replaces the record; older callbacks cannot commit,

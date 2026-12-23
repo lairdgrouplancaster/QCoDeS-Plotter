@@ -271,6 +271,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _restore_display_labels(self) -> None:
         if "axis_param" in self.__dict__:
             self._set_param_axis_labels()
+            self._update_coordinate_context()
         if "complex_samples" in self.__dict__ and self.complex_samples is not None:
             sync_complex_axes(self)
 
@@ -278,7 +279,12 @@ class PlotRefreshMixin(_PlotRefreshBase):
         self._publication_owner().record_cache(worker)
 
     def _rollback_refresh_publication(self, worker: Any) -> None:
-        self._publication_owner().rollback(worker, self._refresh_controller().worker, self.__dict__)
+        # A label or cursor callback may abort after the new units have
+        # reached Qt, even before the concrete renderer starts drawing.
+        labels_staged = not self._display_stable
+        if self._publication_owner().rollback(worker, self._refresh_controller().worker, self.__dict__):
+            if labels_staged:
+                self._restore_display_labels()
 
     def _refresh_publication_source_is_current(
             self,
@@ -299,9 +305,10 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if self._source_database_matches_key():
             return True
         self._rollback_refresh_publication(worker)
-        if callable(clear_display):
+        if worker is controller.worker and callable(clear_display):
             clear_display()
-        self._source_database_is_current()
+        if worker is controller.worker:
+            self._source_database_is_current()
         return False
 
 
