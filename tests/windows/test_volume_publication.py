@@ -7,6 +7,7 @@ from pyqtgraph.exporters import CSVExporter
 from qplot.windows._plot_csv_selection import configure_csv_measurements
 from qplot.windows._plot_drop_axes import plan_drop_axes
 from qplot.windows._plot_publication import PublicationOutcome
+from qplot.windows._plot_refresh_ui import PlotRefreshUi
 from tests.support.windows.plot3d import build_mixed_volume, build_volume, loaded
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
@@ -186,9 +187,18 @@ def overlaid_cut(tmp_path, main):
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
-def test_retained_cut_can_reorient_after_its_window_closes(overlaid_cut):
+@pytest.mark.parametrize("startup_failed", [False, True])
+def test_retained_cut_can_reorient_after_its_window_closes(overlaid_cut, monkeypatch, startup_failed):
     _volume, cut, host, overlay, _exporter = overlaid_cut
     x, y = overlay.getOriginalDataset()
+    if startup_failed:
+        def fail_startup(_ui, _request):
+            raise RuntimeError("cut loader unavailable")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(PlotRefreshUi, "create_worker", fail_startup)
+            assert not cut.load_data()
+        assert cut.plot_retry_required
     assert cut.close()
     host.set_plot_axes_swapped(True)
     np.testing.assert_array_equal(overlay.getOriginalDataset()[0], y)

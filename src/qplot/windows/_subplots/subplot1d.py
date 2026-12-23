@@ -133,9 +133,6 @@ class subplot1d(NativePlotDataItem):
             self.setData(x=[], y=[])
             return
 
-        # A failed line loader can leave its parameters unpopulated.
-        if isinstance(from_win, PlotRefreshMixin) and from_win.plot_retry_required:
-            return
         if overlay_waiting_for_worker(from_win, source_ready=source_ready):
             if self._source_update_signal is None:
                 from_win.end_wait.connect(self.call_update)
@@ -239,7 +236,13 @@ class subplot1d(NativePlotDataItem):
             self._disconnect_pending_update()
             return
 
-        x, y = (self.from_win.axis_data[axis] for axis in choose_from)
+        # A first load can fail before either axis exists. A later failure
+        # leaves the accepted samples available for a host axis swap.
+        axes = getattr(self.from_win, "axis_data", None)
+        if axes is None or not all(axis in axes for axis in choose_from):
+            self._disconnect_pending_update()
+            return
+        x, y = (axes[axis] for axis in choose_from)
         source_params = getattr(self.from_win, "axis_param", {})
         previous_params, previous_cut = self.axis_param, self._cut_csv_metadata
         cut = getattr(self.from_win, "cut_csv_metadata", None)
