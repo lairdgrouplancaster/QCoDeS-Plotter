@@ -300,3 +300,16 @@ def test_plot_preview_rechecks_source_before_publishing():
     ):
         PlotActionsMixin._publish_displayed_plot_preview(window, plot, worker)
     assert len(published) == 2
+
+
+def test_reused_plot_preview_keeps_even_a_single_skipped_gap():
+    x = np.r_[np.arange(500.), 750., np.arange(1000., 1500.)]
+    y = x.copy()
+    y[500] = np.nan
+    preview = render_displayed_plot_preview(
+        SimpleNamespace(axis_data={"x": x, "y": y}),
+        SimpleNamespace(name="signal", depends_on_=("x",)),
+        64,
+    )
+    image = preview["image"]
+    assert image.pixelColor(32, 32) == image.pixelColor(0, 0)

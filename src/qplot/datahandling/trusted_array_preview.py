@@ -9,6 +9,7 @@ import numpy as np
 
 from qplot.datahandling.complex_data import project_complex
 from qplot.tools.plot_tools import _fraction_as_extended_float
+from qplot.tools.preview_raster import sampled_line_indices
 from qplot.tools.sample_statistics import finite_mean
 
 from ._numeric_arrays import read_npy_header
@@ -167,15 +168,14 @@ def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
             if complex_grid:
                 pair = values[-2:]
                 values = (*values[:-2], pair if None not in pair else None)
-            if all(value is not None for value in values[:-1]):
+            if len(dependencies) == 1 or all(value is not None for value in values[:-1]):
                 points.append(values)
     if not points:
         raise _UnsupportedNumericData("No bounded numeric array samples are available.")
     if len(dependencies) == 1:
-        # Keep both endpoints while limiting the ordinary line renderer's input.
-        selected = np.linspace(0, len(points) - 1,
-                               min(len(points), TRUSTED_DERIVED_MAX_SAMPLE_ROWS), dtype=int)
-        pairs = [points[index] for index in selected if all(value is not None for value in points[index])]
+        valid = np.fromiter((None not in point for point in points), dtype=bool)
+        selected = sampled_line_indices(valid, TRUSTED_DERIVED_MAX_SAMPLE_ROWS)
+        pairs = [points[index] for index in selected]
         rgba, count = _render_line_points(pairs, width, height, check)
         return rgba, count, complex_mode if complex_measurement else None
 

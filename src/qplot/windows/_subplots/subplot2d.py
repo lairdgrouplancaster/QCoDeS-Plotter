@@ -226,7 +226,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         Create the cut renderer before setup submits the initial data read.
 
         """
-        self.line = NativePlotDataItem(connect="all")
+        self.line = NativePlotDataItem(connect="finite")
         self.plot.addItem(self.line)
         self._install_axis_scale_trace_handler(self.line)
 

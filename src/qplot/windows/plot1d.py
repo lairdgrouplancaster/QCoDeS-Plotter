@@ -59,7 +59,7 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
 
         """
         
-        self.line = NativePlotDataItem(connect="all")
+        self.line = NativePlotDataItem(connect="finite")
         self.plot.addItem(self.line)
         self._register_main_line()
 

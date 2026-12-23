@@ -184,3 +184,12 @@ def test_overflow_in_a_requested_crop_cannot_silently_expand_the_selection():
     processing = processor(dimensions=2, heatmap_axis_ranges={"x": (0, 10**400)})
     with pytest.raises(OverflowError):
         processing.selected_heatmap_ranges()
+
+
+def test_detail_singleton_uses_query_width_in_physical_units():
+    bounds = {"x": (4.65e-15, 5.35e-15), "y": (0., 3.)}
+    arrays = {"x": np.full(3, 5e-15), "y": np.arange(3.), "signal": np.arange(3.)}
+    result = processor(dimensions=2, heatmap_axis_ranges=bounds).process(
+        PlotProcessingInput(arrays, {"signal": 3})
+    )
+    assert result.heatmap_singleton_spans[0] == bounds["x"][1] - bounds["x"][0]

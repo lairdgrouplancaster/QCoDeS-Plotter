@@ -129,3 +129,12 @@ def test_cut_empty_and_nonfinite_cursor(heatmap_cut, x, expected):
     assert_toolbar_index(cut, 2, expected)
     assert cut._nearest_1d_array_index(float("nan")) is None
     assert cut._nearest_1d_array_index(float("inf")) is None
+
+
+def test_cut_keeps_a_break_at_missing_cells(heatmap_cut):
+    _, cut = heatmap_cut
+    cut.line.setData(x=np.arange(6.), y=np.array([1., 2., np.nan, np.nan, 5., 6.]))
+    assert cut.line.curve.opts["connect"] == "finite"
+    # No stroke crosses the central missing interval.
+    path = cut.line.curve.getPath()
+    assert path.toSubpathPolygons() and len(path.toSubpathPolygons()) == 2

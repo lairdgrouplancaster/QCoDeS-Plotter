@@ -77,6 +77,7 @@ class subplot1d(NativePlotDataItem):
     Class for handling secondary line plots on plot1d
     """
     def __init__(self, parent, from_win, *args, axis_order=None, **kargs):
+        kargs.setdefault("connect", "finite")
         super().__init__(*args, **kargs)
         
         self.label = from_win.label

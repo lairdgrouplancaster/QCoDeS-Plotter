@@ -210,9 +210,7 @@ class PlotProcessor:
             values = self._prepare_complex_heatmap(data, values, acquired)
         self.loaded_point_count = int(np.count_nonzero(acquired))
         if len(self.param.depends_on_) == 1:
-            self.axis_data, self.axis_param = self.for_1d(
-                data, acquired & ~numeric_isnan(values)
-            )
+            self.axis_data, self.axis_param = self.for_1d(data, acquired)
         elif len(values.shape) == 2:
             self.axis_data, self.axis_param, self.dataGrid = self.for_shaped_2d(
                 data, values, acquired=acquired
@@ -456,6 +454,17 @@ class PlotProcessor:
         if x_data.size == 0 or y_data.size == 0 or data_grid.size == 0:
             return
 
+        if self.heatmap_axis_ranges and self.heatmap_downsample_info is None:
+            # An isolated detail sample has no visible neighbours to infer
+            # its width from. Use the requested footprint in the same units.
+            def detail_width(axis, values, original):
+                limits = axis_bounds(self.heatmap_axis_ranges, axis)
+                return limits[1] - limits[0] if limits and values.size == 1 else original
+
+            self.heatmap_singleton_spans = (
+                detail_width("x", x_data, self.heatmap_singleton_spans[0]),
+                detail_width("y", y_data, self.heatmap_singleton_spans[1]),
+            )
         x_data, y_data, data_grid = canonicalize_heatmap_data(
             x_data,
             y_data,
@@ -1086,11 +1095,7 @@ class PlotProcessor:
             values = complex_values(data[self.param.name], check=self._check_cancelled)
             if setpoints.shape != values.shape:
                 raise ValueError("1D setpoint and measurement shapes do not match")
-            valid = (
-                np.asarray(valid_rows)
-                & numeric_isfinite(setpoints)
-                & np.isfinite(values)
-            )
+            valid = np.asarray(valid_rows)
             setpoints, values = setpoints[valid].ravel(), values[valid].ravel()
             mode = getattr(self, "complex_mode", "magnitude")
             self.complex_samples = ComplexSamples(
@@ -1122,9 +1127,8 @@ class PlotProcessor:
         y_values = self._real_line_values(data[y_name], y_name)
         if x_values.shape != y_values.shape:
             raise ValueError("1D setpoint and measurement shapes do not match")
-        valid_rows = (
-            np.asarray(valid_rows) & ~numeric_isnan(x_values) & ~numeric_isnan(y_values)
-        )
+        # Only planned padding is absent. Recorded non-finite samples
+        # separate acquisitions for rendering, transforms and export.
         axis_data["x"] = x_values[valid_rows].reshape(-1)
         self._check_cancelled()
         axis_param["x"] = self.param_dict[x_name]

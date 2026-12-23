@@ -142,7 +142,7 @@ def display_grid(grid, size, *, x=None, y=None) -> np.ndarray:
             owner, containing = _pixel_mapping(geometry, size)
         totals = _reduce_pixels(totals, owner, containing, size, axis)
         counts = _reduce_pixels(counts, owner, containing, size, axis)
-    if totals is None:
+    if totals is None or counts is None:
         return grid
     return np.divide(totals, counts, out=np.full_like(totals, np.nan), where=counts > 0)
 
@@ -293,6 +293,20 @@ def viridis_rgb_grid(values) -> np.ndarray:
 def means_need_relative_precision(low: int | float, high: int | float) -> bool:
     """Preserve exact means when rounding a float can cost a colour step."""
     return high - low <= len(_VIRIDIS_TABLE) * math.ulp(max(abs(low), abs(high)))
+
+
+def sampled_line_indices(valid: np.ndarray, limit: int) -> np.ndarray:
+    """Keep a break for each sampled interval containing invalid readings."""
+    if len(valid) <= limit:
+        return np.arange(len(valid))
+    indices = np.linspace(0, len(valid) - 1, limit, dtype=np.intp)
+    if valid.all():
+        return indices
+    # Include one invalid marker even when regular sampling skips a gap.
+    invalid = np.flatnonzero(~valid)
+    intervals = np.searchsorted(indices, invalid)
+    first = np.r_[True, intervals[1:] != intervals[:-1]]
+    return np.union1d(indices, invalid[first])
 
 
 def preview_values(values) -> np.ndarray:
