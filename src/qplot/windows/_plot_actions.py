@@ -649,6 +649,7 @@ class PlotActionsMixin(_PlotActionsBase):
             dataset_key: DatasetKey | None = None,
             sweep_source=None,
             place: Callable[[object, plotWidget], None] = place_plot_window,
+            launch_current: Callable[[], bool] | None = None,
             **kargs,
             ):
         """
@@ -765,6 +766,10 @@ class PlotActionsMixin(_PlotActionsBase):
                             win.remove_sweep.connect(item.remove_sweep)
                             item.sweep_moved.connect(win.update_sweep_line)
                             break
+                # Initialisation can enter Qt callbacks before this window
+                # is visible to Close All. Roll back its provisional handle.
+                if launch_current is not None and not launch_current():
+                    raise InterruptedError("Plot launch was superseded.")
                 self._ensure_bound_plot_dataset_key_can_be_read(dataset_key)
                 win.closed.connect(self.onClose)
         except Exception:
@@ -786,6 +791,8 @@ class PlotActionsMixin(_PlotActionsBase):
             if show:
                 win.update_theme(self.config)
                 place(self, win)
+                if win not in self.windows:
+                    return
                 win.show()
                 from ._desktop_prompt import schedule_first_launch_invitation
 
@@ -879,7 +886,7 @@ class PlotActionsMixin(_PlotActionsBase):
             self.show_status("Select a run before plotting all measurements.", 5000)
             return
 
-        self.openPlot(guid)
+        self.openPlot()
 
 
     @QtCore.pyqtSlot()
@@ -1122,15 +1129,29 @@ class PlotActionsMixin(_PlotActionsBase):
             self.show_status("Select a run before opening plots.", 5000)
             return
 
-        self.show_status("Opening plots...", 0)
-
+        # Only implicit targets follow the selection. Explicit GUIDs and
+        # retained keys survive unrelated row changes, including auto-plot.
+        target_generation = None if guid else selection.target_generation
+        launch_generation = self.plot_launches.generation
+        reader = self.committed_reader
         if isinstance(guid, DatasetKey):
             dataset_key = guid
-            guid = dataset_key.guid
         else:
             target_guid = guid or selected_guid
             assert target_guid is not None
             dataset_key = self._current_dataset_key(target_guid)
+
+        def current() -> bool:
+            return (
+                launch_generation == self.plot_launches.generation
+                and (target_generation is None or selection.target_generation == target_generation)
+                and (retained_dataset_key or reader is self.committed_reader)
+                and self.run_action_allowed(target_path, notify=False)
+            )
+
+        self.show_status("Opening plots...", 0)
+        if not current():
+            return
 
         loaded_by_open_plot = False
         try:
@@ -1168,6 +1189,8 @@ class PlotActionsMixin(_PlotActionsBase):
                     ds,
                     context="Unused plot dataset cleanup failed",
                 )
+            if not current():
+                return
             log_exception("Plot run load failed", err, __name__)
             self.show_error("Run Load Failed", "Could not load the selected run.", str(err))
             return
@@ -1176,10 +1199,14 @@ class PlotActionsMixin(_PlotActionsBase):
         skipped = 0
         unsupported = []
         try:
+            if not current():
+                return
             if not params:
                 params = ds.get_parameters()
 
             for param in params:
+                if not current():
+                    return
                 if param.depends_on == "":
                     continue
 
@@ -1210,10 +1237,15 @@ class PlotActionsMixin(_PlotActionsBase):
                     refrate=refresh_interval_value(self.spinBox),
                     show=show,
                     dataset_key=dataset_key,
+                    launch_current=current,
                 )
                 opened += 1
 
+            if not current():
+                return
             self.post_admin()
+            if not current():
+                return
 
             if opened and show:
                 preview = getattr(getattr(self, "infoBox", None), "preview", None)
@@ -1235,6 +1267,8 @@ class PlotActionsMixin(_PlotActionsBase):
                 self.show_status("No plottable parameters found for this run.", 5000)
 
         except Exception as err:
+            if not current():
+                return
             log_exception("Plot open failed", err, __name__)
             self.show_error("Plot Open Failed", "Could not open plot windows.", str(err))
         finally:

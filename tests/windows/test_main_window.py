@@ -1093,7 +1093,8 @@ class OpenPlotDatasetOwnershipTestCase(unittest.TestCase):
         dataset_key = harness._current_dataset_key(dataset.guid)
         opened = []
 
-        def open_volume(widget, opened_dataset, opened_param, **kwargs):
+        def open_volume(widget, opened_dataset, opened_param, *, launch_current, **kwargs):
+            self.assertTrue(launch_current())
             opened.append((widget, opened_dataset, opened_param, kwargs))
             harness.dataset_holder.retain(dataset_key, opened_dataset)
 

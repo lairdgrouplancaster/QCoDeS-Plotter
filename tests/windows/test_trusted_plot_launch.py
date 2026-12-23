@@ -630,3 +630,50 @@ def test_nested_callback_cannot_revive_a_retired_launch(
     # Auto-plot targets an explicit run independently of the row selection.
     assert len(window.windows) == int(automatic and interrupt == "reselect")
     assert not errors
+
+
+@pytest.mark.parametrize("stage", ["feedback", "construction"])
+@pytest.mark.parametrize("interrupt", ["close", "reselect"])
+def test_retirement_during_synchronous_launch_cannot_publish(
+        tmp_path, monkeypatch, auto_plot_window, interrupt, stage):
+    from qplot.windows.plot1d import plot1d
+
+    window, errors = auto_plot_window
+    path = tmp_path / "nested.db"
+    _, other, _ = make_run(path, dimensions=1)
+    run_id, guid, _ = make_run(path, dimensions=1)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
+    window.monitor.stop()
+    interrupted = []
+
+    def retire():
+        interrupted.append(stage)
+        if interrupt == "close":
+            window.closeAll()
+        else:
+            window.updateSelected(other)
+            window.updateSelected(guid)
+
+    show_status = window.show_status
+    initialise = plot1d.initialize_plot_window
+
+    def feedback(message, timeout=5000):
+        show_status(message, timeout)
+        if message == "Opening plots...":
+            retire()
+
+    def construction(plot):
+        initialise(plot)
+        retire()
+
+    if stage == "feedback":
+        monkeypatch.setattr(window, "show_status", feedback)
+    else:
+        monkeypatch.setattr(plot1d, "initialize_plot_window", construction)
+    window.openRun()
+    wait_for(lambda: interrupted)
+    assert not window.windows
+    assert not window.plot_launches.pending
+    assert not window.dataset_holder
+    assert not errors
