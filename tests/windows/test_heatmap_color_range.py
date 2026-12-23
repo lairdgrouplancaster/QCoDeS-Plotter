@@ -78,7 +78,7 @@ def color_plot(tmp_path, monkeypatch, request, no_callback_errors):
         window.openPlot(guid=guid, show=True)
         wait_for(lambda prior_plot_count=prior_plot_count: len(window.windows) > prior_plot_count)
         plot = window.windows[-1]
-        wait_for(lambda: not plot.worker.running and plot._qplot_display_synchronized)
+        wait_for(lambda: not plot.worker.running and plot.display_synchronized)
         plot.monitor.stop()
         yield plot, grid
     finally:
@@ -109,7 +109,7 @@ def test_completed_color_rejection_is_stable_after_due_refresh(color_plot, qappl
     plot, grid = color_plot
     assert_color_error(plot)
     assert not plot.ds.running
-    assert plot._qplot_display_synchronized
+    assert plot.display_synchronized
     assert not plot._refresh_monitor_required()
     finished_worker = plot.worker
     # Deliver the timeout in a subsequent Qt event drain, as can happen in the
@@ -123,8 +123,8 @@ def test_completed_color_rejection_is_stable_after_due_refresh(color_plot, qappl
     np.testing.assert_array_equal(plot.dataGrid, grid)
     plot.refreshWindow(force=True)
     assert plot.worker is not finished_worker
-    wait_for(lambda: not plot.worker.running and plot._qplot_display_synchronized)
-    assert plot._qplot_display_synchronized
+    wait_for(lambda: not plot.worker.running and plot.display_synchronized)
+    assert plot.display_synchronized
     assert_color_error(plot)
     np.testing.assert_array_equal(plot.dataGrid, grid)
 
@@ -187,7 +187,7 @@ def test_live_color_rejection_keeps_polling_and_manual_span_recovers_on_completi
                 wait_for(lambda: not plot.worker.running and hasattr(plot, "dataGrid"))
                 assert_color_error(plot)
             assert plot.ds.running
-            assert not plot._qplot_display_synchronized
+            assert not plot.display_synchronized
             assert plot._refresh_monitor_required()
             assert plot.monitor.isActive()
             first_worker = plot.worker
@@ -217,9 +217,9 @@ def test_live_color_rejection_keeps_polling_and_manual_span_recovers_on_completi
         wait_for(
             lambda: not plot.worker.running
             and not plot.ds.running
-            and plot._qplot_display_synchronized
+            and plot.display_synchronized
         )
-        assert plot._qplot_display_synchronized
+        assert plot.display_synchronized
         assert not plot._refresh_monitor_required()
         plot.monitor.timeout.emit()
         assert not plot.monitor.isActive()

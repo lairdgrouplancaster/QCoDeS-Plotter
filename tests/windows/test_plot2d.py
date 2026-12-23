@@ -709,7 +709,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
 
         self.assertTrue(dataset.completed)
         self.assertFalse(dataset.running)
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.display_synchronized)
         self.assertTrue(window._refresh_monitor_required())
         self.assertFalse(cache_parameter_is_synchronized(dataset.cache, "signal"))
         self.assertEqual(restarts, [0.2])
@@ -727,8 +727,8 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         window._render_heatmap = lambda: None
         plot2d.refreshPlot(window, True, worker=successful_worker)
 
-        self.assertTrue(window._qplot_display_synchronized)
-        self.assertTrue(window._qplot_display_uses_direct_sql)
+        self.assertTrue(window.display_synchronized)
+        self.assertTrue(window.display_uses_direct_sql)
         self.assertFalse(window._refresh_monitor_required())
         self.assertFalse(cache_parameter_is_synchronized(dataset.cache, "signal"))
 

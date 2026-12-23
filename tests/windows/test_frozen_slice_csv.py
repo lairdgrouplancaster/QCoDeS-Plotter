@@ -34,7 +34,7 @@ def signal(field, bias, delay):
 def next_plot(window, action):
     count = len(window.windows)
     action()
-    wait_for(lambda: len(window.windows) == count + 1 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == count + 1 and window.windows[-1].display_synchronized)
     return window.windows[-1]
 
 
@@ -102,7 +102,7 @@ def apply_operation(plot, key):
     option.input.click()
     old = plot.worker
     plot.oper_widget.apply_but.click()
-    wait_for(lambda: plot.worker is not old and plot._qplot_display_synchronized)
+    wait_for(lambda: plot.worker is not old and plot.display_synchronized)
     return option
 
 
@@ -111,7 +111,7 @@ def swap_axes(plot):
     dialog = plot._plot_appearance_dialog
     dialog.swap_axes.click()
     dialog.appearance_buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).click()
-    wait_for(lambda: plot._qplot_display_synchronized and plot.axis_param["x"].name == "bias")
+    wait_for(lambda: plot.display_synchronized and plot.axis_param["x"].name == "bias")
 
 
 def test_slice_csv_keeps_measurement_names_when_provenance_headers_collide(main, tmp_path, monkeypatch):
@@ -198,7 +198,7 @@ def test_frozen_csv_preserves_each_applied_stage_and_ignores_pending_edits(slice
     # Applying the pending removal to the parent must not rewrite the cut.
     old = frozen.worker
     frozen.oper_widget.apply_but.click()
-    wait_for(lambda: frozen.worker is not old and frozen._qplot_display_synchronized)
+    wait_for(lambda: frozen.worker is not old and frozen.display_synchronized)
     assert "frozen_operations" not in dict(frozen._capture_heatmap_csv().constants)
     cut_rows = export_csv(cut, tmp_path / "profile.csv", monkeypatch)
     x, y = tuple(cut_rows[0])[:2]
@@ -287,7 +287,7 @@ def test_selected_overlay_keeps_its_own_csv_metadata_after_adding_volume(main, t
         live.set_marquee_rect(QtCore.QRectF(-3, 1, 6, 8))
         source = next_plot(window, lambda: live.openSweep("mean"))
         assert source.set_plot_axes_swapped(True)
-        wait_for(lambda: source._qplot_display_synchronized and source.axis_param["y"].name == "field")
+        wait_for(lambda: source.display_synchronized and source.axis_param["y"].name == "field")
     else:
         frozen = next_plot(window, live.freeze_slice)
         if kind == "frozen-plane":
@@ -305,11 +305,11 @@ def test_selected_overlay_keeps_its_own_csv_metadata_after_adding_volume(main, t
     combo.setCurrentIndex(next(i for i in range(combo.count()) if (entry := combo.itemData(i))
                                and entry[1].dataset_key.guid == other))
     dialog.add_item_button.click()
-    wait_for(lambda: errors or (dialog.owner is not source and dialog.owner._qplot_display_synchronized))
+    wait_for(lambda: errors or (dialog.owner is not source and dialog.owner.display_synchronized))
     assert not errors
     host = dialog.owner
     dialog.accept()
-    wait_for(lambda: source._closed and host._qplot_display_synchronized)
+    wait_for(lambda: source._closed and host.display_synchronized)
     primary = export_csv(host, tmp_path / "host.csv", monkeypatch, source_guid=other)
     assert {row["run_guid"] for row in primary} == {other}
     assert {"frozen_operations", "cut", "finite_cells"}.isdisjoint(primary[0])
@@ -340,7 +340,7 @@ def test_selected_overlay_keeps_its_own_csv_metadata_after_adding_volume(main, t
     # Only detached plots can take over the window. They must be rebuilt
     # from the snapshot even if the original volume moves to another plane.
     live.select_slice(1)
-    wait_for(lambda: live._qplot_display_synchronized and live.slice_frame.index == 1)
+    wait_for(lambda: live.display_synchronized and live.slice_frame.index == 1)
     dialog = host.open_plot_appearance_dialog()
     dialog.select_heatmap(host._primary_heatmap_key)
     if kind == "mean-cut":
@@ -351,7 +351,7 @@ def test_selected_overlay_keeps_its_own_csv_metadata_after_adding_volume(main, t
         assert dialog.remove_item_button.isEnabled()
         dialog.remove_item_button.click()
         dialog.accept()
-        wait_for(lambda: host not in window.windows and window.windows[-1]._qplot_display_synchronized)
+        wait_for(lambda: host not in window.windows and window.windows[-1].display_synchronized)
         restored = window.windows[-1]
         assert type(restored) is type(source)
         assert export_csv(restored, tmp_path / "restored.csv", monkeypatch) == original

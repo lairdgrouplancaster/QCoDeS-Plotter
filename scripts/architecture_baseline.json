@@ -618,9 +618,6 @@
   "tests/windows/test_color_scale_refresh.py": {
     "test-private-monkeypatch": 1
   },
-  "tests/windows/test_complex_line_data.py": {
-    "test-private-default-lookup": 1
-  },
   "tests/windows/test_complex_volume_arrays.py": {
     "test-private-monkeypatch": 1
   },

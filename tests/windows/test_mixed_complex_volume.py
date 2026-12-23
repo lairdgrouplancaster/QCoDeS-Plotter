@@ -35,10 +35,10 @@ def test_phase_and_original_readings_across_depths(main, tmp_path, mixed_integer
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
-    wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 1 and window.windows[0].display_synchronized)
     plot = window.windows[0]
     plot.openSweep("d")
-    wait_for(lambda: len(window.windows) == 2 and (window.windows[-1]._qplot_display_synchronized or errors))
+    wait_for(lambda: len(window.windows) == 2 and (window.windows[-1].display_synchronized or errors))
     assert not errors
     cut = window.windows[-1]
     assert plot.display_param.unit == cut.display_param.unit == "°"

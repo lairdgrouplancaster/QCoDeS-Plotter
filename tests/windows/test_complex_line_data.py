@@ -100,7 +100,7 @@ def test_complex_measurement_actual_plot_error_export_and_recovery(tmp_path, mon
             assert "complex" in plot._last_error_text.lower()
             assert "not supported" in plot._last_error_text.lower()
             assert "x" in plot._last_error_text
-            assert not plot.__dict__.get("_qplot_display_synchronized", False)
+            assert not plot.display_synchronized
             assert not cache_parameter_is_synchronized(plot.ds.cache, "signal")
             assert "axis_data" not in plot.__dict__
             assert plot.line.getData() == (None, None)
@@ -129,7 +129,7 @@ def test_complex_measurement_actual_plot_error_export_and_recovery(tmp_path, mon
         real_plot = window.windows[-1]
         wait_for(lambda: not real_plot.worker.running)
         real_plot.monitor.stop()
-        assert real_plot._qplot_display_synchronized
+        assert real_plot.display_synchronized
         np.testing.assert_array_equal(real_plot.line.getData()[0], [0, 1, 2])
         np.testing.assert_array_equal(real_plot.line.getData()[1], [4, 5, 6])
         if kind == "signal":
@@ -155,7 +155,7 @@ def test_complex_measurement_actual_plot_error_export_and_recovery(tmp_path, mon
                 wait_for(lambda: not real_plot.worker.running)
                 real_plot.monitor.stop()
                 assert "complex" in real_plot._last_error_text.lower()
-                assert not real_plot._qplot_display_synchronized
+                assert not real_plot.display_synchronized
                 assert not updates
                 assert all(getattr(real_plot, name) is value for name, value in fields.items())
                 current_cache = snapshot_cache_parameter_publication_state(cache, "real_signal")
@@ -168,7 +168,7 @@ def test_complex_measurement_actual_plot_error_export_and_recovery(tmp_path, mon
                 real_plot.refreshWindow(force=True)
                 wait_for(lambda: not real_plot.worker.running)
                 real_plot.monitor.stop()
-                assert real_plot._qplot_display_synchronized
+                assert real_plot.display_synchronized
         assert not uncaught
     finally:
         close_main_window(window)

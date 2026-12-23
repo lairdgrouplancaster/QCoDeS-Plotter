@@ -94,10 +94,10 @@ def test_projection_change_updates_live_cut_but_preserves_frozen_snapshot(main, 
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
-    wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 1 and window.windows[0].display_synchronized)
     volume = window.windows[0]
     volume.freeze_slice()
-    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
     frozen = window.windows[-1]
     for frozen_buffer, live_buffer in (
         (frozen.complex_samples.values, volume.complex_samples.values),
@@ -108,7 +108,7 @@ def test_projection_change_updates_live_cut_but_preserves_frozen_snapshot(main, 
         assert not np.shares_memory(frozen_buffer, live_buffer)
     volume.show_hover_pixel_outline(1, 1)
     volume.openSweep("h")
-    wait_for(lambda: len(window.windows) == 3 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 3 and window.windows[-1].display_synchronized)
     cut = window.windows[-1]
     recorded = np.array([readings[FIELDS[0], BIASES[1], delay] for delay in DELAYS])
     np.testing.assert_array_equal(cut.axis_data["y"], recorded.real)
@@ -159,7 +159,7 @@ def test_failed_projection_keeps_colour_range_and_cuts_on_displayed_component(ma
     wait_for(lambda: volume._range_complete)
     assert tuple(volume.bar.levels()) == (all_values.real.min(), all_values.real.max())
     volume.openSweep("h")
-    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
     cut = window.windows[-1]
     np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], recorded.real)
 
@@ -181,7 +181,7 @@ def check_planes(plot, expected, mode):
     assert (plot.axis_param["x"].name, plot.axis_param["y"].name, plot._depth_name()) == ("delay", "bias", "field")
     for index, field in enumerate(FIELDS):
         plot.select_slice(index)
-        wait_for(lambda field=field: plot._qplot_display_synchronized and plot.slice_frame.depth == field)
+        wait_for(lambda field=field: plot.display_synchronized and plot.slice_frame.depth == field)
         np.testing.assert_array_equal(plot.axis_data["x"], DELAYS)
         np.testing.assert_array_equal(plot.axis_data["y"], BIASES)
         plane = np.array([[expected[field, bias, delay] for delay in DELAYS] for bias in BIASES])
@@ -221,7 +221,7 @@ def test_complex_volume_projection_cursor_and_export(main, tmp_path, monkeypatch
     window.plotRunButton.click()
     wait_for(lambda: len(window.windows) == 1)
     plot = window.windows[0]
-    wait_for(lambda: plot._qplot_display_synchronized or errors)
+    wait_for(lambda: plot.display_synchronized or errors)
     assert not errors
     check_planes(plot, expected, mode)
 
@@ -232,7 +232,7 @@ def test_complex_volume_projection_cursor_and_export(main, tmp_path, monkeypatch
     assert tuple(float(plot.pos_labels[role].text()) for role in ("x", "y", "depth")) == (delay, bias, field)
     assert cursor_value(plot, "z") == value
     next(action for action in plot.vbMenu.actions() if action.text() == cut_action).trigger()
-    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
     cut = window.windows[-1]
     horizontal = cut_action == "Horizontal cut"
     coordinates = DELAYS if horizontal else BIASES
@@ -263,14 +263,14 @@ def test_frozen_complex_cut_cursor_identifies_only_acquired_cells(main, tmp_path
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
-    wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 1 and window.windows[0].display_synchronized)
     live = window.windows[0]
     live.freeze_slice()
-    wait_for(lambda: len(window.windows) == 2 and window.windows[1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 2 and window.windows[1].display_synchronized)
     frozen = window.windows[1]
     if swapped:
         frozen.set_plot_axes_swapped(True)
-        wait_for(lambda: frozen._qplot_display_synchronized and frozen.axis_param["x"].name == "bias")
+        wait_for(lambda: frozen.display_synchronized and frozen.axis_param["x"].name == "bias")
     assert np.isnan(frozen.dataGrid[1, 1])
     fill_key = "fill_below" if swapped else "fill_right"
     options = frozen.oper_widget.list_options
@@ -280,10 +280,10 @@ def test_frozen_complex_cut_cursor_identifies_only_acquired_cells(main, tmp_path
     fill.operation_row.input.setText("1")
     frozen.oper_widget.apply_but.click()
     filled = expected[field, bias, DELAYS[0]].imag
-    wait_for(lambda: frozen._qplot_display_synchronized and frozen.dataGrid[1, 1] == filled)
+    wait_for(lambda: frozen.display_synchronized and frozen.dataGrid[1, 1] == filled)
     frozen.show_hover_pixel_outline(1, 1)
     frozen.openSweep("h" if horizontal else "v")
-    wait_for(lambda: len(window.windows) == 3 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 3 and window.windows[-1].display_synchronized)
     cut = window.windows[-1]
     cut.force_all_axes_autoscale()
     varies_delay = horizontal != swapped
@@ -310,12 +310,12 @@ def test_duplicate_complex_cursor_and_region_mean(main, tmp_path):
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active and window.run_selection.guid == guid)
     window.plotRunButton.click()
-    wait_for(lambda: len(window.windows) == 1 and window.windows[0]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 1 and window.windows[0].display_synchronized)
     live = window.windows[0]
     displayed = (source[field, bias, delay].imag + last.imag) / 2
     assert live.slice_frame.depth == field and live.slice_frame.counts[1, 1] == 2
     live.freeze_slice()
-    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
     frozen = window.windows[-1]
     for parent in (live, frozen):
         assert parent.dataGrid[1, 1] == displayed
@@ -325,7 +325,7 @@ def test_duplicate_complex_cursor_and_region_mean(main, tmp_path):
             hover(parent, delay, bias)
             before = len(window.windows)
             parent.openSweep(kind)
-            wait_for(lambda before=before: len(window.windows) == before + 1 and window.windows[-1]._qplot_display_synchronized)
+            wait_for(lambda before=before: len(window.windows) == before + 1 and window.windows[-1].display_synchronized)
             cut = window.windows[-1]
             coordinate = {"h": delay, "v": bias, "d": field}[kind]
             index, = np.flatnonzero(cut.axis_data["x"] == coordinate)
@@ -336,7 +336,7 @@ def test_duplicate_complex_cursor_and_region_mean(main, tmp_path):
     live.set_marquee_rect(QtCore.QRectF(DELAYS[0], BIASES[0], DELAYS[-1]-DELAYS[0], BIASES[-1]-BIASES[0]))
     before = len(window.windows)
     live.openSweep("mean")
-    wait_for(lambda: len(window.windows) == before + 1 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == before + 1 and window.windows[-1].display_synchronized)
     region = window.windows[-1]
     expected = np.mean([displayed if (b, d) == (bias, delay) else source[field, b, d].imag
                         for b, d in product(BIASES, DELAYS)])

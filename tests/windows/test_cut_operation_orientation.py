@@ -54,7 +54,7 @@ def _transport_volume(path):
 
 
 def _idle(plot):
-    return plot._qplot_display_synchronized and not plot._refresh_controller().busy
+    return plot.display_synchronized and not plot._refresh_controller().busy
 
 
 def _open(window, action):

@@ -44,7 +44,7 @@ def open_volume(window, path, guid):
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active)
     window.openPlot(guid)
-    wait_for(lambda: bool(window.windows) and window.windows[0]._qplot_display_synchronized)
+    wait_for(lambda: bool(window.windows) and window.windows[0].display_synchronized)
     return window.windows[0]
 
 
@@ -56,7 +56,7 @@ def test_phase_map_cut_csv_units_follow_the_chosen_values(main, tmp_path, monkey
     volume = open_volume(window, path, guid)
     volume.show_hover_pixel_outline(1, 0)
     next(action for action in volume.vbMenu.actions() if action.text() == "Horizontal cut").trigger()
-    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
     cut = window.windows[-1]
     click_control(cut, "phasemapCheck")
     assert cut.line.opts["phasemapMode"]
@@ -102,7 +102,7 @@ def test_mean_cut_csv_provenance_applies_only_to_its_own_trace(main, tmp_path, m
     menu = volume._new_marquee_context_menu()
     next(action for action in menu.actions() if action.text() == "Mean within selection versus depth").trigger()
     menu.deleteLater()
-    wait_for(lambda: len(window.windows) == 2 and window.windows[-1]._qplot_display_synchronized)
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
     cut = window.windows[-1]
     cut.appearance_action.trigger()
     appearance = cut._plot_appearance_dialog

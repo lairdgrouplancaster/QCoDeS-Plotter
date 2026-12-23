@@ -52,7 +52,7 @@ def test_interrupted_render_restores_plot_fields_and_can_retry(tmp_path, monkeyp
             assert plot._heatmap_geometry() is None
         else:
             assert plot.line.xData is None or not plot.line.xData.size
-        assert not plot._qplot_display_synchronized
+        assert not plot.display_synchronized
         assert not plot._refresh_controller().busy
         assert plot.worker not in window._plot_workers
         assert not published

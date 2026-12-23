@@ -38,7 +38,7 @@ if _SEED is not None:
 
 
 def _published(plot):
-    return (plot._qplot_display_synchronized and not plot.worker.running
+    return (plot.display_synchronized and not plot.worker.running
             and not plot._refresh_pending and not plot._refresh_pending_scheduled)
 
 

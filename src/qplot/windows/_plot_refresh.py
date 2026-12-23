@@ -102,11 +102,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
         return self._publication_owner().generation
 
     @property
-    def _qplot_display_synchronized(self) -> bool:
+    def display_synchronized(self) -> bool:
         return self._publication_owner().display is not DisplaySync.PENDING
 
     @property
-    def _qplot_display_uses_direct_sql(self) -> bool:
+    def display_uses_direct_sql(self) -> bool:
         return self._publication_owner().display is DisplaySync.DIRECT_SQL
 
     def refresh_loading(self) -> None:

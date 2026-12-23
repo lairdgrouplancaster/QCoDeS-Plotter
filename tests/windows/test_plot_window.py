@@ -633,7 +633,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         self.assertFalse(worker.force_sql_heatmap)
         self.assertEqual(worker.operations, ["operation"])
         self.assertEqual(window.worker, worker)
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.display_synchronized)
         self.assertIn("Loading data for signal", window.show_statuses[-1][0])
 
         error = RuntimeError("failed")
@@ -780,7 +780,7 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         stale_worker.dataset_completed = True
 
         self.assertFalse(window.refreshPlot(True, worker=stale_worker))
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.display_synchronized)
 
     def test_cancelled_worker_cannot_publish_display_synchronization(self):
         window = self._window()
@@ -788,14 +788,14 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         window.worker.is_cancelled = lambda: True
 
         self.assertFalse(window.refreshPlot(True, worker=window.worker))
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.display_synchronized)
 
     def test_failed_worker_cannot_publish_display_synchronization(self):
         window = self._window()
         window.worker.dataset_completed = True
 
         self.assertFalse(plotWidget.refreshPlot(window, False, worker=window.worker))
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.display_synchronized)
 
     def test_stale_failed_worker_cannot_show_error_overlay(self):
         window = self._window()

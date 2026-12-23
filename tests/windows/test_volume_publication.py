@@ -129,7 +129,7 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     assert records[-1].outcome is PublicationOutcome.RENDER_FAILED
     assert owner.current is None
     assert target.axis_data is previous_axes
-    assert not target._qplot_display_synchronized
+    assert not target.display_synchronized
     assert not target._refresh_controller().busy
     assert target.worker not in window._plot_workers
     if profile:

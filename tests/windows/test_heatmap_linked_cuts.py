@@ -67,7 +67,7 @@ def test_declined_cut_reuses_last_display_and_controls(tmp_path, monkeypatch, ch
         plot.show_hover_pixel_outline(0, 0)
         plot.openSweep("h")
         cut = window.windows[-1]
-        wait_for(lambda: cut._qplot_display_synchronized)
+        wait_for(lambda: cut.display_synchronized)
         cut.spinBox.setValue(0.)
         prior = cut._capture_line_csv(CSVExporter(cut.plot))
         axes, grid, fixed = cut.axis_data, cut.dataGrid, cut.fixed_indep_data
@@ -102,7 +102,7 @@ def test_interrupted_axis_change_keeps_cut_consistent(tmp_path, monkeypatch, int
         plot.show_hover_pixel_outline(0, 0)
         plot.openSweep("v" if interruption == "swap" else "h")
         cut = window.windows[-1]
-        wait_for(lambda: cut._qplot_display_synchronized)
+        wait_for(lambda: cut.display_synchronized)
         cut.spinBox.setValue(0.)
         original = cut.axis_options
         interrupted = []
@@ -150,7 +150,7 @@ def test_interrupted_cut_notifies_only_after_retry(tmp_path, monkeypatch):
         plot.show_hover_pixel_outline(0, 0)
         plot.openSweep("h")
         cut = window.windows[-1]
-        wait_for(lambda: cut._qplot_display_synchronized)
+        wait_for(lambda: cut.display_synchronized)
         cut.spinBox.setValue(0.)
         slider = cut.picker.slider
         slider.setValue(slider.maximum())
@@ -194,7 +194,7 @@ def test_cut_inherits_loaded_region_by_coordinate_name(tmp_path, monkeypatch, si
         plot.z_index = [0, 0]
         plot.openSweep(side)
         cut = window.windows[-1]
-        wait_for(lambda: cut._qplot_display_synchronized)
+        wait_for(lambda: cut.display_synchronized)
         sweep, fixed = ("x", "y") if side == "h" else ("y", "x")
         assert cut.fixed_value == plot.axis_data[fixed][0]
         np.testing.assert_array_equal(cut.axis_data["x"], plot.axis_data[sweep])
@@ -221,7 +221,7 @@ def test_binned_cut_discloses_averaging_in_window_and_csv(tmp_path, monkeypatch,
         plot.z_index = [0, 0]
         plot.openSweep("h")
         cut = window.windows[-1]
-        wait_for(lambda: cut._qplot_display_synchronized)
+        wait_for(lambda: cut.display_synchronized)
         assert "Binned" in cut.windowTitle()
         for transformed in (False, True):
             capture = cut._capture_line_csv(CSVExporter(cut.plot), transformed=transformed)
