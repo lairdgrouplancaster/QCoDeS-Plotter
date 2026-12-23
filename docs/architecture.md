@@ -218,9 +218,14 @@ dependency.
 Each target change returns its generation and installs its complete target
 before releasing the previous dataset. Callers use `is_current` to guard
 callbacks. Staging and shutdown can invalidate work before changing the target.
-Rollback restores the selected fields with a fresh generation. Trusted and
-snapshot selections share the source and row checks in
-`_prepare_selected_run_state` and retain their separate detail policies.
+Rollback restores the selected fields with a fresh generation. The trusted
+bridge resumes the restored selection without selecting it again and releasing
+its dataset. In `_database_actions.py`, `updateSelected` admits only accepted
+reader modes. Both modes install the row through `_prepare_selected_run_state`
+and recheck the generation, GUID, run ID, path and source before publication.
+Only the snapshot branch presents cached basics itself. The trusted bridge
+owns progressive detail. Refresh uses the selection's GUID, so a retained
+dataset alone cannot revive an old row during a view transaction.
 Deferred plot requests capture `target_generation`, which survives a metadata
 update for the same run. Changing rows and returning to the same run or
 explicitly invalidating the selection cancels that request. A plot requested

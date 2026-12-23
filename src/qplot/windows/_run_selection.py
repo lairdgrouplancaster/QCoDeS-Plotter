@@ -43,6 +43,10 @@ if TYPE_CHECKING:
     from ._dataset_handle import DatasetKey
 
 
+# Bound repair when a Qt setter resumes after publishing another selection.
+MAX_SELECTION_RESTORE_ATTEMPTS = 4
+
+
 def measurement_number(text: str, *, count: int | None = None) -> int | None:
     """Parse the Measurement field. None means all, a number is one-based.
 

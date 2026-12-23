@@ -124,10 +124,10 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_database_actions.py": {
-    "explicit-class-dispatch": 69,
-    "foreign-private-access": 7,
+    "explicit-class-dispatch": 67,
+    "foreign-private-access": 6,
     "manual-signal-blocking": 3,
-    "self-getattr-default": 138,
+    "self-getattr-default": 127,
     "self-hasattr": 7
   },
   "src/qplot/windows/_database_detail_state.py": {
@@ -229,9 +229,9 @@
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
-    "explicit-class-dispatch": 19,
+    "explicit-class-dispatch": 18,
     "foreign-private-access": 34,
-    "self-getattr-default": 54
+    "self-getattr-default": 50
   },
   "src/qplot/windows/_plot_annotation.py": {
     "foreign-private-access": 1,
@@ -693,7 +693,7 @@
   "tests/windows/test_main_window.py": {
     "test-private-default-lookup": 3,
     "test-private-monkeypatch": 2,
-    "test-private-write": 22
+    "test-private-write": 17
   },
   "tests/windows/test_marquee_menu_lifecycle.py": {
     "test-private-default-lookup": 3
@@ -855,8 +855,8 @@
   },
   "tests/windows/test_trusted_live_ui.py": {
     "test-private-default-lookup": 2,
-    "test-private-monkeypatch": 12,
-    "test-private-write": 26
+    "test-private-monkeypatch": 11,
+    "test-private-write": 17
   },
   "tests/windows/test_trusted_plot_launch.py": {
     "test-private-default-lookup": 2,

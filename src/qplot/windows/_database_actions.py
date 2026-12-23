@@ -53,6 +53,7 @@ from ._database_refresh_controller import (
 from ._database_refresh_ui import DatabaseRefreshUi
 from ._dataset_handle import canonical_database_path
 from ._export_sources import database_observations
+from ._run_selection import MAX_SELECTION_RESTORE_ATTEMPTS, RunSelection
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import (
     close_default,
@@ -72,7 +73,6 @@ if TYPE_CHECKING:
 
 DEFAULT_LOAD_PATH_KEY = "file.default_load_path"
 RECENT_FILE_PATHS_KEY = "file.recent_file_paths"
-MAX_SELECTION_RESTORE_ATTEMPTS = 4
 
 
 @dataclass(frozen=True)
@@ -81,8 +81,16 @@ class _SelectedRunState:
 
     generation: int
     run_id: int
+    guid: str
     instance: DatabaseInstance | None
     metadata: dict[str, object]
+
+    def current(self, selection: RunSelection) -> bool:
+        return (
+            selection.is_current(self.generation)
+            and selection.guid == self.guid
+            and selection.run_id == self.run_id
+        )
 
 
 def _database_paths_equal(first, second):
@@ -247,6 +255,7 @@ class DatabaseActionsMixin:
     """
 
     _database_loader: DatabaseLoadController
+    _restoring_selected_run_publication = False
 
     def protected_view_instances(self) -> tuple[DatabaseInstance, ...]:
         observations = database_observations(
@@ -2248,17 +2257,20 @@ class DatabaseActionsMixin:
                 derived_bridge.resume_publications()
             rollback_path = publication_snapshot.database_path
             rollback_runs = publication_snapshot.runs
-            if rollback_path:
+            if rollback_path and publication.generation == self._database_load_generation:
                 self._start_database_detail_load(rollback_path, rollback_runs)
+                # resume_publications already rendered the restored selection.
+                # Recheck the source after callbacks without reselecting the row
+                # and releasing the dataset just restored by rollback.
                 if (
-                        publication_snapshot.access_mode == TRUSTED_LIVE_MODE
-                        and publication_snapshot.selection.guid
-                        and callable(
-                            getattr(self.RunList, "_item_for_guid", None)
-                        )
-                        ):
-                    self._update_trusted_selected_run(
-                        publication_snapshot.selection.guid
+                    publication_snapshot.access_mode == TRUSTED_LIVE_MODE
+                    and publication_snapshot.selection.guid
+                    and publication.generation == self._database_load_generation
+                    and _database_paths_equal(rollback_path, self.fileTextbox.text())
+                ):
+                    self._reload_if_worker_database_instance_changed(
+                        rollback_path, publication_snapshot.database_instance,
+                        discard_stale_publication=True,
                     )
 
         if publication.error is not None:
@@ -2631,160 +2643,90 @@ class DatabaseActionsMixin:
 
 
     def _refresh_selected_run_details(self, runs, *, live_only=False):
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-            if not live_only:
-                return
-
-        selection = self.run_selection
-        guid = selection.guid
-        if not guid:
-            guid = getattr(selection.dataset_key, "guid", None)
-        if not guid:
-            guid = getattr(selection.dataset, "guid", None)
+        # A staged view can retain an old dataset without a selected row.
+        # Only the selection owner can say which row may receive a patch.
+        guid = self.run_selection.guid
         if not guid:
             return
-
+        trusted = self._database_access_mode == TRUSTED_LIVE_MODE
+        if trusted and not live_only:
+            return
         for metadata in runs.values():
             if metadata.get("guid") == guid:
-                if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-                    self.updateSelected(guid)
-                elif live_only:
-                    update_live = getattr(
-                        self.infoBox,
-                        "update_live_run_details",
-                        None,
-                        )
-                    if callable(update_live):
-                        update_live(metadata)
+                if live_only and not trusted:
+                    self.infoBox.update_live_run_details(metadata)
                 else:
                     self.updateSelected(guid)
                 return
 
+    def _selection_source(self, row: _SelectedRunState) -> DatabaseInstance | None:
+        """Revalidate the selection and sidecars across widget callbacks."""
+        instance = row.instance
+        if (
+            instance is None
+            or not row.current(self.run_selection)
+            or not _database_paths_equal(self.fileTextbox.text(), instance.logical_path)
+            or self._reload_if_worker_database_instance_changed(
+                instance.logical_path, instance, discard_stale_publication=True,
+            )
+        ):
+            return None
+        return self._loaded_database_instance
 
-    def _selected_run_publication_instance(
-            self,
-            instance,
-            guid,
-            run_id,
-            generation,
-            ):
-        """Return the currently bound source for one still-current selection.
+    def _selection_row(
+        self, guid: str, run_id: int, generation: int, instance: DatabaseInstance | None,
+    ) -> _SelectedRunState:
+        metadata = self.RunList.metadata_for_guid(guid)
+        metadata.setdefault("run_id", run_id)
+        metadata.setdefault("guid", guid)
+        return _SelectedRunState(generation, run_id, guid, instance, metadata)
 
-        Widget setters and run-list updates can enter a nested Qt event loop.
-        The generation/GUID/run checks therefore belong on every side of each
-        publication boundary, not only at worker callback dispatch.
-        """
-        selection = self.run_selection
-        if not selection.is_current(generation):
-            return None
-        if str(guid) != selection.guid:
-            return None
-        try:
-            selected_run_id = int(selection.run_id)
-            expected_run_id = int(run_id)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if selected_run_id != expected_run_id:
-            return None
-        if not isinstance(instance, DatabaseInstance):
-            return None
-        if not _database_paths_equal(
-                self.fileTextbox.text(),
-                instance.logical_path,
-                ):
-            return None
-        if DatabaseActionsMixin._reload_if_worker_database_instance_changed(
-                self,
-                instance.logical_path,
-                instance,
-                discard_stale_publication=True,
-                ):
-            return None
-        current_instance = getattr(self, "_loaded_database_instance", None)
-        if not isinstance(current_instance, DatabaseInstance):
-            return None
-        return current_instance
-
-
-    def _restore_current_selected_run_view(self):
-        """Re-render the newest selection after a nested stale publication.
-
-        A stale setter may have resumed after selection changed underneath it.
-        Reapplying the current selection’s immediate loading model
-        prevents the older detail from remaining visible.  This method never
-        opens SQLite and never starts another worker.
-        """
-        if getattr(self, "_restoring_selected_run_publication", False):
-            self._selected_run_restore_pending = True
-            return False
+    def _restore_current_selected_run_view(self) -> None:
+        """Repair a late setter using the current row, without opening a reader."""
+        if self._restoring_selected_run_publication:
+            return  # The outer loop rechecks its original generation after each setter.
         self._restoring_selected_run_publication = True
         try:
             for _attempt in range(MAX_SELECTION_RESTORE_ATTEMPTS):
-                self._selected_run_restore_pending = False
-                generation = self.run_selection.generation
-                guid = self.run_selection.guid
-                run_id = self.run_selection.run_id
-                instance = getattr(self, "_loaded_database_instance", None)
-                if not guid or not isinstance(instance, DatabaseInstance):
+                selection = self.run_selection
+                if not selection.guid or selection.run_id is None or self._loaded_database_instance is None:
                     break
-
-                metadata = self.RunList.metadata_for_guid(guid)
-                metadata.setdefault("guid", str(guid))
-                metadata.setdefault("run_id", run_id)
-                access_mode = getattr(self, "_database_access_mode", None)
-                if access_mode == SNAPSHOT_FALLBACK_MODE:
-                    setter_name = "set_snapshot_run_unavailable"
-                    setter_value = metadata
+                row = self._selection_row(
+                    selection.guid, selection.run_id, selection.generation, self._loaded_database_instance,
+                )
+                if self._database_access_mode == SNAPSHOT_FALLBACK_MODE:
+                    self.infoBox.set_snapshot_run_unavailable(row.metadata)
+                elif self._database_access_mode == TRUSTED_LIVE_MODE:
+                    self.infoBox.set_trusted_run_loading(row.metadata)
                 else:
-                    setter_name = "set_trusted_run_loading"
-                    setter_value = metadata
-                setter = getattr(self.infoBox, setter_name, None)
-                if not callable(setter):
                     break
-                setter(setter_value)
-                if (
-                        not getattr(self, "_selected_run_restore_pending", False)
-                        and self._selected_run_publication_instance(
-                            instance,
-                            guid,
-                            run_id,
-                            generation,
-                        ) is not None
-                        ):
-                    return True
-
-            clear = getattr(self.infoBox, "clear", None)
-            if callable(clear):
-                clear()
-            return False
+                if self._selection_source(row) is not None:
+                    return
+            self.infoBox.clear()
         finally:
-            self._selected_run_restore_pending = False
             self._restoring_selected_run_publication = False
 
-
-    def _prepare_selected_run_state(self, guid) -> _SelectedRunState | bool:
-        """Return a selection, True for superseded work or False for a missing row."""
+    def _prepare_selected_run_state(self, guid: str) -> _SelectedRunState | None:
+        """Install the row before any dataset cleanup or UI callback can reselect."""
         selection = self.run_selection
         before = selection.generation
-        instance = getattr(self, "_loaded_database_instance", None)
-        path = instance.logical_path if isinstance(instance, DatabaseInstance) else self.fileTextbox.text()
+        instance = self._loaded_database_instance
+        path = instance.logical_path if instance is not None else self.fileTextbox.text()
         if path and self._reload_if_database_instance_changed(path):
-            return True
-        instance = getattr(self, "_loaded_database_instance", instance)
-
+            return None
         try:
             run_id = int(self.RunList.run_id_for_guid(guid))
         except (TypeError, ValueError, OverflowError):
-            return False
-        metadata = self.RunList.metadata_for_guid(guid)
-        metadata.setdefault("run_id", run_id)
-        metadata.setdefault("guid", str(guid))
+            return None
         if not selection.is_current(before):
-            return True
-
+            return None
+        instance = self._loaded_database_instance
         generation = selection.select_run(run_id, guid)
         if not selection.is_current(generation):
-            return True
+            return None
+        row = self._selection_row(guid, run_id, generation, instance)
+        if not row.current(selection):
+            return None
         with blocked_signals(self.run_idBox):
             target = str(run_id)
             for _attempt in range(MAX_SELECTION_RESTORE_ATTEMPTS):
@@ -2792,140 +2734,84 @@ class DatabaseActionsMixin:
                 self.run_idBox.setText(target)
                 if selection.is_current(writing) or self.run_idBox.text() != target:
                     break
-                # A late setter overwrote a newer selection. Repair only this
-                # field. A nested publication may already have shown rich detail.
+                # A late setter overwrote a newer row. Repair only this field.
                 current = selection.run_id
                 target = "" if current is None else str(current)
-        if not selection.is_current(generation):
-            return True
+        if not row.current(selection):
+            return None
         self._sync_database_generation_controls()
-        if not selection.is_current(generation):
-            return True
-        return _SelectedRunState(generation, run_id, instance, metadata)
+        return row if row.current(selection) else None
 
-
-    def _update_snapshot_selected_run(self, guid):
-        """Publish cached basics only for one snapshot-fallback selection.
-
-        Opening the retained fallback reader prepares a complete private
-        snapshot. Ordinary selection must never pay that potentially enormous
-        copy cost, even on a worker thread. Rich fallback detail therefore
-        remains unavailable until an explicit action (or a later stage).
-        """
-        selected = self._prepare_selected_run_state(guid)
-        if isinstance(selected, bool):
-            return selected
-        run_id, instance = selected.run_id, selected.instance
-        generation, metadata = selected.generation, selected.metadata
-        prioritize_previews = getattr(self, "_prioritize_preview_runs", None)
-        if callable(prioritize_previews):
-            prioritize_previews([run_id])
-
-        if not self.run_selection.is_current(generation):
-            return True
-        if isinstance(instance, DatabaseInstance):
-            instance = self._selected_run_publication_instance(
-                instance,
-                guid,
-                run_id,
-                generation,
+    @QtCore.pyqtSlot(str)
+    def updateSelected(self, guid: str) -> None:
+        """Select without opening a QCoDeS dataset or preparing a snapshot."""
+        if not self._database_generation_read_allowed(operation="selecting a run"):
+            return
+        mode = self._database_access_mode
+        if mode not in (TRUSTED_LIVE_MODE, SNAPSHOT_FALLBACK_MODE):
+            self.show_error(
+                "Selection Unavailable",
+                "No accepted database reader is bound to the current selection.",
+                "Reload the database to establish a trusted live or snapshot "
+                "session. qPlot did not load a QCoDeS DataSet.",
             )
-            if instance is None:
-                self._restore_current_selected_run_view()
-                return True
+            return
 
-        if not isinstance(instance, DatabaseInstance):
-            set_error = getattr(self.infoBox, "set_snapshot_run_error", None)
-            if callable(set_error):
-                set_error(
-                    "The accepted snapshot source is no longer available. "
-                    "Reload the database to continue.",
-                    metadata,
-                )
-            return True
-
-        set_unavailable = getattr(
-            self.infoBox,
-            "set_snapshot_run_unavailable",
-            None,
-        )
-        if callable(set_unavailable):
-            set_unavailable(metadata)
-        else:
-            set_error = getattr(self.infoBox, "set_snapshot_run_error", None)
-            if callable(set_error):
-                set_error(
-                    "Detailed run metadata is unavailable in snapshot mode. "
-                    "Open a plot or export raw CSV to inspect this run’s measurements.",
-                    metadata,
-                )
-        instance = self._selected_run_publication_instance(
-            instance,
-            guid,
-            run_id,
-            generation,
-        )
-        if instance is None:
+        row = self._prepare_selected_run_state(str(guid))
+        if row is None:
+            return
+        if mode == SNAPSHOT_FALLBACK_MODE:
+            self._prioritize_preview_runs([row.run_id])
+        elif self._trusted_derived_bridge is None:
+            self._prioritize_database_detail_runs([row.run_id])
+        if not row.current(self.run_selection):
+            return
+        source = self._selection_source(row)
+        if row.instance is not None and source is None:
             self._restore_current_selected_run_view()
-            return True
-        self._show_selected_run_status(run_id, self._run_point_count(metadata))
-        if self._selected_run_publication_instance(
-                instance,
-                guid,
-                run_id,
-                generation,
-                ) is None:
-            self._restore_current_selected_run_view()
-        return True
+            return
 
-
-    def _update_trusted_selected_run(self, guid):
-        """Select and progressively render one run without opening a DataSet."""
-        selected = self._prepare_selected_run_state(guid)
-        if isinstance(selected, bool):
-            return selected
-        run_id, instance = selected.run_id, selected.instance
-        generation, metadata = selected.generation, selected.metadata
-        bridge = getattr(self, "_trusted_derived_bridge", None)
-        if bridge is None:
-            self._prioritize_database_detail_runs([run_id])
-
-        if not self.run_selection.is_current(generation):
-            return True
-        if isinstance(instance, DatabaseInstance):
-            instance = self._selected_run_publication_instance(
-                instance,
-                guid,
-                run_id,
-                generation,
-            )
-            if instance is None:
-                self._restore_current_selected_run_view()
-                return True
-
-        service = DatabaseActionsMixin._active_trusted_service_for_instance(
-            self,
-            instance,
-        )
-        if not isinstance(instance, DatabaseInstance) or service is None:
-            set_error = getattr(self.infoBox, "set_trusted_run_error", None)
-            if callable(set_error):
-                set_error(
+        if mode == TRUSTED_LIVE_MODE:
+            bridge = self._trusted_derived_bridge
+            if source is None or self._active_trusted_service_for_instance(source) is None:
+                self.infoBox.set_trusted_run_error(
                     "The accepted trusted session is no longer available. "
-                    "Reload the database to continue.",
-                    metadata,
+                    "Reload the database to continue.", row.metadata,
                 )
-            return True
-        if bridge is not None:
-            # The bridge renders the loading state for a new selection and
-            # preserves the published detail when the same run is selected again.
-            bridge.select_run(str(guid))
-            return True
+            elif bridge is None:
+                self.infoBox.set_trusted_run_error(
+                    "The trusted detail coordinator is unavailable. Reload the database to continue.",
+                    row.metadata,
+                )
+            else:
+                bridge.select_run(row.guid)
+                return  # The bridge fences its own loading, detail and preview setters.
+        elif source is None:
+            self.infoBox.set_snapshot_run_error(
+                "The accepted snapshot source is no longer available. "
+                "Reload the database to continue.", row.metadata,
+            )
+        else:
+            self.infoBox.set_snapshot_run_unavailable(row.metadata)
+            if self._selection_source(row) is None:
+                self._restore_current_selected_run_view()
+                return
+            self._show_selected_run_status(row.run_id, self._run_point_count(row.metadata))
 
-        set_error = getattr(self.infoBox, "set_trusted_run_error", None)
-        if callable(set_error):
-            set_error("The trusted detail coordinator is unavailable. Reload the database to continue.", metadata)
-        return True
+        if not row.current(self.run_selection) or (source is not None and self._selection_source(row) is None):
+            self._restore_current_selected_run_view()
+
+    @staticmethod
+    def _run_point_count(metadata):
+        for key in ("result_count", "setpoint_count", "expected_results"):
+            value = metadata.get(key)
+            if value is None:
+                continue
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                continue
+        return None
 
 
     def _show_selected_run_status(self, run_id, point_count):

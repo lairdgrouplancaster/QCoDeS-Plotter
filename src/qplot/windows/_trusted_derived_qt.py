@@ -54,6 +54,7 @@ from qplot.datahandling.trusted_work_scheduler import (
 from ._auto_plot import update_auto_plot
 from ._database_detail_state import set_run_metadata_loading
 from ._export_sources import database_observations
+from ._run_selection import MAX_SELECTION_RESTORE_ATTEMPTS
 from ._shutdown_resources import shutdown_step
 from ._snapshot_session import (
     SnapshotRequestFence,
@@ -997,7 +998,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         self._restoring_selected_detail = True
         selection = self._window.run_selection
         try:
-            for _ in range(4):
+            for _ in range(MAX_SELECTION_RESTORE_ATTEMPTS):
                 if self._shutting_down or not self._accepting_publications:
                     return
                 attempt = self._selected_detail_attempt

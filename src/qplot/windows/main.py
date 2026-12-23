@@ -256,8 +256,6 @@ class MainWindow(
         self._database_info_active = False
         self._loaded_database_identity = None
         self._loaded_database_instance = None  # type: ignore[assignment]
-        self._restoring_selected_run_publication = False
-        self._selected_run_restore_pending = False
         self._snapshot_setpoint_summary_cache = {}
         self._trusted_read_service = None
         self._retired_trusted_read_services = set()

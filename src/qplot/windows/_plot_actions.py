@@ -28,7 +28,6 @@ from qplot.datahandling.readonly import (
     load_by_guid_read_only,
 )
 from qplot.datahandling.trusted_live_service import (
-    SNAPSHOT_FALLBACK_MODE,
     TRUSTED_LIVE_MODE,
 )
 from qplot.diagnostics import log_exception
@@ -832,64 +831,6 @@ class PlotActionsMixin:
 
             if should_close:
                 item.close()
-
-
-    @QtCore.pyqtSlot(str)
-    def updateSelected(self, guid):
-        """
-        Dispatch ordinary selection to one accepted, DataSet-free reader.
-
-        """
-        if not PlotActionsMixin._generation_gate_allows_action(
-                self,
-                operation="selecting a run",
-                ):
-            return
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-            update_trusted = getattr(self, "_update_trusted_selected_run", None)
-            if callable(update_trusted):
-                update_trusted(guid)
-            else:
-                self.show_error(
-                    "Trusted Selection Unavailable",
-                    "The accepted trusted live-reader selection path is unavailable.",
-                    "Reload the database to start a new trusted session. qPlot did "
-                    "not fall back to loading a snapshot DataSet.",
-                )
-            return
-        if (
-                getattr(self, "_database_access_mode", None)
-                == SNAPSHOT_FALLBACK_MODE
-                ):
-            update_snapshot = getattr(self, "_update_snapshot_selected_run", None)
-            if callable(update_snapshot):
-                update_snapshot(guid)
-            else:
-                self.show_error(
-                    "Snapshot Selection Unavailable",
-                    "The accepted snapshot selection path is unavailable.",
-                    "Reload the database to start a new snapshot session. qPlot "
-                    "did not load a QCoDeS DataSet for ordinary selection.",
-                )
-            return
-        self.show_error(
-            "Selection Unavailable",
-            "No accepted database reader is bound to the current selection.",
-            "Reload the database to establish a trusted live or snapshot "
-            "session. qPlot did not load a QCoDeS DataSet.",
-        )
-
-
-    def _run_point_count(self, metadata):
-        for key in ("result_count", "setpoint_count", "expected_results"):
-            value = metadata.get(key)
-            if value is None:
-                continue
-            try:
-                return int(value)
-            except (TypeError, ValueError):
-                continue
-        return None
 
 
     @QtCore.pyqtSlot()

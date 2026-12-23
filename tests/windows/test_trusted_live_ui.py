@@ -664,12 +664,16 @@ class _SelectionBridge:
 
 
 class _SelectionHarness(database_actions.DatabaseActionsMixin):
-    def __init__(self, instance: DatabaseInstance, service: _FakeService, *, publish=None) -> None:
-        self._trusted_derived_bridge = _SelectionBridge(publish)
+    def __init__(
+        self, instance: DatabaseInstance, service: _FakeService, *, publish=None,
+        mode=database_actions.TRUSTED_LIVE_MODE, bridge_available=True,
+    ) -> None:
+        self.bridge = _SelectionBridge(publish)
+        self._trusted_derived_bridge = self.bridge if bridge_available else None
         self._loaded_database_instance = instance
-        self._loaded_database_identity = instance.identity
-        self._trusted_read_service = service
-        self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
+        self._trusted_read_service = service if mode == database_actions.TRUSTED_LIVE_MODE else None
+        self._database_access_mode = mode
+        self.errors = []
         run_selection(self, close_dataset=self._count_released_dataset)
         self._snapshot_setpoint_summary_cache = {"guid-7": object()}
         seed_run_selection(self, run_id=None, guid=None, dataset=object(), dataset_key=object())
@@ -700,19 +704,11 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
     def _prioritize_preview_runs(self, run_ids) -> None:
         self.prioritized.append(list(run_ids))
 
-    def _reload_if_worker_database_instance_changed(
-        self,
-        _database_path,
-        _instance,
-    ) -> bool:
-        return False
-
     def _reload_replaced_database(self, database_path: str) -> None:
         self.reloads.append(database_path)
 
-    @staticmethod
-    def _run_point_count(metadata):
-        return metadata.get("result_count")
+    def show_error(self, title, message, detail):
+        self.errors.append((title, message, detail))
 
     def show_status(self, message: str, timeout: int = 5000) -> None:
         self.status_messages.append((message, timeout))
@@ -724,7 +720,8 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin):
 @pytest.mark.parametrize("trusted", [False, True])
 def test_nested_selection_during_release_preserves_the_newer_run_box(trusted):
     instance = _instance("nested-selection.db", (1, 7))
-    harness = _SelectionHarness(instance, _FakeService(instance))
+    mode = database_actions.TRUSTED_LIVE_MODE if trusted else database_actions.SNAPSHOT_FALLBACK_MODE
+    harness = _SelectionHarness(instance, _FakeService(instance), mode=mode)
 
     def replace_target():
         harness.run_selection.enter_run_id(12)
@@ -732,27 +729,24 @@ def test_nested_selection_during_release_preserves_the_newer_run_box(trusted):
 
     harness.on_release = replace_target
     with patch.object(database_actions, "database_instance", return_value=instance):
-        update = harness._update_trusted_selected_run if trusted else harness._update_snapshot_selected_run
-        assert update("guid-7")
+        harness.updateSelected("guid-7")
     assert harness.run_idBox.text() == "12"
     assert harness.run_selection.run_id == 12
     assert not harness.prioritized
-    assert not harness._trusted_derived_bridge.selections
+    assert not harness.bridge.selections
 
 
 @pytest.mark.parametrize("bridge_available", [False, True])
 def test_trusted_selection_uses_only_current_bridge(bridge_available):
     instance = _instance("selection-bridge.db", (1, 7))
-    harness = _SelectionHarness(instance, _FakeService(instance))
-    bridge = harness._trusted_derived_bridge
-    if not bridge_available:
-        del harness._trusted_derived_bridge
+    harness = _SelectionHarness(instance, _FakeService(instance), bridge_available=bridge_available)
+    bridge = harness.bridge
     with (
         patch.object(database_actions, "database_instance", return_value=instance),
         patch.object(database_workers, "DatabaseSelectedRunWorker") as old_worker,
         patch.object(plot_actions, "load_by_guid_read_only") as dataset_loader,
     ):
-        assert harness._update_trusted_selected_run("guid-7")
+        harness.updateSelected("guid-7")
     old_worker.assert_not_called()
     dataset_loader.assert_not_called()
     assert harness.run_selection.dataset is None
@@ -770,12 +764,9 @@ def test_trusted_selection_uses_only_current_bridge(bridge_available):
 def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, signals_blocked, late_setter):
     instance = _instance("reentrant-selection-control.db", (4, 7))
     harness = _SelectionHarness(
-        instance, _FakeService(instance),
+        instance, _FakeService(instance), mode=mode,
         publish=lambda guid: harness.infoBox.set_trusted_run_detail({"guid": guid}),
     )
-    harness._database_access_mode = mode
-    if mode == database_actions.SNAPSHOT_FALLBACK_MODE:
-        harness._trusted_read_service = None
 
     class ReentrantField(_Field):
         def setText(self, value):
@@ -783,14 +774,14 @@ def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, s
                 super().setText(value)
             if str(value) == "7":
                 harness.RunList = _SelectionRunList(8, "guid-8")
-                plot_actions.PlotActionsMixin.updateSelected(harness, "guid-8")
+                harness.updateSelected("guid-8")
             if late_setter:
                 super().setText(value)
 
     harness.run_idBox = ReentrantField()
     harness.run_idBox.blockSignals(signals_blocked)
     with patch.object(database_actions, "database_instance", return_value=instance):
-        plot_actions.PlotActionsMixin.updateSelected(harness, "guid-7")
+        harness.updateSelected("guid-7")
 
     assert harness.run_selection.guid == "guid-8"
     assert harness.run_selection.run_id == 8
@@ -800,7 +791,7 @@ def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, s
     if mode == database_actions.TRUSTED_LIVE_MODE:
         assert harness.infoBox.visible[0] == "detail"
     assert harness.released_datasets == 2
-    assert harness._trusted_derived_bridge.selections == (
+    assert harness.bridge.selections == (
         ["guid-8"] if mode == database_actions.TRUSTED_LIVE_MODE else []
     )
     assert not harness.databaseDetailThreadPool.started
@@ -812,22 +803,19 @@ def test_selection_reentered_from_run_id_update_keeps_newest_publication(mode, s
 @pytest.mark.parametrize("signals_blocked", [False, True])
 def test_selection_restores_signal_state_when_run_id_update_fails(mode, signals_blocked):
     instance = _instance("failed-selection-control.db", (4, 7))
-    harness = _SelectionHarness(instance, _FakeService(instance))
-    harness._database_access_mode = mode
-    if mode == database_actions.SNAPSHOT_FALLBACK_MODE:
-        harness._trusted_read_service = None
+    harness = _SelectionHarness(instance, _FakeService(instance), mode=mode)
     harness.run_idBox.blockSignals(signals_blocked)
     with (
         patch.object(database_actions, "database_instance", return_value=instance),
         patch.object(harness.run_idBox, "setText", side_effect=RuntimeError("control failed")),
         pytest.raises(RuntimeError, match="control failed"),
     ):
-        plot_actions.PlotActionsMixin.updateSelected(harness, "guid-7")
+        harness.updateSelected("guid-7")
 
     assert harness.run_idBox.signals_blocked is signals_blocked
     assert harness.released_datasets == 1
     assert harness.infoBox.events == []
-    assert harness._trusted_derived_bridge.selections == []
+    assert harness.bridge.selections == []
 
 
 @pytest.mark.parametrize("sidecar", ["", "-wal", "-shm"])
@@ -843,10 +831,10 @@ def test_trusted_selection_checks_source_before_bridge_handoff(tmp_path, sidecar
     replacement.write_bytes(b"different source")
     replacement.replace(artifact)
 
-    assert harness._update_trusted_selected_run("guid-7")
+    harness.updateSelected("guid-7")
 
     assert harness.reloads == [logical_database_path(database_path)]
-    assert harness._trusted_derived_bridge.selections == []
+    assert harness.bridge.selections == []
 
 
 class _TrustedPreviewBoundaryHarness(
@@ -1101,13 +1089,25 @@ def _sidecar_swap_fixture(tmp_path, name: str):
     return database_path, wal_path, replacement_wal, database_instance(database_path)
 
 
+@pytest.mark.parametrize("mode", [None, "unknown-reader-mode"])
+def test_unknown_selection_modes_never_materialize_dataset(mode):
+    instance = _instance("unknown.db", (1, 7))
+    harness = _SelectionHarness(instance, _FakeService(instance), mode=mode)
+    with patch.object(plot_actions, "load_by_guid_read_only") as loader:
+        harness.updateSelected("guid-7")
+    loader.assert_not_called()
+    assert harness.errors[0][0] == "Selection Unavailable"
+    assert not harness.bridge.selections
+    assert harness.run_selection.guid is None
+
+
 def test_snapshot_selection_is_basic_only_and_starts_no_detail_snapshot(tmp_path):
     database_path = tmp_path / "snapshot-selection.db"
     database_path.write_bytes(b"snapshot selection identity")
     instance = database_instance(database_path)
-    harness = _SelectionHarness(instance, _FakeService(instance))
-    harness._database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
-    harness._trusted_read_service = None
+    harness = _SelectionHarness(
+        instance, _FakeService(instance), mode=database_actions.SNAPSHOT_FALLBACK_MODE,
+    )
 
     forbidden = AssertionError("selection dispatch performed eager database I/O")
     with (
@@ -1159,8 +1159,10 @@ def test_snapshot_selection_is_basic_only_and_starts_no_detail_snapshot(tmp_path
             create=True,
         ) as widget_opener,
     ):
-        plot_actions.PlotActionsMixin.updateSelected(harness, "guid-7")
+        harness.updateSelected("guid-7")
 
+        assert not harness.bridge.selections
+        assert harness.run_selection.guid == "guid-7"
         assert harness.infoBox.events == [
             (
                 "snapshot-unavailable",
@@ -1223,19 +1225,16 @@ def test_snapshot_basic_only_publication_restores_reentrant_selection():
             guid = str(run["guid"])
             if guid == "guid-7" and not self.reentered:
                 self.reentered = True
-                plot_actions.PlotActionsMixin.updateSelected(
-                    self.harness,
-                    "guid-8",
-                )
+                self.harness.updateSelected("guid-8")
             # Simulate A's setter resuming after B has finished rendering.
             self.visible = ("snapshot-unavailable", guid)
 
         def clear(self):
             self.visible = None
 
-    harness = _SelectionHarness(instance, _FakeService(instance))
-    harness._database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
-    harness._trusted_read_service = None
+    harness = _SelectionHarness(
+        instance, _FakeService(instance), mode=database_actions.SNAPSHOT_FALLBACK_MODE,
+    )
     harness.RunList = TwoRunList()
     harness.infoBox = ReentrantInfoBox()
     harness.infoBox.harness = harness
@@ -1253,7 +1252,7 @@ def test_snapshot_basic_only_publication_restores_reentrant_selection():
             side_effect=AssertionError("fallback selection started a worker"),
         ) as pool_start,
     ):
-        plot_actions.PlotActionsMixin.updateSelected(harness, "guid-7")
+        harness.updateSelected("guid-7")
 
     selected_worker.assert_not_called()
     pool_start.assert_not_called()
@@ -1483,14 +1482,14 @@ def test_trusted_selection_never_falls_through_for_missing_or_malformed_rows():
     instance = _instance("selected.db", (1, 7))
     harness = _SelectionHarness(instance, _FakeService(instance))
 
-    with patch.object(
-        harness,
-        "_load_dataset",
-        side_effect=AssertionError("trusted selection reached snapshot DataSet I/O"),
-    ) as load_dataset:
-        plot_actions.PlotActionsMixin.updateSelected(harness, "missing-guid")
+    with (
+        patch.object(database_actions, "database_instance", return_value=instance),
+        patch.object(plot_actions, "load_by_guid_read_only",
+                     side_effect=AssertionError("trusted selection reached snapshot DataSet I/O")) as load_dataset,
+    ):
+        harness.updateSelected("missing-guid")
         harness.RunList.run_id = "not-a-run-id"
-        plot_actions.PlotActionsMixin.updateSelected(harness, "guid-7")
+        harness.updateSelected("guid-7")
 
     load_dataset.assert_not_called()
     assert harness.run_selection.dataset is not None

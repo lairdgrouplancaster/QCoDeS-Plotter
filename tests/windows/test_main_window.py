@@ -1241,42 +1241,6 @@ class DatabaseAwareDatasetCacheTestCase(unittest.TestCase):
         self.assertIs(harness.dataset_holder[key_a].dataset, dataset_a)
         self.assertIs(harness.dataset_holder[key_b].dataset, dataset_b)
 
-    def test_snapshot_selection_dispatches_plain_controller_path(self):
-        harness = type("Harness", (PlotActionsMixin,), {})()
-        run_selection(harness)
-        harness._database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
-        harness.dispatched = []
-        harness._update_snapshot_selected_run = harness.dispatched.append
-        harness._load_dataset = lambda *_args: self.fail(
-            "ordinary snapshot selection loaded a QCoDeS DataSet"
-        )
-        harness.show_error = lambda *args, **kwargs: self.fail(str(args))
-
-        harness.updateSelected("snapshot-guid")
-
-        self.assertEqual(harness.dispatched, ["snapshot-guid"])
-
-    def test_unknown_selection_modes_never_materialize_dataset(self):
-        for access_mode in (None, "unknown-reader-mode"):
-            with self.subTest(access_mode=access_mode):
-                harness = type("Harness", (PlotActionsMixin,), {})()
-                run_selection(harness)
-                harness._database_access_mode = access_mode
-                errors = []
-                harness.show_error = lambda *args, errors=errors: errors.append(args)
-                harness._load_dataset = lambda *_args: self.fail(
-                    "unrecognized selection mode loaded a QCoDeS DataSet"
-                )
-
-                with patch(
-                    "qplot.windows._plot_actions.load_by_guid_read_only",
-                    side_effect=AssertionError("selection opened QCoDeS"),
-                ) as load_dataset:
-                    harness.updateSelected("shared-guid")
-
-                load_dataset.assert_not_called()
-                self.assertEqual(errors[0][0], "Selection Unavailable")
-
     def test_clear_selected_run_state_releases_previous_selected_row(self):
         class RunList:
             def __init__(self):
@@ -4175,6 +4139,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             self.details.update_live_run_details(metadata)
 
     class Harness(RefreshObservations):
+        _database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
         database_refresh_finished = main_window.MainWindow.database_refresh_finished
         _apply_database_refresh_result = (
             main_window.MainWindow._apply_database_refresh_result
@@ -4189,7 +4154,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             self.infoBox = RefreshMainLiveDetailsTestCase.InfoBox()
             dataset = RefreshMainLiveDetailsTestCase.StaleDataset()
             seed_run_selection(
-                self, dataset=dataset, dataset_key=SimpleNamespace(guid=dataset.guid),
+                self, guid=dataset.guid, dataset=dataset, dataset_key=SimpleNamespace(guid=dataset.guid),
             )
             self.status_messages = []
             self.sync_count = 0
@@ -4318,7 +4283,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
         harness._apply_database_refresh_result({}, {})
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
 
-        seed_run_selection(harness, dataset=None, dataset_key=None)
+        harness.run_selection.clear()
         harness.RunList.updated_runs = {
             7: {
                 "guid": "selected-guid",
