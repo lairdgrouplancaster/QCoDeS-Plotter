@@ -3981,9 +3981,9 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         assert cache_parameter_is_synchronized(viewer_dataset.cache, "signal_a")
         assert not cache_parameter_is_synchronized(viewer_dataset.cache, "signal_b")
         assert window.windows == [plot_a, plot_b]
-        assert plot_a._qplot_display_synchronized
-        assert not plot_b._qplot_display_synchronized
-        assert not hidden_plot_b._qplot_display_synchronized
+        assert plot_a.display_synchronized
+        assert not plot_b.display_synchronized
+        assert not hidden_plot_b.display_synchronized
         assert merged_b.running
         assert plot_b.monitor.isActive()
         assert hidden_plot_b.monitor.isActive()
@@ -4005,7 +4005,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         np.testing.assert_array_equal(line_values(plot_b), [20.0])
         np.testing.assert_array_equal(line_values(hidden_plot_b), [20.0])
         assert not cache_parameter_is_synchronized(viewer_dataset.cache, "signal_b")
-        assert not plot_b._qplot_display_synchronized
+        assert not plot_b.display_synchronized
         assert plot_b.monitor.isActive()
         assert hidden_plot_b.monitor.isActive()
         assert_database_artifacts_unchanged_except_trusted_shm(
@@ -4055,7 +4055,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         np.testing.assert_array_equal(np.asarray(merged_b.getData()[1]), [20.0])
         assert final_loads == ["signal_a", "signal_b", "signal_b"]
         assert cache_parameter_is_synchronized(viewer_dataset.cache, "signal_b")
-        assert not plot_b._qplot_display_synchronized
+        assert not plot_b.display_synchronized
         assert "injected signal_b display failure" in str(display_errors[0])
         assert plot_b.monitor.isActive()
         assert hidden_plot_b.monitor.isActive()
@@ -4067,7 +4067,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         plot_b.refreshWindow()
         wait_for(
             lambda: (
-                plot_b._qplot_display_synchronized
+                plot_b.display_synchronized
                 and line_values(plot_b).size == 3
                 and not getattr(plot_b.worker, "running", False)
             )
@@ -4086,7 +4086,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         hidden_plot_b.refreshWindow()
         wait_for(
             lambda: (
-                hidden_plot_b._qplot_display_synchronized
+                hidden_plot_b.display_synchronized
                 and line_values(hidden_plot_b).size == 3
                 and not getattr(hidden_plot_b.worker, "running", False)
             )
@@ -4277,7 +4277,7 @@ def test_threaded_wal_direct_sql_heatmap_completes_without_source_writes(
         wait_for(
             lambda: (
                 getattr(heatmap.worker, "loaded_from_sql_heatmap", False)
-                and heatmap._qplot_display_synchronized
+                and heatmap.display_synchronized
                 and not getattr(heatmap.worker, "running", False)
             )
         )
@@ -4286,7 +4286,7 @@ def test_threaded_wal_direct_sql_heatmap_completes_without_source_writes(
         assert heatmap.worker.loaded_point_count == 4
         assert viewer_dataset.completed
         assert not viewer_dataset.running
-        assert heatmap._qplot_display_uses_direct_sql
+        assert heatmap.display_uses_direct_sql
         assert not cache_parameter_is_synchronized(
             viewer_dataset.cache,
             "heat_signal",

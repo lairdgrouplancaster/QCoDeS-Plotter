@@ -1,6 +1,7 @@
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
-from decimal import Decimal, InvalidOperation
-from typing import Any, Literal, Protocol, TypeAlias, cast, overload
+from decimal import Decimal
+from typing import Any, Protocol, cast, overload
 
 from PyQt6 import (
     QtCore,
@@ -12,14 +13,14 @@ from PyQt6 import (
 
 from qplot.tools.operation_registry import (
     OperationCall,
+    OperationKind,
     OperationSpec,
     OperationValidationError,
+    derivative_label,
     operation_specs_for,
 )
 
 from .dropbox import expandingComboBox
-
-OperationKind: TypeAlias = Literal["plot1d", "plot2d", "sweeper"]
 
 
 @dataclass(frozen=True)
@@ -47,61 +48,31 @@ class OperationsDock(Protocol):
 
 class OperationsWindow(Protocol):
     oper_dock: OperationsDock
+    operation_kind: OperationKind
 
     @property
     def axis_options(self) -> dict[str, str]: ...
 
 
-def operations_widget(window: Any) -> "operations_options_base":
-    """
-    Entry point for getting the operation options.
-    Uses the plot kind declared by the window class to select the correct
-    options widget. Subclasses inherit this declaration, so instrumented or
-    otherwise specialised plot windows get the same operations as their base
-    plot type. Window is also passed to the class.
-    
-    See operation_registry for the available operations and inputs.
-
-    Parameters
-    ----------
-    window : qplot.windows._plotWin.plotWidget
-        The type of window: 1d, 2d, sweeper. Also serves as a reference inside
-        the returned class
-
-    Returns
-    -------
-    out : operations_options_base
-        Returns the a QWidget containing QListWidgets, with options based on
-        the inputted window type.
-
-    """
-    options_dict: dict[OperationKind, type[operations_options_base]] = {
-        "plot1d" : operations_options_1d,
-        "plot2d" : operations_options_2d,
-        "sweeper": operations_options_sweep
-        }
-
-    operation_kind = getattr(window, "operation_kind", None)
-    if operation_kind not in options_dict:
-        raise TypeError(
-            "Plot windows must declare operation_kind as "
-            "'plot1d', 'plot2d', or 'sweeper'"
-            )
-    if operation_kind == "plot1d" and getattr(window, "bind_cut_operations", False):
+def operations_widget(window: OperationsWindow) -> "operations_options_base":
+    """Select the panel by its declared surface, including inherited plot kinds."""
+    panels = {
+        panel.operation_kind: panel
+        for panel in (operations_options_1d, operations_options_2d, operations_options_sweep)
+    }
+    try:
+        panel_type = panels[window.operation_kind]
+    except (AttributeError, KeyError) as error:
+        choices = ", ".join(map(repr, panels))
+        raise TypeError(f"Plot windows must declare operation_kind as one of {choices}") from error
+    if panel_type is operations_options_1d and getattr(window, "bind_cut_operations", False):
         return CutOperations(window)
-    out = options_dict[cast(OperationKind, operation_kind)](window)
-    
-    return out
-
+    return panel_type(window)
 
 
 class operations_options_base(qtw.QWidget):
-    """
-    Base class for all operation widgets, handles set up and all needed functions
-    Classes inhertit this to set the options.
-    
-    """
-    
+    """Own the ordered editors for a registered set of operations."""
+
     operation_kind: OperationKind
 
     def __init__(self, main: OperationsWindow):
@@ -142,9 +113,12 @@ class operations_options_base(qtw.QWidget):
         # Some platform styles draw the vertical scrollbar as an overlay.  Keep
         # the option-row controls clear of that area, rather than allowing the
         # checkboxes to extend underneath it.
+        scrollbar = self.list_options.verticalScrollBar()
+        style = self.style()
+        assert scrollbar is not None and style is not None
         scrollbar_extent = max(
-            self.list_options.verticalScrollBar().sizeHint().width(),
-            self.style().pixelMetric(
+            scrollbar.sizeHint().width(),
+            style.pixelMetric(
                 qtw.QStyle.PixelMetric.PM_ScrollBarExtent,
                 ),
             )
@@ -169,37 +143,15 @@ class operations_options_base(qtw.QWidget):
             lambda state: self.add_or_remove_operation(state, row.operation_row)
         )
 
-    def add_or_remove_operation(self, add : int, item : "rowItem") -> None:
-        """
-        Based on add value, adds or removes the item from the active operations
-        and clears previous input on removal.
-
-        Actually sets hidden or visible based to look as if removed.
-
-        Parameters
-        ----------
-        add : int
-            Whether to add or remove the box from the action operations
-            For some ungodly reason, QTickBox.stateChanged emits 0 or 2 instead 
-            of true or false. But if 0 -> False; if 2 -> True, so its fine.
-        item : rowItem
-            Which item is being worked on.
-
-        """
-        row = self.list_order.row(item)
-        # Add item is not already there
-        if row == -1:
+    def add_or_remove_operation(self, add: int, item: "rowItem") -> None:
+        """Keep each editor in order while hidden, discarding disabled input."""
+        if self.list_order.row(item) == -1:
             self.list_order.addItem(item)
             self.list_order.setItemWidget(item, item.row_widget)
-            
-        # Mimic complete removal (without garbage collector doing dumb things)
-        if add:
-            item.setHidden(False)
-        else: # Remove previous input
-            item.setHidden(True)
+        item.setHidden(not add)
+        if not add:
             item.reset()
-    
-    
+
     def add_all_options(self) -> None:
         """Create the available editors from this panel's operation registry."""
         for spec in operation_specs_for(self.operation_kind):
@@ -207,19 +159,38 @@ class operations_options_base(qtw.QWidget):
         self.list_options.adjustSize()
             
     
-    def capture_state(self, *, transpose: bool = False) -> OperationsState:
-        entries = []
+    def _enabled_rows(self) -> Iterator["rowItem"]:
         for index in range(self.list_order.count()):
             row = cast(rowItem, self.list_order.item(index))
-            if row.isHidden():
-                continue
+            if not row.isHidden():
+                yield row
+
+    def has_enabled_operations(self) -> bool:
+        """Include draft operations, even if their inputs are incomplete."""
+        return next(self._enabled_rows(), None) is not None
+
+    def _options(self) -> Iterator["optionToggleRowItem"]:
+        for index in range(self.list_options.count()):
+            yield cast(optionToggleRowItem, self.list_options.item(index))
+
+    def set_derivative_labels(self, value: str, axes: Mapping[str, str]) -> None:
+        """Label slice operations using current axis names without changing their keys."""
+        for option in self._options():
+            axis = option.spec.derivative_axis
+            label = (derivative_label(value, axes[axis]) if axis is not None and axis in axes
+                     else option.spec.name)
+            option.set_label(label)
+
+    def capture_state(self, *, transpose: bool = False) -> OperationsState:
+        entries = []
+        for row in self._enabled_rows():
             key = row.spec.transposed_key if transpose else None
             entries.append(OperationEntry(key or row.spec.key, row.editor_value()))
         return OperationsState(tuple(entries), self._apply_generation)
 
     def restore_state(self, state: OperationsState) -> None:
         """Replace panel contents without parsing or rounding input text."""
-        specs = {spec.key: spec for spec in operation_specs_for(self.operation_kind)}
+        specs = {spec.key for spec in operation_specs_for(self.operation_kind)}
         if any(entry.key not in specs for entry in state.entries):
             raise ValueError("The target plot does not support an operation in this state.")
         # Rebuild the rows so prior hidden/reordered entries cannot change the
@@ -227,10 +198,7 @@ class operations_options_base(qtw.QWidget):
         self.list_order.clear()
         self.list_options.clear()
         self.add_all_options()
-        options = {}
-        for index in range(self.list_options.count()):
-            item = cast(optionToggleRowItem, self.list_options.item(index))
-            options[item.operation_row.spec.key] = item
+        options = {item.spec.key: item for item in self._options()}
         for entry in state.entries:
             option = options[entry.key]
             option.input.setChecked(True)
@@ -239,8 +207,7 @@ class operations_options_base(qtw.QWidget):
 
     @QtCore.pyqtSlot()
     def hide_all(self) -> None:
-        for i in range(self.list_options.count()):
-            item = cast(optionToggleRowItem, self.list_options.item(i))
+        for item in self._options():
             item.input.setChecked(False)
             
     
@@ -254,16 +221,9 @@ class operations_options_base(qtw.QWidget):
             List of functions to be performed on the data during refresh.
 
         """
-        operations: list[OperationCall] = []
-        for i in range(self.list_order.count()):
-            item = cast(rowItem, self.list_order.item(i))
-            if item.isHidden():
-                continue
+        return [row.spec.bind(row.accepted_input(), label=row.label) for row in self._enabled_rows()]
 
-            operations.append(item.spec.bind(item.validated_output(), label=item.label))
-        return operations
- 
-    
+
 class draggableListWidget(qtw.QListWidget):
     """Keep operation editors intact when a row is dropped back into its own slot."""
 
@@ -376,46 +336,19 @@ class rowItem(qtw.QListWidgetItem):
 
     def output(self) -> object:
         """Read the current editor value without applying a default."""
-        if isinstance(self.input, qtw.QCheckBox):
-            return bool(self.input.isChecked())
-        if isinstance(self.input, qtw.QLineEdit):
-            text = self.input.text()
-            return cast(type, self.spec.input_type)(text) if text else ""
-        if isinstance(self.input, qtw.QComboBox):
-            return self.input.currentText()
-        return None
+        value = self.editor_value()
+        return self.spec.convert_input(value) if isinstance(self.input, qtw.QLineEdit) else value
+
+    def accepted_input(self) -> str | bool | None:
+        """Apply the editor's locale and syntax rules before registry conversion."""
+        if (isinstance(self.input, qtw.QLineEdit)
+                and self.input.text() and not self.input.hasAcceptableInput()):
+            raise OperationValidationError(f"{self.label}: enter a valid value.")
+        return self.editor_value()
 
     def validated_output(self) -> object:
         """Resolve an enabled operation's input or report a labelled error."""
-        if (
-            isinstance(self.input, qtw.QLineEdit)
-            and self.input.text()
-            and not self.input.hasAcceptableInput()
-        ):
-            raise OperationValidationError(f"{self.label}: enter a valid value.")
-
-        try:
-            value = self.output()
-        except (TypeError, ValueError, OverflowError, InvalidOperation) as error:
-            raise OperationValidationError(
-                f"{self.label}: enter a valid value."
-            ) from error
-
-        if value != "":
-            return value
-        default = self.spec.default
-        if default == "":
-            raise OperationValidationError(f"{self.label}: a value is required.")
-        input_type = self.spec.input_type
-        if not isinstance(input_type, type) or isinstance(default, input_type):
-            return default
-        try:
-            return input_type(default)
-        except (TypeError, ValueError, OverflowError, InvalidOperation) as error:
-            raise OperationValidationError(
-                f"{self.label}: enter a valid value."
-            ) from error
-
+        return self.spec.resolve_input(self.accepted_input(), label=self.label)
 
     def editor_value(self) -> str | bool | None:
         if isinstance(self.input, qtw.QLineEdit):
@@ -469,7 +402,7 @@ class CutOperations(operations_options_1d):
     def __init__(self, main: OperationsWindow):
         super().__init__(main)
         self._applied = OperationsState((), 0)
-        self._calls: list[OperationCall] = []
+        self._calls: tuple[OperationCall, ...] = ()
         self._apply_error: str | None = None
         self.apply_but.setToolTip(
             "Recalculate from the original cut samples using the current X and Y axes. "
@@ -488,7 +421,7 @@ class CutOperations(operations_options_1d):
         self._apply_error = None
         input_x = self._window.axis_options["x"] if calls else None
         self._applied = replace(super().capture_state(), cut_input_x=input_x)
-        self._calls = calls
+        self._calls = tuple(calls)
 
     def get_data(self) -> list[OperationCall]:
         # Report validation through the standard refresh path. An invalid
@@ -496,7 +429,7 @@ class CutOperations(operations_options_1d):
         if self._apply_error is not None:
             message, self._apply_error = self._apply_error, None
             raise OperationValidationError(message)
-        return self._calls.copy()
+        return list(self._calls)
 
     def capture_state(self, *, transpose: bool = False) -> OperationsState:
         # A promoted frozen cut keeps its physical input even if displayed
@@ -506,7 +439,7 @@ class CutOperations(operations_options_1d):
     def restore_state(self, state: OperationsState) -> None:
         super().restore_state(state)
         self._apply_error = None
-        self._calls = super().get_data()
+        self._calls = tuple(super().get_data())
         self._applied = state
 
 

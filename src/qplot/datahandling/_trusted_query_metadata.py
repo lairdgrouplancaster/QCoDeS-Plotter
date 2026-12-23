@@ -10,13 +10,12 @@ from itertools import islice
 from typing import Any, cast
 
 from qplot.datahandling._sqlite_identifiers import quote_identifier
-from qplot.datahandling.run_metadata import is_array_parameter
+from qplot.datahandling.run_metadata import bounded_dependency_names, is_array_parameter
 from qplot.datahandling.trusted_live import (
     TrustedQueryResult,
 )
 from qplot.datahandling.trusted_presentation import (
     TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES,
-    TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
     TRUSTED_PRESENTATION_MAX_PARAMETER_TOTAL_TEXT_BYTES,
     TRUSTED_PRESENTATION_MAX_PARAMETERS,
     bounded_presentation_scalar,
@@ -127,11 +126,8 @@ def parameter_views_from_run_metadata(
     layout_rows: tuple[tuple[Any, ...], ...] = (),
 ) -> tuple[TrustedParameterView, ...]:
     """Build immutable parameter views from bounded run/layout primitives."""
-    result = TrustedQueryResult(
-        ("layout_id", "parameter", "label", "unit", "inferred_from"),
-        tuple(tuple(row) for row in layout_rows),
-    )
-    return parameter_views(dict(metadata), result)
+    views, _truncated = bounded_parameter_views_from_run_metadata(metadata, layout_rows)
+    return views
 
 
 def bounded_parameter_views_from_run_metadata(
@@ -160,15 +156,6 @@ def _json_object(value: object) -> dict[str, Any]:
     return decoded if isinstance(decoded, dict) else {}
 
 
-def _bounded_parameter_view_identifier(value: object) -> tuple[str, bool]:
-    if not isinstance(value, str):
-        return "", value is not None
-    return bounded_presentation_text(
-        value,
-        limit=TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
-    )
-
-
 def _bounded_parameter_view_text(
     value: object,
     *,
@@ -176,18 +163,8 @@ def _bounded_parameter_view_text(
 ) -> tuple[str, bool]:
     if value is None or value == "":
         value = fallback
-    if isinstance(value, str):
-        return bounded_presentation_text(
-            value,
-            limit=TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
-        )
-    if isinstance(value, bytes):
-        return f"[binary value omitted: {len(value)} bytes]", True
-    if isinstance(value, (bool, int, float)):
-        return bounded_presentation_text(
-            str(value),
-            limit=TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
-        )
+    if isinstance(value, (str, bytes, bool, int, float)):
+        return bounded_presentation_text(value)
     return f"[{type(value).__name__} value unavailable]", True
 
 
@@ -403,10 +380,7 @@ def parameter_views_bounded(
         if len(row) < 4 or not isinstance(row[1], str):
             truncated = True
             continue
-        name, name_truncated = bounded_presentation_text(
-            row[1],
-            limit=TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
-        )
+        name, name_truncated = bounded_presentation_text(row[1])
         label, label_truncated = _bounded_parameter_view_text(row[2])
         unit, unit_truncated = _bounded_parameter_view_text(row[3])
         truncated = bool(
@@ -422,10 +396,7 @@ def parameter_views_bounded(
         if not isinstance(raw_name, str):
             truncated = truncated or raw_name is not None
             return
-        name, name_truncated = bounded_presentation_text(
-            raw_name,
-            limit=TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
-        )
+        name, name_truncated = bounded_presentation_text(raw_name)
         truncated = truncated or name_truncated
         if not name or name in seen_names:
             return
@@ -468,30 +439,8 @@ def parameter_views_bounded(
     views: list[TrustedParameterView] = []
     for name, specification, raw_dependencies in ordered:
         layout_label, layout_unit = layouts.get(name, ("", ""))
-        depends_on: list[str] = []
-        dependency_seen: set[str] = set()
-        if isinstance(raw_dependencies, (list, tuple)):
-            for dependency_index, raw_dependency in enumerate(
-                islice(
-                    raw_dependencies,
-                    TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES + 1,
-                )
-            ):
-                if (
-                    dependency_index
-                    >= TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES
-                ):
-                    truncated = True
-                    break
-                dependency, dependency_truncated = (
-                    _bounded_parameter_view_identifier(raw_dependency)
-                )
-                truncated = truncated or dependency_truncated
-                if dependency and dependency not in dependency_seen:
-                    depends_on.append(dependency)
-                    dependency_seen.add(dependency)
-        elif raw_dependencies:
-            truncated = True
+        depends_on, shortened = bounded_dependency_names(raw_dependencies)
+        truncated = truncated or shortened
 
         label, label_truncated = _bounded_parameter_view_text(
             specification.get("label"),

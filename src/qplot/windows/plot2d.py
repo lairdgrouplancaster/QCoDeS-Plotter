@@ -44,7 +44,6 @@ from ._plot1d_snap import Plot1DSnapMixin
 from ._plot2d_sweeps import Plot2DSweepMixin
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
 from ._plot_marquee import _snapped_span
-from ._plot_publication import PublicationOutcome
 from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
 from ._signal_blocking import blocked_signals
@@ -182,7 +181,7 @@ class plot2d(
     def _heatmap_view_reload_timer(self) -> QtCore.QTimer:
         return self.__dict__["_heatmap_viewport_ui"].timer
 
-    def _cancel_plot_refresh(self) -> None:
+    def _reset_refresh_views(self) -> None:
         controller = self.__dict__.get("_heatmap_viewport_controller")
         if controller is not None:
             controller.reset()
@@ -190,7 +189,6 @@ class plot2d(
         if state is not None:
             state.reset()
             self._sync_heatmap_resolution_warning()
-        super()._cancel_plot_refresh()
 
     def _connect_heatmap_range_controls(self) -> None:
         self.plot.sigRangeChangedManually.connect(
@@ -339,12 +337,6 @@ class plot2d(
             return
 
 
-    @QtCore.pyqtSlot(bool)
-    def closeEvent(self, event: object) -> None:
-        self.close_secondary_heatmaps()
-        super().closeEvent(event)
-      
-
     def initContextMenu(self) -> None:
         super().initContextMenu()
         # Opening a popup clears the transient hover readout. Keep the cut
@@ -410,7 +402,6 @@ class plot2d(
         if finished and self._viewport_state.displayed is not None and self._refine_heatmap_refresh(plot_worker):
             return
         if not super().refreshPlot(finished, worker=worker):
-            plot_worker.running = False
             return
 
         full_sql_refresh = bool(
@@ -488,18 +479,6 @@ class plot2d(
                         f"{self.param.name} has no finite heatmap data yet.",
                         kind="empty",
                     )
-                    display_synchronized = self._mark_display_synchronized(
-                        plot_worker,
-                    )
-                    if (
-                        plot_worker.result.dataset_completed is True
-                        and not display_synchronized
-                    ):
-                        return
-                    if getattr(plot_worker, "_qplot_source_rejected", False):
-                        clear_display()
-                        return
-                    self._commit_refresh_publication(plot_worker, clear_display=clear_display)
                     return
 
                 try:
@@ -511,6 +490,10 @@ class plot2d(
                             clear_display=clear_display,
                             ):
                         return
+                    # Invalid geometry remains retryable, unlike a deliberate
+                    # unsupported range or precision message.
+                    if publication is not None:
+                        publication.defer_display()
                     self.show_status(f"Cannot display heatmap: {error}", 10_000)
                     self.show_plot_state(
                         "Invalid heatmap geometry",
@@ -526,9 +509,6 @@ class plot2d(
                         message=HEATMAP_DISPLAY_RANGE_MESSAGE,
                         title="Unsupported heatmap coordinate range",
                     )
-                    if self._refresh_publication_source_is_current(
-                            plot_worker, clear_display=clear_display):
-                        self._mark_display_synchronized(plot_worker)
                     return
 
                 if float_display_loses_distinctions(self.dataGrid):
@@ -536,9 +516,6 @@ class plot2d(
                         message=DISPLAY_PRECISION_MESSAGE,
                         title="Unsupported heatmap display precision",
                     )
-                    if self._refresh_publication_source_is_current(
-                            plot_worker, clear_display=clear_display):
-                        self._mark_display_synchronized(plot_worker)
                     return
 
                 color_levels = self._colorbar_manual_levels
@@ -546,16 +523,6 @@ class plot2d(
                     color_levels = self._data_colorbar_levels()
                 if color_levels is not None and not np.isfinite(float(color_levels[1]) - float(color_levels[0])):
                     self._reject_heatmap_color_range()
-                    if not self._refresh_publication_source_is_current(
-                            plot_worker,
-                            clear_display=clear_display,
-                            ):
-                        return
-                    # A color rejection is a concrete display of the loaded data.
-                    # A completed source must not keep replacing that error with
-                    # automatic reloads; live sources and explicit refreshes remain
-                    # retryable through the usual guarded publication state.
-                    self._mark_display_synchronized(plot_worker)
                     return
                 self._heatmap_color_range_rejected = False
                 self._heatmap_publication_color_levels = color_levels
@@ -600,18 +567,13 @@ class plot2d(
                         clear_display=clear_display,
                         ):
                     return
-                self._mark_display_synchronized(plot_worker)
-                if getattr(plot_worker, "_qplot_source_rejected", False):
-                    clear_display()
-                    return
                 self._commit_refresh_publication(plot_worker, preview_ready=True, clear_display=clear_display)
         finally:
             viewport = self.__dict__.get("_heatmap_viewport_controller")
             if viewport is not None:
                 viewport.finish(publication)
             self._sync_heatmap_resolution_warning()
-            if (publication is not None and publication.outcome is PublicationOutcome.COMMITTED
-                    and self._qplot_publication_generation == publication.generation
+            if (self._committed_display(publication)
                     and (viewport is None or not viewport.pending)
                     and full_sql_refresh and not self._heatmap_color_range_rejected):
                 self._schedule_visible_heatmap_reload()
@@ -627,7 +589,7 @@ class plot2d(
         """
         controller = self._refresh_controller()
         session = controller.session
-        if (session is None or not controller.publishing(worker) or session.request is None
+        if (session is None or not controller.publishing(worker)
                 or worker.is_cancelled()):
             return False
         request = session.request

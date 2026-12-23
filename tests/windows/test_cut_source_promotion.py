@@ -61,7 +61,7 @@ def test_add_matching_open_cut_from_datasets(mixed_plot):
 def test_primary_removal_with_only_surviving_cut_is_disabled(mixed_plot):
     main, target, _runs = mixed_plot
     cut = _add_cut(main, target)
-    entries = list(target._plot_item_order)
+    entries = target.plot_item_order
     users = {key: handle.users for key, handle in main.dataset_holder.items()}
     selected = [("heatmap", target._primary_heatmap_key)]
     target.open_plot_appearance_dialog()
@@ -71,13 +71,13 @@ def test_primary_removal_with_only_surviving_cut_is_disabled(mixed_plot):
     assert "cuts cannot be its primary source" in dialog.remove_item_button.toolTip()
     dialog._remove_items()
     assert target.remove_plot_items(selected) is target
-    assert target._plot_item_order == entries
+    assert target.plot_item_order == entries
     assert {key: handle.users for key, handle in main.dataset_holder.items()} == users
     assert not target._closed
     # The cut can still be removed, and its own window retains the dataset.
     target.remove_plot_items([("trace", cut._trace_key)])
     assert cut._merged_trace_users == 0
-    assert target._plot_item_order == selected
+    assert target.plot_item_order == tuple(selected)
 
 
 @pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
@@ -108,3 +108,21 @@ def test_primary_removal_skips_cut_but_preserves_order_and_updates(mixed_plot, m
     replacement.remove_plot_items([("trace", cut._trace_key)])
     assert cut._merged_trace_users == 0
     assert main.dataset_holder[original_key].users == 0
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_pending_removal_counts_when_explaining_why_a_cut_cannot_take_over(mixed_plot, monkeypatch):
+    main, target, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    _add_cut(main, target)
+    mixed_helpers._drop(target, runs["other_heatmap"])
+    overlay = mixed_helpers._added(target, runs["other_heatmap"])
+    dialog = target.open_plot_appearance_dialog()
+    assert dialog.select_heatmap(next(key for key, item in target.heatmaps.items() if item is overlay))
+    dialog.remove_item_button.click()
+    assert dialog.table.rowCount() == 2
+    assert dialog.select_heatmap(next(key for key, item in target.heatmaps.items() if item is target))
+    assert not dialog.remove_item_button.isEnabled()
+    assert "cuts cannot be its primary source" in dialog.remove_item_button.toolTip()
+    dialog.reject()
+    assert overlay.visible

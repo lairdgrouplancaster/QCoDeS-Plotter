@@ -158,7 +158,7 @@ def test_live_planned_array_dtype_change(
                 assert current == prior
                 assert current.data is prior.data
                 assert all(getattr(plot, name) is value for name, value in fields.items())
-                assert not plot._qplot_display_synchronized
+                assert not plot.display_synchronized
                 assert not cache_parameter_is_synchronized(cache, "signal")
                 assert plot._refresh_publication is None
                 # The worker's private merge must reach validation with all

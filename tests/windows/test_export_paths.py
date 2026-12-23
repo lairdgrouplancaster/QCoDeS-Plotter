@@ -13,6 +13,7 @@ from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 from qcodes.dataset import initialise_or_create_database_at
 
+from qplot._auxiliary_paths import ensure_safe_auxiliary_path
 from qplot.datahandling.file_identity import (
     SQLITE_SIDECAR_SUFFIXES,
     database_instance,
@@ -111,6 +112,8 @@ def test_detached_sqlite_journal_signatures_are_protected(tmp_path, header):
     before = _path_artifact_state(target)
     with pytest.raises(UnsafeExportDestinationError, match="SQLite"):
         prepare_export_destination(None, str(target), replacement_confirmed=True)
+    with pytest.raises(OSError, match="SQLite"):
+        ensure_safe_auxiliary_path(target)
     assert _path_artifact_state(target) == before
 
 
@@ -155,11 +158,12 @@ def test_destination_inspection_fails_closed(tmp_path, monkeypatch, failure):
 
 
 @pytest.mark.parametrize("when", ["before_staging", "before_publication"])
+@pytest.mark.parametrize("suffix", ["-journal", "-WAL", "-ShM"])
 def test_unloaded_database_sidecar_becomes_protected_after_approval(
-    tmp_path, monkeypatch, when,
+    tmp_path, when, suffix,
 ):
     database = tmp_path / "new-measurement.db"
-    target = Path(f"{database}-journal")
+    target = Path(f"{database}{suffix}")
     target.write_bytes(b"ordinary export")
     destination = prepare_export_destination(None, str(target), replacement_confirmed=True)
     original = _path_artifact_state(target)
@@ -177,6 +181,8 @@ def test_unloaded_database_sidecar_becomes_protected_after_approval(
             before_publish=create_database if when == "before_publication" else None,
         )
     publish.assert_not_called()
+    with pytest.raises(OSError, match="sidecar"):
+        ensure_safe_auxiliary_path(target)
     assert _path_artifact_state(target) == original
     assert set(tmp_path.iterdir()) == {database, target}
 

@@ -28,6 +28,7 @@ from urllib.parse import quote
 import apsw
 import apsw.ext
 
+from qplot.datahandling import sqlite_format
 from qplot.datahandling.file_identity import (
     DatabaseFileIdentity,
     DatabaseInstance,
@@ -48,11 +49,6 @@ TRUSTED_READER_SQLITE_SOURCE_ID = (
 )
 TRUSTED_READER_VFS_NAME = "qplot-trusted-live-v2"
 _NATIVE_ENTRYPOINT = "sqlite3_qplot_trusted_vfs_init"
-_SQLITE_HEADER_READ_VERSION_OFFSET = 18
-_SQLITE_HEADER_WRITE_VERSION_OFFSET = 19
-_SQLITE_HEADER_PREFIX_BYTES = 100
-_SQLITE_ROLLBACK_FORMAT = 1
-_SQLITE_WAL_FORMAT = 2
 DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS = 5.0
 TRUSTED_LIVE_MAX_REPLY_BYTES = 32 * 1024 * 1024
 TRUSTED_LIVE_MAX_BATCH_QUERIES = 128
@@ -780,7 +776,7 @@ def _database_header_journal_mode(database_path: Path) -> str:
         file_descriptor = os.open(database_path, open_flags)
         try:
             header_parts: list[bytes] = []
-            remaining = _SQLITE_HEADER_PREFIX_BYTES
+            remaining = sqlite_format.MAIN_HEADER_BYTES
             while remaining:
                 part = os.read(file_descriptor, remaining)
                 if not part:
@@ -803,24 +799,16 @@ def _database_header_journal_mode(database_path: Path) -> str:
         raise TrustedLiveSourceIOError(
             f"Could not read the SQLite header of {database_path}: {error}"
         ) from error
-    if len(header) < _SQLITE_HEADER_PREFIX_BYTES or not header.startswith(
-        b"SQLite format 3\x00"
-    ):
+    if len(header) < sqlite_format.MAIN_HEADER_BYTES or not header.startswith(sqlite_format.MAIN_MAGIC):
         raise TrustedLiveInvalidDatabaseError(
             f"The selected file is not a complete SQLite 3 database: {database_path}"
         )
-    write_version = header[_SQLITE_HEADER_WRITE_VERSION_OFFSET]
-    read_version = header[_SQLITE_HEADER_READ_VERSION_OFFSET]
-    if (write_version, read_version) == (
-        _SQLITE_WAL_FORMAT,
-        _SQLITE_WAL_FORMAT,
-    ):
+    versions = header[sqlite_format.JOURNAL_VERSIONS]
+    if versions == sqlite_format.WAL_VERSIONS:
         return "wal"
-    if (write_version, read_version) == (
-        _SQLITE_ROLLBACK_FORMAT,
-        _SQLITE_ROLLBACK_FORMAT,
-    ):
+    if versions == sqlite_format.ROLLBACK_VERSIONS:
         return "rollback"
+    read_version, write_version = versions
     raise TrustedLiveUnsupportedSourceError(
         "The selected database uses unsupported SQLite header read/write "
         f"versions {read_version}/{write_version}."
@@ -835,9 +823,9 @@ def _capture_source_identity(
     # This is the sole source-content read before SQLite opens the database.
     # All validation after xOpen goes through the token-gated native proof.
     journal_mode = _database_header_journal_mode(resolved)
-    wal_path = Path(f"{resolved}-wal")
-    shm_path = Path(f"{resolved}-shm")
-    journal_path = Path(f"{resolved}-journal")
+    wal_path = Path(f"{resolved}{sqlite_format.WAL_SUFFIX}")
+    shm_path = Path(f"{resolved}{sqlite_format.SHM_SUFFIX}")
+    journal_path = Path(f"{resolved}{sqlite_format.JOURNAL_SUFFIX}")
     wal_identity = _optional_file_identity(wal_path, "WAL file")
     shm_identity = _optional_file_identity(shm_path, "SHM file")
     journal_identity = _optional_file_identity(journal_path, "rollback journal")
@@ -1144,7 +1132,7 @@ class TrustedLiveReader:
                 )
             if (
                 _optional_file_identity(
-                    Path(f"{resolved_path}-journal"),
+                    Path(f"{resolved_path}{sqlite_format.JOURNAL_SUFFIX}"),
                     "rollback journal",
                 )
                 is not None
@@ -2147,7 +2135,7 @@ class TrustedLiveReader:
             if status.artifact == "shm" and status.operation in {
                 "shm_proof_open", "shm_proof_post_open",
             }:
-                shm_path = self._source.database_instance.resolved_path + "-shm"
+                shm_path = self._source.database_instance.resolved_path + sqlite_format.SHM_SUFFIX
                 guidance = (
                     "Check that qPlot can access this file and its folder. "
                     "SQLite needs read and write access to this coordination file, "

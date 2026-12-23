@@ -77,9 +77,28 @@ class CommandSpec:
         return shortcut, self.help_text or self.status_tip
 
 
+def plot_measurement_command_spec(index: int) -> CommandSpec:
+    """
+    Returns the indexed run-measurement shortcut command.
+
+    """
+    number = index + 1
+    return CommandSpec(
+        f"run.plot_selected_measurement_{number}",
+        f"Plot measurement {number} in selected run",
+        f"Plot measurement {number} in the selected run",
+        f"Ctrl+{number}",
+    )
+
+
+# The single-digit shortcuts are a subset of the measurements a run may contain.
+MEASUREMENT_COMMANDS = tuple(plot_measurement_command_spec(index) for index in range(9))
+_MEASUREMENT_RANGE = f"1 to {len(MEASUREMENT_COMMANDS)}"
+
+
 def _measurement_range_shortcut() -> str:
-    first = plot_measurement_command_spec(0).shortcut_display_text()
-    last = plot_measurement_command_spec(8).shortcut_display_text()
+    first = MEASUREMENT_COMMANDS[0].shortcut_display_text()
+    last = MEASUREMENT_COMMANDS[-1].shortcut_display_text()
     return f"{first} to {last}"
 
 
@@ -303,8 +322,8 @@ COMMANDS: dict[str, CommandSpec] = {
     ),
     "run.plot_selected_measurements": CommandSpec(
         "run.plot_selected_measurements",
-        "Plot measurements 1 to 9 in selected run",
-        "Plot measurements 1 to 9 in the selected run",
+        f"Plot measurements {_MEASUREMENT_RANGE} in selected run",
+        f"Plot measurements {_MEASUREMENT_RANGE} in the selected run",
         help_section="Main Window",
         help_shortcut=_measurement_range_shortcut,
     ),
@@ -505,20 +524,6 @@ def command_spec(command_id: str) -> CommandSpec:
 
     """
     return COMMANDS[command_id]
-
-
-def plot_measurement_command_spec(index: int) -> CommandSpec:
-    """
-    Returns the indexed run-measurement shortcut command.
-
-    """
-    number = index + 1
-    return CommandSpec(
-        f"run.plot_selected_measurement_{number}",
-        f"Plot measurement {number} in selected run",
-        f"Plot measurement {number} in the selected run",
-        f"Ctrl+{number}",
-    )
 
 
 def bind_panel_toggle(

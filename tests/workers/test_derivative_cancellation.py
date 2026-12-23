@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import qplot.tools.plot_tools as plot_tools
-from qplot.tools.operation_registry import PLOT_OPERATION_SPECS, OperationCall
+from qplot.tools.operation_registry import PLOT_OPERATION_SPECS
 from tests.support.workers.worker_array_heatmaps import heatmap_dataset, make_worker
 
 
@@ -37,12 +37,11 @@ def test_object_derivative_type_scan_checks_cancellation(monkeypatch, numeric):
 
 def test_real_mixed_worker_derivative_cancels_before_publication(tmp_path, monkeypatch, qapplication):
     values = np.arange(4096, dtype=np.int64)
-    specification = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"] if spec.name == "dz/dx")
+    specification = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"] if spec.key == "derivative_x")
     with heatmap_dataset(tmp_path, shaped=False, records=[
         (0, values, values), (1, values, values.astype(np.uint64)),
     ]) as dataset:
-        worker = make_worker(dataset, operations=[OperationCall(
-            specification.name, specification.func, cooperative=True)])
+        worker = make_worker(dataset, operations=[specification.bind(None, label=specification.name)])
         consumed = 0
 
         def instance(value, types):

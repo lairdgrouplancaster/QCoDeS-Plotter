@@ -1,11 +1,10 @@
 """OK commits and Cancel restores the complete live appearance preview."""
 
 import threading
-from copy import deepcopy
 from weakref import ref
 
 import pytest
-from PyQt6 import QtCore, QtTest
+from PyQt6 import QtCore, QtTest, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.windows._export_tasks import start_export_task
@@ -120,18 +119,18 @@ def test_keep_changes_returns_to_invalid_range(mixed_plot, qapplication):
 
 def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
     _window, plot, runs = mixed_plot
-    primary = plot._plot_item_order[0]
+    primary = plot.plot_item_order[0]
     foreign = runs["heatmap" if plot.operation_kind == "plot1d" else "line"]
     plot.open_plot_appearance_dialog()
     editor = plot._plot_appearance_dialog
     add(editor, foreign, "heatmap" if plot.operation_kind == "plot1d" else "trace")
     _added(plot, foreign)
-    before = tuple(plot._plot_item_order)
+    before = plot.plot_item_order
     table = editor.table
     table.setFocus()
     table.clearSelection()
     QtTest.QTest.keyClick(table, QtCore.Qt.Key.Key_Up, QtCore.Qt.KeyboardModifier.AltModifier)
-    assert tuple(plot._plot_item_order) == before
+    assert plot.plot_item_order == before
     table.selectRow(1)
     for key, expected_order in (
         (QtCore.Qt.Key.Key_Down, before),
@@ -140,7 +139,7 @@ def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
         (QtCore.Qt.Key.Key_Down, before),
     ):
         QtTest.QTest.keyClick(table, key, QtCore.Qt.KeyboardModifier.AltModifier)
-        assert tuple(plot._plot_item_order) == expected_order
+        assert plot.plot_item_order == expected_order
         assert editor._selected_entries() == [before[1]]
     table.selectAll()
     assert editor.controls_stack.currentWidget() is editor.trace_controls_panel
@@ -170,7 +169,7 @@ def test_mixed_selection_applies_shared_controls_and_reorders(mixed_plot):
     for row in range(table.rowCount()):
         assert table.item(row, editor._COL_MEASUREMENT).font().strikeOut() == (row != added_row)
     editor.reject()
-    assert list(plot._plot_item_order) == [primary]
+    assert plot.plot_item_order == (primary,)
     assert all(style.visible for style in plot._trace_styles.values())
     assert all(plot._heatmap_is_visible(layer) for layer in plot.heatmaps.values())
 
@@ -376,8 +375,8 @@ def test_cancel_discards_colour_limits_created_with_first_heatmap(mixed_plot):
 def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatch, exit_action):
     _main, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
-    before_order = list(target._plot_item_order)
-    before_styles = deepcopy(target._trace_styles)
+    before_order = target.plot_item_order
+    before_styles = [target.dataset_style(*entry) for entry in before_order]
     before_axes = dict(target.axis_options)
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
@@ -399,8 +398,8 @@ def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatc
         dialog.close()
     assert not dialog.isVisible()
     assert dialog.result() == qtw.QDialog.DialogCode.Rejected
-    assert target._plot_item_order == before_order
-    assert target._trace_styles == before_styles
+    assert target.plot_item_order == before_order
+    assert [target.dataset_style(*entry) for entry in target.plot_item_order] == before_styles
     assert target.axis_options == before_axes
     assert not target._closed
     _wait_for(lambda: not target.worker.running)
@@ -409,7 +408,7 @@ def test_cancel_restores_membership_order_styles_and_axes(mixed_plot, monkeypatc
 def test_ok_commits_added_and_removed_datasets(mixed_plot, monkeypatch):
     main, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
-    primary = target._plot_item_order[0]
+    primary = target.plot_item_order[0]
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
     add(dialog, runs["other_line"], "trace")
@@ -421,7 +420,7 @@ def test_ok_commits_added_and_removed_datasets(mixed_plot, monkeypatch):
     replacement = main.windows[-1]
     _wait_for(lambda: not replacement.worker.running)
     assert target._closed
-    assert len(replacement._plot_item_order) == 1
+    assert len(replacement.plot_item_order) == 1
     assert replacement.param.name == runs["other_line"].name
     assert not replacement.__dict__.get("_plot_appearance_dialog")
 
@@ -444,7 +443,7 @@ def test_cancel_prevents_deferred_addition_from_publishing(mixed_plot, monkeypat
     main, target, runs = mixed_plot
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
-    before = list(target._plot_item_order)
+    before = target.plot_item_order
     resumes = []
 
     def defer(_target, resume, **_kwargs):
@@ -458,7 +457,7 @@ def test_cancel_prevents_deferred_addition_from_publishing(mixed_plot, monkeypat
     for resume in list(resumes):
         resume()
     assert len(resumes) == 1
-    assert target._plot_item_order == before
+    assert target.plot_item_order == before
 
 
 def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
@@ -476,7 +475,7 @@ def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
     preferences.close()
 
 
-@pytest.mark.parametrize("action", ["inherited", "new-link", "navigate-peer", "keep"])
+@pytest.mark.parametrize("action", ["inherited", "new-link", "navigate-peer", "close-preview", "keep"])
 def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeypatch, action):
     from qplot.windows._plot_drop_axes import DropAxisPlan
 
@@ -518,7 +517,10 @@ def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeyp
         dialog.accept()
         assert original._closed and preview.vb.linkedView(0) is peer.vb
     else:
-        dialog.reject()
+        if action == "close-preview":
+            preview.close()
+        else:
+            dialog.reject()
         assert preview._closed and original.isVisible()
         assert original.vb.linkedView(0) is (None if action == "new-link" else peer.vb)
     qtw.QApplication.processEvents()
@@ -526,6 +528,194 @@ def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeyp
     _assert_reader_artifact_invariant(path, original_files)
     expected = [3, 7] if action == "navigate-peer" else [1, 5]
     assert peer.vb.viewRange()[0] == (changed if action == "keep" else expected)
+
+
+def test_volume_preview_keeps_approved_demoted_heatmap(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+    from tests.support.windows.differentiation_integration import (
+        apply_operations,
+        operation_option,
+    )
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "preview-units.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[2][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    original = window.windows[-1]
+    operation_option(original, "dz/dx").input.click()
+    assert apply_operations(original)[1:] == ([True], [])
+    assert original.display_param.unit == "A/V"
+    editor = original.open_plot_appearance_dialog()
+    add(editor, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: editor.owner is not original and loaded(editor.owner))
+    replacement = editor.owner
+    editor.accept()
+    replacement.refresh_secondary_heatmaps()
+    layer, = (item for item in replacement.heatmaps.values() if item is not replacement)
+    assert layer.compatibility_error is None
+    assert layer.geometry is not None
+    assert not errors
+
+
+def test_keep_volume_preview_after_original_source_retires(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "retired-preview.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[1][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    original = window.windows[-1]
+    editor = original.open_plot_appearance_dialog()
+    add(editor, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: editor.owner is not original and loaded(editor.owner))
+    replacement = editor.owner
+    replacement.detach_secondary_sources(lambda key: key == original.dataset_key)
+    original.close()
+
+    def retired():
+        qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        return sip.isdeleted(original)
+
+    _wait_for(retired)
+    editor.accept()
+    assert replacement.isVisible()
+    assert not editor.isVisible()
+    assert not errors
+
+
+def test_volume_preview_keeps_distinct_cuts_of_one_measurement(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan, plan_drop_axes
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "preview-cuts.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[2][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    host = window.windows[-1]
+    cuts = []
+    for index in range(2):
+        host.z_index = [index, 0]
+        host.openSweep("h")
+        cut = window.windows[-1]
+        _wait_for(lambda cut=cut: loaded(cut))
+        assert host.add_preview_trace(cut, plan_drop_axes(host, cut))
+        cuts.append(host.plot_item_order[0])
+    assert cuts[0] != cuts[1]
+    editor = host.open_plot_appearance_dialog()
+    assert editor.select_trace(cuts[0][1])
+    editor.remove_item_button.click()
+    add(editor, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: editor.owner is not host and loaded(editor.owner))
+    replacement = editor.owner
+    editor.accept()
+    assert cuts[0] not in replacement.plot_item_order
+    assert cuts[1] in replacement.plot_item_order
+    assert not errors
+
+
+@pytest.mark.parametrize(("name", "kind"), [("other_line", "trace"), ("other_heatmap", "heatmap")])
+def test_cancel_during_axis_approval_abandons_overlay(mixed_plot, monkeypatch, name, kind):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    _window, original, runs = mixed_plot
+    before = original.plot_item_order
+    dialog = original.open_plot_appearance_dialog()
+    approvals = []
+
+    def approve(_plan, _target, source):
+        approvals.append(source)
+        dialog.reject()
+        return True
+
+    monkeypatch.setattr(DropAxisPlan, "approve", approve)
+    add(dialog, runs[name], kind)
+    _wait_for(lambda: bool(approvals))
+    assert original.plot_item_order == before
+    assert not dialog.isVisible()
+
+
+@pytest.mark.parametrize("stage", ["before_volume", "during_approval"])
+def test_volume_preview_keeps_intervening_addition_and_original_edit(volume_main, tmp_path, monkeypatch, stage):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    path = tmp_path / "overlapping.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    for count, dimension in enumerate((2, 1), start=1):
+        window.openPlot(runs[dimension][0])
+        _wait_for(lambda count=count: len(window.windows) == count and loaded(window.windows[-1]))
+    original, line = window.windows
+    opening = original.plot_item_order
+    dialog = original.open_plot_appearance_dialog()
+    requests = []
+    submit = window.add_heatmap_to_plot
+
+    def delay(*args, **kwargs):
+        requests.append(lambda: submit(*args, **kwargs))
+
+    def approve(_plan, _target, source):
+        if stage == "during_approval" and source.param.name == runs[3][1]:
+            add(dialog, type("Line", (), {"name": runs[1][1]})(), "trace")
+        return True
+
+    monkeypatch.setattr(window, "add_heatmap_to_plot", delay)
+    monkeypatch.setattr(DropAxisPlan, "approve", approve)
+    add(dialog, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    assert len(requests) == 1
+    if stage == "before_volume":
+        add(dialog, type("Line", (), {"name": runs[1][1]})(), "trace")
+        assert len(original.plot_item_order) == 2
+    requests[0]()
+    _wait_for(lambda: any(plot not in (original, line) and loaded(plot) for plot in window.windows))
+    assert dialog.owner is not original
+    assert len(dialog.owner.plot_item_order) == 3
+    dialog.reject()
+    assert window.windows == [original, line]
+    assert original.isVisible()
+    assert original.plot_item_order == opening
+    assert not errors
+
+
+def test_cancel_during_axis_approval_abandons_volume_preview(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    runs = build_mixed_volume(tmp_path / "approval.db")
+    window.load_file(str(tmp_path / "approval.db"))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[1][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    original = window.windows[-1]
+    original_order = original.plot_item_order
+    dialog = original.open_plot_appearance_dialog()
+    approvals = []
+
+    def approve(_plan, _owner, replacement):
+        approvals.append(replacement)
+        dialog.reject()
+        return True
+
+    monkeypatch.setattr(DropAxisPlan, "approve", approve)
+    add(dialog, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: bool(approvals))
+    assert window.windows == [original]
+    assert original.isVisible()
+    assert original.plot_item_order == original_order
+    assert not dialog.isVisible()
+    assert not errors
 
 
 @pytest.mark.parametrize("commit", [False, True])
@@ -540,7 +730,7 @@ def test_volume_addition_is_a_cancellable_preview(volume_main, tmp_path, monkeyp
     window.openPlot(runs[1][0])
     _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
     original = window.windows[-1]
-    original_order = list(original._plot_item_order)
+    original_order = original.plot_item_order
     original.open_plot_appearance_dialog()
     dialog = original._plot_appearance_dialog
     add(dialog, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
@@ -575,7 +765,7 @@ def test_volume_addition_is_a_cancellable_preview(volume_main, tmp_path, monkeyp
     else:
         assert not original._closed
         assert original.isVisible()
-        assert original._plot_item_order == original_order
+        assert original.plot_item_order == original_order
         assert window.windows == [original]
         assert replacement._closed
     assert not dialog.isVisible()

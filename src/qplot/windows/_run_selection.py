@@ -43,6 +43,21 @@ if TYPE_CHECKING:
     from ._dataset_handle import DatasetKey
 
 
+def measurement_number(text: str, *, count: int | None = None) -> int | None:
+    """Parse the Measurement field. None means all, a number is one-based.
+
+    Malformed text raises ValueError. IndexError carries the rejected number.
+    Check the upper bound only once the caller knows its full parameter list.
+    """
+    text = text.strip()
+    if text in ("", "*"):
+        return None
+    number = int(text)
+    if number < 1 or (count is not None and number > count):
+        raise IndexError(number)
+    return number
+
+
 class CloseDataset(Protocol):
     """The window's policy for a dataset the selection no longer holds."""
 

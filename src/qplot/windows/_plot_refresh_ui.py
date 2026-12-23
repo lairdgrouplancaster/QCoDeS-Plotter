@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +14,7 @@ from qplot.tools.heatmap_resolution import (
     FULL_HEATMAP_POINTS_KEY,
     HEATMAP_GRID_CELLS_KEY,
 )
+from qplot.tools.worker import retire_plot_worker
 
 from ._complex_plots import configured_complex_mode
 from ._plot_refresh_controller import PlotRefreshRequest, PlotRefreshSession
@@ -30,28 +30,27 @@ class _WorkerCallbacks(QtCore.QObject):
 
     def __init__(self, ui: PlotRefreshUi, session: PlotRefreshSession) -> None:
         super().__init__(ui.window)
-        self.ui = ui
         self.session = session
         self.controller = ui.window._refresh_controller()
 
     @QtCore.pyqtSlot(Exception)
     def submission_failed(self, error: Exception) -> None:
-        with self.ui.worker_callback():
+        with self.controller.worker_callback():
             self.controller.submission_failed(self.session, error)
 
     @QtCore.pyqtSlot(bool)
     def finished(self, finished: bool) -> None:
-        with self.ui.worker_callback():
+        with self.controller.worker_callback():
             self.controller.finish(self.session, finished)
 
     @QtCore.pyqtSlot(Exception)
     def error(self, error: Exception) -> None:
-        with self.ui.worker_callback():
+        with self.controller.worker_callback():
             self.controller.error(self.session, error)
 
     @QtCore.pyqtSlot(str)
     def status(self, message: str) -> None:
-        with self.ui.worker_callback():
+        with self.controller.worker_callback():
             self.controller.status(self.session, message)
 
 
@@ -59,23 +58,12 @@ class PlotRefreshUi:
     def __init__(self, window: PlotRefreshMixin) -> None:
         self.window = window
         self._callbacks: dict[int, _WorkerCallbacks] = {}
-        self._callback_depth = 0
 
     @property
     def has_pending_workers(self) -> bool:
-        return bool(self._callbacks or self._callback_depth)
+        return bool(self._callbacks)
 
-    @contextmanager
-    def worker_callback(self) -> Iterator[None]:
-        # Completion releases the worker before emitting feedback. A nested
-        # event loop in that feedback must not delete the window mid-callback.
-        self._callback_depth += 1
-        try:
-            yield
-        finally:
-            self._callback_depth -= 1
-
-    def create_worker(self, request: PlotRefreshRequest) -> Any:
+    def create_worker(self, request: PlotRefreshRequest) -> loader:
         window = self.window
         # A replacement can be admitted inside a display callback. Its result
         # may arrive much later, after the older callback has lost ownership.
@@ -110,6 +98,7 @@ class PlotRefreshUi:
 
     def connect_worker(self, session: PlotRefreshSession) -> None:
         worker = session.worker
+        assert worker is not None
         callbacks = _WorkerCallbacks(self, session)
         self._callbacks[id(worker)] = callbacks
         worker.emitter.finished.connect(callbacks.finished)
@@ -134,8 +123,7 @@ class PlotRefreshUi:
         window.show_plot_state(message, kind="loading")
         if not controller.accepts(session):
             return
-        if not getattr(window.ds, "running", False):
-            window._qplot_display_synchronized = False
+        window.refresh_loading()
         overlay = window.__dict__.get("plot_state_overlay")
         if overlay is not None:
             overlay.track(worker)
@@ -143,23 +131,24 @@ class PlotRefreshUi:
             window.show_status(message, 0)
         if not controller.accepts(session):
             return
-        will_start = getattr(type(window), "_refresh_worker_will_start", None)
-        if callable(will_start):
-            will_start(window, worker)
+        window.refresh_worker_will_start(worker)
 
     def submit_worker(self, worker: Any) -> None:
         worker.start(self.window.threadPool)
 
     def release_worker(self, worker: Any) -> None:
-        registry = getattr(getattr(self.window, "threadPool", None), "_qplot_workers", None)
-        if registry is not None:
-            registry.discard(worker)
+        retire_plot_worker(worker)
         callbacks = self._callbacks.pop(id(worker), None)
-        if callbacks is not None:
-            callbacks.deleteLater()
+        try:
+            registry = getattr(getattr(self.window, "threadPool", None), "_qplot_workers", None)
+            if registry is not None:
+                registry.discard(worker)
+        finally:
+            if callbacks is not None:
+                callbacks.deleteLater()
 
     def can_refresh(self) -> bool:
-        return self.window._can_process_refresh() and self.window._source_database_is_current()
+        return self.window.can_refresh_source()
 
     def refresh_required(self) -> bool:
         return self.window._refresh_monitor_required()
@@ -197,18 +186,16 @@ class PlotRefreshUi:
             window.show_plot_state(message, detail, kind="error")
 
     def settled(self, session: PlotRefreshSession) -> None:
+        self.window.refresh_settled(session.worker)
+
+    def end_wait(self, session: PlotRefreshSession) -> None:
         window = self.window
         controller = window._refresh_controller()
-        generation = controller.generation
-        window.refresh_settled(session.worker)
-        window.end_wait.emit()
-        if generation == controller.generation and not getattr(session.worker, "_qplot_source_rejected", False):
-            window._ensure_refresh_monitor()
-
-    def cancelled(self) -> None:
-        signal = getattr(self.window, "end_wait", None)
+        signal = getattr(window, "end_wait", None)
         if signal is not None:
             signal.emit()
+        if controller.owns(session):
+            window._ensure_refresh_monitor()
 
     def status(self, worker: Any, message: str) -> None:
         self.window.worker_printer(message, worker=worker)

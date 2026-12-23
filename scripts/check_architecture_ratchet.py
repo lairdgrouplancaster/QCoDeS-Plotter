@@ -58,10 +58,20 @@ SIGNAL_BLOCKING_HELPER = "src/qplot/windows/_signal_blocking.py"
 SQLITE_URI_HELPER = ("src/qplot/datahandling/readonly.py", "sqlite_read_only_uri")
 SQLITE_MODES = ("mode=ro", "mode=rw")
 
+# Mixins share a receiver, so a private access through self can cross an
+# ownership boundary. Reserve only state with an established single owner.
+PLOT_STATE_OWNERS = {
+    "_plot_item_order": "qplot.windows._mixed_plots",
+    "_trace_controls": "qplot.windows._plot1d_traces",
+    "_heatmap_renderer_viewboxes": "qplot.windows._plot2d_layers",
+    "_plot_refresh_controller": "qplot.windows._plot_refresh",
+    "_plot_publication_owner": "qplot.windows._plot_refresh",
+}
+
 
 @dataclass(frozen=True)
 class Finding:
-    """One counted or reported occurrence in a test file."""
+    """One counted or reported occurrence in a source or test file."""
 
     kind: str
     line: int
@@ -73,6 +83,10 @@ class FileReport:
     counts: Counter = field(default_factory=Counter)
     layering: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+
+    def record_access(self, kind: str, node: ast.AST, target: str) -> None:
+        self.counts[kind] += 1
+        self.findings.append(Finding(kind, node.lineno, target))
 
 
 def _is_private(name: str) -> bool:
@@ -300,19 +314,28 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
         for node in ast.walk(tree)
         if isinstance(node, ast.Call) and _is_class_dispatch(node, bindings)
     }
-    counts["explicit-class-dispatch"] = len(dispatched)
 
     for node in ast.walk(tree):
+        name = None
         if isinstance(node, ast.Attribute):
-            if (
-                _is_private(node.attr)
-                and node.attr not in NAMEDTUPLE_API
-                and id(node) not in dispatched
-                and _is_foreign_receiver(node.value, imported)
-            ):
-                counts["foreign-private-access"] += 1
+            name = node.attr
+        elif isinstance(node, ast.Constant):
+            name = node.value
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            # Includes annotated and unannotated class defaults in a mixin.
+            name = node.id
+        owner = PLOT_STATE_OWNERS.get(name)
+        if owner is not None and current != owner:
+            report.layering.append(
+                f"{relative_path}:{node.lineno}: {name} belongs to {owner}"
+            )
+        if isinstance(node, ast.Attribute):
+            if id(node) in dispatched:
+                report.record_access("explicit-class-dispatch", node, ast.unparse(node))
+            elif _is_private_member(node.attr) and _is_foreign_receiver(node.value, imported):
+                report.record_access("foreign-private-access", node, ast.unparse(node))
         elif isinstance(node, ast.Call):
-            _count_call(node, counts, imported, relative_path)
+            _count_call(node, report, imported, relative_path)
             for target in _literal_imports(node, bindings, current, is_package):
                 _count_import(target, node, source_package, report, relative_path)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -326,23 +349,23 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
     return report
 
 
-def _count_call(node: ast.Call, counts, imported, relative_path) -> None:
+def _count_call(node: ast.Call, report: FileReport, imported, relative_path) -> None:
     func = node.func
     if isinstance(func, ast.Name) and func.id in ATTRIBUTE_BUILTINS and node.args:
         receiver = node.args[0]
         name = _string_argument(node, 1)
         if _is_name(receiver, "self"):
             if func.id == "getattr" and name is not None and len(node.args) == 3:
-                counts["self-getattr-default"] += 1
+                report.record_access("self-getattr-default", node, name)
             elif func.id == "hasattr" and name is not None:
-                counts["self-hasattr"] += 1
+                report.record_access("self-hasattr", node, name)
         if (
             name is not None
             and _is_private(name)
             and name not in NAMEDTUPLE_API
             and _is_foreign_receiver(receiver, imported)
         ):
-            counts["foreign-private-access"] += 1
+            report.record_access("foreign-private-access", node, f"{func.id} {ast.unparse(receiver)}.{name}")
         return
     if not isinstance(func, ast.Attribute):
         return
@@ -352,7 +375,7 @@ def _count_call(node: ast.Call, counts, imported, relative_path) -> None:
         and func.value.attr == "__dict__"
         and _is_name(func.value.value, "self")
     ):
-        counts["self-dict-get"] += 1
+        report.record_access("self-dict-get", node, ast.unparse(node.args[0]) if node.args else "")
     if (
         func.attr == "blockSignals"
         and relative_path != SIGNAL_BLOCKING_HELPER
@@ -360,7 +383,7 @@ def _count_call(node: ast.Call, counts, imported, relative_path) -> None:
         and isinstance(node.args[0], ast.Constant)
         and node.args[0].value is True
     ):
-        counts["manual-signal-blocking"] += 1
+        report.counts["manual-signal-blocking"] += 1
 
 
 def _count_import(target, node, source_package, report, relative_path) -> None:
@@ -374,7 +397,7 @@ def _count_import(target, node, source_package, report, relative_path) -> None:
             f"{target}"
         )
     if target_package != source_package and any(map(_is_private, parts[1:])):
-        report.counts["cross-package-private-import"] += 1
+        report.record_access("cross-package-private-import", node, target)
 
 
 # Test metrics. A test, or a double's own class, may use its own private state
@@ -1135,6 +1158,19 @@ def new_ownership_sites(path: str, before: str, after: str, modules: frozenset[s
     return errors, review
 
 
+def new_private_accesses(path: str, before: str, after: str) -> list[str]:
+    """Permit moves within a file, but no substitution of one counted access for another."""
+    previous = Counter((item.kind, item.name) for item in analyse_source(before, path).findings)
+    errors = []
+    for item in analyse_source(after, path).findings:
+        key = item.kind, item.name
+        if previous[key]:
+            previous[key] -= 1
+        else:
+            errors.append(f"{path}:{item.line}: {item.kind} {item.name}")
+    return errors
+
+
 def compare_ownership(root: Path, base: str) -> list[str]:
     """Read the base blobs directly from Git, without executing base code."""
     def git(*args):
@@ -1155,6 +1191,8 @@ def compare_ownership(root: Path, base: str) -> list[str]:
         after = (root / path).read_text(encoding="utf-8")
         errors, review = new_ownership_sites(path, before, after, modules)
         violations.extend(errors)
+        if path.startswith(f"{SOURCE_ROOT}/"):
+            violations.extend(new_private_accesses(path, before, after))
         for item in review:
             print(f"Review access and lifetime: {item}")
     return violations

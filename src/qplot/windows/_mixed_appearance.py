@@ -1,5 +1,6 @@
 """One appearance list with controls for the selected renderer type."""
 
+from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -16,10 +17,11 @@ from ._appearance_layout import (
 from ._axis_edit_session import AxisEditSession
 from ._plot1d_traces import _TraceAppearanceDialog
 from ._plot2d_layers import _HeatmapAppearanceControls
-from ._plot_appearance import CenteredPreviewDelegate, reordered_rows
+from ._plot_appearance import CenteredPreviewDelegate, PlotEntry, reordered_rows
 from ._plot_drop_axes import dataset_axis_warnings
 from ._plot_lifetime import close_superseded_plot
 from ._range_controls import RangeControls
+from ._signal_blocking import blocked_signals
 from ._small_dialogs import DialogTabs, confirm_action
 from ._window_controls import pending_plot_export_message
 
@@ -67,7 +69,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
     def __init__(self, owner: "MixedPlotMixin"):
         super().__init__(owner)
         self.axis_edits: AxisEditSession | None = None
-        self._preview_removed: dict[tuple[str, Any], bool] = {}
+        self._pending_added_entry: PlotEntry | None = None
+        self._preview_removed: dict[PlotEntry, bool] = {}
         self.appearance_buttons.removeButton(self.revert_button)
         assert self.revert_button is not None
         self.revert_button.hide()
@@ -198,17 +201,10 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
     def _activate_settings_page(self, index):
         owner = self.owner
         if index == 1:
-            editor = owner.__dict__.get("_axis_scale_editor")
-            if editor is None:
-                editor = owner._create_axis_scale_editor()
-            if self.axes_page.widget() is not editor:
-                self.axes_page.setWidget(editor)
-            owner._axis_scale_dialog = self
-            owner._sync_axis_scale_choices()
+            axes = owner.attach_axis_editor(self, self.axes_page)
             if self.axis_edits is not None:
-                for axis in owner._axis_scale_controls:
-                    if owner._axis_scale_axis_is_used(axis):
-                        self.axis_edits.remember(owner, axis)
+                for axis in axes:
+                    self.axis_edits.remember(owner, axis)
         elif index == 2:
             controls = owner.__dict__.get("colorbar_scale_controls")
             if controls is not None:
@@ -258,7 +254,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         group = self.__dict__.get("whole_plot_group")
         if group is None:
             return
-        kinds = frozenset(kind for kind, key in self.owner._plot_item_order if (kind, key) not in self._preview_removed)
+        kinds = frozenset(kind for kind, key in self.owner.plot_item_order if (kind, key) not in self._preview_removed)
         self.global_colour_row.setVisible("heatmap" in kinds)
         if kinds != self._dataset_kinds:
             self._dataset_kinds = kinds
@@ -272,13 +268,13 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
                 action.setVisible(available)
         self.sync_swap_axes_control()
 
-    def _row_entry(self, row: int) -> tuple[str, Any] | None:
+    def _row_entry(self, row: int) -> PlotEntry | None:
         item = self.table.item(row, self._COL_ID)
         if item is None:
             return None
         return item.data(_KIND_ROLE), item.data(QtCore.Qt.ItemDataRole.UserRole)
 
-    def _selected_entries(self) -> list[tuple[str, Any]]:
+    def _selected_entries(self) -> list[PlotEntry]:
         return [entry for row in self._selected_rows() if (entry := self._row_entry(row)) is not None]
 
     def _sync_controls_from_selection(self):
@@ -322,13 +318,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         if mixed_kinds:
             values = []
             for selected_kind, key in selected:
-                if selected_kind == "trace":
-                    style = self.owner._trace_styles[key]
-                    values.append((style.visible, style.opacity, style.x_axis, style.y_axis))
-                else:
-                    layer = self.owner.heatmaps[key]
-                    values.append((self.owner._heatmap_is_visible(layer), self.owner._heatmap_opacity(layer),
-                                   *self.owner._heatmap_axis_sides(layer)))
+                style = self.owner.dataset_style(selected_kind, key)
+                values.append((style.visible, style.opacity, style.x_axis, style.y_axis))
             common = mixed_values(
                 (label, getattr(active, name), [row[index] for row in values])
                 for index, (label, name) in enumerate(zip(
@@ -355,11 +346,9 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             + (feedback + "\n" if feedback else "")
             + ("Visibility, opacity and axis assignments affect every selected dataset." if mixed_kinds else "")
         )
-        self.remove_item_button.setEnabled(self._can_remove_items(selected))
-        self.remove_item_button.setToolTip(
-            self.owner.plot_item_removal_error(selected)
-            or "Remove the selected secondary datasets from this plot."
-        )
+        error = self._removal_error(selected)
+        self.remove_item_button.setEnabled(error is None)
+        self.remove_item_button.setToolTip(error or "Remove the selected datasets from this plot.")
 
     def _apply_selection(self, property_name=None):
         if not self._building and property_name in _COMMON_PROPERTIES:
@@ -371,25 +360,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         value = {"visible": controls.visible.isChecked(), "opacity": controls.opacity.value() / 100,
                  "x_axis": controls.x_axis.currentText(), "y_axis": controls.y_axis.currentText()}[name]
         for kind, key in self._selected_entries():
-            if kind == "trace":
-                style = self.owner._trace_styles[key]
-                if name in ("x_axis", "y_axis") and getattr(style, name) != value:
-                    # Moving the last trace off a side drops its automatic
-                    # range. A later swap can also overwrite the vacant view.
-                    axis = self.owner._axis_scale_normalise_axis(getattr(style, name))
-                    self.owner._remember_axis_edit(axis)
-                setattr(style, name, value)
-                self.owner._apply_trace_style(key, self.owner.lines[key])
-            else:
-                layer = self.owner.heatmaps[key]
-                if name == "visible":
-                    self.owner._set_layer_visibility(layer, value)
-                elif name == "opacity":
-                    self.owner._set_layer_opacity(layer, value)
-                else:
-                    x_side, y_side = self.owner._heatmap_axis_sides(layer)
-                    self.owner._set_layer_axes(layer, value if name == "x_axis" else x_side,
-                                               value if name == "y_axis" else y_side)
+            self.owner.set_dataset_property(kind, key, name, value)
         self.refresh_rows()
 
     def _show_assignment_warnings(self, selected):
@@ -414,12 +385,16 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             indices[row], indices[other] = indices[other], indices[row]
         self._set_plot_order([self._row_entry(row) for row in indices])
 
-    def _can_remove_items(self, selected):
-        entries = set(self.owner._plot_item_order) - self._preview_removed.keys()
-        selected = set(selected)
-        return bool(selected) and selected < entries and not self.owner.plot_item_removal_error(
-            selected | self._preview_removed.keys(),
-        )
+    def _removal_error(self, selected):
+        return self.owner.plot_item_removal_error(set(selected) | self._preview_removed.keys())
+
+    def _capture_opening_appearance(self) -> None:
+        if self.axis_edits is None:
+            super()._capture_opening_appearance()
+
+    def capture_initial_colour_scale(self, owner: "MixedPlotMixin", scale: Any) -> None:
+        if self.axis_edits is not None and self.axis_edits.root is owner:
+            self._opening = replace(self._opening, colour_scale=scale)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -429,7 +404,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             button.setFixedWidth(button_width)
         if self.axis_edits is None:
             self.axis_edits = AxisEditSession(self.owner)
-            self.owner._appearance_action_token = self.axis_edits.action_token
             self._preview_removed = {}
             self._pending_added_entry = None
             self._activate_settings_page(self.pages.currentIndex())
@@ -438,13 +412,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         resize_appearance_panes(self)
-
-    @staticmethod
-    def _entry_identity(owner, entry):
-        kind, key = entry
-        item = (owner.lines if kind == "trace" else owner.heatmaps)[key]
-        source = owner if item is owner or item is owner.__dict__.get("line") else item.from_win
-        return kind, source._dataset_key, source.param.name
 
     def _set_plot_title(self, title: str) -> None:
         self.setWindowTitle(f"{title} — Plot settings")
@@ -455,41 +422,29 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         if owner is not self.owner:
             self.owner.windowTitleChanged.disconnect(self._set_plot_title)
             owner.windowTitleChanged.connect(self._set_plot_title)
-            for page, attr in ((self.axes_page, "_axis_scale_dialog"), (self.colour_page, "colorbar_scale_dialog")):
+            for page in (self.axes_page, self.colour_page):
                 content = page.takeWidget()
                 if content is not None:
                     content.setParent(self.owner)
                     content.hide()
-                if self.owner.__dict__.get(attr) is self:
-                    self.owner.__dict__[attr] = None
-        for window in session.owners():
-            for name in ("_plot_appearance_dialog", "_trace_appearance_dialog", "_heatmap_appearance_dialog"):
-                if window.__dict__.get(name) is self:
-                    window.__dict__[name] = None
+            self.owner.bind_appearance_dialog(None)
         self.owner = owner
-        owner._appearance_action_token = session.action_token
         self.heatmap_controls.owner = owner
         self.setParent(owner, self.windowFlags())
         self._set_plot_title(owner.windowTitle())
-        for name in ("_plot_appearance_dialog", "_trace_appearance_dialog", "_heatmap_appearance_dialog"):
-            owner.__dict__[name] = self
-
-    def can_adopt_preview(self) -> bool:
-        return (self.axis_edits is not None and not self.axis_edits.finishing
-                and self._pending_added_entry is not None)
+        owner.bind_appearance_dialog(self)
 
     def adopt_preview(self, replacement):
         """Retain the original source while a volume previews new controls."""
         assert self.axis_edits is not None
-        removed = {self._entry_identity(self.owner, entry): visible
+        removed = {self.owner.plot_item_identity(entry): visible
                    for entry, visible in self._preview_removed.items()}
-        self.owner._appearance_preview_hidden = True
-        self.owner.hide()
+        self.owner.suspend_appearance()
         self.axis_edits.adopt(replacement)
         self._bind_owner(replacement)
-        self._preview_removed = {entry: removed[self._entry_identity(replacement, entry)]
-                                 for entry in replacement._plot_item_order
-                                 if self._entry_identity(replacement, entry) in removed}
+        self._preview_removed = {entry: removed[replacement.plot_item_identity(entry)]
+                                 for entry in replacement.plot_item_order
+                                 if replacement.plot_item_identity(entry) in removed}
         self.refresh_rows()
         self._activate_settings_page(self.pages.currentIndex())
         self.show()
@@ -533,6 +488,13 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         warning = pending_plot_export_message(retiring)
         if warning and not confirm_action(self, "Apply plot settings?", warning, affirmative="Apply settings"):
             return
+        # Settings are modeless. Operations or the available sources may
+        # have changed since the removal preview was first accepted.
+        if self._preview_removed:
+            error = self.owner.plot_item_removal_error(self._preview_removed.keys())
+            if error:
+                self.owner.show_status(error, 5000)
+                return
         self._close_colour_editor()
         session.begin_finish(keep=True)
         self.hide()  # Source promotion must not reopen an already accepted editor.
@@ -551,11 +513,9 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             self.show()
             qtw.QMessageBox.critical(self, "Could not apply plot settings", str(error))
             return
-        for window in session.owners():
-            window._appearance_action_token = None
         self._preview_removed.clear()
-        for window in retiring:
-            window._appearance_preview_hidden = False
+        for window in session.retiring(keep=True):
+            window.finish_preview(restore=False)
             with window._pause_following_range_links(replacement=committed):
                 close_superseded_plot(window)
         self.axis_edits = None
@@ -571,32 +531,24 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             session.begin_finish(keep=False)
             for entry in self.findChildren(RangeControls):
                 entry.restore()
-            for window in session.owners():
-                window._appearance_action_token = None
             self._close_colour_editor()
             self._pending_added_entry = None
             self._preview_removed.clear()
             root = session.root
-            if (root is not None and not sip.isdeleted(root) and not root.__dict__.get("_closed", False)
-                    and not root.__dict__.get("_appearance_closing", False)):
+            if root is not None:
                 self._bind_owner(root)
-                root._appearance_action_token = None
-                extras = [entry for entry in root._plot_item_order if entry not in self._opening_order]
+                extras = [entry for entry in root.plot_item_order if entry not in self._opening.order]
                 if extras:
                     root.remove_plot_items(extras)
                 self.revert_appearance()
                 session.restore()
-                root._appearance_preview_hidden = False
-                if retiring:
-                    root.__dict__.pop("_preview_drop_replacement", None)
-                    root.show()
+                root.finish_preview(restore=True)
             else:
                 # Closing the plot rejects its editor. Its own view is going
                 # away, but any linked windows still own their original ranges.
                 session.restore(include_root=False)
-            for window in retiring:
-                if not window.__dict__.get("_appearance_closing", False):
-                    close_superseded_plot(window)
+            for window in session.retiring(keep=False):
+                close_superseded_plot(window)
             self.axis_edits = None
         super().reject()
 
@@ -618,10 +570,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             return
         super().keyPressEvent(event)
 
-    def _is_primary(self, kind: str, key: Any) -> bool:
-        if kind == "trace":
-            return self.owner.lines.get(key) is self.owner.line
-        return self.owner.heatmaps.get(key) is self.owner
 
     def sync_swap_axes_control(self):
         super().sync_swap_axes_control()
@@ -635,81 +583,83 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         select_first = self.table.rowCount() == 0
         selected = set(self._selected_entries())
         current = self._row_entry(self.table.currentRow())
-        self.owner._sync_plot_item_order()
-        pending = self.__dict__.get("_pending_added_entry")
-        if pending is not None and pending in self.owner._plot_item_order:
+        self.owner.sync_plot_item_order()
+        pending = self._pending_added_entry
+        if pending is not None and pending in self.owner.plot_item_order:
             selected = {pending}
             current = pending
             self._pending_added_entry = None
         self.sync_swap_axes_control()
         self.heatmap_controls.refresh_color_scale(refresh_rows=False)
         self._building = True
-        blocked = self.table.blockSignals(True)
         try:
-            self.table.setRowCount(0)
-            for row, (kind, key) in enumerate(self.owner._plot_item_order):
-                if (kind, key) in self._preview_removed:
-                    continue
-                row = self.table.rowCount()
-                self.table.insertRow(row)
-                if kind == "trace":
-                    renderer = self.owner.lines[key]
-                    label = self.owner._trace_display_label(key, renderer)
-                    measurement = self.owner._trace_measurement_name(key, renderer)
-                    trace_style = self.owner._ensure_trace_styles()[key]
-                    visible = trace_style.visible
-                    icon = self._trace_icon(trace_style)
-                else:
-                    renderer = self.owner.heatmaps[key]
-                    label = self.owner._heatmap_display_label(key, renderer)
-                    measurement = self.owner._heatmap_measurement_name(key, renderer)
-                    visible = self.owner._heatmap_is_visible(renderer)
-                    icon = QtGui.QIcon(self.heatmap_controls._heatmap_pixmap(renderer))
-                visibility_tip = "\nHidden" if not visible else ""
-                dataset_id = label.split()[0].replace("ID:", "") if label.startswith("ID:") else str(row + 1)
-                for column, value in ((self._COL_ID, dataset_id), (self._COL_MEASUREMENT, measurement)):
-                    item = qtw.QTableWidgetItem(value)
-                    item.setFlags(_DATASET_CELL_FLAGS | QtCore.Qt.ItemFlag.ItemIsDragEnabled)
-                    item.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignVCenter | (
-                        QtCore.Qt.AlignmentFlag.AlignRight if column == self._COL_ID
-                        else QtCore.Qt.AlignmentFlag.AlignLeft
-                    ))
-                    item.setToolTip((label if column == self._COL_ID else f"{measurement} ({kind})")
-                                    + visibility_tip)
-                    if column == self._COL_MEASUREMENT and not visible:
-                        font = item.font()
-                        font.setStrikeOut(True)
-                        item.setFont(font)
-                        item.setData(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole, "Hidden")
-                    self.table.setItem(row, column, item)
-                id_item = self.table.item(row, self._COL_ID)
-                assert id_item is not None
-                id_item.setData(QtCore.Qt.ItemDataRole.UserRole, key)
-                id_item.setData(_KIND_ROLE, kind)
-                preview = qtw.QTableWidgetItem()
-                preview.setIcon(icon)
-                preview.setFlags(_DATASET_CELL_FLAGS)
-                preview.setToolTip(("Trace preview" if kind == "trace" else "Heatmap preview")
-                                   + visibility_tip)
-                self.table.setItem(row, self._COL_PREVIEW, preview)
-                self.table.setRowHeight(row, 28)
-                if (kind, key) in selected:
-                    selection = self.table.selectionModel()
-                    model = self.table.model()
-                    if selection is not None and model is not None:
-                        selection.select(model.index(row, 0),
-                                         QtCore.QItemSelectionModel.SelectionFlag.Select
-                                         | QtCore.QItemSelectionModel.SelectionFlag.Rows)
-                if (kind, key) == current:
-                    self.table.setCurrentItem(id_item, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
+            with blocked_signals(self.table):
+                self._populate_rows(selected, current)
         finally:
-            self.table.blockSignals(blocked)
             self._building = False
         if select_first and self.table.rowCount() and not self._selected_entries():
             self.table.selectRow(0)
-        self._sync_controls_from_selection()
         self.refresh_available_items()
+        self._sync_controls_from_selection()
         self.refresh_axis_warnings()
+
+    def _populate_rows(self, selected, current):
+        self.table.setRowCount(0)
+        for kind, key in self.owner.plot_item_order:
+            if (kind, key) in self._preview_removed:
+                continue
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            if kind == "trace":
+                renderer = self.owner.lines[key]
+                label = self.owner._trace_display_label(key, renderer)
+                measurement = self.owner._trace_measurement_name(key, renderer)
+                trace_style = self.owner.trace_style(key)
+                visible = trace_style.visible
+                icon = self._trace_icon(trace_style)
+            else:
+                renderer = self.owner.heatmaps[key]
+                label = self.owner._heatmap_display_label(key, renderer)
+                measurement = self.owner._heatmap_measurement_name(key, renderer)
+                visible = self.owner._heatmap_is_visible(renderer)
+                icon = QtGui.QIcon(self.heatmap_controls._heatmap_pixmap(renderer))
+            visibility_tip = "\nHidden" if not visible else ""
+            dataset_id = label.split()[0].replace("ID:", "") if label.startswith("ID:") else str(row + 1)
+            for column, value in ((self._COL_ID, dataset_id), (self._COL_MEASUREMENT, measurement)):
+                item = qtw.QTableWidgetItem(value)
+                item.setFlags(_DATASET_CELL_FLAGS | QtCore.Qt.ItemFlag.ItemIsDragEnabled)
+                item.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignVCenter | (
+                    QtCore.Qt.AlignmentFlag.AlignRight if column == self._COL_ID
+                    else QtCore.Qt.AlignmentFlag.AlignLeft
+                ))
+                item.setToolTip((label if column == self._COL_ID else f"{measurement} ({kind})")
+                                + visibility_tip)
+                if column == self._COL_MEASUREMENT and not visible:
+                    font = item.font()
+                    font.setStrikeOut(True)
+                    item.setFont(font)
+                    item.setData(QtCore.Qt.ItemDataRole.AccessibleDescriptionRole, "Hidden")
+                self.table.setItem(row, column, item)
+            id_item = self.table.item(row, self._COL_ID)
+            assert id_item is not None
+            id_item.setData(QtCore.Qt.ItemDataRole.UserRole, key)
+            id_item.setData(_KIND_ROLE, kind)
+            preview = qtw.QTableWidgetItem()
+            preview.setIcon(icon)
+            preview.setFlags(_DATASET_CELL_FLAGS)
+            preview.setToolTip(("Trace preview" if kind == "trace" else "Heatmap preview")
+                               + visibility_tip)
+            self.table.setItem(row, self._COL_PREVIEW, preview)
+            self.table.setRowHeight(row, 28)
+            if (kind, key) in selected:
+                selection = self.table.selectionModel()
+                model = self.table.model()
+                if selection is not None and model is not None:
+                    selection.select(model.index(row, 0),
+                                     QtCore.QItemSelectionModel.SelectionFlag.Select
+                                     | QtCore.QItemSelectionModel.SelectionFlag.Rows)
+            if (kind, key) == current:
+                self.table.setCurrentItem(id_item, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
 
     def refresh_axis_warnings(self):
         if self._building or "heatmap_controls" not in self.__dict__:
@@ -736,22 +686,13 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
                 item.setData(QtCore.Qt.ItemDataRole.AccessibleTextRole, item.toolTip())
             self.table.setItem(row, self._COL_WARNING, item)
 
-    def _sync_plot_order_from_rows(self):
-        self.owner._sync_plot_item_order()
 
     def _move_rows_to_position(self, source_rows, destination_row):
-        entries = [entry for entry in self.owner._plot_item_order if entry not in self._preview_removed]
+        entries = [entry for entry in self.owner.plot_item_order if entry not in self._preview_removed]
         self._set_plot_order(reordered_rows(entries, source_rows, destination_row))
 
     def _set_plot_order(self, entries):
-        self.owner._plot_item_order = entries
-        self.owner._plot_item_order.extend(self._preview_removed)
-        for kind, registry in (("trace", self.owner.lines), ("heatmap", self.owner.heatmaps)):
-            reordered = [(key, registry[key]) for entry_kind, key in self.owner._plot_item_order if entry_kind == kind]
-            registry.clear()
-            registry.update(reordered)
-        self.owner._sync_mixed_axis_labels()
-        self.owner._sync_heatmap_colorbar_items()
+        self.owner.set_plot_item_order([*entries, *self._preview_removed])
         self.refresh_rows()
 
     def select_heatmap(self, key: Any) -> bool:
@@ -767,12 +708,16 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
 
     def refresh_available_items(self):
         previous = self.add_item_combo.currentData()
-        blocked = self.add_item_combo.blockSignals(True)
-        try:
+        with blocked_signals(self.add_item_combo):
             self.add_item_combo.clear()
             self.add_item_combo.addItem(self.add_item_combo.placeholderText(), None)
-            for kind, key in self._preview_removed:
+            # A source can be detached while this modeless editor is open.
+            # Candidate signals can precede the next drawing-order update.
+            for kind, key in tuple(self._preview_removed):
                 registry = self.owner.lines if kind == "trace" else self.owner.heatmaps
+                if key not in registry:
+                    del self._preview_removed[kind, key]
+                    continue
                 label = (self.owner._trace_display_label if kind == "trace" else self.owner._heatmap_display_label)(key, registry[key])
                 self.add_item_combo.addItem(f"{label} ({kind})", (kind, key, label))
             for kind, provider, registry in (
@@ -789,8 +734,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             if not available:
                 self.add_item_combo.setItemText(0, "No measurements to add")
             self.add_item_combo.setCurrentIndex(max(0, self.add_item_combo.findData(previous)))
-        finally:
-            self.add_item_combo.blockSignals(blocked)
         self._add_item_selection_changed()
 
     def _add_item_selection_changed(self, *_args):
@@ -803,7 +746,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         kind, key, label = entry
         if (kind, key) in self._preview_removed:
             visible = self._preview_removed.pop((kind, key))
-            self._set_preview_visibility(kind, key, visible)
+            self.owner.set_dataset_property(kind, key, "visible", visible)
             self.refresh_rows()
             return
         self._pending_added_entry = (kind, key)
@@ -823,19 +766,9 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
 
     def _remove_items(self, *_args):
         selected = self._selected_entries()
-        if not self._can_remove_items(selected):
+        if not selected or self._removal_error(selected):
             return
         for kind, key in selected:
-            self._preview_removed[(kind, key)] = (
-                self.owner._trace_styles[key].visible if kind == "trace"
-                else self.owner._heatmap_is_visible(self.owner.heatmaps[key])
-            )
-            self._set_preview_visibility(kind, key, False)
+            self._preview_removed[(kind, key)] = self.owner.dataset_style(kind, key).visible
+            self.owner.set_dataset_property(kind, key, "visible", False)
         self.refresh_rows()
-
-    def _set_preview_visibility(self, kind, key, visible):
-        if kind == "trace":
-            self.owner._trace_styles[key].visible = visible
-            self.owner._apply_trace_style(key, self.owner.lines[key])
-        else:
-            self.owner._set_layer_visibility(self.owner.heatmaps[key], visible)

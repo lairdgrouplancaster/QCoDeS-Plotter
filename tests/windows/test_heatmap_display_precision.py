@@ -47,7 +47,7 @@ def test_exact_heatmap_rejects_collapsed_colors_and_recovers_after_subtraction(
         assert not plot.image.isVisible()
         assert not plot.heatmap_mesh.isVisible()
         assert "display precision" in plot.plot_state_overlay.title_label.text()
-        assert plot._qplot_display_synchronized
+        assert plot.display_synchronized
         destination = tmp_path / "exact.csv"
         assert plot._write_heatmap_csv_stage(str(destination), CSVExporter(plot.plot))
         with destination.open(newline="") as handle:

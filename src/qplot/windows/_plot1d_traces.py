@@ -1,6 +1,5 @@
 from collections.abc import Sequence
-from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pyqtgraph as pg
@@ -23,11 +22,13 @@ from ._drawing_controls import (
 )
 from ._plot_appearance import (
     CenteredPreviewDelegate,
+    PlotAppearance,
     ReorderAppearanceTable,
     _OpacitySpinBox,
     configure_appearance_table,
     configure_opacity_spinbox,
     dataset_axes_group,
+    install_registry_order,
     reordered_rows,
     visibility_opacity_row,
 )
@@ -35,6 +36,7 @@ from ._plot_host import PlotHost
 from ._plot_refresh import plot_refresh_required
 from ._plot_transform_labels import native_axis_quantities
 from ._refresh_interval import refresh_interval_value
+from ._signal_blocking import blocked_signals
 from ._subplots import subplot1d
 from ._widgets import picker_1d
 
@@ -78,35 +80,75 @@ else:
         pass
 
 
+@dataclass
+class TraceStyle:
+    line_enabled: bool = True
+    line_color: str = "#1f77b4"
+    line_width: float = 2.0
+    line_style: str = "Solid"
+    markers_enabled: bool = False
+    markers_color: str = "#1f77b4"
+    markers_symbol: str = "o"
+    markers_size: float = 10.0
+    x_axis: str = "Bottom"
+    y_axis: str = "Left"
+    visible: bool = True
+    opacity: float = 1.0
+    order: int = 0
+
+
 class Plot1DTraceMixin(_Plot1DTraceBase):
     """Trace controls and secondary-axis handling for 1D plot windows."""
 
-    @dataclass
-    class _TraceStyle:
-        line_enabled: bool = True
-        line_color: str = "#1f77b4"
-        line_width: float = 2.0
-        line_style: str = "Solid"
-        markers_enabled: bool = False
-        markers_color: str = "#1f77b4"
-        markers_symbol: str = "o"
-        markers_size: float = 10.0
-        x_axis: str = "Bottom"
-        y_axis: str = "Left"
-        visible: bool = True
-        opacity: float = 1.0
-        order: int = 0
-
-    _trace_styles: dict[Any, _TraceStyle]
+    _trace_styles: dict[Any, TraceStyle]
     _trace_controls: dict[Any, Any]
     _trace_appearance_dialog: "_TraceAppearanceDialog | None"
 
-    def _ensure_trace_styles(self) -> dict[Any, _TraceStyle]:
+    def _ensure_trace_styles(self) -> dict[Any, TraceStyle]:
         styles = self.__dict__.get("_trace_styles")
         if not isinstance(styles, dict):
             styles = {}
             self.__dict__["_trace_styles"] = styles
-        return cast(dict[Any, Plot1DTraceMixin._TraceStyle], styles)
+        return cast(dict[Any, TraceStyle], styles)
+
+    def trace_style(self, key: Any) -> TraceStyle:
+        """Return a detached value, including the current drawing order."""
+        return replace(self._trace_styles[key])
+
+    def set_trace_style(self, key: Any, style: TraceStyle) -> None:
+        """Install a copy so later edits cannot mutate the displayed style."""
+        line = self.lines[key]
+        self._ensure_trace_styles()[key] = replace(style)
+        self._apply_trace_style(key, line)
+
+    def capture_appearance(self) -> PlotAppearance:
+        return PlotAppearance(self.plot_axes_swapped(), tuple((key, self.trace_style(key)) for key in self.lines))
+
+    def restore_appearance(self, saved: PlotAppearance) -> bool:
+        if self.plot_axes_swapped() != saved.swapped and not self.set_plot_axes_swapped(saved.swapped):
+            return False
+        for key, style in saved.traces:
+            if key in self.lines:
+                self.set_trace_style(key, style)
+        return True
+
+    def set_trace_order(self, keys: Sequence[Any]) -> None:
+        install_registry_order(self.lines, keys)
+        self.sync_trace_order()
+
+    def sync_trace_order(self) -> None:
+        for z, (key, line) in enumerate(reversed(self.lines.items())):
+            self._set_trace_z(key, line, z)
+
+    def _set_trace_z(self, key: Any, line: Any, z: int) -> TraceStyle:
+        styles = self._ensure_trace_styles()
+        if key not in styles:
+            styles[key] = self._initial_trace_style()
+        styles[key].order = z
+        set_z = getattr(line, "setZValue", None)
+        if callable(set_z):
+            set_z(z)
+        return styles[key]
 
     def _ensure_trace_controls(self) -> dict[Any, Any]:
         controls = self.__dict__.get("_trace_controls")
@@ -115,8 +157,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             self.__dict__["_trace_controls"] = controls
         return cast(dict[Any, Any], controls)
 
-    def _initial_trace_style(self, order: int = 0) -> _TraceStyle:
-        style = self._TraceStyle(order=order)
+    def _initial_trace_style(self, order: int = 0) -> TraceStyle:
+        style = TraceStyle(order=order)
         cfg = getattr(self, "config", None)
         if cfg is not None:
             style.line_color = cfg.get(TRACE_COLOUR_KEY)
@@ -227,7 +269,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         self.updateViews(None)
 
-    def _trace_axis_viewbox(self, style: _TraceStyle) -> Any:
+    def _trace_axis_viewbox(self, style: TraceStyle) -> Any:
         """Return the viewbox representing one horizontal/vertical axis pair."""
 
         uses_top = style.x_axis == "Top"
@@ -573,11 +615,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         axis_side = getattr(control, "axis_side", None)
         if axis_side is not None and axis_side.currentText() != style.y_axis:
-            previous_blocked = axis_side.blockSignals(True)
-            try:
+            with blocked_signals(axis_side):
                 axis_side.setCurrentText(style.y_axis)
-            finally:
-                axis_side.blockSignals(previous_blocked)
 
 
     def initAxes(self) -> None:
@@ -599,6 +638,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         # preview drops and hidden-source construction. Trace appearance is
         # the sole visible trace-control surface.
         self.lines = {}
+        self._trace_styles = {}
         self.line = self.__dict__.get("line")
         self.mergable = self.__dict__.get("mergable") or []
         if self.line is not None:
@@ -1140,7 +1180,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         return True
 
     @staticmethod
-    def _transpose_trace_axis_style(style: _TraceStyle) -> None:
+    def _transpose_trace_axis_style(style: TraceStyle) -> None:
         """Transpose a trace's physical axis sides in place."""
 
         previous_x = style.x_axis
@@ -1754,9 +1794,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
         attr = attributes.get(combo)
         labels = self._selected_labels()
         if attr and labels:
-            style = self.owner._trace_styles.get(labels[0])
-            if style is not None:
-                return str(getattr(style, attr))
+            return str(getattr(self.owner.trace_style(labels[0]), attr))
         return TRACE_COLOR_PALETTE[0]
 
     def _resolve_custom_color_selection(self) -> bool:
@@ -1779,7 +1817,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
 
     def _trace_pixmap(
             self,
-            style: Plot1DTraceMixin._TraceStyle,
+            style: TraceStyle,
             size: QtCore.QSize | None = None,
             ) -> QtGui.QPixmap:
         if size is None:
@@ -1875,26 +1913,22 @@ class _TraceAppearanceDialog(qtw.QDialog):
         else:
             painter.drawEllipse(point, radius, radius)
 
-    def _trace_icon(self, style: Plot1DTraceMixin._TraceStyle) -> QtGui.QIcon:
+    def _trace_icon(self, style: TraceStyle) -> QtGui.QIcon:
         return QtGui.QIcon(self._trace_pixmap(style))
 
     def refresh_rows(self):
         self.sync_swap_axes_control()
         select_first = self.table.rowCount() == 0
         selected = set(self._selected_labels())
-        self._sync_plot_order_from_rows()
-        self.table.blockSignals(True)
-        self.table.setRowCount(0)
-        try:
+        self.owner.sync_trace_order()
+        with blocked_signals(self.table):
+            self.table.setRowCount(0)
             for row, (trace_key, line) in enumerate(self.owner.lines.items()):
                 self.table.insertRow(row)
                 label = self.owner._trace_display_label(trace_key, line)
                 trace_id = label.split()[0].replace("ID:", "") if label.startswith("ID:") else str(row + 1)
                 measurement = self.owner._trace_measurement_name(trace_key, line)
-                style = self.owner._trace_styles.setdefault(
-                    trace_key,
-                    self.owner._initial_trace_style(order=row),
-                    )
+                style = self.owner.trace_style(trace_key)
 
                 values = {
                     self._COL_ID: trace_id,
@@ -1937,8 +1971,6 @@ class _TraceAppearanceDialog(qtw.QDialog):
                 self.table.setRowHeight(row, 28)
                 if trace_key in selected:
                     self.table.selectRow(row)
-        finally:
-            self.table.blockSignals(False)
 
         if select_first and self.table.rowCount() and not self._selected_labels():
             self.table.selectRow(0)
@@ -1946,44 +1978,12 @@ class _TraceAppearanceDialog(qtw.QDialog):
             self._sync_controls_from_selection()
         self.refresh_available_traces()
 
-    def _sync_plot_order_from_rows(self) -> None:
-        combined = self.owner.__dict__.get("_plot_item_order")
-        sync_combined = getattr(self.owner, "_sync_plot_item_order", None)
-        if isinstance(combined, list) and callable(sync_combined):
-            trace_keys = iter(self.owner.lines)
-            self.owner.__dict__["_plot_item_order"] = [
-                ("trace", next(trace_keys)) if kind == "trace" else (kind, key)
-                for kind, key in combined
-            ]
-            sync_combined()
-            return
-        row_count = len(self.owner.lines)
-        for row, (label, line) in enumerate(self.owner.lines.items()):
-            style = self.owner._trace_styles.setdefault(
-                label,
-                self.owner._initial_trace_style(order=row_count - row - 1),
-                )
-            style.order = row_count - row - 1
-            set_z = getattr(line, "setZValue", None)
-            if callable(set_z):
-                set_z(style.order)
-
-    def _move_rows_to_position(
-            self,
-            source_rows: Sequence[int],
-            destination_row: int,
-            ) -> None:
+    def _move_rows_to_position(self, source_rows: Sequence[int], destination_row: int) -> None:
         labels = list(self.owner.lines)
         reordered = reordered_rows(labels, source_rows, destination_row)
-        if reordered == labels:
-            return
-
-        old_lines = self.owner.lines
-        reordered_lines = [(label, old_lines[label]) for label in reordered]
-        old_lines.clear()
-        old_lines.update(reordered_lines)
-        self._sync_plot_order_from_rows()
-        self.refresh_rows()
+        if reordered != labels:
+            self.owner.set_trace_order(reordered)
+            self.refresh_rows()
 
     def _selected_rows(self) -> list[int]:
         selection_model = self.table.selectionModel()
@@ -2029,54 +2029,15 @@ class _TraceAppearanceDialog(qtw.QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not event.spontaneous() and self.__dict__.get("axis_edits") is None:
-            self._opening_styles = deepcopy(self.owner._trace_styles)
-            self._opening_order = list(self.owner.__dict__.get("_plot_item_order", []))
-            getter = getattr(self.owner, "_current_colorbar_colormap_name", None)
-            self._opening_colour = getter() if callable(getter) else None
-            self._opening_colour_scale = (
-                self.owner._capture_colour_range_settings()
-                if "colorbar_range_entry" in self.owner.__dict__ else None
-            )
-            self._opening_swapped = self.owner.plot_axes_swapped()
-            self._opening_heatmaps = {
-                key: (self.owner._heatmap_is_visible(layer), self.owner._heatmap_opacity(layer),
-                      self.owner._heatmap_axis_sides(layer))
-                for key, layer in self.owner.__dict__.get("heatmaps", {}).items()
-            }
+        if not event.spontaneous():
+            self._capture_opening_appearance()
 
-    def revert_appearance(self):
-        if self.owner.plot_axes_swapped() != self._opening_swapped:
-            if not self.owner.set_plot_axes_swapped(self._opening_swapped):
-                return
-        for key, style in self._opening_styles.items():
-            if key in self.owner.lines:
-                self.owner._trace_styles[key] = deepcopy(style)
-                self.owner._apply_trace_style(key, self.owner.lines[key])
-        for key, (visible, opacity, axes) in self._opening_heatmaps.items():
-            layer = self.owner.heatmaps.get(key)
-            if layer is not None:
-                self.owner._set_layer_visibility(layer, visible)
-                self.owner._set_layer_opacity(layer, opacity)
-                # Cancel restores the saved views separately. Fitting here
-                # would also reset other plots linked to the original sides.
-                self.owner._set_layer_axes(layer, *axes, auto_range=False)
-        if self._opening_colour is not None:
-            self.owner.setColorbarColorMap(self._opening_colour)
-        if self._opening_colour_scale is not None:
-            self.owner._restore_colour_range_settings(self._opening_colour_scale)
-        current_order = self.owner.__dict__.get("_plot_item_order")
-        if current_order is not None:
-            order = [entry for entry in self._opening_order if entry in current_order]
-            order.extend(entry for entry in current_order if entry not in order)
-            self.owner._plot_item_order = order
-            for kind, registry in (("trace", self.owner.lines), ("heatmap", self.owner.heatmaps)):
-                items = [(key, registry[key]) for entry_kind, key in order if entry_kind == kind]
-                registry.clear()
-                registry.update(items)
-            self.owner._sync_mixed_axis_labels()
-            self.owner._sync_heatmap_colorbar_items()
-        self.refresh_rows()
+    def _capture_opening_appearance(self) -> None:
+        self._opening = self.owner.capture_appearance()
+
+    def revert_appearance(self) -> None:
+        if self.owner.restore_appearance(self._opening):
+            self.refresh_rows()
 
     def _sync_controls_from_selection(self):
         if self._building:
@@ -2088,7 +2049,8 @@ class _TraceAppearanceDialog(qtw.QDialog):
             self.selection_summary.setToolTip("")
             self._update_control_enabled_states(False)
             return
-        style = self.owner._trace_styles[labels[0]]
+        styles = [self.owner.trace_style(key) for key in labels]
+        style = styles[0]
         self._building = True
         try:
             self.line_enable.setChecked(style.line_enabled); self._set_combo_value(self.line_color, style.line_color); self.line_width.setValue(style.line_width); self._set_combo_value(self.line_style, style.line_style)
@@ -2111,7 +2073,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
             ("Visible", self.visible, "visible"),
             ("Opacity", self.opacity, "opacity"),
         ]
-        mixed = mixed_values((name, control, [getattr(self.owner._trace_styles[key], attr) for key in labels])
+        mixed = mixed_values((name, control, [getattr(item, attr) for item in styles])
                              for name, control, attr in bindings)
         for combo in (self.line_color, self.marker_color, self.line_style, self.marker_symbol):
             combo.refresh_tooltip()
@@ -2149,7 +2111,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
             self._update_control_enabled_states(bool(self._selected_labels()))
             return
         self._update_control_enabled_states(bool(self._selected_labels()))
-        changes = {
+        changes: dict[str, Any] = {
             "line_enabled": self.line_enable.isChecked(),
             "line_color": self._combo_value(self.line_color),
             "line_width": self.line_width.value(),
@@ -2168,13 +2130,5 @@ class _TraceAppearanceDialog(qtw.QDialog):
             # must not copy its other styles or axis assignments to every trace.
             changes = {property_name: changes[property_name]}
         for label in self._selected_labels():
-            style = self.owner._trace_styles.setdefault(
-                label,
-                self.owner._initial_trace_style(),
-                )
-            for name, value in changes.items():
-                setattr(style, name, value)
-            line = self.owner.lines.get(label)
-            if line is not None:
-                self.owner._apply_trace_style(label, line)
+            self.owner.set_trace_style(label, replace(self.owner.trace_style(label), **changes))
         self.refresh_rows()

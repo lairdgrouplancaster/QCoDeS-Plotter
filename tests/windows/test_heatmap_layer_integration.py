@@ -8,6 +8,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.windows import main as main_window
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._dataset_handle import TraceKey
+from qplot.windows._plot_refresh_ui import PlotRefreshUi
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.differentiation_integration import (
     apply_operations,
@@ -37,8 +38,10 @@ from tests.support.windows.heatmap_layer_integration import (
 from tests.support.windows.plot3d import main as main
 
 
-@pytest.mark.parametrize("changed_plot", ["host", "source"])
-def test_dropped_heatmap_tracks_processed_colour_units(main, tmp_path, monkeypatch, changed_plot):
+@pytest.mark.parametrize(("changed_plot", "source_failed"), [
+    ("host", False), ("source", False), ("host", True),
+])
+def test_dropped_heatmap_tracks_processed_colour_units(main, tmp_path, monkeypatch, changed_plot, source_failed):
     window, errors = main
     monkeypatch.setitem(qcodes.config.core, "db_location", qcodes.config.core.db_location)
     path = tmp_path / "processed-layers.db"
@@ -80,6 +83,16 @@ def test_dropped_heatmap_tracks_processed_colour_units(main, tmp_path, monkeypat
     np.testing.assert_array_equal(layer.image.image, secondary)
     assert layer.from_win is source and source._merged_trace_users == 1
     opacity = layer.opacity
+
+    if source_failed:
+        def fail_startup(_ui, _request):
+            raise RuntimeError("source loader unavailable")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(PlotRefreshUi, "create_worker", fail_startup)
+            assert not source.load_data()
+        assert source.plot_retry_required
+        np.testing.assert_array_equal(layer.image.image, secondary)
 
     changed = plots[changed_plot]
     differentiate = operation_option(changed, "dz/dx").input
@@ -223,7 +236,7 @@ def test_preview_drop_adds_and_removes_real_secondary_heatmap(
             # A hidden source remains live while its overlay owns a consumer.
             assert source.load_data(force_sql_heatmap=True)
             _wait_for(lambda: source._large_heatmap_sql_mode
-                      and not source._refresh_controller().session.active
+                      and not source._refresh_controller().busy
                       and not source._viewport_controller().pending)
             assert source._large_heatmap_sql_mode
             np.testing.assert_allclose(layer.data_grid, expected_secondary)

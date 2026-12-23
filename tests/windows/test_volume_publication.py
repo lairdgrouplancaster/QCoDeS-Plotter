@@ -4,8 +4,11 @@ import numpy as np
 import pytest
 from pyqtgraph.exporters import CSVExporter
 
+from qplot.windows._plot_csv_selection import configure_csv_measurements
+from qplot.windows._plot_drop_axes import plan_drop_axes
 from qplot.windows._plot_publication import PublicationOutcome
-from tests.support.windows.plot3d import build_volume, loaded
+from qplot.windows._plot_refresh_ui import PlotRefreshUi
+from tests.support.windows.plot3d import build_mixed_volume, build_volume, loaded
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
@@ -129,7 +132,7 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     assert records[-1].outcome is PublicationOutcome.RENDER_FAILED
     assert owner.current is None
     assert target.axis_data is previous_axes
-    assert not target._qplot_display_synchronized
+    assert not target.display_synchronized
     assert not target._refresh_controller().busy
     assert target.worker not in window._plot_workers
     if profile:
@@ -154,6 +157,101 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     np.testing.assert_array_equal(target.axis_data["y"], previous_axes["y"])
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+
+
+@pytest.fixture
+def overlaid_cut(tmp_path, main):
+    window, errors = main
+    path = tmp_path / "cut-overlay.db"
+    runs = build_mixed_volume(path)
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[3][0])
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    volume = window.windows[0]
+    volume.spinBox.setValue(0.)
+    volume.show_hover_pixel_outline(1, 1)
+    volume.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+    cut = window.windows[-1]
+    window.openPlot(runs[1][0])
+    wait_for(lambda: len(window.windows) == 3 and loaded(window.windows[-1]))
+    host = window.windows[-1]
+    assert host.add_preview_trace(cut, plan_drop_axes(host, cut))
+    overlay = next(item for item in host.lines.values() if item is not host.line)
+    exporter = CSVExporter(host.plot)
+    configure_csv_measurements(host, exporter, previous=overlay)
+    yield volume, cut, host, overlay, exporter
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+@pytest.mark.parametrize("startup_failed", [False, True])
+def test_retained_cut_can_reorient_after_its_window_closes(overlaid_cut, monkeypatch, startup_failed):
+    _volume, cut, host, overlay, _exporter = overlaid_cut
+    x, y = overlay.getOriginalDataset()
+    if startup_failed:
+        def fail_startup(_ui, _request):
+            raise RuntimeError("cut loader unavailable")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(PlotRefreshUi, "create_worker", fail_startup)
+            assert not cut.load_data()
+        assert cut.plot_retry_required
+    assert cut.close()
+    host.set_plot_axes_swapped(True)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[0], y)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[1], x)
+    host.set_plot_axes_swapped(False)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[0], x)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[1], y)
+
+
+def test_cancelled_retry_of_cleared_cut_retains_overlay(overlaid_cut, monkeypatch):
+    volume, cut, host, overlay, exporter = overlaid_cut
+    before = host._capture_line_csv(exporter)
+
+    def interrupt():
+        raise RuntimeError("interrupted dependent view")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(cut, "refresh_secondary_lines", interrupt)
+        volume.select_slice(2)
+        wait_for(lambda: loaded(volume) and cut.plot_retry_required)
+    with pytest.raises(ValueError, match="No cut is ready"):
+        cut._capture_line_csv(CSVExporter(cut.plot))
+    assert cut.load_data()
+    cut.worker.cancel()
+    wait_for(lambda: not cut.refresh_blocks_retirement)
+    assert not cut.plot_retry_required
+    host.refresh_secondary_lines()
+    assert host.load_data()
+    wait_for(lambda: loaded(host))
+    assert host.display_synchronized
+    retained = host._capture_line_csv(exporter)
+    np.testing.assert_array_equal(retained.columns[1], before.columns[1])
+    assert retained.constants == before.constants
+    assert cut.load_data()
+    wait_for(lambda: loaded(cut))
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[1], [434, 430, 455])
+
+
+def test_nested_cut_axis_swap_cannot_publish_pending_samples_to_overlay(overlaid_cut):
+    volume, cut, host, overlay, exporter = overlaid_cut
+    captures = []
+
+    def swap(*_):
+        cut.line.sigPlotChanged.disconnect(swap)
+        cut.set_plot_axes_swapped(True)
+
+    cut.line.sigPlotChanged.connect(swap)
+    overlay.sigPlotChanged.connect(lambda *_: captures.append(host._capture_line_csv(exporter)))
+    volume.select_slice(2)
+    wait_for(lambda: loaded(volume) and loaded(cut) and cut.plot_axes_swapped() and captures)
+    for snapshot in captures:
+        np.testing.assert_array_equal(snapshot.columns[1], [434, 430, 455])
+        assert "field=4.0 V" in dict(snapshot.constants)["cut"]
 
 
 @pytest.mark.parametrize("stage", ["create_worker", "submit_worker", "_complete_plot_publication"])

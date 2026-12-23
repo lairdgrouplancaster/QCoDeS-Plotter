@@ -45,6 +45,7 @@ from qplot._shutdown_protocol import (
     _PID_PAYLOAD,
     _STARTUP_READY,
     _TERMINATION_DIAGNOSTIC_LIMIT,
+    FORCED_SHUTDOWN_EXIT_CODE,
     ShutdownSupervisorError,
     _ApiLauncherBootstrap,
     _Bootstrap,
@@ -61,7 +62,6 @@ from qplot._shutdown_protocol import (
     _SupervisionOutcome,
 )
 
-_FORCED_SHUTDOWN_EXIT_CODE = 70
 _BOOTSTRAP_ENVIRONMENT_KEY = "_QPLOT_SHUTDOWN_SUPERVISOR_V1"
 _API_LAUNCHER_BOOTSTRAP_ENVIRONMENT_KEY = "_QPLOT_API_LAUNCHER_V1"
 _GUI_CHILD_SENTINEL = "_qplot_supervised_gui_v1"
@@ -1536,7 +1536,7 @@ def _outcome_from_posix_status(
     )
     if forced:
         return _SupervisionOutcome(
-            _FORCED_SHUTDOWN_EXIT_CODE,
+            FORCED_SHUTDOWN_EXIT_CODE,
             forced=True,
             diagnostics=tuple(diagnostics),
         )
@@ -1586,7 +1586,7 @@ def _reap_terminated_posix_child(
                 )
                 if forced:
                     outcome = _SupervisionOutcome(
-                        _FORCED_SHUTDOWN_EXIT_CODE,
+                        FORCED_SHUTDOWN_EXIT_CODE,
                         forced=True,
                         diagnostics=tuple(retained_diagnostics),
                     )
@@ -1914,7 +1914,7 @@ def _finish_windows_contained_child(
     )
     if forced:
         return _SupervisionOutcome(
-            _FORCED_SHUTDOWN_EXIT_CODE,
+            FORCED_SHUTDOWN_EXIT_CODE,
             forced=True,
             diagnostics=diagnostics,
         )
@@ -1936,7 +1936,7 @@ def _terminate_and_reap_windows_child(
         try:
             # This is the first external action on every deadline path.  The
             # retained Job handle, never a PID, identifies the complete tree.
-            child.terminate_tree(_FORCED_SHUTDOWN_EXIT_CODE)
+            child.terminate_tree(FORCED_SHUTDOWN_EXIT_CODE)
             if diagnostics is None:
                 diagnostics = _materialize_termination_diagnostics(
                     initial_diagnostics,
@@ -2180,7 +2180,7 @@ def _supervise_child_outcome(
         except BaseException as error:
             if _claim_launcher_cancellation(signal_state):
                 return _SupervisionOutcome(
-                    _FORCED_SHUTDOWN_EXIT_CODE,
+                    FORCED_SHUTDOWN_EXIT_CODE,
                     forced=True,
                 )
             diagnostic = _exact_error("shutdown launcher setup", error)
@@ -2192,7 +2192,7 @@ def _supervise_child_outcome(
                     diagnostics=(diagnostic,),
                 )
             return _SupervisionOutcome(
-                _FORCED_SHUTDOWN_EXIT_CODE,
+                FORCED_SHUTDOWN_EXIT_CODE,
                 diagnostics=(diagnostic,),
             )
 
@@ -2223,7 +2223,7 @@ def _supervise_child_outcome(
         except _LauncherCancellationReceived:
             if child is None:
                 return _SupervisionOutcome(
-                    _FORCED_SHUTDOWN_EXIT_CODE,
+                    FORCED_SHUTDOWN_EXIT_CODE,
                     forced=True,
                 )
             return _terminate_and_reap_armed_child(child, process_group)
@@ -2242,7 +2242,7 @@ def _supervise_child_outcome(
             if _claim_launcher_cancellation(signal_state):
                 if child is None:
                     return _SupervisionOutcome(
-                        _FORCED_SHUTDOWN_EXIT_CODE,
+                        FORCED_SHUTDOWN_EXIT_CODE,
                         forced=True,
                     )
                 return _terminate_and_reap_armed_child(child, process_group)
@@ -2256,7 +2256,7 @@ def _supervise_child_outcome(
                         diagnostics=(diagnostic,),
                     )
                 return _SupervisionOutcome(
-                    _FORCED_SHUTDOWN_EXIT_CODE,
+                    FORCED_SHUTDOWN_EXIT_CODE,
                     diagnostics=(diagnostic,),
                 )
             return _terminate_and_reap_armed_child(
@@ -2457,7 +2457,7 @@ def _supervise_child_outcome(
     except _LauncherCancellationReceived:
         if child is None:
             return _SupervisionOutcome(
-                _FORCED_SHUTDOWN_EXIT_CODE,
+                FORCED_SHUTDOWN_EXIT_CODE,
                 forced=True,
             )
         return _terminate_and_reap_armed_child(child, process_group)
@@ -2476,14 +2476,14 @@ def _supervise_child_outcome(
         if _claim_launcher_cancellation(signal_state):
             if child is None:
                 return _SupervisionOutcome(
-                    _FORCED_SHUTDOWN_EXIT_CODE,
+                    FORCED_SHUTDOWN_EXIT_CODE,
                     forced=True,
                 )
             return _terminate_and_reap_armed_child(child, process_group)
         if child is None:
             diagnostic = _exact_error("shutdown launcher unexpected failure", error)
             return _SupervisionOutcome(
-                _FORCED_SHUTDOWN_EXIT_CODE,
+                FORCED_SHUTDOWN_EXIT_CODE,
                 diagnostics=(diagnostic,),
             )
         if armed_state.deadline is not None:
@@ -3191,7 +3191,7 @@ def _stop_unready_public_api_launcher(
 
 def _public_api_failure(context: str, error: BaseException) -> _SupervisionOutcome:
     return _SupervisionOutcome(
-        _FORCED_SHUTDOWN_EXIT_CODE,
+        FORCED_SHUTDOWN_EXIT_CODE,
         diagnostics=(_exact_error(context, error),),
     )
 
@@ -3457,7 +3457,7 @@ def launch_gui_for_api(
                     )
                 elif observation.outcome is None:
                     final_outcome = _SupervisionOutcome(
-                        _FORCED_SHUTDOWN_EXIT_CODE,
+                        FORCED_SHUTDOWN_EXIT_CODE,
                         diagnostics=("public-API launcher produced no outcome",),
                     )
                 else:
@@ -3553,7 +3553,7 @@ def _run_public_api_launcher() -> None:
         _report_launcher_failure(
             _exact_error("public-API launcher bootstrap/readiness", error)
         )
-        os._exit(_FORCED_SHUTDOWN_EXIT_CODE)
+        os._exit(FORCED_SHUTDOWN_EXIT_CODE)
 
     control_state = _ApiCallerControlState()
     try:
@@ -3568,7 +3568,7 @@ def _run_public_api_launcher() -> None:
         _report_launcher_failure(
             _exact_error("public-API caller control monitor startup", error)
         )
-        os._exit(_FORCED_SHUTDOWN_EXIT_CODE)
+        os._exit(FORCED_SHUTDOWN_EXIT_CODE)
 
     try:
         try:
@@ -3621,7 +3621,7 @@ def _run_public_api_launcher() -> None:
         _report_launcher_failure(
             _exact_error("public-API launcher result publication", error)
         )
-        os._exit(_FORCED_SHUTDOWN_EXIT_CODE)
+        os._exit(FORCED_SHUTDOWN_EXIT_CODE)
 
     # Keep the sole result endpoint live until process death.  The caller can
     # therefore treat EOF as proof that the dedicated launcher is gone even
@@ -3632,7 +3632,7 @@ def _run_public_api_launcher() -> None:
 def _run_gui_child() -> int:
     if len(sys.argv) < 3 or sys.argv[1] != _GUI_CHILD_SENTINEL:
         _report_launcher_failure("invalid private GUI child invocation")
-        return _FORCED_SHUTDOWN_EXIT_CODE
+        return FORCED_SHUTDOWN_EXIT_CODE
     preserved_argv = list(sys.argv[2:])
     try:
         client = ShutdownSupervisorClient.from_environment().connect()
@@ -3640,7 +3640,7 @@ def _run_gui_child() -> int:
         _report_launcher_failure(
             _exact_error("shutdown launcher GUI child bootstrap", error)
         )
-        return _FORCED_SHUTDOWN_EXIT_CODE
+        return FORCED_SHUTDOWN_EXIT_CODE
 
     sys.argv[:] = preserved_argv
     try:

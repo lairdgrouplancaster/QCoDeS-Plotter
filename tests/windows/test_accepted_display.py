@@ -74,12 +74,19 @@ def test_cancelled_replacement_restores_renderer_and_csv(tmp_path, monkeypatch, 
             np.testing.assert_array_equal(plot._capture_line_csv(CSVExporter(plot.plot)).columns[1], previous)
 
 
-def test_cancelled_slice_replacement_restores_navigator_mesh_and_csv(volume):
+@pytest.mark.parametrize(("scope", "levels"), [
+    ("slice", (100., 155.)), ("volume", (100., 455.)),
+])
+def test_cancelled_slice_replacement_restores_navigator_mesh_and_csv(volume, scope, levels):
     _, plot = volume
+    # The first plane can be visible while the independent volume scan
+    # still shows provisional slice limits. Start from a settled colour scale.
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData(scope))
+    wait_for(lambda: not plot.range_status.text())
+    assert plot.bar.levels() == levels
     frame = plot.slice_frame
     depth = plot.depth_entry.text()
     tooltip = plot.depth_entry.toolTip()
-    levels = plot.bar.levels()
     replaced = []
 
     def replace(*args):
@@ -95,6 +102,7 @@ def test_cancelled_slice_replacement_restores_navigator_mesh_and_csv(volume):
     assert plot.slice_index.value() == plot.slice_slider.value() == frame.index
     assert plot.depth_entry.text() == depth
     assert plot.depth_entry.toolTip() == tooltip
+    assert plot.color_mode.currentData() == scope
     assert plot.bar.levels() == levels
     np.testing.assert_array_equal(plot.heatmap_mesh.z, frame.values)
     np.testing.assert_array_equal(plot._capture_heatmap_csv().grid, frame.values)

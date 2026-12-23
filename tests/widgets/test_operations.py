@@ -1,6 +1,7 @@
 import unittest
 from dataclasses import replace
 from decimal import Decimal
+from typing import get_args
 from unittest.mock import patch
 
 import numpy as np
@@ -10,6 +11,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.tools.operation_registry import (
     COMMON_OPERATION_SPECS,
     PLOT_OPERATION_SPECS,
+    OperationKind,
     OperationSpec,
     OperationValidationError,
     operation_specs_for,
@@ -166,6 +168,96 @@ class OperationsPanelTestCase(unittest.TestCase):
         self.assertEqual(names[:2], ["Limit Maximum", "Limit Minimum"])
         self.assertIn("Subtract Row Mean", names)
         self.assertIn("Fill Below", names)
+
+    def test_every_registered_surface_exposes_exactly_its_supported_operations(self):
+        self.assertEqual(set(get_args(OperationKind)), set(PLOT_OPERATION_SPECS))
+        for kind in PLOT_OPERATION_SPECS:
+            with self.subTest(kind=kind):
+                window = qtw.QMainWindow()
+                self.addCleanup(window.deleteLater)
+                window.operation_kind = kind
+                window.oper_dock = QDock_context("Data operations", window)
+                panel = operations_widget(window)
+                self.addCleanup(panel.deleteLater)
+                specs = operation_specs_for(kind)
+                rows = panel.list_options
+                self.assertEqual([rows.item(i).spec for i in range(rows.count())], list(specs))
+                for i, spec in enumerate(specs):
+                    rows.item(i).input.setChecked(True)
+                    if spec.input_type is Decimal:
+                        rows.item(i).operation_row.input.setText("1.25")
+                self.assertEqual([call.name for call in panel.get_data()], [spec.name for spec in specs])
+
+    def test_derivative_axis_drives_both_samples_and_metadata_for_every_surface(self):
+        expected = {
+            "line_derivative": ("x", 2),
+            "derivative_x": ("x", 2),
+            "derivative_y": ("y", -3),
+            "cut_derivative": ("x", 2),
+            "fixed_derivative": ("y", -3),
+        }
+        for surface, specs in PLOT_OPERATION_SPECS.items():
+            for spec in specs:
+                if spec.key not in expected:
+                    continue
+                with self.subTest(surface=surface, operation=spec.key):
+                    axis, slope = expected.pop(spec.key)
+                    call = spec.bind(None, label="Renamed")
+                    self.assertEqual(call.derivative_axis, axis)
+                    data = {"x": np.array([1., 3., 6.]), "y": np.array([1., 5.]),
+                            "z": np.array([[-1., 3., 9.], [-13., -9., -3.]])}
+                    key = "z"
+                    if surface == "plot1d":
+                        data.update(y=np.array([2., 6., 12.]), z=None)
+                        key = "y"
+                    np.testing.assert_allclose(call(data)[key], slope)
+        self.assertFalse(expected)
+
+    def test_registry_and_editor_resolve_the_same_inputs_after_relabelling(self):
+        main, panel = self._panel(operations_options_2d)
+        self.addCleanup(main.deleteLater)
+        self.addCleanup(panel.deleteLater)
+        self.assertFalse(panel.has_enabled_operations())
+        fill = self._option(panel, "Fill Right")
+        fill.set_label("Renamed")
+        fill.input.setChecked(True)
+        for text, first_gap, second_gap in (("", 1., np.nan), ("11", 1., 3.), ("0", np.nan, np.nan)):
+            fill.operation_row.input.setText(text)
+            data = {"z": np.array([[1.] + [np.nan] * 10 + [3.] + [np.nan] * 11 + [5.]])}
+            expected = [[1.] + [first_gap] * 10 + [3.] + [second_gap] * 11 + [5.]]
+            for operation in (fill.spec.bind(text, label=fill.label), panel.get_data()[0]):
+                self.assertEqual(operation.name, "Renamed")
+                np.testing.assert_array_equal(operation(data)["z"], expected)
+        panel.hide_all()
+        self.assertFalse(panel.has_enabled_operations())
+        limit = self._option(panel, "Limit Maximum")
+        limit.set_label("Renamed")
+        limit.input.setChecked(True)
+        self.assertTrue(panel.has_enabled_operations())
+        with self.assertRaisesRegex(OperationValidationError, "Renamed: a value is required"):
+            limit.spec.bind("", label=limit.label)
+        with self.assertRaisesRegex(OperationValidationError, "Renamed: a value is required"):
+            panel.get_data()
+
+    def test_derivative_labels_remain_presentation_only(self):
+        main, panel = self._panel(operations_options_2d)
+        self.addCleanup(main.deleteLater)
+        self.addCleanup(panel.deleteLater)
+        self._option(panel, "dz/dx").input.setChecked(True)
+        state = panel.capture_state()
+        panel.set_derivative_labels("Signal", {"x": "Time", "y": "Bias"})
+        self.assertEqual(panel.capture_state(), state)
+        self.assertEqual(panel.get_data()[0].name, "d(Signal)/d(Time)")
+        self.assertEqual(self._option(panel, "d(Signal)/d(Bias)").spec.key, "derivative_y")
+        self.assertEqual(self._option(panel, "Fill Right").spec.key, "fill_right")
+
+    def test_registered_choices_are_independent_of_the_supplied_list(self):
+        choices = ["first", "second"]
+        spec = OperationSpec("choice", "Choice", lambda data: data, choices)
+        choices.clear()
+        row = rowItem(spec)
+        self.addCleanup(row.row_widget.deleteLater)
+        self.assertEqual([row.input.itemText(i) for i in range(row.input.count())], ["first", "second"])
 
     def test_registered_operations_have_unique_keys_and_reciprocal_pairs(self):
         all_specs = [*COMMON_OPERATION_SPECS]

@@ -310,7 +310,7 @@ def capture_screenshots(database_path, line_guid, heatmap_guid):
             lambda: (
                 hasattr(line_window, "axis_data")
                 and not getattr(line_window.worker, "running", False)
-                and getattr(line_window, "_qplot_display_synchronized", False)
+                and line_window.display_synchronized
             ),
         )
         expected_x = np.linspace(-2.0, 2.0, 81)
@@ -332,7 +332,7 @@ def capture_screenshots(database_path, line_guid, heatmap_guid):
             lambda: (
                 hasattr(heatmap_window, "dataGrid")
                 and not getattr(heatmap_window.worker, "running", False)
-                and getattr(heatmap_window, "_qplot_display_synchronized", False)
+                and heatmap_window.display_synchronized
             ),
         )
         gate, bias = np.meshgrid(np.linspace(-2, 2, 45), np.linspace(-1, 1, 35))

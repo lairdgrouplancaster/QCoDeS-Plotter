@@ -20,6 +20,7 @@ from qplot.windows._export_paths import (
     UnsafeExportDestinationError,
     inspect_export_destination,
 )
+from qplot.windows._plot_export import capture_heatmap_csv_metadata
 from qplot.windows._plot_publication import RefreshSkipped
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from qplot.windows.plot3d import plot3d
@@ -41,6 +42,25 @@ from tests.support.windows.plot_integration import (
     trusted_database_artifact_state,
     wait_for,
 )
+
+
+def test_closing_volume_in_settled_releases_waiter_once(tmp_path, main, monkeypatch):
+    window, errors = main
+    path = tmp_path / "closing.db"
+    guid = build_volume(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    plot = window.windows[0]
+    plot.spinBox.setValue(0.)
+    notifications = []
+    plot.end_wait.connect(lambda: notifications.append(True))
+    monkeypatch.setattr(plot, "refresh_settled", lambda worker: plot.close())
+    assert plot.load_data()
+    wait_for(lambda: not window.windows)
+    assert notifications == [True]
+    assert not errors
 
 
 def test_skipped_refresh_keeps_export_on_the_rendered_plane(tmp_path, main, monkeypatch):
@@ -946,7 +966,7 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     assert dict(capture.constants)["field (V)"] == 1.
     overlay = SimpleNamespace(
         axis_data=source.axis_data, data_grid=source.dataGrid, from_win=source,
-        source_axis_order=lambda: ("x", "y"),
+        csv_metadata=capture_heatmap_csv_metadata(source, ("x", "y")),
     )
     overlay_capture = frozen._capture_heatmap_csv(layer=overlay)
     np.testing.assert_array_equal(overlay_capture.grid, source.dataGrid)
@@ -1320,7 +1340,7 @@ def test_mixed_dimensions_any_order(tmp_path, main, monkeypatch, order):
         axes = {1: ["gate"], 2: ["bias", "gate"], 3: ["field", "bias", "gate"]}[dimension]
         event = _PreviewDropEvent(make_run_preview_mime(guid, name, axes))
         assert target._handle_preview_drag_drop(event)
-        wait_for(lambda count=count: len(window.windows) == 1 and len(window.windows[0]._plot_item_order) == count)
+        wait_for(lambda count=count: len(window.windows) == 1 and len(window.windows[0].plot_item_order) == count)
         target = window.windows[0]
         wait_for(lambda target=target: loaded(target))
     assert isinstance(target, plot3d)
@@ -1356,7 +1376,7 @@ def test_mixed_dimensions_any_order(tmp_path, main, monkeypatch, order):
     # Reject another volume without creating a source or altering the window.
     assert not window.add_trace_to_plot(target, *runs[3], axes_from_drop=True)
     assert window.windows == [target]
-    assert len(target._plot_item_order) == 3
+    assert len(target.plot_item_order) == 3
     # A separate viewer of the same volume retains its own navigation.
     window.openWin(plot3d, target._dataset_key, target.param)
     independent = window.windows[-1]
@@ -1370,7 +1390,7 @@ def test_mixed_dimensions_any_order(tmp_path, main, monkeypatch, order):
     wait_for(lambda: len(window.windows) == 1 and not isinstance(window.windows[0], plot3d))
     replacement = window.windows[0]
     wait_for(lambda: loaded(replacement))
-    assert len(replacement._plot_item_order) == 2
+    assert len(replacement.plot_item_order) == 2
     assert not hasattr(replacement, "slice_toolbar")
     assert_database_artifacts_unchanged_except_trusted_shm(path, artifacts)
     assert errors == []
@@ -1391,7 +1411,7 @@ def test_adding_volume_rolls_back_without_losing_existing_plot(tmp_path, main, m
     wait_for(lambda: bool(window.windows))
     target = window.windows[0]
     wait_for(lambda: loaded(target))
-    original_items = list(target._plot_item_order)
+    original_items = target.plot_item_order
     key = window._current_dataset_key(runs[3][0])
     # Resolve broker metadata via a normal viewer before exercising the rebuild.
     window.openPlot(runs[3][0])
@@ -1411,7 +1431,7 @@ def test_adding_volume_rolls_back_without_losing_existing_plot(tmp_path, main, m
         assert promotion.promote_plot_source(window, target, [], volume=(key, param)) is None
     assert window.windows == [target]
     assert target.isVisible()
-    assert target._plot_item_order == original_items
+    assert target.plot_item_order == original_items
     assert target._merged_trace_users == 0
     assert errors == []
 
@@ -1440,7 +1460,7 @@ def test_group_drop_follows_volume_promotion_for_remaining_measurements(tmp_path
     ]))
     assert original._handle_preview_drag_drop(event)
     wait_for(lambda: len(window.windows) == 1 and isinstance(window.windows[0], plot3d)
-             and len(window.windows[0]._plot_item_order) == 3 and loaded(window.windows[0]))
+             and len(window.windows[0].plot_item_order) == 3 and loaded(window.windows[0]))
     replacement = window.windows[0]
     assert replacement is not original
     assert original._preview_drop_replacement() is replacement

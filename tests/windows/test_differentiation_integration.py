@@ -13,7 +13,6 @@ from qcodes.parameters import ManualParameter
 
 from qplot.datahandling.qcodes_cache import cache_parameter_data
 from qplot.tools.operation_registry import (
-    OperationCall,
     OperationExecutionError,
     operation_specs_for,
 )
@@ -402,8 +401,8 @@ def test_registered_heatmap_derivative_preserves_missing_data(tmp_path, axis):
         (slow, coordinates, row)
         for slow, row in zip(coordinates, values, strict=True)
     ]
-    spec = next(spec for spec in operation_specs_for("plot2d") if spec.name == f"dz/d{axis}")
-    operation = OperationCall(spec.name, spec.func, spec.derivative_axis, cooperative=True)
+    spec = next(spec for spec in operation_specs_for("plot2d") if spec.key == f"derivative_{axis}")
+    operation = spec.bind(None, label=spec.name)
     with heatmap_dataset(tmp_path, records=records, planned_shape=(5, 5)) as dataset:
         worker = make_worker(dataset, operations=[operation])
         with warnings.catch_warnings(record=True) as emitted:

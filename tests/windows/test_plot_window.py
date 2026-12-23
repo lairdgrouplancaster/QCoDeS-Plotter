@@ -4,6 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -42,7 +43,7 @@ from qplot.windows._preferences import (
 from qplot.windows._widgets import treeWidgets
 from qplot.windows.plot1d import plot1d
 from tests._plot_results import capture_fake_plot_result
-from tests.support.plot_refresh import set_plot_worker
+from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 from tests.support.windows.axis_limit_precision import AxisLimitWindow
 from tests.support.windows.run_selection import seed_run_selection
 
@@ -282,7 +283,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         def __init__(self, number_of_results=10, running=True):
             self.number_of_results = number_of_results
             self.running = running
-            self.cache = object()
+            self.cache = SimpleNamespace()
 
     class Worker:
         def __init__(self, running):
@@ -296,12 +297,16 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
 
     def _window(self, *, worker_running):
         window = plotWidget.__new__(plotWidget)
+        qtw.QMainWindow.__init__(window)
+        self.addCleanup(sip.delete, window)
+        window.param = SimpleNamespace(name="signal")
         window.monitor = self.Timer()
         window.spinBox = self.SpinBox()
         window._guid = "guid"
         window._dataset_key = DatasetKey("database.db", "guid")
         window._dataset_holder = {window._dataset_key: DatasetHandle(self.Dataset())}
         set_plot_worker(window, self.Worker(worker_running))
+        seed_cache_display(window, cache=window.ds.cache)
         window.last_ds_len = 0
         window.load_calls = []
         window.restart_intervals = []
@@ -330,7 +335,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         self.assertEqual(window.load_calls, [])
         self.assertTrue(window._refresh_pending)
 
-        window.worker.running = False
+        window._refresh_controller().finish_direct(window.worker)
         plotWidget._run_pending_refresh(window)
 
         self.assertEqual(window.load_calls, ["load"])
@@ -381,7 +386,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         self.assertEqual(window.load_calls, [])
         self.assertTrue(window._refresh_pending)
 
-        window.worker.running = False
+        window._refresh_controller().finish_direct(window.worker)
         plotWidget._run_pending_refresh(window)
 
         self.assertEqual(window.load_calls, ["load"])
@@ -390,7 +395,6 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         window = self._window(worker_running=False)
         window.ds.running = False
         window.last_ds_len = window.ds.number_of_results
-        window._qplot_display_synchronized = True
         window._queue_pending_refresh()
 
         plotWidget._run_pending_refresh(window)
@@ -402,7 +406,6 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         window = self._window(worker_running=False)
         window.ds.running = False
         window.last_ds_len = window.ds.number_of_results
-        window._qplot_display_synchronized = True
         window._queue_pending_refresh(force=True)
 
         plotWidget._run_pending_refresh(window)
@@ -598,7 +601,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         window._dataset_key = DatasetKey("database.db", "guid")
         window._dataset_holder = {window._dataset_key: DatasetHandle(Dataset())}
         window.param = Param()
-        window._qplot_display_synchronized = True
+        seed_cache_display(window)
         window.param_dict = {"x": object(), "y": object(), "signal": object()}
         window.axis_dropdown = {"x": Combo("x"), "y": Combo("y")}
         window.config = Config()
@@ -623,12 +626,8 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
             (message, worker)
             )
 
-        old_loader = plot_refresh_ui_module.loader
-        try:
-            plot_refresh_ui_module.loader = Worker
+        with patch.object(plot_refresh_ui_module, "loader", Worker):
             plotWidget.load_data(window)
-        finally:
-            plot_refresh_ui_module.loader = old_loader
 
         self.assertEqual(len(window.threadPool.started), 1)
         worker = window.threadPool.started[0]
@@ -638,7 +637,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         self.assertFalse(worker.force_sql_heatmap)
         self.assertEqual(worker.operations, ["operation"])
         self.assertEqual(window.worker, worker)
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.display_synchronized)
         self.assertIn("Loading data for signal", window.show_statuses[-1][0])
 
         error = RuntimeError("failed")
@@ -693,15 +692,9 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         stale_worker.read_data = True
         window.axis_data = {"x": ["current x"], "y": ["current y"]}
         window.axis_param = {"x": "current x param", "y": "current y param"}
-        cache_updates = []
-        old_update_cache = plot_refresh_module.update_cache_parameter_data
-        plot_refresh_module.update_cache_parameter_data = (
-            lambda *args: cache_updates.append(args)
-            )
-        try:
+        with patch.object(plot_refresh_module, "update_cache_parameter_data") as update_cache:
             result = plotWidget.refreshPlot(window, True, worker=stale_worker)
-        finally:
-            plot_refresh_module.update_cache_parameter_data = old_update_cache
+        update_cache.assert_not_called()
 
         self.assertFalse(result)
         self.assertFalse(stale_worker.running)
@@ -713,7 +706,6 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
             window.axis_param,
             {"x": "current x param", "y": "current y param"},
             )
-        self.assertEqual(cache_updates, [])
         self.assertEqual(window.statuses, [])
         self.assertEqual(window.plot_states, [])
 
@@ -723,20 +715,13 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         window = self._window()
         window._source_database_is_current = lambda: False
         window.worker.read_data = True
-        cache_updates = []
-        old_update_cache = plot_refresh_module.update_cache_parameter_data
-        plot_refresh_module.update_cache_parameter_data = (
-            lambda *args: cache_updates.append(args)
-            )
-        try:
+        with patch.object(plot_refresh_module, "update_cache_parameter_data") as update_cache:
             result = plotWidget.refreshPlot(window, True, worker=window.worker)
-        finally:
-            plot_refresh_module.update_cache_parameter_data = old_update_cache
+        update_cache.assert_not_called()
 
         self.assertFalse(result)
         self.assertFalse(window.worker.running)
         self.assertEqual(window.end_wait.emitted, 1)
-        self.assertEqual(cache_updates, [])
 
     def test_retargeted_symlink_worker_cannot_publish_cache_or_display_state(self):
         """A late plot callback must validate the logical source path."""
@@ -795,32 +780,26 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
 
     def test_stale_worker_cannot_publish_display_synchronization(self):
         window = self._window()
-        window._qplot_display_synchronized = False
         stale_worker = self.Worker()
         stale_worker.dataset_completed = True
-        stale_worker._qplot_display_commit_ready = True
 
-        self.assertFalse(window._mark_display_synchronized(stale_worker))
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.refreshPlot(True, worker=stale_worker))
+        self.assertFalse(window.display_synchronized)
 
     def test_cancelled_worker_cannot_publish_display_synchronization(self):
         window = self._window()
-        window._qplot_display_synchronized = False
         window.worker.dataset_completed = True
-        window.worker._qplot_display_commit_ready = True
         window.worker.is_cancelled = lambda: True
 
-        self.assertFalse(window._mark_display_synchronized(window.worker))
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.refreshPlot(True, worker=window.worker))
+        self.assertFalse(window.display_synchronized)
 
     def test_failed_worker_cannot_publish_display_synchronization(self):
         window = self._window()
-        window._qplot_display_synchronized = False
         window.worker.dataset_completed = True
-        window.worker._qplot_display_commit_ready = True
 
         self.assertFalse(plotWidget.refreshPlot(window, False, worker=window.worker))
-        self.assertFalse(window._qplot_display_synchronized)
+        self.assertFalse(window.display_synchronized)
 
     def test_stale_failed_worker_cannot_show_error_overlay(self):
         window = self._window()
@@ -1147,12 +1126,16 @@ class PlotStateOverlayTestCase(unittest.TestCase):
                 self.calls.append((args, kwargs))
 
         class Worker:
+            # Publication must not attach GUI control flags to worker objects.
+            __slots__ = ("result", "running")
             read_data = False
-            running = True
             dataset_length_at_start = 5
             axis_data = {"x": [], "y": []}
             axis_param = {"x": object(), "y": object()}
             started_at = 0
+
+            def __init__(self):
+                self.running = True
 
         class Dataset:
             number_of_results = 0

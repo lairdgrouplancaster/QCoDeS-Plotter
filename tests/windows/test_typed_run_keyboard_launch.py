@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from PyQt6 import QtCore, QtTest
 
+from qplot.windows._run_csv_export import run_export_request
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.typed_run_keyboard_launch import (
     _drain as _drain,
@@ -104,6 +105,43 @@ def test_pending_launch_uses_each_submitted_measurement(typed_run_window, follow
         np.testing.assert_array_equal(plot.axis_data["x"], x)
         np.testing.assert_array_equal(plot.axis_data["y"], expected[plot.param.name])
     assert field.text() == ("1" if follow_up == "unchanged" else "2")
+
+
+def test_plot_and_raw_export_share_measurement_selector_syntax(typed_run_window, monkeypatch):
+    window, runs = typed_run_window
+    run_id, guid, _ = runs[-1]
+    messages = []
+    monkeypatch.setattr(window, "show_status", lambda message, *_: messages.append(message))
+    for text, selector, names in (
+        (" ", None, ["reference", "signal"]),
+        (" * ", None, ["reference", "signal"]),
+        (" +02 ", 2, ["reference"]),
+        ("10", 10, []),
+    ):
+        window.measurementBox.setText(text)
+        assert window.plotRunButton.isEnabled() and window.exportCsvButton.isEnabled()
+        key, number, target = run_export_request(window)
+        assert (key.guid, number, target) == (guid, selector, run_id)
+        window.openRun()
+        _drain(window)
+        assert sorted(plot.param.name for plot in window.windows) == names
+        for plot in tuple(window.windows):
+            plot.close()
+        wait_for(lambda: not window.windows)
+    # Bounds are checked with the latest descriptor, separately for each route.
+    assert f"Run {run_id} has no measurement 10." in messages
+
+    for text in ("0", "-1", "1.5"):
+        window.measurementBox.setText(text)
+        assert not window.plotRunButton.isEnabled() and not window.exportCsvButton.isEnabled()
+        assert run_export_request(window) is None
+        assert messages[-1] == "Measurement must be a positive number or *."
+        window.openRun()
+        _drain(window)
+        assert not window.windows
+        reason = ("Measurement must be a number or *." if text == "1.5"
+                  else f"Run {run_id} has no measurement {text}.")
+        assert reason in messages
 
 
 @pytest.mark.parametrize("route", ["mouse", "keyboard"])

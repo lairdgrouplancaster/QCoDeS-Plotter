@@ -37,12 +37,17 @@ def window_display_unit(window: Any) -> str | None:
     return None if unit is None else str(unit).strip()
 
 
+def heatmap_colour_source(target: Any) -> Any:
+    """Line plots use the first heatmap for both the label and unit comparisons."""
+    if getattr(target, "operation_kind", None) != "plot1d":
+        return target
+    first = next(iter(target.__dict__.get("heatmaps", {}).values()), None)
+    return first.from_win if first is not None else None
+
+
 def heatmap_colour_units(target: Any, source: Any) -> tuple[str | None, str | None]:
-    """The first heatmap owns the colour scale on a line-primary plot."""
-    if getattr(target, "operation_kind", None) == "plot1d":
-        first = next(iter(target.__dict__.get("heatmaps", {}).values()), None)
-        target = source if first is None else first.from_win
-    return window_display_unit(target), window_display_unit(source)
+    reference = heatmap_colour_source(target)
+    return window_display_unit(reference if reference is not None else source), window_display_unit(source)
 
 
 def heatmap_colour_unit_error(target_unit: str | None, source_unit: str | None) -> str | None:
@@ -83,8 +88,8 @@ def dataset_axis_entries(target: Any, kind: str, key: Any):
     """Yield the axes currently assigned to one dataset."""
     if kind == "trace":
         trace = target.lines[key]
-        style = target._ensure_trace_styles()[key]
-        source = target if trace is target.__dict__.get("line") else trace.from_win
+        style = target.trace_style(key)
+        source = target.plot_source(kind, key)
         order = getattr(trace, "choose_from", None) or ("x", "y")
         for axis, side, source_axis in zip(
             ("x", "y"), (style.x_axis, style.y_axis), order, strict=True,
@@ -93,8 +98,8 @@ def dataset_axis_entries(target: Any, kind: str, key: Any):
             yield side, _axis_identity(source, source_axis, parameter), parameter
     else:
         layer = target.heatmaps[key]
-        source = target if layer is target else layer.from_win
-        order = ("x", "y") if layer is target else layer.source_axis_order()
+        source = target.plot_source(kind, key)
+        order = ("x", "y") if source is target else layer.source_axis_order()
         if order is not None:
             for side, source_axis in zip(target._heatmap_axis_sides(layer), order, strict=True):
                 parameter = displayed_axis_parameter(source, source_axis)
@@ -147,13 +152,10 @@ def dataset_axis_warning_details(target: Any, kind: str, key: Any) -> tuple[Axis
                 reason += f" Coordinate names differ (dataset: {identity.name}; plot: {reference.name})."
             reasons.append(AxisWarning(side.lower(), reason))
     if kind == "heatmap":
-        layer = target.heatmaps[key]
-        source = target if layer is target else layer.from_win
+        source = target.plot_source(kind, key)
         parameter = getattr(source, "display_param", None) or source.param
         plot_parameter = target._colorbar_display_parameter()
-        unit = getattr(parameter, "unit", None)
-        plot_unit = getattr(plot_parameter, "unit", None)
-        if unit is None or plot_unit is None or str(unit).strip() != str(plot_unit).strip():
+        if heatmap_colour_unit_error(*heatmap_colour_units(target, source)):
             reasons.append(AxisWarning(
                 "colour_scale",
                 f"Colour scale: dataset {quantity(parameter)} does not match plot {quantity(plot_parameter)}.",
@@ -221,6 +223,17 @@ class _DropAxisCandidate:
     @property
     def priority(self) -> tuple[int, int]:
         return self.compatible_count, self.unused_count
+
+
+def approved_drop_axes(target: Any, source: Any) -> DropAxisPlan | None:
+    """Confirm the plan and recheck the initiating edit after the modal warning."""
+    session = getattr(target, "appearance_session", None)
+    plan = plan_drop_axes(target, source)
+    if not plan.approve(target, source):
+        return None
+    if session is not None and not session.accepts_addition(target):
+        return None
+    return plan
 
 
 def plan_drop_axes(target: Any, source: Any) -> DropAxisPlan:

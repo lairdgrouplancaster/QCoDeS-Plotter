@@ -17,10 +17,11 @@ from qplot.windows._plot2d_layers import (
     _heatmap_layer_compatibility,
 )
 from qplot.windows._plot_axis_scaling import PlotAxisScalingMixin
+from qplot.windows._plot_refresh import PlotRefreshMixin
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._refresh_interval import set_refresh_interval
 from tests.support.heatmap_viewport import set_viewport
-from tests.support.plot_refresh import set_plot_worker
+from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 
 
 class _Monitor:
@@ -40,13 +41,10 @@ class _Monitor:
         return self.active
 
 
-class _SourceWindow(QtCore.QObject):
+class _SourceWindow(PlotRefreshMixin, QtCore.QObject):
     trace_updated = QtCore.pyqtSignal()
     end_wait = QtCore.pyqtSignal()
     monitorIntervalChanged = plotWidget.monitorIntervalChanged
-    _can_process_refresh = plotWidget._can_process_refresh
-    _refresh_monitor_required = plotWidget._refresh_monitor_required
-    _refresh_controller = plotWidget._refresh_controller
 
     def __init__(
             self,
@@ -79,6 +77,7 @@ class _SourceWindow(QtCore.QObject):
             for name in self.axis_options.values()
         }
         set_plot_worker(self, SimpleNamespace(running=False))
+        seed_cache_display(self)
         self.ds = SimpleNamespace(running=False)
         self.visible = visible
         self._closed = not visible

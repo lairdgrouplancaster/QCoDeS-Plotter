@@ -6,7 +6,12 @@ from PyQt6.QtGui import QColor
 
 from .._native_transforms import NativePlotDataItem
 from .._plot_drop_axes import DroppedAxisMapping
-from .._plot_refresh import PlotRefreshMixin, plot_refresh_required
+from .._plot_export import CutCsvMetadata
+from .._plot_refresh import (
+    PlotRefreshMixin,
+    overlay_waiting_for_worker,
+    plot_refresh_required,
+)
 from .._refresh_interval import refresh_interval_value
 from .._source_consumer import SourceConsumerRegistration
 
@@ -88,6 +93,7 @@ class subplot1d(NativePlotDataItem):
 
         self.choose_from: tuple[str, str] | None = None
         self.axis_param = {}
+        self._cut_csv_metadata: CutCsvMetadata | None = None
         self._source_update_signal = getattr(from_win, "trace_updated", None)
         if self._source_update_signal is not None:
             self._source_update_signal.connect(self._source_trace_updated)
@@ -120,22 +126,24 @@ class subplot1d(NativePlotDataItem):
         # Update live state
         self.running = plot_refresh_required(from_win)
         
+        if isinstance(from_win, PlotRefreshMixin) and not from_win.overlay_source_ready:
+            return
         self.choose_from = self.source_axis_order()
         if self.choose_from is None:
             self.setData(x=[], y=[])
             return
 
-        # Wait for data to finish
-        # A loader creation failure leaves no worker. Keep the last displayed
-        # trace until the source publishes a replacement.
-        if isinstance(from_win, PlotRefreshMixin) and from_win.plot_retry_required:
-            return
-        if from_win.worker.running and not source_ready:
+        if overlay_waiting_for_worker(from_win, source_ready=source_ready):
             if self._source_update_signal is None:
                 from_win.end_wait.connect(self.call_update)
             return
 
         self.call_update()
+
+
+    @property
+    def cut_csv_metadata(self) -> CutCsvMetadata | None:
+        return self._cut_csv_metadata
 
 
     def source_axis_order(self):
@@ -192,12 +200,7 @@ class subplot1d(NativePlotDataItem):
         source = self.from_win
 
         if remaining == 0 and not getattr(source, "visible", True):
-            monitor = getattr(source, "monitor", None)
-            if monitor is not None:
-                monitor.stop()
-            cancel = getattr(source, "_cancel_plot_refresh", None)
-            if callable(cancel):
-                cancel()
+            self._source_consumer.stop_refresh()
 
 
     def disconnect_source_updates(self):
@@ -227,32 +230,38 @@ class subplot1d(NativePlotDataItem):
         Updates the subplot line data.
 
         """
-        data = {}
-
         choose_from = self.choose_from
         if choose_from is None:
             self.setData(x=[], y=[])
             self._disconnect_pending_update()
             return
 
-        # Assign data to correct axis
-        for itr, axis in enumerate(["x", "y"]):
-            data[axis] = self.from_win.axis_data[choose_from[itr]]
-                    
-        # Updates display
-        self.setData(
-            x=data["x"], 
-            y=data["y"],
-            )
-
-        # Keep metadata with the samples we actually copied. Axis selections
-        # and operation controls can change before replacement data is ready.
+        # A first load can fail before either axis exists. A later failure
+        # leaves the accepted samples available for a host axis swap.
+        axes = getattr(self.from_win, "axis_data", None)
+        if axes is None or not all(axis in axes for axis in choose_from):
+            self._disconnect_pending_update()
+            return
+        x, y = (axes[axis] for axis in choose_from)
         source_params = getattr(self.from_win, "axis_param", {})
+        previous_params, previous_cut = self.axis_param, self._cut_csv_metadata
+        cut = getattr(self.from_win, "cut_csv_metadata", None)
+        previous_x, _ = self.getOriginalDataset()
+        # setData emits sigPlotChanged synchronously after installing the
+        # samples. Its observers must already see the corresponding units.
         self.axis_param = {
             axis: source_params[source_axis]
             for axis, source_axis in zip(("x", "y"), choose_from, strict=True)
             if source_axis in source_params
             }
+        self._cut_csv_metadata = cut
+        try:
+            self.setData(x=x, y=y)
+        except Exception:
+            # PyQtGraph may fail either before or after replacing its dataset.
+            if self.getOriginalDataset()[0] is previous_x:
+                self.axis_param, self._cut_csv_metadata = previous_params, previous_cut
+            raise
         sync_labels = getattr(self.parent, "_sync_trace_axis_labels", None)
         if callable(sync_labels):
             sync_labels()

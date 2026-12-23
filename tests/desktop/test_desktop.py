@@ -392,9 +392,15 @@ def test_bootstrap_outside_repository(tmp_path):
     package = Path(site) / "qplot"
     package.mkdir()
     (package / "__init__.py").write_text("")
-    from qplot import _auxiliary_paths
+    from qplot import _auxiliary_paths, datahandling
+    from qplot.datahandling import sqlite_format
 
+    # Exercise the complete standard-library-only guard used before GUI startup.
     shutil.copyfile(_auxiliary_paths.__file__, package / "_auxiliary_paths.py")
+    guards = package / "datahandling"
+    guards.mkdir()
+    shutil.copyfile(datahandling.__file__, guards / "__init__.py")
+    shutil.copyfile(sqlite_format.__file__, guards / "sqlite_format.py")
     output = tmp_path / "result.json"
     (package / "__main__.py").write_text(
         "import json, os, sys\nfrom pathlib import Path\n"

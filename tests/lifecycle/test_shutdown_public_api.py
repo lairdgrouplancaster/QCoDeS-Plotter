@@ -730,7 +730,7 @@ def test_public_pre_ready_foreign_reaper_never_signals_stale_pid(
 
     assert result.returncode == 0, result.stderr
     record = _read_json(record_path)
-    assert record["result"] == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert record["result"] == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert float(record["elapsed"]) < 2.0
     assert record["reaped"] is True
     assert record["signal_attempts"] == []
@@ -826,7 +826,7 @@ def test_public_run_returns_70_on_authenticated_launcher_eof(
         startup_timeout=2.0,
     )
 
-    assert result == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+    assert result == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     assert len(launched) == 1
     assert launched[0].returncode == 23
     assert (
@@ -1230,7 +1230,7 @@ def test_public_run_forced_reader_shutdown_preserves_acquisition_caller(
         record = _read_json(record_path)
         hard_deadline = float(record["hard_deadline"])
         assert record["caller_survived"] is True
-        assert record["result"] == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+        assert record["result"] == supervisor.FORCED_SHUTDOWN_EXIT_CODE
         assert record["operation_hang_observed"] is True
         assert record["protected_unchanged"] is True
         assert record["writer_alive_at_return"] is True
@@ -1260,7 +1260,7 @@ def test_public_run_launch_failure_returns_normally_with_exact_diagnostic(
 
     assert (
         supervisor.launch_gui_for_api(["qplot-public-launch-failure"])
-        == supervisor._FORCED_SHUTDOWN_EXIT_CODE
+        == supervisor.FORCED_SHUTDOWN_EXIT_CODE
     )
     assert (
         "public-API launcher launch raised OSError: "

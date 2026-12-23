@@ -34,6 +34,7 @@ from qplot.datahandling.run_metadata import (
     materialize_run_observation as materialize_run_observation,
 )
 from qplot.datahandling.source_activity import source_activity_timestamp
+from qplot.datahandling.sqlite_format import SQLITE_FAMILY_SUFFIXES
 
 MAX_SELECTED_RUN_SETPOINT_SUMMARY_ROWS = 100_000
 MAX_SELECTED_RUN_SETPOINT_SUMMARY_SCALAR_BYTES = 64 * 1024
@@ -328,7 +329,7 @@ def _selected_summary_source_within_byte_limit(cursor):
             return False
 
         total_bytes = 0
-        for suffix in ("", "-wal", "-journal", "-shm"):
+        for suffix in SQLITE_FAMILY_SUFFIXES:
             path = f"{main_paths[0]}{suffix}"
             try:
                 file_stat = os.stat(path)

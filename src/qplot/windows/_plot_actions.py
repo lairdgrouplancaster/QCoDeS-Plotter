@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable
 from functools import wraps
 from inspect import signature
 
@@ -32,6 +33,7 @@ from qplot.datahandling.trusted_live_service import (
 )
 from qplot.diagnostics import log_exception
 
+from ._axis_edit_session import AxisEditSession
 from ._csv_filenames import csv_filename
 from ._dataset_handle import (
     DatasetKey,
@@ -48,13 +50,13 @@ from ._dataset_registry import (
 from ._export_names import suggested_export_filename
 from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
-from ._plot_drop_axes import plan_drop_axes, window_display_unit
+from ._plot_drop_axes import approved_drop_axes, window_display_unit
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
 from ._plot_tiling import place_plot_window
 from ._plotWin import plotWidget
 from ._refresh_interval import refresh_interval_value
-from ._run_selection import RunSelection
+from ._run_selection import RunSelection, measurement_number
 from ._signal_blocking import blocked_signals
 from ._subplots.subplot1d import (
     _subplot_axis_order,
@@ -80,10 +82,10 @@ def _trusted_plot_action(method):
         if getattr(target_window, "_closed", False):
             return False
         target = arguments.get("source_identity", arguments.get("guid"))
-        appearance_token = getattr(target_window, "_appearance_action_token", None)
+        appearance_session = getattr(target_window, "appearance_session", None)
 
         def resume():
-            if appearance_token is None or not appearance_token["cancelled"]:
+            if appearance_session is None or appearance_session.accepts_addition(target_window):
                 invoke(self, *args, **kwargs)
 
         if self._defer_trusted_plot_action(
@@ -491,48 +493,9 @@ class PlotActionsMixin:
                     ):
                 continue
 
-            for registry_name, main_item_name, remove_name in (
-                    ("lines", "line", "remove_line"),
-                    ("heatmaps", None, "remove_heatmap"),
-                    ):
-                registry = getattr(host, registry_name, None)
-                remover = getattr(host, remove_name, None)
-                if not isinstance(registry, dict) or not callable(remover):
-                    continue
-
-                main_item = host if main_item_name is None else getattr(
-                    host,
-                    main_item_name,
-                    None,
-                    )
-                stale_layers = [
-                    (trace_key, layer)
-                    for trace_key, layer in list(registry.items())
-                    if (
-                        layer is not None
-                        and layer is not main_item
-                        and getattr(
-                            getattr(layer, "from_win", None),
-                            "_dataset_key",
-                            None,
-                            ) is not None
-                        and source_matches(layer.from_win._dataset_key)
-                        )
-                    ]
-                for trace_key, layer in stale_layers:
-                    source = layer.from_win
-                    try:
-                        remover(
-                            getattr(source, "label", ""),
-                            trace_key=trace_key,
-                            )
-                    except Exception as err:
-                        log_exception(
-                            "Replaced database secondary-plot cleanup failed",
-                            err,
-                            __name__,
-                        )
-
+            detach = getattr(host, "detach_secondary_sources", None)
+            if callable(detach):
+                detach(source_matches)
 
     def _invalidate_database_runtime_state(self, database_source):
         """Close datasets and plot windows backed by a replaced database."""
@@ -700,6 +663,7 @@ class PlotActionsMixin:
             show=True,
             dataset_key: DatasetKey | None = None,
             sweep_source=None,
+            place: Callable[[object, plotWidget], None] = place_plot_window,
             **kargs,
             ):
         """
@@ -786,7 +750,7 @@ class PlotActionsMixin:
                         target_window, key, name, axes_from_drop=True,
                     )
                     win._heatmap_add_request = lambda key, name, target_window=win: self.add_heatmap_to_plot(
-                        target_window, key, name, axes_from_drop=True,
+                        target_window, key, name, axes_from_drop=True, preview=target_window.appearance_session,
                     )
                 if window_type == "plot1d":
                     win.get_mergables.connect(lambda: self.get_1d_wins(win))
@@ -830,19 +794,20 @@ class PlotActionsMixin:
             raise
 
         self.windows.append(win)
-        sync_close_all_plots_actions(self)
-        if window_type == "sweeper":
-            self.post_admin()
+        try:
+            sync_close_all_plots_actions(self)
+            if window_type == "sweeper":
+                self.post_admin()
+            if show:
+                win.update_theme(self.config)
+                place(self, win)
+                win.show()
+                from ._desktop_prompt import schedule_first_launch_invitation
 
-        if show:
-            win.update_theme(self.config)
-
-            place_plot_window(self, win)
-            win.show()
-            from ._desktop_prompt import schedule_first_launch_invitation
-
-            schedule_first_launch_invitation(self)
-
+                schedule_first_launch_invitation(self)
+        except Exception:
+            win.close()
+            raise
 
     @QtCore.pyqtSlot(object, object)
     def close_sweeps_from_plot(self, source_win, sweep_ids):
@@ -1635,8 +1600,8 @@ class PlotActionsMixin:
                 if target_win._has_trace_window(from_win):
                     self.show_status(f"Skipped {parameter_name}; that trace is already shown.", 5000)
                     return False
-                plan = plan_drop_axes(target_win, from_win)
-                return plan.approve(target_win, from_win) and target_win.add_preview_trace(from_win, plan)
+                plan = approved_drop_axes(target_win, from_win)
+                return plan is not None and target_win.add_preview_trace(from_win, plan)
             finally:
                 if not getattr(from_win, "visible", False):
                     from_win.close()
@@ -1751,6 +1716,7 @@ class PlotActionsMixin:
             param=None,
             *,
             axes_from_drop=False,
+            preview: AxisEditSession | None = None,
             ):
         """Add a heatmap layer, or rebuild the composition with its own volume."""
 
@@ -1805,7 +1771,9 @@ class PlotActionsMixin:
             if isinstance(target_win, plot3d):
                 self.show_status("Each plot window can contain only one 3D measurement.", 5000)
                 return False
-            return promote_plot_source(self, target_win, [], volume=(source_key, param)) is not None
+            return promote_plot_source(
+                self, target_win, [], volume=(source_key, param), preview=preview,
+            ) is not None
         if isinstance(target_win, plot3d):
             axes_from_drop = True
         if len(source_axes) != 2:
@@ -1870,8 +1838,8 @@ class PlotActionsMixin:
 
         try:
             if axes_from_drop:
-                plan = plan_drop_axes(target_win, from_win)
-                if not plan.approve(target_win, from_win):
+                plan = approved_drop_axes(target_win, from_win)
+                if plan is None:
                     return False
                 added = bool(add_heatmap(from_win, axis_plan=plan))
             else:
@@ -1998,23 +1966,16 @@ class PlotActionsMixin:
 
     def _selected_measurement_names(self, parameter_names, run_id, measurement):
         """Apply the submitted selector to immutable parameter names."""
-        if measurement in ("", "*"):
-            return tuple(parameter_names)
-
         try:
-            index = int(measurement)
+            index = measurement_number(measurement, count=len(parameter_names))
         except ValueError:
             self.show_status("Measurement must be a number or *.", 5000)
             return None
-
-        if index < 1 or index > len(parameter_names):
-            self.show_status(
-                f"Run {run_id} has no measurement {index}.",
-                5000,
-            )
+        except IndexError as error:
+            self.show_status(f"Run {run_id} has no measurement {error}.", 5000)
             return None
 
-        return (parameter_names[index - 1],)
+        return tuple(parameter_names) if index is None else (parameter_names[index - 1],)
 
 
     def _run_csv_export_request(self):

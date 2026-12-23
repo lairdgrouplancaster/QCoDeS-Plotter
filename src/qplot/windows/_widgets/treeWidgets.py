@@ -25,11 +25,7 @@ from qplot.datahandling.trusted_query_types import (
     TrustedSetpointSummary,
 )
 
-from .._commands import (
-    configure_action,
-    create_action,
-    plot_measurement_command_spec,
-)
+from .._commands import MEASUREMENT_COMMANDS, create_action
 from .._config_persistence import persist_config_value
 from ._run_formatting import (
     complete_cell_sort_value,
@@ -1626,7 +1622,7 @@ class RunList(qtw.QTreeWidget):
             menu,
             text="&Plot all",
         )
-        self._set_action_shortcut(open_all, "run.plot_selected_all")
+        open_all.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         guid = item.guid
         load_generation = getattr(main, "_database_load_generation", None)
 
@@ -1656,20 +1652,14 @@ class RunList(qtw.QTreeWidget):
                 if param.depends_on
             ]
 
-        # Create an action for all dependant parameters in the loaded dataset,
-        # linking the coresponding parameter to the openPlot.
-        for itr, (parameter_name, param) in enumerate(parameter_targets):
-            open_win = QtGui.QAction("  - " + parameter_name.replace("&", "&&"), menu)
-            if itr < 9:
-                self._set_action_shortcut(
-                    open_win,
-                    plot_measurement_command_spec(itr),
-                )
+        for index, (parameter_name, param) in enumerate(parameter_targets):
+            text = "  - " + parameter_name.replace("&", "&&")
+            if index < len(MEASUREMENT_COMMANDS):
+                open_win = create_action(MEASUREMENT_COMMANDS[index], menu, text=text)
+                open_win.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            else:
+                open_win = QtGui.QAction(text, menu)
 
-            # Due to the for loop, the lambda function sets param as an optional
-            # default. Otherwise, param is set by the last iteration of the for loop.
-            # This will be done a few times through the program but this note
-            # may be missing
             if param is None:
                 open_win.triggered.connect(
                     lambda _, name=parameter_name: launch_current(main.open_selected_measurement, name)
@@ -1722,16 +1712,6 @@ class RunList(qtw.QTreeWidget):
             parent = parent.parentWidget()
 
         return None
-
-    def _set_action_shortcut(self, action, command):
-        """
-        Sets a context-menu action shortcut.
-
-        """
-        configure_action(action, command)
-        action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        if hasattr(action, "setShortcutVisibleInContextMenu"):
-            action.setShortcutVisibleInContextMenu(True)
 
     @QtCore.pyqtSlot()
     def onSelect(self):

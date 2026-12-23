@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from qplot.datahandling._trusted_query_metadata import (
     bounded_parameter_presentation,
+    bounded_parameter_views_from_run_metadata,
 )
+from qplot.datahandling.run_metadata import materialize_run_basic_fields
 from qplot.datahandling.trusted_presentation import (
     TRUSTED_PRESENTATION_MAX_COMPATIBILITY_TEXT_BYTES,
     TRUSTED_PRESENTATION_MAX_CONTAINER_ITEMS,
@@ -12,6 +16,8 @@ from qplot.datahandling.trusted_presentation import (
     TRUSTED_PRESENTATION_MAX_ERROR_BYTES,
     TRUSTED_PRESENTATION_MAX_KEY_BYTES,
     TRUSTED_PRESENTATION_MAX_METADATA_FIELDS,
+    TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES,
+    TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
     TRUSTED_PRESENTATION_MAX_RENDERED_NODES,
     TRUSTED_PRESENTATION_MAX_RENDERED_TEXT_BYTES,
     TRUSTED_PRESENTATION_MAX_TOOLTIP_BYTES,
@@ -501,3 +507,31 @@ def test_parameter_omission_marker_covers_every_presentation_limit() -> None:
         )
         assert "presentation limits" in marker
         assert "256-parameter limit" not in marker
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_basic_and_detail_views_share_dependency_probe_and_order(extra):
+    limit = TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES
+    names = [f"x{i}" for i in range(limit + extra)]
+    basic, detail, truncated = _dependency_views(names)
+    assert basic["sweep_parameters"] == names[:limit]
+    assert detail.depends_on == tuple(names[:limit])
+    assert basic["parameters_truncated"] is truncated is bool(extra)
+
+
+def _dependency_views(names):
+    metadata = {"run_description": json.dumps({"interdependencies_": {
+        "parameters": {"signal": {}}, "dependencies": {"signal": names},
+    }})}
+    basic = materialize_run_basic_fields(metadata)
+    views, truncated = bounded_parameter_views_from_run_metadata(metadata)
+    return basic, views[0], truncated
+
+
+def test_parameter_views_omit_non_names_and_deduplicate_after_utf8_shortening():
+    # Leave part of a three-byte character on the boundary before the marker.
+    prefix = "x" * (TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES - 4)
+    names = ["t", None, 2, prefix + "\u20acA1", "t", prefix + "\u20acB1"]
+    basic, detail, truncated = _dependency_views(names)
+    assert basic["sweep_parameters"] == ["t", prefix + "..."]
+    assert detail.depends_on == ("t", prefix + "...")
+    assert basic["parameters_truncated"] is truncated is True

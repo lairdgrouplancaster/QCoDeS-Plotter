@@ -10,6 +10,8 @@ from qcodes.dataset.sqlite.database import connect
 
 from qplot.configuration.config import config
 from qplot.diagnostics import configure_logging
+from qplot.windows._commands import shortcut_help_html
+from qplot.windows._signal_blocking import blocked_signals
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.pending_close_all_publication import (
@@ -70,6 +72,40 @@ def test_empty_window_keeps_one_load_button_and_useful_help(window):
     assert not any("load" in button.text().lower() for button in buttons)
     assert not hasattr(window, "emptyStateLoadButton")
     assert window.refreshStateLabel.text() == "Auto-refresh: unavailable"
+
+
+def test_measurement_shortcuts_match_menu_help_and_launch_indices(window, monkeypatch):
+    from PyQt6.QtGui import QKeySequence
+
+    actions = window.open_param_actions
+    expected = [QKeySequence(f"Ctrl+{number}") for number in range(1, 10)]
+    assert [action.shortcut() for action in actions] == expected
+    calls = []
+    monkeypatch.setattr(window, "open_param_by_index", calls.append)
+    for action in actions:
+        action.setEnabled(True)
+        action.trigger()
+    assert calls == list(range(9))
+    native = QKeySequence.SequenceFormat.NativeText
+    help_text = shortcut_help_html()
+    assert f"{expected[0].toString(native)} to {expected[-1].toString(native)}" in help_text
+    assert "Plot measurements 1 to 9 in the selected run" in help_text
+
+    # The tenth measurement remains available on the menu without a shortcut.
+    run_list = window.RunList
+    names = [f"m{n}" for n in range(1, 11)]
+    run_list.addRuns({1: {"guid": "test-run", "measure_parameters": names}})
+    item = run_list.topLevelItem(0)
+    captured = []
+
+    def read_menu(menu, *_args):
+        captured.extend((action.text(), action.shortcut()) for action in menu.actions()[1:])
+
+    monkeypatch.setattr(QtWidgets.QMenu, "exec", read_menu)
+    # Only exercise menu construction. Selecting a synthetic row must not open a reader.
+    with blocked_signals(run_list):
+        run_list.prepareMenu(run_list.visualItemRect(item).center())
+    assert captured == list(zip([f"  - {name}" for name in names], [*expected, QKeySequence()], strict=True))
 
 
 def test_commands_follow_first_measurement_selection_reload_and_close(window, tmp_path, monkeypatch):

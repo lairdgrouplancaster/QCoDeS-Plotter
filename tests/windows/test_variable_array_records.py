@@ -110,7 +110,7 @@ def test_actual_normal_plot_and_export_run_csv(tmp_path, monkeypatch, kind, shap
         plot = window.windows[-1]
         wait_for(lambda: not plot.worker.running)
         plot.monitor.stop()
-        assert plot._qplot_display_synchronized, getattr(plot, "_last_error_text", "")
+        assert plot.display_synchronized, getattr(plot, "_last_error_text", "")
         if kind.startswith("line"):
             assert not plot.worker.loaded_from_sql_heatmap
             valid = ~np.isnan(expected["fast"]) & ~np.isnan(expected["signal"])

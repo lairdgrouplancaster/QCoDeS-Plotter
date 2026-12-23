@@ -21,6 +21,7 @@ from qplot.tools.worker import loader
 
 from ._commands import CUT_MOVEMENTS, bind_panel_toggle
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
+from ._plot_export import CutCsvMetadata
 from ._plot_host import PlotHost
 from ._plot_publication import Absent, PlotSnapshot, StagedDisplay
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
@@ -124,6 +125,13 @@ class DisplayedCut:
     counts: np.ndarray
     depths: np.ndarray
     sizes: tuple[int, ...]
+
+    def with_coverage(self, capture: CsvColumns, y_param: Any) -> CsvColumns:
+        if (self.selection.kind == "mean" and not self.depth_is_output and len(capture.columns) == 2
+                and np.array_equal(capture.columns[1 if y_param.name == self.selection.depth else 0], self.depths)):
+            return replace(capture, headers=(*capture.headers, "finite_cells"),
+                           columns=(*capture.columns, self.counts.copy()))
+        return capture
 
 
 class VolumeCut(plot1d):
@@ -503,17 +511,18 @@ class VolumeCut(plot1d):
         cut = self._cut.accepted
         return cut.description if cut is not None else None
 
-    def _add_cut_csv_metadata(self, capture, x_param, y_param):
+    @property
+    def overlay_source_ready(self) -> bool:
+        # A cancelled retry can leave restored buffers without a displayed cut.
+        return super().overlay_source_ready and self._cut.accepted is not None
+
+    @property
+    def cut_csv_metadata(self) -> CutCsvMetadata:
         cut = self._cut.accepted
         if cut is None:
             raise ValueError("No cut is ready to export.")
-        if (cut.selection.kind == "mean" and not cut.depth_is_output and isinstance(capture, CsvColumns)
-                and len(capture.columns) == 2
-                and np.array_equal(capture.columns[1 if y_param.name == cut.selection.depth else 0], cut.depths)):
-            capture = replace(capture, headers=(*capture.headers, "finite_cells"),
-                              columns=(*capture.columns, cut.counts.copy()))
-        return replace(capture, constants=(*cut.metadata,
-                                          ("x_unit", x_param.unit), ("value_unit", y_param.unit)))
+        return CutCsvMetadata(cut.metadata, unit_columns=(("x_unit", "x"), ("value_unit", "y")),
+                              coverage=cut.with_coverage)
 
     def show_coverage(self):
         cut = self._cut.accepted
@@ -581,8 +590,7 @@ class VolumeCut(plot1d):
         except (TypeError, RuntimeError):
             pass
         if remaining == 0 and self.source._closed:
-            self.source.monitor.stop()
-            self.source._cancel_plot_refresh()
+            self.source.cancel_plot_refresh()
             self.source._release_volume()
         super().closeEvent(event)
         self.volume = None
@@ -786,6 +794,7 @@ class FrozenLine(_FrozenPlotMixin, plot1d):
         super().initFrame()
         self.line.setData(connect="finite")
 
-    def _add_cut_csv_metadata(self, capture, x_param, y_param):
-        return replace(capture, constants=(*self._displayed_frozen_metadata, ("x_unit", x_param.unit),
-                                          ("y_unit", y_param.unit), ("value_unit", y_param.unit)))
+    @property
+    def cut_csv_metadata(self) -> CutCsvMetadata:
+        return CutCsvMetadata(self._displayed_frozen_metadata,
+                              unit_columns=(("x_unit", "x"), ("y_unit", "y"), ("value_unit", "y")))

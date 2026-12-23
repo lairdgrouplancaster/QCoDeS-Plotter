@@ -149,7 +149,7 @@ def main():
     class PaintTimes(QtCore.QObject):
         def eventFilter(self, watched, event):
             if event.type() == QtCore.QEvent.Type.Paint:
-                if (getattr(watched, "_qplot_display_synchronized", False)
+                if (getattr(watched, "display_synchronized", False)
                         and watched not in painted):
                     painted[watched] = time.perf_counter()
             return False
@@ -255,7 +255,7 @@ def main():
                 for plot in plots:
                     plot.installEventFilter(observer)
                     plot.update()
-                wait_for(lambda plots=plots: all(getattr(plot, "_qplot_display_synchronized", False)
+                wait_for(lambda plots=plots: all(plot.display_synchronized
                                      for plot in plots))
                 # Grab requests a synchronous Qt render of each populated plot;
                 # no cached preview is involved in this display measurement.
@@ -272,7 +272,7 @@ def main():
                     wait_for(lambda plots=plots, generations=generations: all(
                         plot._refresh_controller().generation > generation
                         and not plot._refresh_controller().busy
-                        and plot._qplot_display_synchronized
+                        and plot.display_synchronized
                         for plot, generation in zip(plots, generations, strict=True)))
                     for plot in plots:
                         plot.grab()

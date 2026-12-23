@@ -82,9 +82,9 @@ def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None =
         getattr(worker, "expected_sidecar_identities", None),
     )
     shape = processed.heatmap_source_grid_shape
-    if shape is None and hasattr(worker, "_heatmap_source_grid_shape_from_metadata"):
+    if shape is None and hasattr(worker, "planned_grid_shape"):
         try:
-            shape = worker._heatmap_source_grid_shape_from_metadata()
+            shape = worker.planned_grid_shape()
         except (AttributeError, TypeError, ValueError):
             pass
     info = processed.heatmap_downsample_info
@@ -111,7 +111,7 @@ def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None =
         total_point_count_estimate=getattr(worker, "total_point_count_estimate", None),
         max_full_heatmap_points=getattr(worker, "max_full_heatmap_points", None),
         _heatmap_estimated_range_rows=getattr(worker, "_heatmap_estimated_range_rows", None),
-        _heatmap_aggregated_source_rows=getattr(worker, "_heatmap_aggregated_source_rows", None),
+        _heatmap_aggregated_source_rows=processed.aggregated_source_rows,
         _heatmap_source_sample_stride=getattr(worker, "_heatmap_source_sample_stride", None),
         complex_samples=processed.complex_samples,
         heatmap_singleton_spans=processed.heatmap_singleton_spans,

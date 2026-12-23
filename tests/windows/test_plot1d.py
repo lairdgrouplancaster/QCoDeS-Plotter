@@ -15,15 +15,18 @@ from qplot.windows._plot1d_snap import _nearest_trace_sample
 from qplot.windows._plot1d_traces import (
     TRACE_COLOR_PALETTE,
     Plot1DTraceMixin,
+    TraceStyle,
     _TraceAppearanceDialog,
 )
 from qplot.windows._plot_axis_scaling import PlotAxisScalingMixin
+from qplot.windows._plot_refresh import PlotRefreshMixin
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._refresh_interval import set_refresh_interval
 from qplot.windows._subplots import custom_viewbox
 from qplot.windows._subplots.subplot1d import _subplot_axis_order, subplot1d
 from qplot.windows._widgets import QDock_context, picker_1d
 from qplot.windows.plot1d import plot1d
+from tests.support.plot_refresh import set_plot_worker
 
 
 class _TraceDefaultsConfig:
@@ -1764,7 +1767,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             secondary_label = "secondary"
             secondary_line = pg.PlotDataItem()
             secondary_picker = picker_1d(host, host.config, [secondary_label])
-            secondary_style = host._TraceStyle(
+            secondary_style = TraceStyle(
                 line_color="#654321",
                 line_width=4.5,
                 line_style="Dot",
@@ -1851,8 +1854,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             secondary.from_win = Source()
             host.lines = {host.label: host.line, secondary_key: secondary}
             host._trace_styles = {
-                host.label: host._TraceStyle(),
-                secondary_key: host._TraceStyle(),
+                host.label: TraceStyle(),
+                secondary_key: TraceStyle(),
                 }
 
             host._install_trace_appearance_click_handler(secondary_key, secondary)
@@ -1891,7 +1894,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             host.line = pg.PlotDataItem()
             host.lines = {host.label: host.line}
             host._trace_styles = {
-                host.label: host._TraceStyle(line_color="#d62728", markers_enabled=True, markers_size=6.0)
+                host.label: TraceStyle(line_color="#d62728", markers_enabled=True, markers_size=6.0)
                 }
 
             dialog = _TraceAppearanceDialog(host)
@@ -2393,7 +2396,7 @@ class SnapToTraceTestCase(unittest.TestCase):
                 "trace c": Line(source),
             }
             host._trace_styles = {
-                label: host._TraceStyle(order=-1)
+                label: TraceStyle(order=-1)
                 for label in host.lines
                 }
 
@@ -2755,30 +2758,23 @@ class SnapToTraceTestCase(unittest.TestCase):
             def addItem(self, _item):
                 pass
 
-        source = type(
-            "HiddenSource",
-            (),
-            {
-                "label": "ID:2 signal",
-                "param_dict": {},
-                "visible": False,
-                "ds": type("Dataset", (), {"running": True})(),
-                "worker": type("Worker", (), {"running": False})(),
-                "end_wait": Signal(),
-                "trace_updated": Signal(),
-                "axis_options": {"x": "gate", "y": "signal"},
-                "axis_data": {
-                    "x": np.array([0.0, 1.0]),
-                    "y": np.array([10.0, 11.0]),
-                },
-                "spinBox": SpinBox(1.0),
-                "monitor": Monitor(),
-                "monitorIntervalChanged": plotWidget.monitorIntervalChanged,
-                "_can_process_refresh": plotWidget._can_process_refresh,
-                "_refresh_monitor_required": plotWidget._refresh_monitor_required,
-                "_refresh_controller": plotWidget._refresh_controller,
-            },
-        )()
+        class HiddenSource(PlotRefreshMixin):
+            label = "ID:2 signal"
+            param_dict = {}
+            visible = False
+            ds = type("Dataset", (), {"running": True})()
+            end_wait = Signal()
+            trace_updated = Signal()
+            axis_options = {"x": "gate", "y": "signal"}
+            axis_data = {"x": np.array([0.0, 1.0]), "y": np.array([10.0, 11.0])}
+            monitorIntervalChanged = plotWidget.monitorIntervalChanged
+
+            def __init__(self):
+                self.spinBox = SpinBox(1.0)
+                self.monitor = Monitor()
+
+        source = HiddenSource()
+        set_plot_worker(source, type("Worker", (), {"running": False})())
         first_parent = type(
             "Parent",
             (),

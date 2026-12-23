@@ -23,8 +23,9 @@ interactive users.
 
 `_shutdown_supervisor.py` owns process containment and the launcher lifecycle.
 `_shutdown_protocol.py` owns its authenticated byte layouts, frame validation,
-bootstrap schemas/codecs, and immutable outcomes, without sockets, threads, or
-Qt. Keep protocol changes there so both endpoints use the same rules. The
+bootstrap schemas/codecs, immutable outcomes and the forced exit code shared by
+the GUI fail-safe, supervisor and Windows job. A natural exit can have the same
+code, so the supervision outcome records forced termination separately. The
 supervisor retains environment-marker consumption and socket/path extraction.
 
 `_process_shutdown.py` owns the GUI process's deadline fail-safe and diagnostic
@@ -45,12 +46,6 @@ isolated interpreter mode (`-I`). No compiler is required during setup.
 `_desktop_sidecars.py` separately manages optional sidecar icons. It converts
 persisted JSON backups into named validated records before registry mutation;
 installation rollback and removal share restoration of those records.
-
-`_windows_launcher.py` builds a windowed `qPlot.exe` using the pinned distlib
-launcher and embeds qPlot's icon before appending the Python payload. Windows
-file properties can therefore extract the application icon from the executable.
-It starts the existing bootstrap in the selected Python environment with isolated
-interpreter mode (`-I`). No compiler is required during setup.
 
 `_macos_identity.py` shares one bounded interpreter-identity preflight between
 desktop installation and runtime-bundle creation. Each caller keeps its own
@@ -152,6 +147,15 @@ a snapshot. Both transfers run even if cancellation or cleanup raises. A cleanup
 failure is reported separately so the committed view can still select its run
 and start progressive reads, provided its generation is current.
 
+`datahandling/sqlite_format.py` defines the SQLite family names, signatures
+and journal version bytes. Its `destination_conflict` checks unselected files
+and reserved sidecar names for auxiliary writes and exports. Each caller
+supplies its own bounded read and retains its path and identity checks. Export
+repeats protection at staging and publication. Desktop removal also rejects
+orphan sidecar names. Readers and generation use the same format facts but
+keep their own checks for journal state, provenance and safe replacement.
+Source activity considers the main and WAL only.
+
 `datahandling/file_identity.py` owns source comparisons. Each observation
 captures the logical path, resolved path, main identity and a set of sidecar
 identities. The comparison depends on what the caller has already accepted.
@@ -243,6 +247,11 @@ controls owned by the main window. It handles:
 * the empty-database prompt
 * run-action keyboard shortcuts
 
+The controls, plotting actions and raw CSV requests use
+`_run_selection.measurement_number` for the Measurement field. The shortcut
+range does not limit typed numbers. Plots resolve the number against dependent
+parameters, while the CSV worker uses the full list of exportable measurements.
+
 When adding a new top-level command, menu action, or workflow that coordinates
 multiple windows, start in `main.py`; put database-specific behaviour in
 `_database_actions.py`, synthetic-data commands in `_test_database.py`,
@@ -290,7 +299,9 @@ shortcut-help rows so labels, status tips, tooltips, and in-app shortcut help
 stay in sync. Configured actions carry their command ID in the Qt property
 `qplotCommandId`. Plot docks and toolbars bind their existing toggle actions
 by ID when created. Building a menu only lists those actions, so renaming a
-panel cannot change shortcut assignment. `CUT_MOVEMENTS` defines the arrow
+panel cannot change shortcut assignment. `MEASUREMENT_COMMANDS` supplies the
+indexed run actions, context menu shortcuts and help range. The menu also lists
+measurements beyond the shortcut range. `CUT_MOVEMENTS` defines the arrow
 commands and the axis and step for each one. Heatmap and volume canvases
 share these shortcuts, which apply only when the canvas or a child has focus.
 
@@ -312,8 +323,17 @@ precision preference.
 `windows/_plot_refresh_controller.py` owns plot-refresh sessions, worker startup,
 cancellation and coalesced refresh requests. Its typed `PlotRefreshHost` interface
 is implemented by `_plot_refresh_ui.py`, which constructs workers, binds Qt
-signals to GUI-thread receivers and manages status feedback. Worker and pending
-request observations on the window are read-only. Construction, configuration,
+signals to GUI-thread receivers and manages status feedback. The controller
+admits one session at a time. The session owns the worker, a single phase
+(starting, submitted, publishing or retired) and any completion received
+before submission returns. The generation fence decides which session may
+publish. A cancelled or replaced job still releases its registration when its
+callback arrives. Retirement is idempotent, including when cancellation itself
+calls back. The controller retains the generation owed an end-of-wait signal
+until notification or replacement. This lets a window close and forget its
+retired worker during feedback without stranding a nested event loop or
+releasing another job's wait. Worker and pending request observations are
+read-only. Construction, configuration,
 signal connection, loading feedback and submission failures retire the failed
 job without replacing the displayed data. This includes a rejected trusted
 read request and a pool rejection after the trusted read finishes.
@@ -343,6 +363,13 @@ refresh usable while overlays retain it; final consumer release and shutdown
 cancel through the controller. Pool-registration cleanup also survives window
 destruction.
 
+`tools/worker.py` owns the `running` observation. A standalone cancellation
+can end it on the worker thread before the Qt callback. On a successful load
+the Qt adapter retires it after publication. Neither case determines when
+queued work may start. That decision uses the controller's current session.
+The direct `refreshPlot` entry point also retires through the controller,
+without waiting for a Qt callback.
+
 `windows/_plot_refresh.py` retains window lifetime and source identity checks
 and Qt presentation. A pre-render `RefreshSkipped` restores the previous display
 and owned cache entries without pausing updates. A competing cache publication
@@ -352,7 +379,19 @@ source are still current. Numerical processing remains in
 `tools/plot_processing.py` and database acquisition stays in the worker.
 
 `windows/_plot_publication.py` owns the current `RefreshPublication`, its
-generation and explicit terminal outcome. The `DisplaySamples` record installs
+generation and explicit terminal outcome. Its `DisplaySync` observation
+distinguishes a pending display, a completed parameter cache and a completed
+direct SQL read. A completed measurement must have a synchronised parameter
+cache both before drawing and at commit, unless the read bypasses that cache.
+Only a committed display publishes this observation, after the dependent
+views have finished. An invalid heatmap geometry remains retryable. Supported
+empty results and deliberate range or precision warnings can settle normally.
+Rejection follows the generation, cancellation and source checks, so a worker
+does not carry GUI acceptance flags. The public read-only properties
+`display_synchronized` and `display_uses_direct_sql` expose this decision
+to tests and capture tools.
+
+The `DisplaySamples` record installs
 the worker's axes, grid, parameters and complex samples. Its `PlotSnapshot`
 subclass also captures progress fields whose updates occur at separate points
 during publication. The same typed fields drive capture and installation,
@@ -388,6 +427,20 @@ metadata, depth navigation and coverage buffers in one record, so the
 coverage dialogue and CSV always use the same selection. During drawing,
 Qt can signal a change to the samples before the matching metadata commits.
 Line and heatmap CSV capture decline that interval and resume on commit.
+The same check protects overlay updates, even when swapping axes emits a
+signal during drawing. A volume cut must also have an accepted record.
+If a retry is cancelled after a failed render, the host keeps its previous
+overlay until the cut publishes a replacement. An accepted cut can still
+be reoriented after its window releases the worker. Heatmap layers recheck
+their units against the host even when a source startup failure has paused
+automatic retries.
+Secondary traces install their mapped parameters and cut provenance before
+signalling a sample change. Cut owners supply the coordinate or operation
+metadata for that row. A volume cut binds coverage to its accepted record,
+while CSV resolves unit columns after any native transforms.
+Each secondary heatmap retains the CSV headers and slice provenance of its
+own oriented grid. Export can therefore use a displayed overlay while its
+source is loading or drawing a replacement.
 `windows/_volume_publication.py` associates the displayed
 plane with the refresh generation, worker result, geometry, projection,
 operations and depth parameter. A requested depth belongs to navigation
@@ -406,8 +459,14 @@ including preparation, labels and final dependent-view updates. Worker result
 data and completion signals remain separate from publication ownership.
 
 `_plot_lifetime.py` retires the native Qt window after close, once its last
-overlay/cut consumer and refresh callbacks have finished. Disposal is deferred
-past in-progress startup and publication, including nested Qt event loops.
+overlay/cut consumer and refresh callbacks have finished. The window's
+`refresh_blocks_retirement` property combines session and Qt callback lifetimes
+through the refresh controller. Disposal waits for startup and publication to
+unwind, including nested Qt event loops. The controller tracks active startup
+and Qt callback frames independently of the current session, since a callback
+can synchronously replace or retire its own job. Promotion supplies a placement
+callback to `openWin` so rollback closes only the replacement and leaves the
+tiling cursor alone. All closed replacements use the same retirement guard.
 Closed retained sources stay usable; final consumer release requests retirement
 again. Refresh timers are children of their plot windows. This releases native
 widgets and their signal closures during repeated opening and closing, rather
@@ -434,8 +493,11 @@ infer sampling or interpolation, and a cropped view alone is not evidence of
 reduced resolution. Full-resolution volume planes and frozen slices retain their
 explicit resolution status.
 
-`windows/_heatmap_resolution_state.py` stages the report with its
-`RefreshPublication`. Only a committed result replaces the accepted explanation;
+`windows/_heatmap_resolution_state.py` uses `StagedDisplay` to stage the
+report with its `RefreshPublication`. The viewport and report share
+`CLEARED_HEATMAP_OUTCOMES` to handle a cleared image. Volume and cut records
+retain their accepted samples on rollback because those renderers can restore
+the previous display. Only a committed result replaces the accepted explanation;
 a cleared failed display or retired source has no warning. Nested publications
 cannot overwrite a newer report. `_heatmap_resolution_ui.py` owns the warning
 button and dialogue. Reports settle for hidden sources too, releasing completed
@@ -472,8 +534,15 @@ rules, including selected-filter precedence, without Qt or filesystem access.
 `_export_paths.py` resolves the name before approving its destination and retains
 all publication protections.
 
-`_plot_source_promotion.py` validates the surviving primary source and restores
-its controls, retained datasets, then rendering settings through named phases.
+`_plot_source_promotion.py` owns `plan_removal`. The settings dialogue checks
+the entire pending selection, including hidden previews, for both its Remove
+button and its explanation. The window checks again on removal and promotion
+revalidates before constructing a replacement. The bottom surviving full
+source takes over. Cuts can stay as overlays, and a transposed line with
+active operations blocks promotion rather than changing their input axis.
+The replacement restores source controls, retained datasets, then rendering
+settings. The axis owner supplies displayed ranges and links. Colour transfer
+uses the shared range and filters without copying the old volume scope.
 The outer operation retains replacement-window ownership and rollback. Restore
 averages after layer mappings and viewport, and trace limits after averages.
 Adding a 3D dataset uses the same transaction to rebuild the composition with
@@ -520,11 +589,36 @@ readout, and snap marker display.
 
 `src/qplot/windows/_plot1d_traces.py` contains the line-plot trace mixin. It
 owns secondary trace controls, added-trace refresh handling, right-axis viewbox
-synchronization, and cleanup of hidden trace windows.
+synchronisation and cleanup of hidden trace windows.
 
-`_plot_appearance.py` shares the row-order calculation used by trace, heatmap,
-and mixed appearance dialogs. Each dialog still owns registry mutation and its
-refresh policy. `_plot_drop_axes.py` uses named axis identities and candidate
+`_mixed_plots.py` owns primary identification, source lookup and the immutable
+front-to-back `plot_item_order`. New datasets appear at the front. Reordering,
+restoration and promotion share one update of the drawing layers, axis labels
+and colour bar. A deliberate reorder installs both renderer registries in the
+new order. New overlays append to the registries, so their label priority
+can differ from the drawing order. Cancel restores both priorities and
+promotion keeps the order in which the replacement rebuilt the sources.
+The first heatmap supplies the shared colour unit on a line plot.
+The axis owner groups traces and heatmaps together for automatic limits,
+using the same side definitions that control which axes can be edited.
+`_plot_appearance.py` shares row movement and permutation validation with
+standalone editors. The trace and heatmap owners provide detached style
+values and apply edits to their own renderers. The dialogue retains an opening
+`PlotAppearance` and previews removals by changing visibility. Cancel removes
+additions and restores styles and order before linked axis settings. The
+original edit session decides whether a deferred addition still belongs to
+its target. Trace, heatmap and volume additions recheck that decision after
+the axis warning closes. A settings request carries its edit session through
+volume construction and refresh independently of the selected table row.
+The new volume takes its overlays from the composition after approval, so
+another addition completed during the warning is retained.
+A preview identifies each source by its full trace key, including the cut
+number. Database replacement asks each plot to release matching overlays
+and the dialogue drops any pending removals for sources that disappeared.
+During a preview the plot binds the dialogue to its editors. The axis owner
+attaches its controls and identifies the axes whose settings need saving.
+
+`_plot_drop_axes.py` uses named axis identities and candidate
 priorities to select compatible axes before mutating the target plot.
 
 `_axis_edit_session.py` keeps the opening axis settings and the edits owned
@@ -545,8 +639,11 @@ cleanup.
 
 `src/qplot/windows/_source_consumer.py` owns each secondary trace or heatmap's
 shared source-consumer registration and hidden-source interval connection.
-Release is idempotent. The line and heatmap owners retain their distinct final
-monitor, reload-timer, and worker-cancellation policies.
+Release is idempotent. The line and heatmap owners decide when their final
+consumer should stop refreshing. The registration then asks the source's
+`cancel_plot_refresh` to stop its monitor once, reset dependent timers and
+fence the worker. Heatmaps also cancel a standalone worker when the source has
+no refresh controller.
 
 `src/qplot/windows/_plot2d_colorbar.py` contains the heatmap colour bar mixin. It
 owns colour autoscaling, colour bar interaction handlers, and colour-map selection
@@ -746,8 +843,9 @@ mandatory on their respective paths.
 
 Plot CSV captures copies of loaded arrays and operation flags on the GUI thread.
 `tools/plot_csv.py` transforms and serialises those detached values in the worker.
-Line exports explicitly select underlying or native-transformed samples;
-heatmaps export their current primary grid. Neither mode triggers a source read.
+Line exports explicitly select underlying or native-transformed samples.
+Heatmap exports use the selected layer's loaded grid and its matching
+metadata. Neither mode triggers a source read.
 
 `_numeric_arrays.py` shares NPY header inspection and bounded numeric BLOB
 slices. The worker retains ownership of its read-only SQLite handle; preview
@@ -772,6 +870,13 @@ nor determines what a reader may query.
 `src/qplot/datahandling/readSQL.py` contains the cursor-based snapshot query
 path. Snapshot callers still use its dynamic cursor and QCoDeS-compatible
 operations; the trusted reader is not presented as a DB-API connection.
+`trusted_presentation.py` bounds UTF-8 prefixes and preserves complete characters
+for both selected-run fields and snapshot nodes. Each caller supplies its own
+byte budget and any additional text for opening a full value. Basic rows and
+parameter views use `run_metadata.bounded_dependency_names` for the same
+one-entry overflow probe and ordered deduplication after shortening. These
+labels have no role in constructing SQL identifiers.
+
 `run_metadata.py` owns shared bounded parameter/shape interpretation and derived
 run fields. Both readers use its observed-setpoint publication rules; trusted
 queries no longer import the snapshot reader to materialize primitive results.
@@ -1479,6 +1584,20 @@ captures parameter metadata and numerical limits; `PlotProcessingInput` carries
 acquired arrays, write counts and planned shape. A cancellation callback keeps
 the numerical component independently executable and testable.
 
+`HeatmapRead` distinguishes acquired, matching and averaged counts.
+`SpatialHeatmap` carries the axes, occupied cell indices, cardinalities,
+their exactness and the observed bounds together. Grouped SQLite reads,
+trusted pages and streamed arrays pass these to `PlotProcessor`. It owns
+the singleton widths, source extent, gridding and final resolution report.
+The processor also resets complex cursor storage and its byte count together
+at each new pass. Workers never need its private containers.
+
+`heatmap_geometry.axis_bounds` orders and validates each constrained axis.
+A crop can supply just one axis. Both the viewport and the full extent use
+`full_axis_ranges` to require a complete pair. A conversion overflow rejects
+a viewport observation and propagates from a requested read, so the reader
+cannot silently expand an unrepresentable crop.
+
 The worker feeds streamed heatmap chunks through the same numerical helpers,
 retaining ownership of cursor iteration and bounded read transactions. Volume
 workers also use the processor for shared coordinate and transform calculations.
@@ -1682,7 +1801,15 @@ sample counts.
 `src/qplot/tools/general.py` and `plot_tools.py` contain small data helpers and
 plot operation functions. `src/qplot/tools/operation_registry.py` maps those
 operation functions to the plot-window surfaces and input controls that expose
-them. Its `execute_operations` runs an ordered sequence on private arrays and
+them. The read-only registry builds reciprocal transposition pairs together
+and uses the same derivative axis for execution and metadata. An
+`OperationSpec` converts inputs, applies defaults and binds a call independently
+of its display label. `windows/_widgets/operations.py` retains Qt syntax checks,
+draft text and order, and updates slice labels without exposing rows to the
+volume window. Source promotion can query enabled rows without validating
+unfinished edits or applying a cut.
+
+`execute_operations` runs an ordered sequence on private arrays and
 checks cancellation before consuming each returned mapping. Lines pass
 `z=None`. Heatmaps and projected volume planes pass a grid. After success,
 `operated_parameter` derives the label and unit of a copied display parameter.

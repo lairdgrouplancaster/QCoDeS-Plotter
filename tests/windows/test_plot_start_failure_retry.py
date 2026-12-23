@@ -96,7 +96,7 @@ def run_refresh_intervals(plot, count=6):
 def assert_stopped(plot, fault):
     if not fault.startup:
         assert plot.worker.result is not None
-        assert not plot._qplot_display_synchronized
+        assert not plot.display_synchronized
     overlay = plot.plot_state_overlay
     assert overlay.title_label.text() == fault.title
     assert f"injected {fault.stage} failure" in overlay.detail_label.text()
@@ -145,7 +145,7 @@ def test_plot_failure_is_reported_once_and_not_retried(complex_window, monkeypat
 
     fault.active = False
     plot.refresh_plot_data()
-    wait_for(lambda: plot._qplot_display_synchronized and not plot._refresh_controller().busy)
+    wait_for(lambda: plot.display_synchronized and not plot._refresh_controller().busy)
     np.testing.assert_allclose(plot.axis_data["y"], values.imag)
     assert plot.plot_state_overlay.title_label.text() != fault.title
     assert fault.dialogs == []
@@ -195,7 +195,7 @@ def test_explicit_retry_restarts_a_stopped_plot(complex_window, monkeypatch, sta
 
     fault.active = False
     retried = route(window, plot, guid, params)
-    wait_for(lambda: retried._qplot_display_synchronized and not retried._refresh_controller().busy)
+    wait_for(lambda: retried.display_synchronized and not retried._refresh_controller().busy)
     assert retried.worker.result is not None
     expected = values.real if route is retry_with_complex_setting else values.imag
     np.testing.assert_allclose(retried.axis_data["y"], expected)

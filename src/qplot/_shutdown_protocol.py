@@ -16,6 +16,8 @@ import struct
 from dataclasses import dataclass
 from typing import Any
 
+FORCED_SHUTDOWN_EXIT_CODE = 70
+
 _API_RESULT_MAX_BYTES = 256 * 1024
 _TERMINATION_DIAGNOSTIC_LIMIT = 64
 

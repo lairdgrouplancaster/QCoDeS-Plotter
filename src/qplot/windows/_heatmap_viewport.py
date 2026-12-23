@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from math import isfinite
 from sys import float_info
 from typing import Protocol
 
-from ._plot_publication import PublicationOutcome, RefreshPublication
+from qplot.tools.heatmap_geometry import full_axis_ranges
+
+from ._plot_publication import (
+    CLEARED_HEATMAP_OUTCOMES,
+    PublicationOutcome,
+    RefreshPublication,
+)
 
 RELOAD_DEBOUNCE_MS = 450
 _MIN_VIEW_FRACTION = 0.95
@@ -21,18 +26,11 @@ class AxisRanges:
 
     @classmethod
     def normalise(cls, ranges: Mapping[str, tuple[float, float]] | None) -> AxisRanges | None:
-        if ranges is None:
+        try:
+            bounds = full_axis_ranges(ranges)
+        except OverflowError:
             return None
-        axes = []
-        for axis in ("x", "y"):
-            try:
-                low, high = sorted(float(value) for value in ranges[axis])
-            except (KeyError, TypeError, ValueError, OverflowError):
-                return None
-            if not (isfinite(low) and isfinite(high)) or low == high:
-                return None
-            axes.append((low, high))
-        return cls(*axes)
+        return cls(**bounds) if bounds is not None else None
 
     def as_dict(self) -> dict[str, tuple[float, float]]:
         return {"x": self.x, "y": self.y}
@@ -131,7 +129,7 @@ class HeatmapViewportController:
         if publication.outcome is PublicationOutcome.COMMITTED:
             self._accepted = state
             self._retry_required = False
-        elif publication.outcome in (PublicationOutcome.RENDER_FAILED, PublicationOutcome.ROLLED_BACK):
+        elif publication.outcome in CLEARED_HEATMAP_OUTCOMES:
             # A cleared renderer needs a retry even if the requested range is
             # identical to the last successful image's range.
             self._retry_required = True

@@ -14,7 +14,6 @@ from typing import Any
 
 from qplot.datahandling.trusted_presentation import (
     TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES,
-    TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
     TRUSTED_PRESENTATION_MAX_PARAMETERS,
     bounded_presentation_text,
 )
@@ -248,25 +247,11 @@ def _bounded_parameter_dependencies(run_description):
             break
         parameter, name_truncated = _bounded_parameter_identifier(raw_parameter)
         truncated = truncated or name_truncated
-        if not parameter or not isinstance(setpoints, (list, tuple)):
+        if not parameter:
             truncated = truncated or bool(setpoints)
             continue
-        bounded_setpoints = []
-        seen = set()
-        for dependency_index, raw_setpoint in enumerate(
-            islice(
-                setpoints,
-                TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES + 1,
-            )
-        ):
-            if dependency_index >= TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES:
-                truncated = True
-                break
-            setpoint, dependency_truncated = _bounded_parameter_identifier(raw_setpoint)
-            truncated = truncated or dependency_truncated
-            if setpoint and setpoint not in seen:
-                bounded_setpoints.append(setpoint)
-                seen.add(setpoint)
+        bounded_setpoints, shortened = bounded_dependency_names(setpoints)
+        truncated = truncated or shortened
         if bounded_setpoints:
             output[parameter] = bounded_setpoints
     return output, truncated
@@ -300,39 +285,36 @@ def _bounded_legacy_dependencies(run_description):
         depends_on = paramspec.get("depends_on") or []
         name, name_truncated = _bounded_parameter_identifier(paramspec.get("name"))
         truncated = truncated or name_truncated
-        if not name or not isinstance(depends_on, (list, tuple)):
+        if not name:
             truncated = truncated or bool(depends_on)
             continue
-        bounded_dependencies = []
-        seen = set()
-        for dependency_index, raw_dependency in enumerate(
-            islice(
-                depends_on,
-                TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES + 1,
-            )
-        ):
-            if dependency_index >= TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES:
-                truncated = True
-                break
-            dependency, dependency_truncated = _bounded_parameter_identifier(
-                raw_dependency
-            )
-            truncated = truncated or dependency_truncated
-            if dependency and dependency not in seen:
-                bounded_dependencies.append(dependency)
-                seen.add(dependency)
+        bounded_dependencies, shortened = bounded_dependency_names(depends_on)
+        truncated = truncated or shortened
         if bounded_dependencies:
             out[name] = bounded_dependencies
     return out, truncated
 
 
-def _bounded_parameter_identifier(value):
+def _bounded_parameter_identifier(value: object) -> tuple[str, bool]:
     if not isinstance(value, str):
         return "", value is not None
-    return bounded_presentation_text(
-        value,
-        limit=TRUSTED_PRESENTATION_MAX_PARAMETER_TEXT_BYTES,
-    )
+    return bounded_presentation_text(value)
+
+
+def bounded_dependency_names(values: object) -> tuple[list[str], bool]:
+    """Preserve declaration order, inspecting at most one name past the limit."""
+    if not isinstance(values, (list, tuple)):
+        return [], bool(values)
+    names: dict[str, None] = {}
+    truncated = False
+    for index, value in enumerate(values):
+        if index >= TRUSTED_PRESENTATION_MAX_PARAMETER_DEPENDENCIES:
+            return list(names), True
+        name, shortened = _bounded_parameter_identifier(value)
+        truncated = truncated or shortened
+        if name:
+            names[name] = None
+    return list(names), truncated
 
 
 def _point_shape(run_description, measure_parameters):

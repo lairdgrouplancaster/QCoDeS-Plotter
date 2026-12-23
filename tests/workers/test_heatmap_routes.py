@@ -263,3 +263,30 @@ def test_neighbouring_counter_at_bin_edge(tmp_path, monkeypatch, encoding, bound
             np.testing.assert_array_equal(worker.result.axis_data["x"], positions)
             np.testing.assert_array_equal(worker.result.dataGrid, [[1, 6]] if bounded else [[1, 3, 9]])
     assert protected_state(path) == before
+
+@pytest.mark.parametrize("route,encoding", [
+    ("paged", "scalar"), ("grouped", "scalar"), ("streamed", "singleton"),
+])
+@pytest.mark.parametrize("full,expected", [
+    ({"x": (100., -1.), "y": (1., -1.)}, {"x": (-1., 100.), "y": (-1., 1.)}),
+    ({"x": (100., -1.)}, None),
+    ({"x": (100., -1.), "y": (1., np.nan)}, None),
+])
+def test_grouped_crop_only_publishes_complete_source_extents(tmp_path, monkeypatch, route, encoding, full, expected):
+    path = tmp_path / "extent.db"
+    points = [(0, x, x) for x in range(6)]
+    run_id, guid = write_scan(path, points, encoding, live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 1)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=True, heatmap_axis_ranges={"x": (4., 1.)},
+                             heatmap_full_axis_ranges=full, max_heatmap_grid_cells=1, max_full_heatmap_points=1)
+        run_worker(worker)
+        result = worker.result
+        assert result.heatmap_source_axis_ranges == expected
+        np.testing.assert_array_equal(result.dataGrid, [[2.5]])
+        assert result.heatmap_downsample_info["axis_ranges"] == {"x": (1., 4.)}
+        assert result.heatmap_downsample_info["aggregated_source_row_count"] == 4
+        assert result.heatmap_singleton_spans == (4., 1.)
+    assert protected_state(path) == before

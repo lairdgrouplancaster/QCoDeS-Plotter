@@ -119,4 +119,4 @@ def _axis_warning_item(dialog, kind, key):
 
 def _data_identities(target):
     return [(kind, target._stored_trace_key(key, target.lines[key]) if kind == "trace" else key)
-            for kind, key in target._plot_item_order]
+            for kind, key in target.plot_item_order]

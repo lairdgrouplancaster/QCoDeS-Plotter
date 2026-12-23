@@ -18,26 +18,22 @@ from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.file_identity import (
-    SQLITE_SIDECAR_SUFFIXES,
     DatabaseFileIdentity,
     canonical_database_path,
     database_file_identity,
     logical_database_path,
+)
+from qplot.datahandling.sqlite_format import (
+    SIGNATURE_BYTES,
+    SQLITE_FAMILY_SUFFIXES,
+    SQLITE_SIDECAR_SUFFIXES,
+    destination_conflict,
 )
 
 from ._export_names import ExportSuffixPolicy
 from ._export_names import normalize_export_path as normalize_export_path
 from ._export_sources import DatabaseSourceOwner
 from ._small_dialogs import confirm_action
-
-_DATABASE_ARTIFACT_SUFFIXES = ("", *SQLITE_SIDECAR_SUFFIXES)
-_SQLITE_HEADER = b"SQLite format 3\x00"
-_SQLITE_ARTIFACT_HEADERS = (
-    _SQLITE_HEADER,
-    b"\x37\x7f\x06\x82",  # WAL, little-endian checksums
-    b"\x37\x7f\x06\x83",  # WAL, big-endian checksums
-    b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7",  # rollback journal
-)
 
 
 class UnsafeExportDestinationError(RuntimeError):
@@ -463,7 +459,7 @@ def _expand_database_files(
         logical_base = logical_database_path(database_path)
         resolved_base = canonical_database_path(logical_base)
         for base_path in {logical_base, resolved_base}:
-            for suffix in _DATABASE_ARTIFACT_SUFFIXES:
+            for suffix in SQLITE_FAMILY_SUFFIXES:
                 artifact_path = f"{base_path}{suffix}"
                 logical_paths.add(logical_database_path(artifact_path))
                 resolved_paths.add(canonical_database_path(artifact_path))
@@ -565,22 +561,18 @@ def _ensure_target_is_not_protected(
     # A destination need never have been loaded in qPlot. Conservatively
     # protect every recognizable SQLite file, without opening SQLite or
     # trying to distinguish QCoDeS schemas (which could live only in a WAL).
-    header = _read_export_candidate_header(filename, parent_fd=parent_fd)
-    if header.startswith(_SQLITE_ARTIFACT_HEADERS):
+    conflict = destination_conflict(
+        filename, lambda path: _read_export_candidate_header(path, parent_fd=parent_fd),
+    )
+    if conflict == "signature":
         raise UnsafeExportDestinationError(
             "The selected export path refers to a SQLite database or journal; "
             "export replacement cannot overwrite database files."
         )
-    for suffix in SQLITE_SIDECAR_SUFFIXES:
-        if filename.casefold().endswith(suffix):
-            database_path = filename[:-len(suffix)]
-            if _read_export_candidate_header(
-                database_path, parent_fd=parent_fd,
-            ).startswith(_SQLITE_HEADER):
-                raise UnsafeExportDestinationError(
-                    "The selected export path is reserved for a SQLite "
-                    "database sidecar."
-                )
+    if conflict == "sidecar":
+        raise UnsafeExportDestinationError(
+            "The selected export path is reserved for a SQLite database sidecar."
+        )
 
 
 def _read_export_candidate_header(
@@ -622,7 +614,7 @@ def _read_export_candidate_header(
                 raise UnsafeExportDestinationError(
                     "The selected export file changed while it was being inspected."
                 )
-            header = os.read(fd, len(_SQLITE_HEADER))
+            header = os.read(fd, SIGNATURE_BYTES)
             after_read = os.fstat(fd)
             if tuple(int(getattr(after_read, field)) for field in stat_fields) != opened_signature:
                 raise UnsafeExportDestinationError(

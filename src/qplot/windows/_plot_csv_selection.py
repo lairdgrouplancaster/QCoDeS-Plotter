@@ -27,12 +27,17 @@ def csv_measurements(owner: Any) -> dict[str, CsvMeasurement]:
     heatmaps = owner.__dict__.get("heatmaps", {})
     if not heatmaps and getattr(owner, "operation_kind", None) == "plot2d":
         heatmaps = {owner.__dict__.get("_primary_heatmap_key"): owner}
+    resolve = getattr(owner, "plot_source", None)
     labels: set[str] = set()
     for kind, registry in (("trace", lines), ("heatmap", heatmaps)):
         for index, (key, item) in enumerate(registry.items()):
             if item is None:
                 continue
-            source = owner if item is owner or item is owner.__dict__.get("line") else getattr(item, "from_win", owner)
+            if callable(resolve) and (kind, key) in owner.plot_item_order:
+                source = resolve(kind, key)
+            else:
+                # Standalone curves and cuts can be exported without a mixed registry.
+                source = getattr(item, "from_win", owner)
             dataset = getattr(source, "ds", None)
             run = getattr(dataset, "run_id", None)
             parameter = getattr(source, "param", None)

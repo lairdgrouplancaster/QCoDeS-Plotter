@@ -39,6 +39,7 @@ from qplot.datahandling.readonly import (
     UnverifiableDatabaseWalError,
     qcodes_read_only_connection,
 )
+from qplot.datahandling.sqlite_format import SQLITE_SIDECAR_SUFFIXES
 from qplot.testdata import (
     CSV_COLUMNS,
     INSTRUCTION_FILE_NAMES,
@@ -86,13 +87,13 @@ def owned_temporary_artifacts(directory):
 
 
 def create_all_temporary_sidecars(temporary_path):
-    for suffix in testdata_module._SQLITE_SIDECAR_SUFFIXES:
+    for suffix in SQLITE_SIDECAR_SUFFIXES:
         Path(f"{temporary_path}{suffix}").write_bytes(suffix.encode("ascii"))
 
 
 def artifact_bytes_and_mtimes(database_path):
     artifacts = {}
-    for suffix in ("", *testdata_module._SQLITE_SIDECAR_SUFFIXES):
+    for suffix in ("", *SQLITE_SIDECAR_SUFFIXES):
         artifact_path = Path(f"{database_path}{suffix}")
         if artifact_path.exists():
             contents = artifact_path.read_bytes()
@@ -1293,7 +1294,7 @@ def test_overwrite_rejects_quiescent_wal_mode_without_creating_sidecars(tmp_path
     assert owned_temporary_artifacts(tmp_path) == []
 
 
-@pytest.mark.parametrize("suffix", testdata_module._SQLITE_SIDECAR_SUFFIXES)
+@pytest.mark.parametrize("suffix", SQLITE_SIDECAR_SUFFIXES)
 def test_new_database_rejects_orphaned_destination_sidecar(tmp_path, suffix):
     database_path = tmp_path / "orphaned.db"
     sidecar_path = Path(f"{database_path}{suffix}")

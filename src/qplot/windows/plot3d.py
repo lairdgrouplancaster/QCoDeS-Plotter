@@ -100,14 +100,7 @@ class plot3d(plot2d):
         self._update_operation_labels()
 
     def _update_operation_labels(self):
-        axes = self.axis_options
-        for index in range(self.oper_widget.list_options.count()):
-            option = self.oper_widget.list_options.item(index)
-            row = option.operation_row
-            axis = row.spec.derivative_axis
-            label = (f"d({self.param.label or self.param.name})/d({axes[axis]})"
-                     if axis in axes else row.spec.name)
-            option.set_label(label)
+        self.oper_widget.set_derivative_labels(self.param.label or self.param.name, self.axis_options)
 
     def initFrame(self):
         super().initFrame()
@@ -541,18 +534,17 @@ class plot3d(plot2d):
         publication = self._refresh_publication_for(worker)
         super()._commit_refresh_publication(worker, preview_ready=preview_ready, clear_display=clear_display)
         plane = self._planes.accepted
-        if publication is None or plane is None or plane.generation != publication.generation:
+        if (not self._committed_display(publication) or plane is None
+                or plane.generation != self._qplot_publication_generation):
             return
         # Never launch work for a plane that a dependent view rejected. A
         # callback can synchronously start a newer refresh or close this plot.
-        controller = self._refresh_controller()
-        if not controller.current_worker(worker):
-            return
-        session = controller.session
-        assert session is not None and session.request is not None
+        session = self._refresh_controller().session
+        assert session is not None
         automatic = session.request.automatic
         self._requested_depth = None
-        self._sync_depth_controls()
+        if not self._publication_step(worker, self._sync_depth_controls):
+            return
         self._selected_coordinates[plane.depth_parameter.name] = plane.frame.depth
         updates: tuple[Callable[[], None], ...] = (
             self._commit_colour_mode, self._start_volume_range, self._prefetch_neighbours,
@@ -1024,9 +1016,9 @@ class plot3d(plot2d):
             cut.close()
         return True
 
-    def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
+    def _capture_heatmap_csv(self, layer: Any = None, *, descriptive: bool = False) -> HeatmapCsv:
         if layer is not None and layer is not self:
-            return super()._capture_heatmap_csv(layer)
+            return super()._capture_heatmap_csv(layer, descriptive=descriptive)
         plane = self._planes.accepted
         if plane is None:
             raise ValueError("No slice is ready to export.")
@@ -1037,7 +1029,7 @@ class plot3d(plot2d):
         return (not self._closed and plane is not None and plane.frame.values.size > 0
                 and not self._refresh_controller().busy)
 
-    def _refresh_worker_will_start(self, worker):
+    def refresh_worker_will_start(self, worker):
         action = self.__dict__.get("freeze_slice_action")
         if action is not None:
             action.setEnabled(False)

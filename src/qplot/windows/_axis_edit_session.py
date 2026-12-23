@@ -36,30 +36,46 @@ class AxisEditSession:
         self._opening: dict[_AxisName, _AxisSettings] = {}
         self._edited: set[_AxisName] = set()
         self._linked: dict[_RangeLink, _LinkedPreview] = {}
-        self.finishing = False
-        self.action_token = {"cancelled": False}
+        self._keep: bool | None = None
+
+    @property
+    def finishing(self) -> bool:
+        return self._keep is not None
+
+    @property
+    def cancelled(self) -> bool:
+        return self._keep is False
+
+    def accepts_addition(self, owner: MixedPlotMixin) -> bool:
+        """A nested dialogue may cancel the edit or move it to a new plot."""
+        return not self.cancelled and self._owners[-1]() is owner
+
+    @staticmethod
+    def _live_owner(pointer: ReferenceType[MixedPlotMixin]) -> MixedPlotMixin | None:
+        owner = pointer()
+        if owner is not None and not owner.appearance_available:
+            return None
+        return owner
 
     @property
     def root(self) -> MixedPlotMixin | None:
-        return self._owners[0]()
+        return self._live_owner(self._owners[0])
 
     def owners(self) -> list[MixedPlotMixin]:
-        return [owner for pointer in self._owners if (owner := pointer()) is not None]
+        return [owner for pointer in self._owners if (owner := self._live_owner(pointer)) is not None]
 
     def retiring(self, *, keep: bool) -> list[MixedPlotMixin]:
         """Identify superseded plots without assuming the first owner is still alive."""
         retiring = self._owners[:-1] if keep else self._owners[1:]
-        return [owner for pointer in retiring if (owner := pointer()) is not None]
+        return [owner for pointer in retiring if (owner := self._live_owner(pointer)) is not None]
 
     def begin_finish(self, *, keep: bool) -> None:
         """Ignore changes from teardown and guard any deferred dataset additions."""
-        self.finishing = True
-        self.action_token["cancelled"] = not keep
+        self._keep = keep
 
     def resume(self) -> None:
         """A failed or declined source promotion leaves the edit history intact."""
-        self.finishing = False
-        self.action_token["cancelled"] = False
+        self._keep = None
 
     def adopt(self, replacement: MixedPlotMixin) -> None:
         self._owners.append(ref(replacement))

@@ -13,6 +13,7 @@ from qplot.configuration.scripts import try_as_num
 from qplot.tools.general import data2matrix
 from qplot.tools.heatmap_geometry import HeatmapGeometry
 from qplot.tools.operation_registry import OperationCall
+from qplot.tools.plot_processing import HeatmapRead, SpatialHeatmap
 from qplot.tools.plot_tools import (
     differentiate,
     fill_heatmap,
@@ -633,32 +634,23 @@ class ToolFunctionTestCase(unittest.TestCase):
 
     def test_spatial_aggregation_grid_preserves_unobserved_exact_cells(self):
         worker = self._sql_heatmap_worker("")
-        worker.aggregated_heatmap_source = True
-        worker._spatial_heatmap_axes = (
-            np.array([0.0, 1.0]),
-            np.array([0.0, 1.0]),
+        axis = np.array([0.0, 1.0])
+        indices = np.array([0, 1])
+        worker.processing.record_heatmap_read(
+            HeatmapRead(2, 2, 2),
+            spatial=SpatialHeatmap((axis, axis), (indices, indices), (2, 2), ((0., 1.), (0., 1.))),
         )
-        worker._spatial_heatmap_indices = (
-            np.array([0, 1]),
-            np.array([0, 1]),
-        )
-        worker._spatial_heatmap_source_unique_counts = (2, 2)
-        worker._array_heatmap_cardinality_exact = (True, True)
-        worker.heatmap_source_grid_shape = None
-
-        _x_axis, _y_axis, data_grid = worker.processing._spatial_aggregation_grid(
-            np.array([10.0, 20.0]),
-            2,
-            2,
-        )
+        _x_axis, _y_axis, data_grid = worker.processing.spatial_grid(np.array([10., 20.]))
 
         np.testing.assert_allclose(
             data_grid,
             [[10.0, np.nan], [np.nan, 20.0]],
             equal_nan=True,
         )
-        self.assertFalse(worker._heatmap_grid_info["grid_binned"])
-        self.assertFalse(worker._heatmap_grid_info["empty_bins_filled"])
+        worker.processing.finish_heatmap_read()
+        report = worker.heatmap_downsample_info
+        self.assertFalse(report["grid_binned"])
+        self.assertFalse(report["empty_bins_filled"])
 
     def test_large_heatmap_sql_mode_uses_configured_full_resolution_limit(self):
         worker = self._sql_heatmap_worker("")
@@ -852,7 +844,7 @@ class ToolFunctionTestCase(unittest.TestCase):
         worker.aggregated_heatmap_source = False
         baseline = 1_000_000_000_000.0
 
-        x_axis, _y_axis, data_grid = worker.processing._heatmap_grid_from_arrays(
+        x_axis, _y_axis, data_grid = worker.processing.grid_heatmap(
             np.array([baseline, baseline + 1.0]),
             np.array([0.0, 0.0]),
             np.array([baseline + 2.0, baseline + 3.0]),

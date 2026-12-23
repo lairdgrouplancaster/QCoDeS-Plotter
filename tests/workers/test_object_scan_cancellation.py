@@ -22,7 +22,7 @@ def test_real_mixed_records_cancel_during_classification(
     ]) as dataset:
         worker = make_worker(dataset)
         method_name = {"normalise": "_normalise_array_records", "heatmap": "_real_heatmap_values",
-                       "coordinates": "_float_heatmap_coordinates"}[phase]
+                       "coordinates": "checked_coordinates"}[phase]
         predicate_name = {"normalise": "ndim", "heatmap": "iscomplexobj",
                           "coordinates": "isfinite"}[phase]
         original_method = getattr(worker.processing, method_name)

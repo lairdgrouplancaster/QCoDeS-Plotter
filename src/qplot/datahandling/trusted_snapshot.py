@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from json import decoder as json_decoder
 from typing import Literal, TypeAlias, cast
 
+from qplot.datahandling.trusted_presentation import truncate_utf8
+
 TRUSTED_SNAPSHOT_MAX_INPUT_BYTES = 4 * 1024 * 1024
 TRUSTED_SNAPSHOT_MAX_DEPTH = 32
 TRUSTED_SNAPSHOT_MAX_CONTAINER_ITEMS = TRUSTED_SNAPSHOT_MAX_INPUT_BYTES
@@ -106,25 +108,6 @@ def _parameter_location(
     return None
 
 
-def _truncate_utf8(text: str, limit: int) -> tuple[str, bool]:
-    encoded = text.encode("utf-8", errors="replace")
-    if len(encoded) <= limit:
-        return text, False
-    if limit <= 0:
-        return "", True
-    marker = b"..." if limit >= 3 else b""
-    prefix = encoded[: max(0, limit - len(marker))]
-    while prefix:
-        try:
-            decoded = prefix.decode("utf-8")
-            break
-        except UnicodeDecodeError as error:
-            prefix = prefix[: error.start]
-    else:
-        decoded = ""
-    return decoded + marker.decode("ascii"), True
-
-
 def _snapshot_value_preview(text: str) -> tuple[str, bool]:
     """Bound one scalar preview while preserving its exact-value affordance."""
 
@@ -133,7 +116,7 @@ def _snapshot_value_preview(text: str) -> tuple[str, bool]:
     prefix_limit = TRUSTED_SNAPSHOT_MAX_NODE_VALUE_BYTES - len(
         _VIEW_FULL_SUFFIX.encode("utf-8")
     )
-    prefix, _shortened = _truncate_utf8(text, prefix_limit)
+    prefix, _shortened = truncate_utf8(text, prefix_limit)
     return prefix + _VIEW_FULL_SUFFIX, True
 
 
@@ -484,10 +467,10 @@ class _LazySnapshotValidator:
         if parameter_field not in _PARAMETER_FIELDS:
             return
         identity = tuple(
-            _truncate_utf8(part, TRUSTED_SNAPSHOT_MAX_PARAMETER_VALUE_BYTES)[0]
+            truncate_utf8(part, TRUSTED_SNAPSHOT_MAX_PARAMETER_VALUE_BYTES)[0]
             for part in raw_identity
         )
-        parameter_name = _truncate_utf8(
+        parameter_name = truncate_utf8(
             raw_name, TRUSTED_SNAPSHOT_MAX_PARAMETER_VALUE_BYTES
         )[0]
         if identity not in self.parameter_fields:
@@ -496,7 +479,7 @@ class _LazySnapshotValidator:
             self.parameter_fields[identity] = {}
             self.parameter_names[identity] = parameter_name
         if isinstance(value, str):
-            value = _truncate_utf8(value, TRUSTED_SNAPSHOT_MAX_PARAMETER_VALUE_BYTES)[0]
+            value = truncate_utf8(value, TRUSTED_SNAPSHOT_MAX_PARAMETER_VALUE_BYTES)[0]
         self.parameter_fields[identity][parameter_field] = value
 
     def _parameters(self) -> tuple[TrustedSnapshotParameterView, ...]:
@@ -511,7 +494,7 @@ class _LazySnapshotValidator:
             )
             frozen: FrozenSnapshotFields = tuple(fields.items())
             for alias in aliases:
-                alias = _truncate_utf8(
+                alias = truncate_utf8(
                     alias, TRUSTED_SNAPSHOT_MAX_PARAMETER_VALUE_BYTES
                 )[0]
                 if not alias or alias in seen:
@@ -817,7 +800,7 @@ class TrustedSnapshotSource:
         child_depth: int,
     ) -> TrustedSnapshotNode:
         key_utf8_bytes = len(exact_key.encode("utf-8"))
-        key, key_shortened = _truncate_utf8(
+        key, key_shortened = truncate_utf8(
             exact_key, TRUSTED_SNAPSHOT_MAX_NODE_KEY_BYTES
         )
         full_key = (
@@ -866,7 +849,7 @@ class TrustedSnapshotSource:
                 f"Value shortened from {value_utf8_bytes} UTF-8 bytes; "
                 "exact text is available on demand."
             )
-        tooltip = _truncate_utf8(
+        tooltip = truncate_utf8(
             "\n".join(tooltip_parts), TRUSTED_SNAPSHOT_MAX_TOOLTIP_BYTES
         )[0]
         return TrustedSnapshotNode(
@@ -894,7 +877,7 @@ class TrustedSnapshotSource:
         full_value = (
             self._full(scalar.start, scalar.end, scalar.kind) if shortened else None
         )
-        tooltip = _truncate_utf8(
+        tooltip = truncate_utf8(
             value
             + (
                 f"\nValue shortened from {value_utf8_bytes} UTF-8 bytes; "
@@ -955,12 +938,12 @@ def _lazy_diagnostic(
     status: SnapshotStatus,
     input_bytes: int,
 ) -> TrustedSnapshotView:
-    key_text = _truncate_utf8(key, TRUSTED_SNAPSHOT_MAX_NODE_KEY_BYTES)[0]
-    value_text = _truncate_utf8(message, TRUSTED_SNAPSHOT_MAX_NODE_VALUE_BYTES)[0]
+    key_text = truncate_utf8(key, TRUSTED_SNAPSHOT_MAX_NODE_KEY_BYTES)[0]
+    value_text = truncate_utf8(message, TRUSTED_SNAPSHOT_MAX_NODE_VALUE_BYTES)[0]
     node = TrustedSnapshotNode(
         key_text,
         value_text,
-        tooltip=_truncate_utf8(message, TRUSTED_SNAPSHOT_MAX_TOOLTIP_BYTES)[0],
+        tooltip=truncate_utf8(message, TRUSTED_SNAPSHOT_MAX_TOOLTIP_BYTES)[0],
         key_utf8_bytes=len(key.encode("utf-8")),
         value_utf8_bytes=len(message.encode("utf-8")),
         source_position=0,

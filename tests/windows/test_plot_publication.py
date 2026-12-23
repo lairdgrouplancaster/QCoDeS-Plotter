@@ -6,8 +6,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from qplot.datahandling.qcodes_cache import snapshot_cache_parameter_publication_state
+from qplot.datahandling.qcodes_cache import (
+    set_cache_parameter_synchronized,
+    snapshot_cache_parameter_publication_state,
+)
 from qplot.windows._plot_publication import (
+    DisplaySync,
     PlotPublicationOwner,
     PlotSnapshot,
     PublicationOutcome,
@@ -28,7 +32,7 @@ def publication():
         _qplot_synchronized_parameters=set(),
     )
     state = {"axis_data": np.array([2**63 + 1], dtype=np.uint64), "last_ds_len": 1,
-             "_qplot_display_synchronized": True, "cut_metadata": ("accepted",)}
+             "cut_metadata": ("accepted",)}
     owner = PlotPublicationOwner()
     worker = object()
     record = owner.begin(worker, state, cache=cache, parameter_name="signal", snapshot=SampleSnapshot)
@@ -46,13 +50,25 @@ def publish(owner, worker, state, cache):
     owner.record_cache(worker)
 
 
-def test_source_rollback_restores_exact_fields_and_only_owned_cache_slots(publication):
-    owner, worker, record, state, cache = publication
+@pytest.fixture
+def after_committed_display(publication):
+    owner, worker, first, state, cache = publication
+    first.prepare_display(SimpleNamespace(dataset_completed=True, loaded_from_sql_heatmap=True))
+    assert owner.commit(first, worker)
+    worker = object()
+    record = owner.begin(worker, state, cache=cache, parameter_name="signal", snapshot=SampleSnapshot)
+    assert owner.display is DisplaySync.DIRECT_SQL
+    return owner, worker, record, state, cache
+
+
+def test_source_rollback_restores_exact_fields_and_only_owned_cache_slots(after_committed_display):
+    owner, worker, record, state, cache = after_committed_display
     prior = dict(state)
     prior_data = cache._data["signal"]
     unrelated = cache._data["other"]
     publish(owner, worker, state, cache)
     assert owner.rollback(worker, worker, state)
+    assert owner.display is DisplaySync.DIRECT_SQL
     assert state["axis_data"] is prior["axis_data"]
     assert state["axis_data"][0] == 2**63 + 1
     assert "dataGrid" not in state
@@ -95,15 +111,15 @@ def test_rollback_preserves_a_newer_shared_cache_write(publication):
     assert record.outcome is PublicationOutcome.ROLLED_BACK
 
 
-def test_render_failure_keeps_valid_cache_and_restores_retryable_plot(publication):
-    owner, worker, record, state, cache = publication
+def test_render_failure_keeps_valid_cache_and_restores_retryable_plot(after_committed_display):
+    owner, worker, record, state, cache = after_committed_display
     prior_axis = state["axis_data"]
     publish(owner, worker, state, cache)
     loaded = cache._data["signal"]
     assert owner.render_failed(worker, worker, state)
     assert state["axis_data"] is prior_axis
     assert "dataGrid" not in state
-    assert not state["_qplot_display_synchronized"]
+    assert owner.display is DisplaySync.PENDING
     assert cache._data["signal"] is loaded
     assert cache._dataset._completed
     assert cache._qplot_synchronized_parameters == {"signal"}
@@ -192,3 +208,37 @@ def test_staged_volume_tracks_nested_publication_outcomes(publication):
     assert planes.accepted is original
     assert owner.render_failed(latest.worker, latest.worker, state)
     assert planes.accepted is planes.rendering is None
+
+
+@pytest.mark.parametrize("completed,sql,before,after,expected", [
+    (True, False, True, True, DisplaySync.CACHE),
+    (True, False, True, False, DisplaySync.PENDING),
+    (True, False, False, True, DisplaySync.PENDING),
+    (True, True, False, False, DisplaySync.DIRECT_SQL),
+    (False, True, True, True, DisplaySync.PENDING),
+    (None, False, True, True, DisplaySync.PENDING),
+])
+def test_terminal_display_needs_a_commit_and_matching_cache_at_both_boundaries(
+    publication, completed, sql, before, after, expected,
+):
+    owner, worker, record, _, cache = publication
+    set_cache_parameter_synchronized(cache, "signal", before)
+    record.prepare_display(SimpleNamespace(dataset_completed=completed, loaded_from_sql_heatmap=sql))
+    set_cache_parameter_synchronized(cache, "signal", after)
+    assert owner.display is DisplaySync.PENDING
+    assert owner.commit(record, worker)
+    assert owner.committed(record)
+    assert owner.display is expected
+
+
+def test_nested_commit_supersedes_previous_display_and_its_notification(publication):
+    owner, worker, first, state, cache = publication
+    first.prepare_display(SimpleNamespace(dataset_completed=True, loaded_from_sql_heatmap=True))
+    assert owner.commit(first, worker)
+    assert owner.committed(first)
+    newer = object()
+    replacement = owner.begin(newer, state, cache=cache, parameter_name="signal")
+    assert not owner.committed(first)
+    assert owner.commit(replacement, newer)
+    assert owner.committed(replacement)
+    assert owner.display is DisplaySync.PENDING

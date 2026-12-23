@@ -1,19 +1,12 @@
-"""Keep settings and diagnostics away from existing SQLite artifacts."""
+"""Keep settings and diagnostics away from existing SQLite artefacts."""
 
 import os
 import stat
 
-_SQLITE_HEADER = b"SQLite format 3\x00"
-_SQLITE_HEADERS = (
-    _SQLITE_HEADER,
-    b"\x37\x7f\x06\x82",  # WAL, little-endian checksums
-    b"\x37\x7f\x06\x83",  # WAL, big-endian checksums
-    b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7",  # rollback journal
-)
-_SIDECAR_SUFFIXES = ("-wal", "-journal", "-shm")
+from qplot.datahandling.sqlite_format import SIGNATURE_BYTES, destination_conflict
 
 
-def _signature(file_stat):
+def _signature(file_stat: os.stat_result) -> tuple[int, ...]:
     values = [int(getattr(file_stat, field)) for field in (
         "st_dev", "st_ino", "st_mode", "st_nlink", "st_size",
         "st_mtime_ns", "st_ctime_ns",
@@ -25,7 +18,7 @@ def _signature(file_stat):
     return tuple(values)
 
 
-def _read_header(filename):
+def _read_header(filename: str) -> bytes:
     """Inspect a bounded regular file without SQLite or writable handles."""
     try:
         before = os.lstat(filename)
@@ -47,7 +40,7 @@ def _read_header(filename):
         common_fields = 6 if os.name == "nt" else 7
         if _signature(before)[:common_fields] != _signature(opened)[:common_fields]:
             raise OSError("The auxiliary destination changed during inspection.")
-        header = os.read(descriptor, len(_SQLITE_HEADER))
+        header = os.read(descriptor, SIGNATURE_BYTES)
         if _signature(os.fstat(descriptor)) != _signature(opened):
             raise OSError("The auxiliary destination changed during inspection.")
     finally:
@@ -57,16 +50,15 @@ def _read_header(filename):
     return header
 
 
-def ensure_safe_auxiliary_path(filename):
+def ensure_safe_auxiliary_path(filename: str | os.PathLike[str]) -> None:
     """Reject database files and reserved sidecars before any auxiliary write.
 
     These fixed application paths can contain measurement data even when the
     database has never been selected in qPlot. Unreadable files fail closed.
     """
     filename = os.path.abspath(os.fspath(filename))
-    if _read_header(filename).startswith(_SQLITE_HEADERS):
+    conflict = destination_conflict(filename, _read_header)
+    if conflict == "signature":
         raise OSError("The auxiliary destination contains a SQLite database or journal.")
-    for suffix in _SIDECAR_SUFFIXES:
-        if filename.casefold().endswith(suffix):
-            if _read_header(filename[:-len(suffix)]).startswith(_SQLITE_HEADER):
-                raise OSError("The auxiliary destination is reserved for a SQLite sidecar.")
+    if conflict == "sidecar":
+        raise OSError("The auxiliary destination is reserved for a SQLite sidecar.")

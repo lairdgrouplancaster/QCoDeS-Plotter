@@ -13,6 +13,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.windows import _database_actions
 from qplot.windows._export_tasks import start_export_task
 from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES, CSV_UNDERLYING_VALUES
+from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from tests.support.windows.mixed_plot_drops import _added, _drop, _wait_for
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 
@@ -236,6 +237,98 @@ def test_select_secondary_heatmap_uses_its_grid_and_coordinate_names(
     x, y = np.meshgrid(layer.axis_data["x"], layer.axis_data["y"])
     np.testing.assert_allclose(data, np.column_stack((x.ravel(), y.ravel(), layer.data_grid.ravel())))
     assert np.all(data[:, 2] >= 110)
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("descriptive", [False, True])
+def test_heatmap_csv_retains_displayed_mapping_during_source_swap(
+    mixed_plot, tmp_path, monkeypatch, descriptive,
+):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_heatmap"])
+    layer = _added(target, runs["other_heatmap"])
+    dialog = _dialog(target)
+    _select(dialog, layer)
+    dialog.controls.fields["descriptiveHeaders"].setChecked(descriptive)
+    assert layer.from_win.set_plot_axes_swapped(True)
+    # Do not process the queued worker result until the export has captured the layer.
+    assert layer.from_win.worker.running
+    headers, data, _ = _save(target, dialog, tmp_path / "pending.csv", monkeypatch)
+    expected = ["u", "v", "q"]
+    if descriptive:
+        expected = ["Run 4 · u [K]", "Run 4 · v [T]", "Run 4 · q [V]"]
+    assert headers == expected
+    np.testing.assert_array_equal(data, [[x, y, x + y] for y in (10, 20) for x in range(3)])
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_line_csv_uses_new_units_in_overlay_change_signal(mixed_plot):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_line"])
+    line = _added(target, runs["other_line"])
+    dialog = _dialog(target)
+    _select(dialog, line)
+    captures = []
+    line.sigPlotChanged.connect(lambda *_: captures.append(target._capture_line_csv(dialog.currentExporter)))
+    source = line.from_win
+    source.oper_widget.restore_state(OperationsState((OperationEntry("line_derivative", None),), 1))
+    source.refresh_plot_data()
+    _wait_for(lambda: not source.worker.running and captures)
+    np.testing.assert_array_equal(captures[0].columns[1], np.ones(3))
+    assert "Hz/K" in captures[0].headers[1]
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_heatmap_csv_keeps_units_until_the_source_grid_is_published(mixed_plot):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_heatmap"])
+    layer = _added(target, runs["other_heatmap"])
+    source = layer.from_win
+    captures = []
+
+    def capture(*_):
+        captures.append(target._capture_heatmap_csv(layer, descriptive=True))
+
+    source.image.sigImageChanged.connect(capture)
+    source.oper_widget.restore_state(OperationsState((OperationEntry("derivative_x", None),), 1))
+    source.refresh_plot_data()
+    _wait_for(lambda: not source.worker.running and captures)
+    assert captures[0].headers[-1].endswith("[V]")
+    np.testing.assert_array_equal(captures[0].grid, [[10, 11, 12], [20, 21, 22]])
+    capture()
+    assert captures[-1].headers[-1].endswith("[V/K]")
+    np.testing.assert_array_equal(captures[-1].grid, np.ones((2, 3)))
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("installed", [False, True])
+def test_failed_overlay_redraw_keeps_units_of_installed_samples(mixed_plot, monkeypatch, installed):
+    _window, target, runs = mixed_plot
+    _drop(target, runs["other_line"])
+    line = _added(target, runs["other_line"])
+    dialog = _dialog(target)
+    _select(dialog, line)
+    source = line.from_win
+    # Defer the overlay update so the rendering error reaches this test directly.
+    with monkeypatch.context() as defer:
+        defer.setattr(line, "refresh", lambda **kwargs: None)
+        source.oper_widget.restore_state(OperationsState((OperationEntry("line_derivative", None),), 1))
+        source.refresh_plot_data()
+        _wait_for(lambda: not source.worker.running)
+    set_data = line.setData
+
+    def fail(**kwargs):
+        if installed:
+            set_data(**kwargs)
+        raise RuntimeError("interrupted redraw")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(line, "setData", fail)
+        with pytest.raises(RuntimeError, match="interrupted redraw"):
+            line.refresh()
+    capture = target._capture_line_csv(dialog.currentExporter)
+    np.testing.assert_array_equal(capture.columns[1], np.ones(3) if installed else np.arange(3))
+    assert capture.headers[1].endswith("[Hz/K]" if installed else "[Hz]")
 
 
 def test_all_traces_option_and_hidden_individual_trace(mixed_plot, tmp_path, monkeypatch):

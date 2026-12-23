@@ -167,3 +167,20 @@ def test_results_snapshot_mappings_without_copying_array_buffers():
     assert values.flags.writeable
     with pytest.raises(FrozenInstanceError):
         result.loaded_point_count = 100
+
+
+@pytest.mark.parametrize("invalid", [None, (1, 1), (1, np.nan), (np.inf, 0), ("bad", 1), (1, 2, 3)])
+def test_invalid_axis_does_not_remove_valid_single_axis_crop(invalid):
+    ranges = {"x": (4, -2), "y": invalid}
+    processing = processor(dimensions=2, heatmap_axis_ranges=ranges)
+    assert processing.selected_heatmap_ranges() == {"x": (-2., 4.)}
+    values = np.array([-3., -2., 4., 5.])
+    selected = processing.visible_heatmap_values((values, values, values))
+    for axis in selected:
+        np.testing.assert_array_equal(axis, [-2., 4.])
+
+
+def test_overflow_in_a_requested_crop_cannot_silently_expand_the_selection():
+    processing = processor(dimensions=2, heatmap_axis_ranges={"x": (0, 10**400)})
+    with pytest.raises(OverflowError):
+        processing.selected_heatmap_ranges()

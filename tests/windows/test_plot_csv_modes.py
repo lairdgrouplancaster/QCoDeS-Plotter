@@ -91,7 +91,7 @@ def test_default_csv_headers_identify_run_and_processed_quantity(real_plot, tmp_
         operation.input.click()
         previous = plot.worker
         plot.oper_widget.apply_but.click()
-        wait_for(lambda: plot.worker is not previous and plot._qplot_display_synchronized)
+        wait_for(lambda: plot.worker is not previous and plot.display_synchronized)
     dialog = select_exporter(plot, CSVExporter)
     path = tmp_path / "descriptive.csv"
     monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *_a, **_kw: (str(path), ""))

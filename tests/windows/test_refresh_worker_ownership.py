@@ -101,7 +101,7 @@ def test_queued_refresh_waits_for_replacement_worker_without_busy_polling(qappli
         assert window.refreshes == []
     finally:
         # A worker completion invokes this scheduler, including after errors.
-        window.worker.running = False
+        window._refresh_controller().finish_direct(window.worker)
         window._schedule_pending_refresh()
         QtCore.QCoreApplication.processEvents()
     assert window.refreshes == [True]
@@ -138,3 +138,27 @@ def test_shutdown_invalidates_queued_refreshes_for_retained_sources(qapplication
     finally:
         for window in windows:
             sip.delete(window)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_failed_view_cleanup_retires_only_the_original_worker(qapplication, replace):
+    cancellations = []
+
+    class Window(_RefreshHarness):
+        def _reset_refresh_views(self):
+            if replace:
+                set_plot_worker(self, SimpleNamespace(
+                    running=True, cancel=lambda: cancellations.append("replacement"),
+                ))
+            raise RuntimeError("view cleanup failed")
+
+    plot = Window()
+    try:
+        set_plot_worker(plot, SimpleNamespace(running=True, cancel=lambda: cancellations.append("old")))
+        with pytest.raises(RuntimeError, match="view cleanup failed"):
+            plot.cancel_plot_refresh()
+        assert cancellations == ["old"]
+        assert plot._refresh_controller().busy is replace
+    finally:
+        set_plot_worker(plot, None)
+        plot.deleteLater()

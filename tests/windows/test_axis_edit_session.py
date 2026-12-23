@@ -32,6 +32,8 @@ class _Settings:
 
 
 class _Plot:
+    appearance_available = True
+
     def __init__(self, **settings):
         self.axes = settings
         self.restored = []
@@ -61,6 +63,8 @@ def test_cancel_follows_transposed_and_promoted_axes_across_temporary_owners():
     assert session.retiring(keep=False) == [volume]
     assert session.tracks_preview(volume, "y")
     assert not session.tracks_preview(original, "y")
+    assert not session.accepts_addition(original)
+    assert session.accepts_addition(volume)
 
     replacement = _Plot(x2=_Settings(7))
     promoted = _Link(ref(replacement), "x2")
@@ -71,9 +75,10 @@ def test_cancel_follows_transposed_and_promoted_axes_across_temporary_owners():
     assert not session.tracks_preview(volume, "y")
     session.resume()
     assert session.tracks_preview(volume, "y")
-    assert not session.action_token["cancelled"]
+    assert not session.cancelled
     session.begin_finish(keep=False)
-    assert session.action_token["cancelled"]
+    assert session.cancelled
+    assert not session.accepts_addition(volume)
     session.restore()
     assert replacement.axes == {"x2": _Settings(5)}
     assert replacement.restored == [("x2", False)]

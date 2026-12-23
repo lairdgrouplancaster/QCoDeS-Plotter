@@ -62,7 +62,7 @@ def test_heatmap_display_range_rejection_retains_samples_and_recovers(
         assert plot.plot_state_overlay.frame.isVisible()
         assert "coordinate range" in plot.plot_state_overlay.title_label.text()
         assert "coordinate range" in plot.plot_status.message
-        assert plot._qplot_display_synchronized
+        assert plot.display_synchronized
         original_grid = plot.dataGrid.copy()
         original_axes = {name: values.copy() for name, values in plot.axis_data.items()}
         destination = tmp_path / "retained.csv"

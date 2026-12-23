@@ -24,7 +24,7 @@ def _promote_from_appearance(main, target):
     dialog = target._plot_appearance_dialog
     dialog.table.selectRow(next(
         row for row in range(dialog.table.rowCount())
-        if dialog._is_primary(*dialog._row_entry(row))
+        if target.is_primary(*dialog._row_entry(row))
     ))
     assert dialog.remove_item_button.isEnabled()
     previous = set(main.windows)

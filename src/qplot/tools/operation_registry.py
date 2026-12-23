@@ -7,10 +7,11 @@ available for each plot surface and what kind of user input they need.
 
 from collections.abc import Callable, Iterable, Mapping
 from copy import copy
-from dataclasses import dataclass
-from decimal import Decimal
+from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
 from functools import partial
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Literal, TypeAlias
 
 import numpy as np
 
@@ -21,6 +22,9 @@ from qplot.tools.plot_tools import (
     pass_filter,
     subtract_mean,
 )
+
+OperationKind: TypeAlias = Literal["plot1d", "plot2d", "sweeper"]
+OperationArrays: TypeAlias = dict[str, np.ndarray | None]
 
 
 @dataclass(frozen=True)
@@ -34,9 +38,33 @@ class OperationSpec:
     transposed_key: str | None = None
     input_help: str = ""
 
+    def __post_init__(self) -> None:
+        # Preserve list inputs from callers without retaining mutable choices.
+        if isinstance(self.input_type, list):
+            object.__setattr__(self, "input_type", tuple(self.input_type))
+
+    def convert_input(self, value: object) -> object:
+        """Convert a value without supplying an editor default."""
+        if value == "" or not isinstance(self.input_type, type) or isinstance(value, self.input_type):
+            return value
+        return self.input_type(value)
+
+    def resolve_input(self, value: object, *, label: str) -> object:
+        """Resolve typed or textual input without consulting editor placeholders."""
+        if value == "":
+            value = self.default
+            if value == "":
+                raise OperationValidationError(f"{label}: a value is required.")
+        try:
+            return self.convert_input(value)
+        except (TypeError, ValueError, OverflowError, InvalidOperation) as error:
+            raise OperationValidationError(f"{label}: enter a valid value.") from error
+
     def bind(self, value: object, *, label: str) -> "OperationCall":
-        """Capture the validated input while keeping the displayed name for errors."""
-        function = self.func if self.input_type is None else partial(self.func, value)
+        """Capture the configured input while keeping the displayed name for errors."""
+        function = self.func
+        if self.input_type is not None:
+            function = partial(function, self.resolve_input(value, label=label))
         return OperationCall(label, function, self.derivative_axis, cooperative=True)
 
 
@@ -49,10 +77,12 @@ class OperationCall:
     derivative_axis: str | None = None
     cooperative: bool = False
 
-    def __call__(self, data):
+    def __call__(self, data: OperationArrays) -> Mapping[str, np.ndarray | None]:
         return self.func(data)
 
-    def execute(self, data, cancelled_callback):
+    def execute(
+        self, data: OperationArrays, cancelled_callback: Callable[[], bool],
+    ) -> Mapping[str, np.ndarray | None]:
         """Run qPlot operations cooperatively while retaining one-arg calls."""
 
         if self.cooperative:
@@ -69,7 +99,7 @@ class OperationExecutionError(RuntimeError):
 
 
 def execute_operations(
-    operations: Iterable[Callable], data: dict[str, np.ndarray | None], *,
+    operations: Iterable[Callable], data: OperationArrays, *,
     check: Callable[[], None], cancelled: Callable[[], bool],
 ) -> None:
     """Apply ordered replacements to private working arrays.
@@ -114,6 +144,11 @@ def quotient_unit(numerator: str, denominator: str) -> str:
     return f"{_unit_operand(numerator) if numerator else '1'}/{_unit_operand(denominator)}"
 
 
+def derivative_label(value: str, coordinate: str) -> str:
+    """Format the derivative shown by editors, operated parameters and native axes."""
+    return f"d({value})/d({coordinate})"
+
+
 def operated_parameter(
     parameter: Any, axes: Mapping[str, Any], operations: Iterable[Callable],
 ) -> Any:
@@ -126,147 +161,96 @@ def operated_parameter(
         coordinate = axes[axis]
         value_label = getattr(displayed, "label", "") or getattr(displayed, "name", "")
         axis_label = getattr(coordinate, "label", "") or getattr(coordinate, "name", axis)
-        displayed.label = f"d({value_label})/d({axis_label})"
+        displayed.label = derivative_label(value_label, axis_label)
         displayed.unit = quotient_unit(getattr(displayed, "unit", ""), getattr(coordinate, "unit", ""))
     return displayed
+
+
+def _derivative(key: str, name: str, axis: Literal["x", "y"]) -> OperationSpec:
+    return OperationSpec(
+        key, name,
+        lambda data, cancelled_callback=None: differentiate(
+            axis, data, cancelled_callback=cancelled_callback,
+        ),
+        None, derivative_axis=axis,
+    )
+
+
+def _mean(key: str, name: str, axis: Literal["x", "y"]) -> OperationSpec:
+    return OperationSpec(
+        key, name,
+        lambda data, cancelled_callback=None: subtract_mean(
+            axis, data, cancelled_callback=cancelled_callback,
+        ),
+        None,
+    )
+
+
+def _fill(direction: Literal["below", "right"], name: str, path: str) -> OperationSpec:
+    return OperationSpec(
+        f"fill_{direction}", name,
+        lambda value, data, cancelled_callback=None: fill_heatmap(
+            direction, data, max_depth=value, cancelled_callback=cancelled_callback,
+        ),
+        int, DEFAULT_FILL_DEPTH,
+        input_help=(
+            f"Fill gaps {path} with the preceding value, up to this many cells. "
+            "Only gaps bounded by data are filled. Zero disables filling."
+        ),
+    )
+
+
+def _transposed_pair(first: OperationSpec, second: OperationSpec) -> tuple[OperationSpec, OperationSpec]:
+    """Install the reverse mapping with the forward mapping."""
+    return replace(first, transposed_key=second.key), replace(second, transposed_key=first.key)
 
 
 COMMON_OPERATION_SPECS = (
     OperationSpec(
         "limit_maximum", "Limit Maximum",
         lambda limit, data, cancelled_callback=None: pass_filter(
-            "low", limit, data, cancelled_callback=cancelled_callback
-            ),
+            "low", limit, data, cancelled_callback=cancelled_callback,
+        ),
         Decimal,
         input_help="Replace values above this limit with the limit.",
-        ),
+    ),
     OperationSpec(
         "limit_minimum", "Limit Minimum",
         lambda limit, data, cancelled_callback=None: pass_filter(
-            "high", limit, data, cancelled_callback=cancelled_callback
-            ),
+            "high", limit, data, cancelled_callback=cancelled_callback,
+        ),
         Decimal,
         input_help="Replace values below this limit with the limit.",
-        ),
-    )
+    ),
+)
 
-PLOT_OPERATION_SPECS = {
+PLOT_OPERATION_SPECS: Mapping[OperationKind, tuple[OperationSpec, ...]] = MappingProxyType({
     "plot1d": (
-        OperationSpec(
-            "line_derivative", "dy/dx",
-            lambda data, cancelled_callback=None: differentiate(
-                "x", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            derivative_axis="x",
-            ),
-        ),
+        _derivative("line_derivative", "dy/dx", "x"),
+    ),
     "plot2d": (
-        OperationSpec(
-            "row_mean", "Subtract Row Mean",
-            lambda data, cancelled_callback=None: subtract_mean(
-                "x", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            transposed_key="column_mean",
-            ),
-        OperationSpec(
-            "column_mean", "Subtract Column Mean",
-            lambda data, cancelled_callback=None: subtract_mean(
-                "y", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            transposed_key="row_mean",
-            ),
-        OperationSpec(
-            "derivative_x", "dz/dx",
-            lambda data, cancelled_callback=None: differentiate(
-                "x", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            derivative_axis="x",
-            transposed_key="derivative_y",
-            ),
-        OperationSpec(
-            "derivative_y", "dz/dy",
-            lambda data, cancelled_callback=None: differentiate(
-                "y", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            derivative_axis="y",
-            transposed_key="derivative_x",
-            ),
-        OperationSpec(
-            "fill_below", "Fill Below",
-            lambda value, data, cancelled_callback=None: fill_heatmap(
-                "below",
-                data,
-                max_depth=value,
-                cancelled_callback=cancelled_callback,
-                ),
-            int,
-            DEFAULT_FILL_DEPTH,
-            transposed_key="fill_right",
-            input_help=(
-                "Fill gaps down each column with the preceding value, up to this many cells. "
-                "Only gaps bounded by data are filled. Zero disables filling."
-            ),
-            ),
-        OperationSpec(
-            "fill_right", "Fill Right",
-            lambda value, data, cancelled_callback=None: fill_heatmap(
-                "right",
-                data,
-                max_depth=value,
-                cancelled_callback=cancelled_callback,
-                ),
-            int,
-            DEFAULT_FILL_DEPTH,
-            transposed_key="fill_below",
-            input_help=(
-                "Fill gaps along each row with the preceding value, up to this many cells. "
-                "Only gaps bounded by data are filled. Zero disables filling."
-            ),
-            ),
+        *_transposed_pair(
+            _mean("row_mean", "Subtract Row Mean", "x"),
+            _mean("column_mean", "Subtract Column Mean", "y"),
         ),
+        *_transposed_pair(
+            _derivative("derivative_x", "dz/dx", "x"),
+            _derivative("derivative_y", "dz/dy", "y"),
+        ),
+        *_transposed_pair(
+            _fill("below", "Fill Below", "down each column"),
+            _fill("right", "Fill Right", "along each row"),
+        ),
+    ),
     "sweeper": (
-        OperationSpec(
-            "cut_mean", "Subtract Cut Mean",
-            lambda data, cancelled_callback=None: subtract_mean(
-                "x", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            ),
-        OperationSpec(
-            "fixed_mean", "Subtract Fixed Mean",
-            lambda data, cancelled_callback=None: subtract_mean(
-                "y", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            ),
-        OperationSpec(
-            "cut_derivative", "Differentiate Cut",
-            lambda data, cancelled_callback=None: differentiate(
-                "x", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            derivative_axis="x",
-            ),
-        OperationSpec(
-            "fixed_derivative", "Differentiate Fixed",
-            lambda data, cancelled_callback=None: differentiate(
-                "y", data, cancelled_callback=cancelled_callback
-                ),
-            None,
-            derivative_axis="y",
-            ),
-        ),
-    }
+        _mean("cut_mean", "Subtract Cut Mean", "x"),
+        _mean("fixed_mean", "Subtract Fixed Mean", "y"),
+        _derivative("cut_derivative", "Differentiate Cut", "x"),
+        _derivative("fixed_derivative", "Differentiate Fixed", "y"),
+    ),
+})
 
 
-def operation_specs_for(plot_type: str) -> tuple[OperationSpec, ...]:
-    """
-    Return common and plot-specific operations for a plot widget class name.
-
-    """
+def operation_specs_for(plot_type: OperationKind) -> tuple[OperationSpec, ...]:
+    """Return the common and surface-specific operations in panel order."""
     return COMMON_OPERATION_SPECS + PLOT_OPERATION_SPECS[plot_type]

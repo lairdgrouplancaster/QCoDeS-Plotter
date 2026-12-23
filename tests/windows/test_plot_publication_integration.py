@@ -52,7 +52,7 @@ def test_interrupted_render_restores_plot_fields_and_can_retry(tmp_path, monkeyp
             assert plot._heatmap_geometry() is None
         else:
             assert plot.line.xData is None or not plot.line.xData.size
-        assert not plot._qplot_display_synchronized
+        assert not plot.display_synchronized
         assert not plot._refresh_controller().busy
         assert plot.worker not in window._plot_workers
         assert not published
@@ -113,7 +113,7 @@ def test_cancel_during_drawing_cannot_commit_or_publish_a_preview(tmp_path, monk
         def cancel():
             original()
             records.append(plot._refresh_publication)
-            plot._cancel_plot_refresh()
+            plot.cancel_plot_refresh()
 
         with monkeypatch.context() as fault:
             fault.setattr(plot, stage, cancel)

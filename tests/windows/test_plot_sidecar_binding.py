@@ -22,7 +22,7 @@ from qplot.windows._plotWin import plotWidget
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot2d import plot2d
 from tests._plot_results import capture_fake_plot_result
-from tests.support.plot_refresh import set_plot_worker
+from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 from tests.support.windows.dataset_registry import registry_for
 
 
@@ -260,8 +260,7 @@ def test_callback_swap_rolls_back_shared_cache_and_axis_state(
         )
     }
     plot.param = Param()
-    plot._qplot_display_synchronized = True
-    plot._qplot_display_uses_direct_sql = False
+    seed_cache_display(plot)
     plot._live = True
     plot.axis_data = {"x": [0.0], "y": [1.0]}
     plot.axis_param = {"x": "old-x", "y": "old-y"}
@@ -339,8 +338,7 @@ def test_attribute_error_after_swap_rolls_back_before_soft_error(tmp_path, plot_
         )
     }
     plot.param = SimpleNamespace(name="signal")
-    plot._qplot_display_synchronized = True
-    plot._qplot_display_uses_direct_sql = False
+    seed_cache_display(plot)
     plot._live = True
     plot.axis_data = {"x": [0.0], "y": [1.0]}
     plot.axis_param = {"x": "old-x", "y": "old-y"}
@@ -483,8 +481,7 @@ def test_old_line_callback_cannot_render_after_reentrant_newer_publication(
         )
     }
     plot.param = Param()
-    plot._qplot_display_synchronized = True
-    plot._qplot_display_uses_direct_sql = False
+    seed_cache_display(plot)
     plot._live = True
     plot.axis_data = {"x": [0.0], "y": [1.0]}
     plot.axis_param = {"x": "initial-x", "y": "initial-y"}
@@ -647,8 +644,7 @@ def test_line_render_swap_clears_display_and_rolls_back_axis_state(tmp_path, plo
         )
     }
     plot.param = Param()
-    plot._qplot_display_synchronized = True
-    plot._qplot_display_uses_direct_sql = False
+    seed_cache_display(plot)
     plot._live = True
     plot.axis_data = {"x": [0.0], "y": [1.0]}
     plot.axis_param = {"x": "old-x", "y": "old-y"}

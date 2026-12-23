@@ -44,11 +44,11 @@ def test_first_and_second_heatmap(tmp_path, monkeypatch, qapplication):
                 assert monotonic() < deadline, f"{attempt} heatmap did not load"
                 if window.windows:
                     plot = window.windows[0]
-                    if loaded(plot) and plot.image.image is not None and plot._qplot_display_synchronized:
+                    if loaded(plot) and plot.image.image is not None and plot.display_synchronized:
                         break
                 QtCore.QThread.msleep(1)
             qapplication.processEvents()
-            assert plot.image.image is not None and plot.image.isVisible() and plot._qplot_display_synchronized
+            assert plot.image.image is not None and plot.image.isVisible() and plot.display_synchronized
             timer.stop()
             ticks.append(monotonic())
             print(json.dumps({"plot": attempt, "seconds": ticks[-1] - ticks[0],
