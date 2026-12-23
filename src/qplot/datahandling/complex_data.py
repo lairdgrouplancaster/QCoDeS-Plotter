@@ -140,10 +140,6 @@ class ComplexSamples:
                 if limits is not None:
                     valid &= (values >= limits[0]) & (values <= limits[1])
                 position = np.searchsorted(edges[1:-1], values, side="right")
-                # A midpoint can round down to the left centre. Keep that
-                # recorded sample in its own cell, even though an ordinary
-                # boundary hit belongs to the bin on the right.
-                position[(position > 0) & (values == axis[position - 1])] -= 1
                 valid &= (values >= edges[0]) & (values <= edges[-1])
                 positions.append(position)
                 with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
