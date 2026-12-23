@@ -216,7 +216,9 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
         clear_display = lambda: self.line.setData([], [])
 
         def restore_line() -> None:
-            self._restore_line_display("axis_data" in self.__dict__ and self._has_plottable_line_data())
+            self._restore_line_display(
+                self.line, has_data="axis_data" in self.__dict__ and self._has_plottable_line_data(),
+            )
 
         with self._render_publication(plot_worker, clear_display, self.trace_updated.emit,
                                       restore_renderer=restore_line):

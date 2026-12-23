@@ -540,7 +540,9 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 self._set_slider_state((0, 0), 0, False)
                 self.picker.text_box.setText("")
             self.setWindowTitle(previous_title)
-            self._restore_line_display("axis_data" in self.__dict__ and {"x", "y"}.issubset(self.axis_data))
+            self._restore_line_display(
+                self.line, has_data="axis_data" in self.__dict__ and {"x", "y"}.issubset(self.axis_data),
+            )
 
         def notify() -> None:
             if transaction is not None:
