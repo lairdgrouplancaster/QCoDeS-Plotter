@@ -167,7 +167,7 @@
     "self-dict-get": 3
   },
   "src/qplot/windows/_mixed_plots.py": {
-    "self-dict-get": 22,
+    "self-dict-get": 21,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_native_transforms.py": {

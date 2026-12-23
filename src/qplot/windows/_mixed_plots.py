@@ -400,7 +400,10 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _sync_colour_visibility(self) -> None:
         if "bar" in self.__dict__ and self.bar is not None:
-            self.bar.setVisible(any(self.heatmap_contributes(self.heatmaps[key]) for key in self.heatmap_keys))
+            if any(self.heatmap_contributes(self.heatmaps[key]) for key in self.heatmap_keys):
+                self.bar.show()
+            else:
+                self.bar.hide()
 
     def _set_layer_visibility(self, layer, visible):
         super()._set_layer_visibility(layer, visible)
