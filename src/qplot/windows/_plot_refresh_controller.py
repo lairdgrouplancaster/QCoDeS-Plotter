@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Protocol
 
+from qplot.tools.heatmap_geometry import HeatmapPrecisionError
+
 from ._fenced_work import DeferredCompletion, WorkFence, quietly, run_startup
 
 if TYPE_CHECKING:
@@ -40,6 +42,7 @@ class PlotRefreshSession:
 
     generation: int
     request: PlotRefreshRequest
+    display_limitation: str | None = field(default=None, init=False)
     _worker: loader | None = field(default=None, init=False)
     _phase: _Phase = field(default=_Phase.STARTING, init=False)
     _completion: DeferredCompletion[bool] = field(default_factory=DeferredCompletion, init=False)
@@ -330,7 +333,12 @@ class PlotRefreshController:
 
     def error(self, session: PlotRefreshSession, error: Exception) -> None:
         if self.accepts(session):
-            self.host.error(session.worker, error)
+            if isinstance(error, HeatmapPrecisionError):
+                # Keep this expected limitation with the failed request.
+                # Its completion supplies the persistent plot feedback.
+                session.display_limitation = str(error)
+            else:
+                self.host.error(session.worker, error)
 
     def queue(self, *, force: bool = False) -> None:
         self._pending = bool(self._pending or force)

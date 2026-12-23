@@ -658,9 +658,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 return False
 
             if not finished:  # error in worker
+                session = controller.session
+                limitation = session.display_limitation if session is not None else None
                 self.show_plot_state(
-                    "Plot load failed",
-                    "Check the diagnostic log for details.",
+                    "Cannot display heatmap" if limitation else "Plot load failed",
+                    limitation or "Check the diagnostic log for details.",
                     kind="error",
                     )
                 return False

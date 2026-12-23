@@ -21,6 +21,10 @@ _DEFAULT_UNIFORM_REL_TOL = 1e-9
 MAX_AGGREGATED_HEATMAP_CELLS = 2_000_000
 
 
+class HeatmapPrecisionError(ValueError):
+    """The measured coordinates cannot be separated by display boundaries."""
+
+
 def axis_bounds(
     ranges: Mapping[str, Iterable[float]] | None, axis: str,
 ) -> tuple[float, float] | None:
@@ -233,7 +237,7 @@ class AxisGeometry:
         # midpoint can coincide with a centre even with strictly ordered edges.
         if any(not left < centre < right for left, centre, right in zip(
                 derived_edges[:-1], values, derived_edges[1:], strict=True)):
-            raise ValueError(
+            raise HeatmapPrecisionError(
                 "Heatmap cell boundaries cannot separate the centres at display precision. "
                 "Use coordinates relative to a nearby origin."
             )

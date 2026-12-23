@@ -90,3 +90,14 @@ def test_ordinary_heatmap_values_still_render(tmp_path, monkeypatch, dtype):
         assert not plot._heatmap_color_range_rejected
         assert plot.image.isVisible()
         np.testing.assert_array_equal(plot.image.image, values)
+
+
+def test_adjacent_timestamps_explain_why_the_mesh_cannot_be_drawn(tmp_path, monkeypatch):
+    epoch = 1_700_000_000.
+    x = epoch + np.array([0, 64, 65, 128]) * np.spacing(epoch)
+    records = [{"x": x, "slow": np.full(4, row), "signal": np.array([0., 10., 99., 7.]) + row}
+               for row in range(2)]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (_, plot):
+        assert not plot.image.isVisible() and not plot.heatmap_mesh.isVisible()
+        assert plot.heatmap_sample_at(x[1], 0.) is None
+        assert "display precision" in plot.plot_state_overlay.detail_label.text()

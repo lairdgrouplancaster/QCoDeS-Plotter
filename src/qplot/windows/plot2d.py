@@ -124,6 +124,7 @@ class plot2d(
             _install_flush_axis_draw_specs(self.plot.getAxis(side))
 
         self.image = pg.ImageItem(axisOrder='row-major')
+        self.image.hide()
         self.image.setZValue(0) # Like *Send to back*
         self.heatmap_mesh = pg.PColorMeshItem()
         self.heatmap_mesh.setZValue(0)
