@@ -395,6 +395,36 @@ def test_link_pauses_between_linear_and_logarithmic_scales(dialog_plot, change_f
     assert "Paused" not in combo.currentText()
 
 
+@pytest.mark.parametrize("merged_plots", [[1, 2, 3, 4]], indirect=True)
+def test_unlink_after_last_trace_moves_off_the_linked_axis(merged_plots, qapplication):
+    _main, (leader, follower, *_others), _x, _y = merged_plots
+
+    def edit_link():
+        dialog = follower.open_plot_appearance_dialog()
+        follower.open_axis_scale_dialog("x")
+        qapplication.processEvents()
+        combo = next(c for c in dialog.findChildren(qtw.QComboBox)
+                     if c.isVisible() and c.accessibleName() == "Link range to")
+        return dialog, combo
+
+    dialog, combo = edit_link()
+    combo.setCurrentIndex(combo.findData(ref(leader.vb)))
+    dialog.accept()
+    assert follower.vb.linkedView(0) is leader.vb
+    draft = leader.open_plot_appearance_dialog()
+    draft.x_axis.setCurrentText("Top")
+    draft.accept()
+    assert not leader.uses_axis("x")
+    dialog, combo = edit_link()
+    assert combo.currentData() == ref(leader.vb)
+    combo.setCurrentIndex(combo.findText("None"))
+    dialog.accept()
+    assert follower.vb.linkedView(0) is None
+    dialog, combo = edit_link()
+    assert combo.findData(ref(leader.vb)) == -1
+    dialog.reject()
+
+
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
 def test_range_link_tracks_both_plots_through_swaps(mixed_plot):
     main, target, runs = mixed_plot

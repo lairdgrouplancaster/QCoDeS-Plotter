@@ -952,8 +952,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         widget = target.getViewWidget()
         owner = widget.window() if widget is not None else None
         if isinstance(owner, PlotAxisScalingMixin):
-            for spec in AXIS_SPECS:
-                if spec.dimension == AXIS_BY_NAME[axis].dimension and owner._axis_scale_viewbox(spec.name) is target:
+            for spec, view in owner.range_link_views():
+                if spec.dimension == AXIS_BY_NAME[axis].dimension and view is target:
                     return owner.axis_link(spec.name)
         return RangeLink(ref(target), axis)
 
@@ -984,12 +984,16 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def axis_links_available(self) -> bool:
         return not sip.isdeleted(self) and not self._closed
 
-    def links_to(self, source: "PlotAxisScalingMixin") -> Iterator[tuple[AxisName, RangeLink]]:
+    def range_link_views(self) -> Iterator[tuple[AxisSpec, pg.ViewBox]]:
+        """Visit every independent range once, including temporarily unused sides."""
         for spec in AXIS_SPECS:
-            # Unassigned sides retain their links. Only a secondary view
-            # that has never been created aliases the primary view.
-            if spec.name != spec.dimension and self._axis_scale_viewbox(spec.name) is self.vb:
+            view = self._axis_scale_viewbox(spec.name)
+            if spec.name != spec.dimension and view is self.vb:
                 continue
+            yield spec, view
+
+    def links_to(self, source: "PlotAxisScalingMixin") -> Iterator[tuple[AxisName, RangeLink]]:
+        for spec, _view in self.range_link_views():
             link = self._range_link(spec.name)
             if link is not None and link.owner() is source:
                 yield spec.name, link
@@ -1199,6 +1203,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         source_combo = getattr(menu, "ctrl", [None, None])[axis_number]
         source_combo = getattr(source_combo, "linkCombo", None)
         current = viewbox.getState(copy=False)["linkedViews"][axis_number] or ""
+        linked_view = viewbox.linkedView(axis_number)
 
         ui.linkCombo.clear()
         ui.linkCombo.addItem("None", "")
@@ -1208,14 +1213,15 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             for window in sorted(self._axis_peers(), key=lambda w: w.windowTitle()):
                 if not window.axis_links_available or not window.isVisible() or "plot" not in window.__dict__:
                     continue
-                for spec in AXIS_SPECS:
-                    if (
-                        spec.number != axis_number
-                        or not window.uses_axis(spec.name)
-                    ):
+                for spec, target in window.range_link_views():
+                    if spec.number != axis_number:
                         continue
-                    target = window._axis_scale_viewbox(spec.name)
-                    quantity = _axis_quantity_text(window.plot, spec.name)
+                    # Keep an existing link selectable for removal after the
+                    # last trace moves away. Never offer it as a new link.
+                    used = window.uses_axis(spec.name)
+                    if not used and target is not linked_view:
+                        continue
+                    quantity = _axis_quantity_text(window.plot, spec.name) if used else "Unassigned"
                     text = f"{window.windowTitle()} — {spec.assignment_side}: {quantity}"
                     ui.linkCombo.addItem(text, target.name or ref(target))
                     targets.add(target)
@@ -1225,7 +1231,6 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             if name and pg.ViewBox.NamedViews.get(name) not in targets:
                 ui.linkCombo.addItem(name, name)
 
-        linked_view = viewbox.linkedView(axis_number)
         linked_target = ref(linked_view) if linked_view is not None else ""
         index = ui.linkCombo.findData(current or linked_target)
         if index < 0:

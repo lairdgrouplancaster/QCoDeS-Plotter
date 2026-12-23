@@ -656,6 +656,7 @@ Common plot controls:
   to** lists other plot axes by plot title, axis position and quantity.
   When a linked range changes, large heatmaps reload the new region after
   navigation settles. Wait for loading to finish before exporting the grid.
+  If the last trace moves off the linked axis, its entry shows **Unassigned**.
   Select **None** to control the range independently.
 * Scroll over an axis to scale that axis. Right-drag on the plot has no scaling action.
 * The bottom toolbar shows cursor coordinates and array indices.

@@ -684,6 +684,9 @@ the independent horizontal and vertical views. Line plots track geometry
 changes because an axis label can shift the origin without resizing the view.
 Heatmaps retain their native Auto handling. Manual and automatic range writes
 share the same guard against interpreting a preview as independent navigation.
+`range_link_views` enumerates each independent range once. An unused side
+can still own a link. The editor retains that target for removal and pauses
+links between different orientations or scales before copying view coordinates.
 
 `_plot_axes.py` defines the four axis identities, their aliases, dimensions,
 sides and tooltips. The drop planner, side selectors, renderers, cursor and

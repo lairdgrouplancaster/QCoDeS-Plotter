@@ -224,7 +224,7 @@
     "foreign-private-access": 8
   },
   "src/qplot/windows/_plot_axis_scaling.py": {
-    "foreign-private-access": 15,
+    "foreign-private-access": 13,
     "manual-signal-blocking": 1,
     "self-dict-get": 20,
     "self-getattr-default": 4
