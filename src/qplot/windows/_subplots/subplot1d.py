@@ -7,7 +7,11 @@ from PyQt6.QtGui import QColor
 from .._native_transforms import NativePlotDataItem
 from .._plot_drop_axes import DroppedAxisMapping
 from .._plot_export import CutCsvMetadata
-from .._plot_refresh import PlotRefreshMixin, plot_refresh_required
+from .._plot_refresh import (
+    PlotRefreshMixin,
+    overlay_waiting_for_worker,
+    plot_refresh_required,
+)
 from .._refresh_interval import refresh_interval_value
 from .._source_consumer import SourceConsumerRegistration
 
@@ -129,8 +133,10 @@ class subplot1d(NativePlotDataItem):
             self.setData(x=[], y=[])
             return
 
-        # Wait for data to finish
-        if from_win.worker.running and not source_ready:
+        # A failed line loader can leave its parameters unpopulated.
+        if isinstance(from_win, PlotRefreshMixin) and from_win.plot_retry_required:
+            return
+        if overlay_waiting_for_worker(from_win, source_ready=source_ready):
             if self._source_update_signal is None:
                 from_win.end_wait.connect(self.call_update)
             return

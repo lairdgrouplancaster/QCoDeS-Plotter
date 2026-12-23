@@ -186,6 +186,18 @@ def overlaid_cut(tmp_path, main):
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
+def test_retained_cut_can_reorient_after_its_window_closes(overlaid_cut):
+    _volume, cut, host, overlay, _exporter = overlaid_cut
+    x, y = overlay.getOriginalDataset()
+    assert cut.close()
+    host.set_plot_axes_swapped(True)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[0], y)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[1], x)
+    host.set_plot_axes_swapped(False)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[0], x)
+    np.testing.assert_array_equal(overlay.getOriginalDataset()[1], y)
+
+
 def test_cancelled_retry_of_cleared_cut_retains_overlay(overlaid_cut, monkeypatch):
     volume, cut, host, overlay, exporter = overlaid_cut
     before = host._capture_line_csv(exporter)

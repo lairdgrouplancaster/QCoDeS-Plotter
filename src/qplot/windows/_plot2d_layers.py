@@ -51,7 +51,11 @@ from ._plot_drop_axes import (
 )
 from ._plot_export import HeatmapCsvMetadata, capture_heatmap_csv_metadata
 from ._plot_host import PlotHost
-from ._plot_refresh import PlotRefreshMixin, plot_refresh_required
+from ._plot_refresh import (
+    PlotRefreshMixin,
+    overlay_waiting_for_worker,
+    plot_refresh_required,
+)
 from ._refresh_interval import refresh_interval_value
 from ._source_consumer import SourceConsumerRegistration
 
@@ -288,8 +292,7 @@ class HeatmapLayer:
             return False
         self.compatibility_error = None
 
-        worker = getattr(self.from_win, "worker", None)
-        if bool(getattr(worker, "running", False)) and not source_ready:
+        if overlay_waiting_for_worker(self.from_win, source_ready=source_ready):
             # A normal plot2d publishes trace_updated only after its concrete
             # render.  end_wait is a fallback for simpler legacy/test sources
             # which do not expose that signal; base end_wait is otherwise too

@@ -78,6 +78,12 @@ def plot_refresh_required(source: Any) -> bool:
     return bool(getattr(dataset, "running", False))
 
 
+def overlay_waiting_for_worker(source: Any, *, source_ready: bool) -> bool:
+    """A retained source can outlive its worker and still have accepted data."""
+    worker = getattr(source, "worker", None)
+    return not source_ready and bool(getattr(worker, "running", False))
+
+
 class PlotRefreshMixin(_PlotRefreshBase):
     """
     Worker-backed plot refresh orchestration shared by plot windows.
@@ -256,8 +262,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
     @property
     def overlay_source_ready(self) -> bool:
         """Even a synchronous trace_updated can arrive mid-render during an axis swap."""
-        controller = self._refresh_controller()
-        return self._display_stable and controller.worker is not None and not controller.retry_required
+        return self._display_stable
 
     def require_stable_display(self) -> None:
         if not self._display_stable:

@@ -430,7 +430,10 @@ Line and heatmap CSV capture decline that interval and resume on commit.
 The same check protects overlay updates, even when swapping axes emits a
 signal during drawing. A volume cut must also have an accepted record.
 If a retry is cancelled after a failed render, the host keeps its previous
-overlay until the cut publishes a replacement.
+overlay until the cut publishes a replacement. An accepted cut can still
+be reoriented after its window releases the worker. Heatmap layers recheck
+their units against the host even when a source startup failure has paused
+automatic retries.
 Secondary traces install their mapped parameters and cut provenance before
 signalling a sample change. Cut owners supply the coordinate or operation
 metadata for that row. A volume cut binds coverage to its accepted record,
