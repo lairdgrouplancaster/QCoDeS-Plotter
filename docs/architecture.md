@@ -2058,7 +2058,11 @@ They share these rules:
   axis is drawn in proportion, as in the plot. Uniform axes, and axes binned
   spatially, look exactly as they would in index order. The snapshot and
   plot-derived previews give each cell the span midway to its neighbours and
-  test uniformity with the plot's `AxisGeometry` tolerance. The trusted
+  test uniformity with the plot's `AxisGeometry` tolerance. For a non-uniform
+  axis, `AxisGeometry.pixel_mapping` uses exact ratios of the axis bounds.
+  An interior pixel boundary belongs to the pixel on its right. A pixel
+  without a recorded centre inherits the cell containing its midpoint,
+  with the same rule for ties at cell boundaries. The trusted
   renderer anchors its outer cell centres at the image edges, as its index
   mapping does.
 * **One colour scale.** `tools/preview_raster.py` owns the 256-entry Viridis
