@@ -24,7 +24,7 @@ def attach_shutdown(window, *, waiting=False):
     if not hasattr(window, "database_read_services"):
         window.database_read_services = lambda: set(window.reader_retirement.services)
     if "_database_loader" not in window.__dict__:
-        seed_load(window, generation=getattr(window, "_database_load_generation", 0))
+        seed_load(window, generation=getattr(window, "database_load_generation", 0))
     seed_refresh(window)
     run_selection(window)
     if not hasattr(window, "_shutdown"):

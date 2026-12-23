@@ -1614,10 +1614,10 @@ class RunList(qtw.QTreeWidget):
 
         if len(self.selectedItems()) > 1:
             selected_items = tuple(self.selectedItems())
-            generation = getattr(main, "_database_load_generation", None)
+            generation = getattr(main, "database_load_generation", None)
             export_selected = create_action("run.export_selected", menu)
             def export_group():
-                if (generation == getattr(main, "_database_load_generation", None)
+                if (generation == getattr(main, "database_load_generation", None)
                         and {id(item) for item in self.selectedItems()}
                         == {id(item) for item in selected_items}):
                     main.export_selected_runs_csv()
@@ -1641,12 +1641,12 @@ class RunList(qtw.QTreeWidget):
         )
         open_all.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         guid = item.guid
-        load_generation = getattr(main, "_database_load_generation", None)
+        load_generation = getattr(main, "database_load_generation", None)
 
         def launch_current(callback, *args, **kwargs):
             # A queued input must not reuse this menu after selection or source
             # publication has replaced the row that supplied its measurements.
-            if (getattr(main, "_database_load_generation", None) == load_generation
+            if (getattr(main, "database_load_generation", None) == load_generation
                     and self._item_for_guid(guid) is item
                     and self.currentItem() is item
                     and item in self.selectedItems()):

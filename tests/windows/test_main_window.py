@@ -477,7 +477,7 @@ class DatasetHandleTestCase(unittest.TestCase):
                 self.status_messages = []
                 self.error_messages = []
 
-            def _reload_if_database_instance_changed(self, path):
+            def reload_if_database_instance_changed(self, path):
                 self.reload_checks.append(path)
                 return False
 
@@ -556,7 +556,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             def _close_dataset_if_unowned(self, dataset, **_kwargs):
                 self.closed.append(dataset)
 
-            def _reload_if_database_instance_changed(self, path):
+            def _handle_plot_database_replaced(self, path):
                 self.reload_checks.append(path)
                 return False
 
@@ -611,7 +611,7 @@ class DatasetHandleTestCase(unittest.TestCase):
             def _close_dataset_if_unowned(self, dataset, **_kwargs):
                 self.closed.append(dataset)
 
-            def _reload_if_database_instance_changed(self, path):
+            def _handle_plot_database_replaced(self, path):
                 self.reload_checks.append(path)
                 return False
 
@@ -2678,11 +2678,16 @@ class CloseAllPlotsTestCase(unittest.TestCase):
                 self.fileTextbox = Field("test.db")
                 self.run_idBox = Field("7")
                 self.measurementBox = Field("x")
-                seed_run_selection(self, run_id=7, dataset=object())
+                self.connection = Mock()
+                dataset = SimpleNamespace(conn=self.connection)
+                key = DatasetKey("test.db", "guid")
+                seed_run_selection(
+                    self, run_id=7, dataset=dataset, dataset_key=key,
+                    close_dataset=lambda ds, *, context: self.dataset_holder.close_unowned(ds, context=context),
+                )
                 self.localLastFile = "test.db"
                 self.timer = QtCore.QTimer()
-                key = DatasetKey("test.db", "guid")
-                self.dataset_holder = registry_for(self, {key: object()}, timer_factory=lambda: self.timer)
+                self.dataset_holder = registry_for(self, {key: dataset}, timer_factory=lambda: self.timer)
                 self.dataset_holder.release(key, lambda: 60)
                 self.reader_retirement = database_actions.ReaderRetirement(
                     self.dataset_holder.retains_service, QtCore.QTimer(),
@@ -2708,6 +2713,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
         self.assertIsNone(harness.run_selection.dataset)
         self.assertIsNone(harness.localLastFile)
         self.assertFalse(harness.timer.isActive())
+        harness.connection.close.assert_called_once_with()
         self.assertEqual(harness.dataset_holder, {})
         self.assertTrue(harness.RunList.selection_cleared)
         self.assertTrue(harness.RunList.cleared)
@@ -3131,7 +3137,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
 
             harness = self.Harness()
             self.assertTrue(harness.load_file(str(view_path)))
-            generation = harness._database_load_generation
+            generation = harness.database_load_generation
             stale_runs = {1: {"guid": "stale-guid"}}
             os.replace(next_link, view_path)
 
@@ -3293,7 +3299,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             )
 
             harness.database_load_finished(
-                harness._database_load_generation,
+                harness.database_load_generation,
                 database_path,
                 {},
                 error,
@@ -3321,7 +3327,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 )
 
                 self.assertTrue(harness.load_startup_database())
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     database_path,
@@ -3347,7 +3353,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(database_path))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(generation, database_path, {}, None)
                 started_workers = list(harness.databaseLoadThreadPool.started)
 
@@ -3386,7 +3392,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(database_path))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     database_path,
@@ -3458,7 +3464,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                     self.assertEqual(harness.error_messages[-1][0], "Database Identity Unavailable")
                 else:
                     self.assertTrue(harness.load_file(path, force=True, generation_recovery=True))
-                    generation = harness._database_load_generation
+                    generation = harness.database_load_generation
                     if stage == "retry":
                         error = database_actions.DatabaseInstanceChangedError("source changed")
                         harness.database_load_finished(generation, path, {}, error)
@@ -3520,7 +3526,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(str(database_path)))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     str(database_path),
@@ -3551,7 +3557,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(str(database_path)))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     str(database_path),
@@ -3570,7 +3576,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                     started_workers + 1,
                 )
                 self.assertTrue(harness._database_load_state.reload_same_path)
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(
                     generation,
                     str(database_path),
@@ -3589,7 +3595,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             try:
                 harness = self.Harness()
                 self.assertTrue(harness.load_database_path(database_path))
-                generation = harness._database_load_generation
+                generation = harness.database_load_generation
                 harness.database_load_finished(generation, database_path, {}, None)
 
                 harness.close_database(status=False)
@@ -3633,7 +3639,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 window = CloseOnStatus()
                 self.assertTrue(window.load_file(database.name))
                 window.database_load_finished(
-                    window._database_load_generation, database.name, {1: {"guid": "one"}}, None,
+                    window.database_load_generation, database.name, {1: {"guid": "one"}}, None,
                 )
                 self.assertFalse(window.fileTextbox.text())
                 self.assertFalse(window.detail_loads)
@@ -3647,7 +3653,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         try:
             harness = self._active_database_harness()
             harness.load_file("database-b.db")
-            generation = harness._database_load_generation
+            generation = harness.database_load_generation
 
             harness.database_load_finished(
                 generation,
@@ -3694,7 +3700,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             harness = self._active_database_harness()
             previous_view = self._database_view(harness)
             harness.load_file("database-b.db")
-            generation = harness._database_load_generation
+            generation = harness.database_load_generation
 
             harness.database_load_finished(
                 generation,
@@ -3906,7 +3912,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         harness.cancel_database_load()
 
         self.assertTrue(worker.cancelled)
-        self.assertEqual(harness._database_load_generation, 3)
+        self.assertEqual(harness.database_load_generation, 3)
         self.assertFalse(harness._database_load_active)
         self.assertIsNone(harness._database_load_state)
         self.assertIsNone(harness._database_load_worker)

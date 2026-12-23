@@ -30,9 +30,6 @@ from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     load_by_guid_read_only,
 )
-from qplot.datahandling.trusted_live_service import (
-    TRUSTED_LIVE_MODE,
-)
 from qplot.diagnostics import log_exception
 
 from ._auto_plot import AutoPlotQueue
@@ -141,7 +138,7 @@ if TYPE_CHECKING:
         fileTextbox: qtw.QLineEdit
         spinBox: qtw.QDoubleSpinBox
         threadPool: QtCore.QThreadPool
-        _database_access_mode: str | None
+        _loaded_database_instance: DatabaseInstance | None
 
         @property
         def shutdown_started(self) -> bool: ...
@@ -149,6 +146,16 @@ if TYPE_CHECKING:
         @property
         def committed_reader(self) -> TrustedLiveReadService | None: ...
 
+        @property
+        def database_load_generation(self) -> int: ...
+
+        @property
+        def trusted_live(self) -> bool: ...
+
+        def active_trusted_service_for_instance(
+            self, instance: DatabaseInstance | None = None,
+        ) -> TrustedLiveReadService | None: ...
+        def reload_if_database_instance_changed(self, database_path: str) -> bool: ...
         def run_action_allowed(self, database_path: str | None = None, *,
                                operation: str = ..., notify: bool = ...) -> bool: ...
         def database_generation_read_allowed(self, database_path: str | None = None, *,
@@ -188,7 +195,7 @@ class PlotActionsMixin(_PlotActionsBase):
             self, target: DatasetKey | str | None, resume: Callable[[], None], *,
             target_window: plotWidget | None = None,
             ) -> bool:
-        if self._database_access_mode != TRUSTED_LIVE_MODE:
+        if not self.trusted_live:
             return False
         # Qt's str signal converts the run table's None argument to "".
         selected = self.run_selection
@@ -212,9 +219,8 @@ class PlotActionsMixin(_PlotActionsBase):
         except Exception as error:
             self.show_error("Plot Load Failed", "Could not open the selected source.", str(error))
             return True
-        service = self.committed_reader
-        if (service is None or service.closing or service.closed
-                or database_instances_differ(service.database_instance, key.database_instance)):
+        service = self.active_trusted_service_for_instance(key.database_instance)
+        if service is None:
             self.show_error("Plot Load Failed", "The trusted plot session is unavailable.",
                             "Reopen the source to start a new trusted session.")
             return True
@@ -223,8 +229,7 @@ class PlotActionsMixin(_PlotActionsBase):
             return True
 
         def current() -> bool:
-            return (service is self.committed_reader
-                    and not service.closing and not service.closed
+            return (service is self.active_trusted_service_for_instance(key.database_instance)
                     and not getattr(target_window, "_closed", False)
                     and (selection_generation is None or selected.target_generation == selection_generation)
                     and self.plot_source_current(key))
@@ -259,18 +264,7 @@ class PlotActionsMixin(_PlotActionsBase):
     def _request_plot_source_recovery(self, dataset_key):
         """Retire a plot source without trusting the controller baseline."""
 
-        replacement_handler = getattr(
-            self,
-            "_handle_plot_database_replaced",
-            None,
-        )
-        if callable(replacement_handler):
-            replacement_handler(dataset_key.database_path)
-            return
-
-        reload_replaced = getattr(self, "_reload_replaced_database", None)
-        if callable(reload_replaced):
-            reload_replaced(dataset_key.database_path)
+        self._handle_plot_database_replaced(dataset_key.database_path)
 
 
     def _ensure_bound_plot_dataset_key_can_be_read(self, dataset_key):
@@ -313,8 +307,7 @@ class PlotActionsMixin(_PlotActionsBase):
     def _dataset_key_targets_loaded_database(self, dataset_key):
         """Return whether a key names the database currently shown in the UI."""
 
-        file_textbox = getattr(self, "fileTextbox", None)
-        current_path = file_textbox.text() if file_textbox is not None else ""
+        current_path = self.fileTextbox.text()
         return bool(
             current_path
             and logical_database_path(current_path) == dataset_key.database_path
@@ -330,19 +323,12 @@ class PlotActionsMixin(_PlotActionsBase):
                 "released view has recovered."
             )
 
-        if self._dataset_key_targets_loaded_database(dataset_key):
-            reload_if_changed = getattr(
-                self,
-                "_reload_if_database_instance_changed",
-                None,
+        if (self._dataset_key_targets_loaded_database(dataset_key)
+                and self.reload_if_database_instance_changed(dataset_key.database_path)):
+            raise RuntimeError(
+                "The database was replaced and is being reloaded before "
+                "its dataset can be opened."
             )
-            if callable(reload_if_changed) and reload_if_changed(
-                    dataset_key.database_path,
-                    ):
-                raise RuntimeError(
-                    "The database was replaced and is being reloaded before "
-                    "its dataset can be opened."
-                )
 
         if not self.plot_source_current(dataset_key):
             raise RuntimeError(
@@ -373,11 +359,7 @@ class PlotActionsMixin(_PlotActionsBase):
         unused or failed action releases its unowned dataset here; ordinary
         row selection never owns plot data.
         """
-        if (
-                dataset is None
-                or self._database_access_mode
-                != TRUSTED_LIVE_MODE
-                ):
+        if dataset is None or not self.trusted_live:
             return False
         self.run_selection.detach_dataset(dataset)
         return self._close_dataset_if_unowned(
@@ -521,21 +503,7 @@ class PlotActionsMixin(_PlotActionsBase):
     def _handle_plot_database_replaced(self, database_path, source_window=None):
         """Reload the current source, or retire a stale plot from another DB."""
 
-        file_textbox = getattr(self, "fileTextbox", None)
-        if file_textbox is None:
-            # Lightweight PlotActionsMixin hosts do not own MainWindow's path
-            # field.  Let their normal instance-change hook perform recovery
-            # instead of entering controller-specific invalidation code.
-            reload_if_changed = getattr(
-                self,
-                "_reload_if_database_instance_changed",
-                None,
-            )
-            if callable(reload_if_changed):
-                return reload_if_changed(database_path)
-            return False
-
-        current_path = file_textbox.text()
+        current_path = self.fileTextbox.text()
         source_key = getattr(source_window, "_dataset_key", None)
         logical_source_path = (
             source_key.database_path
@@ -955,10 +923,9 @@ class PlotActionsMixin(_PlotActionsBase):
         try:
             key = self._bind_one_shot_dataset_key(dataset_key)
             service = None
-            if self._database_access_mode == TRUSTED_LIVE_MODE:
-                service = self.committed_reader
-                if (service is None or service.database_instance.logical_path != key.database_path
-                        or service.database_instance.identity != key.database_identity):
+            if self.trusted_live:
+                service = self.active_trusted_service_for_instance(key.database_instance)
+                if service is None:
                     raise DatabaseInstanceChangedError("The live statistics reader is no longer available.")
             start_statistics(self, key, parameter_name, service)
         except Exception as err:
@@ -1065,13 +1032,7 @@ class PlotActionsMixin(_PlotActionsBase):
 
     def _handle_run_csv_source_replaced(self, dataset_key):
         """Request replacement recovery without reporting a generic CSV error."""
-        reload_if_changed = getattr(
-            self,
-            "_reload_if_database_instance_changed",
-            None,
-        )
-        if callable(reload_if_changed):
-            reload_if_changed(dataset_key.database_path)
+        self.reload_if_database_instance_changed(dataset_key.database_path)
         self.show_status(
             "CSV export stopped because the database was replaced; "
             "reloading the source. No CSV was written.",
@@ -1133,6 +1094,7 @@ class PlotActionsMixin(_PlotActionsBase):
         # retained keys survive unrelated row changes, including auto-plot.
         target_generation = None if guid else selection.target_generation
         launch_generation = self.plot_launches.generation
+        load_generation = self.database_load_generation
         reader = self.committed_reader
         if isinstance(guid, DatasetKey):
             dataset_key = guid
@@ -1145,7 +1107,10 @@ class PlotActionsMixin(_PlotActionsBase):
             return (
                 launch_generation == self.plot_launches.generation
                 and (target_generation is None or selection.target_generation == target_generation)
-                and (retained_dataset_key or reader is self.committed_reader)
+                and (retained_dataset_key or (
+                    load_generation == self.database_load_generation
+                    and reader is self.committed_reader
+                ))
                 and self.run_action_allowed(target_path, notify=False)
             )
 
@@ -1921,12 +1886,7 @@ class PlotActionsMixin(_PlotActionsBase):
             self.show_status("Enter a Run ID before plotting or exporting.", 5000)
             return None
 
-        reload_if_changed = getattr(
-            self,
-            "_reload_if_database_instance_changed",
-            None,
-        )
-        if callable(reload_if_changed) and reload_if_changed(self.fileTextbox.text()):
+        if self.reload_if_database_instance_changed(self.fileTextbox.text()):
             self.show_status(
                 "Database was replaced; reloading before opening the run.",
                 5000,
@@ -1953,18 +1913,9 @@ class PlotActionsMixin(_PlotActionsBase):
                     "The selected GUID did not resolve to the requested run ID."
                 )
             return dataset, dataset_key
-        except DatabaseInstanceChangedError:
-            if callable(reload_if_changed):
-                reload_if_changed(self.fileTextbox.text())
-            self.show_status(
-                "Database was replaced; reloading before opening the run.",
-                5000,
-            )
-            return None
         except Exception as error:
-            if not self.plot_source_current(dataset_key):
-                if callable(reload_if_changed):
-                    reload_if_changed(self.fileTextbox.text())
+            if isinstance(error, DatabaseInstanceChangedError) or not self.plot_source_current(dataset_key):
+                self.reload_if_database_instance_changed(self.fileTextbox.text())
                 self.show_status(
                     "Database was replaced; reloading before opening the run.",
                     5000,
@@ -2140,7 +2091,7 @@ class PlotActionsMixin(_PlotActionsBase):
 
     def _current_dataset_key(self, guid: str) -> DatasetKey:
         database_path = self.fileTextbox.text()
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        loaded_instance = self._loaded_database_instance
         if (
                 isinstance(loaded_instance, DatabaseInstance)
                 and loaded_instance.logical_path
@@ -2159,7 +2110,7 @@ class PlotActionsMixin(_PlotActionsBase):
     def _load_dataset(self, dataset_key: DatasetKey):
         self._ensure_dataset_key_can_be_read(dataset_key)
 
-        if self._database_access_mode == TRUSTED_LIVE_MODE:
+        if self.trusted_live:
             prepared = self.plot_launches.dataset(dataset_key)
             if prepared is not None:
                 return prepared

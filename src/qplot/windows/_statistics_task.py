@@ -20,7 +20,7 @@ def cancel_statistics(window):
 
 def start_statistics(window, key, parameter_name, service):
     cancel_statistics(window)
-    generation = getattr(window, "_database_load_generation", None)
+    generation = getattr(window, "database_load_generation", None)
     stopped = Event()
     result: Future[str | None] = Future()
 
@@ -50,7 +50,7 @@ def start_statistics(window, key, parameter_name, service):
     def poll():
         if stopped.is_set():
             return
-        if (generation != getattr(window, "_database_load_generation", None)
+        if (generation != getattr(window, "database_load_generation", None)
                 or getattr(window, "_shutdown_started", False)):
             retire()
             return

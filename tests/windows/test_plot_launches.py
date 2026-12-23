@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from PyQt6 import QtCore
 
 from qplot.windows._dataset_handle import DatasetKey
@@ -57,3 +58,34 @@ def test_failed_source_check_or_cleanup_does_not_strand_other_requests():
     launches.cancel()
     assert launches.pending == 0
     assert cancelled == ["unavailable", "fault", "ok"]
+
+
+@pytest.mark.parametrize("during", ["submit", "wait"])
+@pytest.mark.parametrize("retired", [False, True])
+def test_only_current_metadata_failures_reach_the_window(during, retired):
+    parent = QtCore.QObject()
+    launches = PlotLaunches(parent, lambda: None)
+    failures = []
+    current = True
+
+    def interrupt():
+        nonlocal current
+        current = not retired
+        raise RuntimeError("metadata failed")
+
+    def submit(guid):
+        if during == "submit":
+            interrupt()
+        return SimpleNamespace(cancel=lambda: None, done=True, wait=lambda timeout: interrupt())
+
+    launches.submit(
+        SimpleNamespace(submit_plot_dataset=submit), DatasetKey("absent.db", "guid"),
+        current=lambda: current, paused=lambda: False, resume=lambda: pytest.fail("unexpected publication"),
+        failed=failures.append,
+    )
+    if during == "wait":
+        timer, = parent.findChildren(QtCore.QTimer)
+        timer.timeout.emit()
+        assert not timer.isActive()
+    assert launches.pending == 0
+    assert [str(error) for error in failures] == ([] if retired else ["metadata failed"])

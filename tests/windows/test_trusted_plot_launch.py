@@ -677,3 +677,46 @@ def test_retirement_during_synchronous_launch_cannot_publish(
     assert not window.plot_launches.pending
     assert not window.dataset_holder
     assert not errors
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_snapshot_close_during_launch_preserves_only_retained_key(tmp_path, monkeypatch, retained):
+    from qplot.windows._dataset_handle import DatasetKey
+    from tests.support.windows.plot_integration import (
+        configure_temp_qplot,
+        force_snapshot_fallback,
+    )
+
+    configure_temp_qplot(monkeypatch, tmp_path)
+    force_snapshot_fallback(monkeypatch)
+    path = tmp_path / "snapshot.db"
+    run_id, guid, _ = make_run(path, dimensions=1)
+    window = MainWindow()
+    errors = []
+    monkeypatch.setattr(window, "show_error", lambda *args: errors.append(args))
+    window.startupDatabaseTimer.stop()
+    window.config.config["user_preference"]["confirm_close"] = False
+    window.close_database(status=False)
+    window.autoPlotBox.setChecked(False)
+    try:
+        assert window.load_file(str(path))
+        wait_for(lambda: not window._database_load_active and window.run_selection.run_id == run_id)
+        assert window.committed_reader is None
+        window.monitor.stop()
+        before = protected_state(path)
+        show_status = window.show_status
+
+        def feedback(message, timeout=5000):
+            show_status(message, timeout)
+            if message == "Opening plots...":
+                window.close_database(status=False)
+
+        monkeypatch.setattr(window, "show_status", feedback)
+        window.openPlot(DatasetKey(str(path), guid) if retained else guid)
+        assert not window.fileTextbox.text()
+        assert len(window.windows) == int(retained)
+        assert len(window.dataset_holder) == int(retained)
+        assert not errors
+        assert protected_state(path) == before
+    finally:
+        close_main_window(window)

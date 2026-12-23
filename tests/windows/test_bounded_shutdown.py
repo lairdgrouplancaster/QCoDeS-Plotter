@@ -119,7 +119,7 @@ _REAL_QTHREADPOOL_SHUTDOWN_PROBE = textwrap.dedent(
             self.threadPool.setMaxThreadCount(1)
             self.monitor = SimpleNamespace(stop=lambda: None)
             self.startupDatabaseTimer = SimpleNamespace(stop=lambda: None)
-            self._database_load_generation = 0
+            self.database_load_generation = 0
             self._shutdown_process_fail_safe = process_fail_safe
             self.database_read_services = lambda: set(self.readers)
             self.readers = (
@@ -749,7 +749,7 @@ def test_qt_subprocess_exits_at_one_deadline_with_exact_diagnostics(
                 self.threadPool = Pool()
                 self.monitor = SimpleNamespace(stop=lambda: None)
                 self.startupDatabaseTimer = SimpleNamespace(stop=lambda: None)
-                self._database_load_generation = 0
+                self.database_load_generation = 0
                 self.database_read_services = lambda: {service}
                 self._pending_trusted_read_services = {}
                 self._trusted_read_service = service

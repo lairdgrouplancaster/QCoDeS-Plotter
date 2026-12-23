@@ -665,7 +665,7 @@ class _SelectionHarness(_LifecycleHarness, AvailabilityRecorder):
             ):
                 assert self.load_file(instance.logical_path)
                 self.database_load_finished(
-                    self._database_load_generation, instance.logical_path, {7: {"guid": "guid-7"}}, None,
+                    self.database_load_generation, instance.logical_path, {7: {"guid": "guid-7"}}, None,
                 )
             if mode not in (database_actions.TRUSTED_LIVE_MODE, database_actions.SNAPSHOT_FALLBACK_MODE):
                 assert self.errors.pop()[0] == "Database Load Failed"
@@ -971,7 +971,7 @@ class _TrustedActionHarness(RunActionHost, plot_actions.PlotActionsMixin):
         self.opened = []
         self.export_filename = "trusted-export.csv"
 
-    def _reload_if_database_instance_changed(self, database_path: str) -> bool:
+    def reload_if_database_instance_changed(self, database_path: str) -> bool:
         return False
 
     def openWin(
@@ -1360,7 +1360,7 @@ def test_new_sidecar_baseline_rejects_its_later_replacement_or_removal(
         "database_instance",
         return_value=first_wal,
     ):
-        assert not harness._reload_if_database_instance_changed(path)
+        assert not harness.reload_if_database_instance_changed(path)
 
     assert harness._loaded_database_instance == first_wal
 
@@ -1369,7 +1369,7 @@ def test_new_sidecar_baseline_rejects_its_later_replacement_or_removal(
         "database_instance",
         return_value=later,
     ):
-        assert harness._reload_if_database_instance_changed(path)
+        assert harness.reload_if_database_instance_changed(path)
 
     assert harness.reloads == [path]
 
@@ -1745,7 +1745,7 @@ def test_active_service_is_retained_until_pending_database_succeeds():
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(instance_b.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
 
         assert harness._trusted_read_service is service_a
         assert service_a.close_async_calls == 0
@@ -1839,7 +1839,7 @@ def test_pending_load_accepts_shm_then_wal_appearing_during_publication():
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(path_b)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         new_runs = {9: {"guid": "guid-b", "run_timestamp": 9.0}}
         harness.database_load_finished(
@@ -1912,7 +1912,7 @@ def test_pending_load_rejects_accepted_sidecar_change_before_gui_publication(
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(path_b)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.database_load_finished(
             generation,
@@ -1986,7 +1986,7 @@ def test_pending_load_rejects_sidecar_swap_after_staging():
         patch.object(harness, "_reload_replaced_database") as reload_replaced,
     ):
         assert harness.load_file(path_b)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.database_load_finished(
             generation,
@@ -2071,7 +2071,7 @@ def test_cancelled_forced_same_instance_load_does_not_mutate_active_adapter():
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(instance.logical_path, force=True)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         worker = harness.databaseLoadThreadPool.started[0]
         assert worker.trusted_service is pending_service
         assert harness._pending_trusted_read_services == {
@@ -2124,7 +2124,7 @@ def test_successful_forced_same_instance_load_commits_isolated_service():
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(instance.logical_path, force=True)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         pending_service.accepted = True
         harness.database_load_finished(
             generation,
@@ -2172,7 +2172,7 @@ def test_failed_forced_same_instance_load_does_not_retire_active_service():
         patch.object(database_actions, "log_exception"),
     ):
         assert harness.load_file(instance.logical_path, force=True)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         worker.trusted_service.adapter_cache.clear()
         harness.database_load_finished(
             generation,
@@ -2220,7 +2220,7 @@ def test_stale_forced_same_instance_callback_does_not_retire_active_service():
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(instance.logical_path, force=True)
-        stale_generation = harness._database_load_generation
+        stale_generation = harness.database_load_generation
         harness._database_loader.invalidate(cancel=False)
         harness.database_load_finished(
             stale_generation,
@@ -2272,7 +2272,7 @@ def test_trusted_same_instance_with_lost_service_starts_a_new_session():
     assert harness.databaseLoadThreadPool.started == [replacement_worker]
     assert harness._trusted_read_service is lost_service
     assert harness._pending_trusted_read_services == {
-        harness._database_load_generation: replacement_service,
+        harness.database_load_generation: replacement_service,
     }
 
 
@@ -2330,7 +2330,7 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
         patch.object(database_actions, "log_exception"),
     ):
         assert harness.load_file(instance_b.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.run_idBox.blockSignals(gates_already_held)
         harness.RunList.blockSignals(gates_already_held)
@@ -2421,7 +2421,7 @@ def test_rollback_failure_retires_b_and_leaves_a_view_safely_closed():
         patch.object(database_actions, "log_exception"),
     ):
         assert harness.load_file(instance_b.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.database_load_finished(
             generation,
@@ -2490,7 +2490,7 @@ def test_dual_replacement_does_not_republish_a_when_b_rollback_is_needed(cancel_
         patch.object(database_actions, "log_exception"),
     ):
         assert harness.load_file(instance_b.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.database_load_finished(
             generation,
@@ -2550,7 +2550,7 @@ def test_switch_finishes_reader_transfers_when_post_commit_cleanup_raises(monkey
     monkeypatch.setattr(pending, "close_async", lambda: step("fallback reader"))
 
     assert window.load_file(target.logical_path)
-    window.database_load_finished(window._database_load_generation, target.logical_path, {}, None, worker)
+    window.database_load_finished(window.database_load_generation, target.logical_path, {}, None, worker)
 
     assert calls == ["auto-plot", "derived", "previous reader"] + (["fallback reader"] if fallback else [])
     assert window.fileTextbox.text() == target.logical_path
@@ -2590,7 +2590,7 @@ def test_post_commit_selection_failure_still_retires_old_service():
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(instance_b.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.database_load_finished(
             generation,
@@ -2686,7 +2686,7 @@ def test_b_publication_blocks_reentry_and_retires_a_after_full_commit(gates_alre
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(instance_b.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.run_idBox.blockSignals(gates_already_held)
         harness.RunList.blockSignals(gates_already_held)
@@ -2766,7 +2766,7 @@ def test_close_during_b_row_staging_retires_b_and_leaves_closed_view_empty(gates
         patch.object(database_actions, "log_event"),
     ):
         assert harness.load_file(instance_b.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         service_b.accepted = True
         harness.run_idBox.blockSignals(gates_already_held)
         harness.RunList.blockSignals(gates_already_held)
@@ -2985,7 +2985,7 @@ def test_legacy_preview_callback_cannot_land_on_staged_trusted_rows(
             ),
         ):
             assert harness.load_file(instance_b.logical_path)
-            generation = harness._database_load_generation
+            generation = harness.database_load_generation
             service_b.accepted = True
             harness.database_load_finished(
                 generation,
@@ -3136,7 +3136,7 @@ def test_trusted_plot_replacement_starts_recovery_before_requesting_metadata(tmp
     service = _FakeService(instance)
     harness = _TrustedActionHarness(instance, service, "guid")
     key = harness._current_dataset_key("guid")
-    with patch.object(harness, "_reload_if_database_instance_changed", return_value=True) as reload:
+    with patch.object(harness, "reload_if_database_instance_changed", return_value=True) as reload:
         harness.openPlot(guid=key)
     reload.assert_called_once_with(instance.logical_path)
     assert not harness.opened
@@ -3152,9 +3152,9 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
     """An explicit action owns cleanup; the next DB-free selection does not."""
 
     class Harness(_TrustedActionHarness, database_actions.DatabaseActionsMixin):
-        def _reload_if_database_instance_changed(self, database_path: str) -> bool:
+        def reload_if_database_instance_changed(self, database_path: str) -> bool:
             """Use the action harness's fixed identity instead of real reloads."""
-            return _TrustedActionHarness._reload_if_database_instance_changed(
+            return _TrustedActionHarness.reload_if_database_instance_changed(
                 self, database_path,
             )
 

@@ -2868,7 +2868,7 @@ def test_preview_export_rejects_database_replacement_during_fresh_capture(
             scoped_monkeypatch.setattr(service, "submit_plot_dataset", replace_after_descriptor)
             scoped_monkeypatch.setattr(
                 window,
-                "_reload_if_database_instance_changed",
+                "reload_if_database_instance_changed",
                 lambda _path: False,
             )
             scoped_monkeypatch.setattr(

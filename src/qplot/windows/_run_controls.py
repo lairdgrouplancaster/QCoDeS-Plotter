@@ -17,7 +17,6 @@ from qplot.datahandling.file_identity import (
     database_instance,
     database_instances_differ,
 )
-from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._auto_plot import cancel_auto_plot, enqueue_auto_plot
 from ._commands import MEASUREMENT_COMMANDS, create_action
@@ -691,11 +690,7 @@ class RunControlsMixin(_RunControlsBase):
             return False
 
         instance = self._committed_refresh_database_instance()
-        self._automatic_refresh_load_generation = getattr(
-            self,
-            "_database_load_generation",
-            0,
-        )
+        self._automatic_refresh_load_generation = self.database_load_generation
         self._automatic_refresh_instance = instance
         self.monitor.start(max(1, round(interval * 1000)))
         self._update_refresh_state_label()
@@ -712,7 +707,7 @@ class RunControlsMixin(_RunControlsBase):
                 or expected_instance
                 != self._committed_refresh_database_instance()
                 or self._automatic_refresh_load_generation
-                != getattr(self, "_database_load_generation", 0)
+                != self.database_load_generation
                 ):
             self._stop_automatic_refresh_timer()
             return
@@ -833,7 +828,7 @@ class RunControlsMixin(_RunControlsBase):
     def _prioritize_preview_runs(self, run_ids=None):
         if not self.database_generation_read_allowed(notify=False):
             return
-        if self._database_access_mode == TRUSTED_LIVE_MODE:
+        if self.trusted_live:
             derived_bridge = getattr(self, "_trusted_derived_bridge", None)
             if derived_bridge is not None:
                 derived_bridge.request_priority_update()

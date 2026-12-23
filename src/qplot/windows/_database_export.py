@@ -46,7 +46,7 @@ def export_database(window, *, selected=False):
         window.show_status("Select runs in the table before exporting.", 5000)
         return
     title = f"Export {len(run_ids)} selected runs as database" if selected else "Save a copy of the database"
-    generation = window._database_load_generation
+    generation = window.database_load_generation
     live = getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE
     try:
         instance = require_source(instance)
@@ -57,7 +57,7 @@ def export_database(window, *, selected=False):
 
         def validate_source():
             loaded = getattr(window, "_loaded_database_instance", None)
-            if (generation != window._database_load_generation
+            if (generation != window.database_load_generation
                     or database_instances_differ(instance, loaded)):
                 raise InterruptedError("The selected database changed during export.")
             # Compare both baselines against the same observation. The view

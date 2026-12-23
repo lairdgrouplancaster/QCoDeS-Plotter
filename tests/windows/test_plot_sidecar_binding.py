@@ -748,7 +748,7 @@ def csv_sidecar_window(tmp_path, monkeypatch):
     window.recoveries = []
     window.statuses = []
     window.errors = []
-    monkeypatch.setattr(window, "_reload_if_database_instance_changed",
+    monkeypatch.setattr(window, "reload_if_database_instance_changed",
                         lambda path: window.recoveries.append(path))
     monkeypatch.setattr(window, "show_status", lambda *args: window.statuses.append(args))
     monkeypatch.setattr(window, "show_error", lambda *args: window.errors.append(args))

@@ -99,6 +99,17 @@ class PlotLaunches:
         def live() -> bool:
             return self._fence.current(generation) and current()
 
+        def report_failure(error: Exception) -> None:
+            # Submission and collection can retire the target without a
+            # Close All. A broken source check is itself a reportable error.
+            try:
+                if not live():
+                    return
+            except Exception as check_error:
+                error = check_error
+            log_exception("Trusted plot launch failed", error, __name__)
+            failed(error)
+
         timer = QtCore.QTimer(self._parent)
 
         def retire() -> None:
@@ -127,9 +138,7 @@ class PlotLaunches:
                 if timer in self._pending:
                     retire()
                     quietly(request.cancel, "Retiring failed plot metadata", __name__)
-                if self._fence.current(generation):
-                    log_exception("Trusted plot launch failed", error, __name__)
-                    failed(error)
+                report_failure(error)
             finally:
                 if timer not in self._pending:
                     self._changed()
@@ -148,7 +157,6 @@ class PlotLaunches:
             retire()
             if submitted is not None:
                 quietly(submitted.cancel, "Cancelling failed plot metadata", __name__)
-            if self._fence.current(generation):
-                failed(error)
+            report_failure(error)
             return
         self._changed()

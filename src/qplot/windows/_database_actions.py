@@ -303,7 +303,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
     # Read-only observations for the neighbouring refresh, export and selection
     # components. Pending ownership and all mutations belong to the controller.
     @property
-    def _database_load_generation(self) -> int:
+    def database_load_generation(self) -> int:
         return self._database_loader.generation
 
     @property
@@ -658,9 +658,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             self.retire_database_readers()
         finally:
             try:
-                self.dataset_holder.close_all()
-            finally:
+                # Release the selected reference while the registry still
+                # recognises any shared dataset, including one awaiting eviction.
                 self._clear_database_view()
+            finally:
+                self.dataset_holder.close_all()
         if status:
             self.show_status("Database closed.", 3000)
 
@@ -712,7 +714,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             return
         if not self.run_action_allowed(database_path, operation="showing database information"):
             return
-        if self._reload_if_database_instance_changed(database_path):
+        if self.reload_if_database_instance_changed(database_path):
             return
 
         if self.database_info_active:
@@ -835,7 +837,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         if not self.run_action_allowed(database_path, operation="refreshing it"):
             return
 
-        if self._reload_if_database_instance_changed(database_path):
+        if self.reload_if_database_instance_changed(database_path):
             return
 
         current_instance = database_instance(database_path)
@@ -1201,12 +1203,9 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         )
 
 
-    def _reload_if_database_instance_changed(
-            self,
-            database_path,
-            *,
-            discard_stale_publication=False,
-            ):
+    def reload_if_database_instance_changed(
+        self, database_path: str, *, discard_stale_publication: bool = False,
+    ) -> bool:
         """Start replacement reload before any action reads a changed source."""
 
         if self._database_generation_transaction_blocks_path(database_path):
@@ -1235,7 +1234,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
     ) -> bool:
         """Reject a metadata callback not bound to the accepted DB instance."""
         if not isinstance(expected_instance, DatabaseInstance):
-            return self._reload_if_database_instance_changed(
+            return self.reload_if_database_instance_changed(
                 database_path,
                 discard_stale_publication=discard_stale_publication,
             )
@@ -1570,7 +1569,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                     )
                 )
                 if not refreshed and bridge is not None:
-                    generation = self._database_load_generation
+                    generation = self.database_load_generation
                     QtCore.QTimer.singleShot(
                         0,
                         lambda: self._start_trusted_derived_bridge(
@@ -1917,7 +1916,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 derived_bridge.resume_publications()
             rollback_path = publication_snapshot.database_path
             rollback_runs = publication_snapshot.runs
-            if rollback_path and publication.generation == self._database_load_generation:
+            if rollback_path and publication.generation == self.database_load_generation:
                 self._start_database_detail_load(rollback_path, rollback_runs)
                 # resume_publications already rendered the restored selection.
                 # Recheck the source after callbacks without reselecting the row
@@ -1925,7 +1924,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 if (
                     publication_snapshot.access_mode == TRUSTED_LIVE_MODE
                     and publication_snapshot.selection.guid
-                    and publication.generation == self._database_load_generation
+                    and publication.generation == self.database_load_generation
                     and _database_paths_equal(rollback_path, self.fileTextbox.text())
                 ):
                     self.reload_if_worker_database_instance_changed(
@@ -1936,7 +1935,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             if publication.error is None:
                 # A user cancellation rolled back a staged model. Both the
                 # publication and signal gates have now been released.
-                if publication.generation == self._database_load_generation:
+                if publication.generation == self.database_load_generation:
                     self._database_loader.host.load_cancelled(state)
                 return False
 
@@ -1964,13 +1963,13 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             log_exception("Previous database cleanup failed", publication.cleanup_error, __name__)
             self.show_error("Database Cleanup Failed", "The new database was loaded, but cleanup failed.",
                             str(publication.cleanup_error))
-        return self._database_load_generation == publication.generation
+        return self.database_load_generation == publication.generation
 
 
     def _loaded_view_is_current(self, generation: int, path: str, mode: str) -> bool:
         """Status, selection and timer callbacks may close or replace the accepted view."""
         return (
-            generation == self._database_load_generation
+            generation == self.database_load_generation
             and mode == self._database_access_mode
             and self._loaded_database_instance is not None
             and _database_paths_equal(path, self.fileTextbox.text())
@@ -2090,21 +2089,10 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         """Restore the unchanged source's selected run and controller fields."""
         self.measurementBox.setText(state.measurement_text)
 
-        item = None
-        item_for_guid = getattr(self.RunList, "_item_for_guid", None)
-        if state.selected_guid and callable(item_for_guid):
-            item = item_for_guid(state.selected_guid)
-        if item is None and state.selected_run_id is not None:
-            find_items = getattr(self.RunList, "findItems", None)
-            if callable(find_items):
-                matches = find_items(
-                    str(state.selected_run_id),
-                    QtCore.Qt.MatchFlag.MatchExactly,
-                    0,
-                )
-                if matches:
-                    item = matches[0]
-
+        run_id = self.RunList.run_id_for_guid(state.selected_guid) if state.selected_guid else None
+        if run_id is None:
+            run_id = state.selected_run_id
+        item = self.RunList.item_for_run_id(run_id) if run_id is not None else None
         if item is not None:
             self.RunList.setCurrentItem(item)
             self.RunList.scrollToItem(
@@ -2286,7 +2274,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         before = selection.generation
         instance = self._loaded_database_instance
         path = instance.logical_path if instance is not None else self.fileTextbox.text()
-        if path and self._reload_if_database_instance_changed(path):
+        if path and self.reload_if_database_instance_changed(path):
             return None
         try:
             run_id = int(self.RunList.run_id_for_guid(guid))

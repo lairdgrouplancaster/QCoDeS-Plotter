@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from PyQt6 import QtCore
 
 from qplot.datahandling.trusted_live_service import (
-    TRUSTED_LIVE_MODE,
     TrustedLiveReadService,
     TrustedReadRequest,
 )
@@ -59,16 +58,25 @@ def update_auto_plot(window: RunControlsMixin, runs) -> None:
 
 
 def enqueue_auto_plot(window: RunControlsMixin, guids: Iterable[str]) -> None:
-    if getattr(window, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
+    if not window.trusted_live:
+        # A synchronous launch may run nested events, including a switch to
+        # another snapshot (where neither database has a committed reader).
+        load_generation = window.database_load_generation
+        launch_generation = window.plot_launches.generation
         for guid in guids:
+            if (load_generation != window.database_load_generation
+                    or launch_generation != window.plot_launches.generation
+                    or not window.autoPlotBox.isChecked()
+                    or not window.run_action_allowed(notify=False)):
+                return
             window.openPlot(guid)
         return
-    service = window.committed_reader
+    service = window.active_trusted_service_for_instance()
     queue = getattr(window, "auto_plot_queue", None)
     if queue is not None and queue.service is not service:
         cancel_auto_plot(window)
         queue = None
-    if service is None or service.closing or service.closed:
+    if service is None:
         return
     if queue is None:
         queue = window.auto_plot_queue = AutoPlotQueue(window, service)
@@ -125,16 +133,12 @@ class AutoPlotQueue(QtCore.QObject):
         sync_close_all_plots_actions(self.window)
 
     def enqueue(self, guids: Iterable[str]) -> None:
-        metadata = {
-            run.get("guid"): run
-            for run in self.window.RunList.all_run_metadata().values()
-        }
         for guid in guids:
             if not guid or guid in self._runs or guid in self._finished:
                 continue
             self._runs[guid] = _Run(
                 self.window._current_dataset_key(guid),
-                _revision(metadata.get(guid, {})),
+                _revision(self.window.RunList.metadata_for_guid(guid)),
             )
         if self._runs:
             self._timer.start()
@@ -160,8 +164,7 @@ class AutoPlotQueue(QtCore.QObject):
         return (not self._cancelled
                 and not window.shutdown_started
                 and window.autoPlotBox.isChecked()
-                and self.service is window.committed_reader
-                and not self.service.closing and not self.service.closed)
+                and self.service is window.active_trusted_service_for_instance())
 
     def _failed(self, guid: str, error: Exception) -> None:
         run = self._runs[guid]

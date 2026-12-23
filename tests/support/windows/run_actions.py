@@ -1,6 +1,7 @@
 """Idle database host for focused plot and control tests without a loader."""
 
 from functools import cached_property
+from types import SimpleNamespace
 
 from PyQt6 import QtCore
 
@@ -18,6 +19,16 @@ class RunActionHost(AvailabilityRecorder):
     _automatic_refresh_shutdown = False
 
     committed_reader = None
+    database_load_generation = 0
+    trusted_live = DatabaseActionsMixin.trusted_live
+    active_trusted_service_for_instance = DatabaseActionsMixin.active_trusted_service_for_instance
+
+    def reload_if_database_instance_changed(self, database_path):
+        return False
+
+    @cached_property
+    def fileTextbox(self):
+        return SimpleNamespace(text=lambda: "")
 
     @cached_property
     def plot_launches(self):

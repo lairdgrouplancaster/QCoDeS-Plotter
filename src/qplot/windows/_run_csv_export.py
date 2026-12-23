@@ -9,7 +9,6 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.file_identity import logical_database_path
 from qplot.datahandling.readonly import DatabaseInstanceChangedError
-from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 from qplot.diagnostics import log_exception
 
 from ._csv_batch_review import CsvFilenameReview
@@ -32,8 +31,7 @@ def run_export_request(window):
     if run_id is None:
         window.show_status("Select or enter a Run ID before exporting.", 5000)
         return None
-    reload_if_changed = getattr(window, "_reload_if_database_instance_changed", None)
-    if callable(reload_if_changed) and reload_if_changed(database_path):
+    if window.reload_if_database_instance_changed(database_path):
         window.show_status("Database was replaced; reloading before export.", 5000)
         return None
     metadata = window.RunList.metadata_for_id(run_id)
@@ -68,9 +66,9 @@ def _writer_for(window, key, selector):
     from qplot.datahandling.csv_export import export_raw_csv
 
     service = None
-    if getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-        service = window.committed_reader
-        if service is None or service.database_instance.identity != key.database_identity:
+    if window.trusted_live:
+        service = window.active_trusted_service_for_instance(key.database_instance)
+        if service is None:
             raise RuntimeError("The live reader for this export is no longer available.")
     return partial(
         export_raw_csv, database_path=key.database_path, guid=key.guid,
@@ -87,7 +85,7 @@ def queue_raw_export(window, key, selector, *, run_id=None, destination=None, ba
         return None
     if run_id is None:
         run_id = window.RunList.run_id_for_guid(key.guid)
-    generation = getattr(window, "_database_load_generation", None)
+    generation = window.database_load_generation
     try:
         if destination is None:
             name = window._default_run_csv_export_filename(
@@ -96,7 +94,7 @@ def queue_raw_export(window, key, selector, *, run_id=None, destination=None, ba
             destination = window._choose_csv_export_filename(name)
         if destination is None:
             return None
-        if (generation != getattr(window, "_database_load_generation", None)
+        if (generation != window.database_load_generation
                 or logical_database_path(window.fileTextbox.text()) != key.database_path):
             window.show_status("CSV export cancelled because the selected database changed.", 5000)
             return None
@@ -107,7 +105,7 @@ def queue_raw_export(window, key, selector, *, run_id=None, destination=None, ba
         write_raw = _writer_for(window, key, selector)
 
         def validate():
-            if generation != getattr(window, "_database_load_generation", None):
+            if generation != window.database_load_generation:
                 raise InterruptedError("The database view changed during export.")
             window._require_run_csv_source_current(key)
 
@@ -222,7 +220,7 @@ def export_selected_runs(window):
         return
     if not window.run_action_allowed(operation="exporting selected runs"):
         return
-    generation = getattr(window, "_database_load_generation", None)
+    generation = window.database_load_generation
     requests = []
     common = None
     for run_id in selected:
@@ -256,7 +254,7 @@ def export_selected_previews(window, targets):
     """Export a captured thumbnail group, one raw measurement per file."""
     if not window.run_action_allowed(operation="exporting selected thumbnails"):
         return
-    generation = getattr(window, "_database_load_generation", None)
+    generation = window.database_load_generation
     requests = []
     seen = set()
     for guid, parameter in tuple(targets):
@@ -284,7 +282,7 @@ def _queue_csv_batch(window, requests, folder, generation, *, name_measurements=
     """Approve every exact output and bind every source before queuing work."""
     proposed = []
     try:
-        if generation != getattr(window, "_database_load_generation", None):
+        if generation != window.database_load_generation:
             window.show_status("Batch CSV export cancelled because the database changed.", 5000)
             return
         for key, run_id, selector in requests:
@@ -308,7 +306,7 @@ def _queue_csv_batch(window, requests, folder, generation, *, name_measurements=
             planned = [(*requests[row], target) for row, target in review.approved]
         finally:
             review.deleteLater()
-        if generation != getattr(window, "_database_load_generation", None):
+        if generation != window.database_load_generation:
             window.show_status("Batch CSV export cancelled because the database changed.", 5000)
             return
         # Bind every source before queuing any output. A failure in preparation

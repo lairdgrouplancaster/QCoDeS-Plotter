@@ -104,7 +104,7 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_auto_plot.py": {
-    "foreign-private-access": 2
+    "foreign-private-access": 1
   },
   "src/qplot/windows/_axis_ticks.py": {
     "foreign-private-access": 7
@@ -121,7 +121,6 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_database_actions.py": {
-    "foreign-private-access": 1,
     "self-getattr-default": 24,
     "self-hasattr": 5
   },
@@ -132,10 +131,10 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_database_export.py": {
-    "foreign-private-access": 5
+    "foreign-private-access": 3
   },
   "src/qplot/windows/_database_load_publication.py": {
-    "foreign-private-access": 13
+    "foreign-private-access": 12
   },
   "src/qplot/windows/_database_load_ui.py": {
     "foreign-private-access": 14
@@ -219,7 +218,7 @@
   },
   "src/qplot/windows/_plot_actions.py": {
     "foreign-private-access": 33,
-    "self-getattr-default": 29
+    "self-getattr-default": 20
   },
   "src/qplot/windows/_plot_annotation.py": {
     "foreign-private-access": 1,
@@ -286,11 +285,11 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_run_controls.py": {
-    "self-getattr-default": 21,
+    "self-getattr-default": 19,
     "self-hasattr": 2
   },
   "src/qplot/windows/_run_csv_export.py": {
-    "foreign-private-access": 22
+    "foreign-private-access": 13
   },
   "src/qplot/windows/_shared_refresh.py": {
     "foreign-private-access": 1
@@ -305,7 +304,7 @@
     "foreign-private-access": 4
   },
   "src/qplot/windows/_statistics_task.py": {
-    "foreign-private-access": 9
+    "foreign-private-access": 7
   },
   "src/qplot/windows/_subplots/subplot1d.py": {
     "foreign-private-access": 7
@@ -333,7 +332,7 @@
     "self-dict-get": 4
   },
   "src/qplot/windows/_widgets/_preview_selection.py": {
-    "foreign-private-access": 13
+    "foreign-private-access": 12
   },
   "src/qplot/windows/_widgets/_preview_ui.py": {
     "foreign-private-access": 7
@@ -345,7 +344,7 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_widgets/treeWidgets.py": {
-    "foreign-private-access": 5
+    "foreign-private-access": 1
   },
   "src/qplot/windows/_window_controls.py": {
     "foreign-private-access": 12
@@ -383,7 +382,7 @@
     "test-private-write": 1
   },
   "tests/_shutdown_harness.py": {
-    "test-private-default-lookup": 3,
+    "test-private-default-lookup": 2,
     "test-private-write": 2
   },
   "tests/configuration/test_config.py": {
@@ -719,7 +718,7 @@
   },
   "tests/windows/test_plot_integration.py": {
     "test-private-default-lookup": 2,
-    "test-private-monkeypatch": 5,
+    "test-private-monkeypatch": 4,
     "test-private-write": 5
   },
   "tests/windows/test_plot_lifetime.py": {
@@ -738,7 +737,7 @@
     "test-private-monkeypatch": 2
   },
   "tests/windows/test_plot_sidecar_binding.py": {
-    "test-private-monkeypatch": 6,
+    "test-private-monkeypatch": 5,
     "test-private-write": 39
   },
   "tests/windows/test_plot_title.py": {
@@ -757,7 +756,7 @@
     "test-private-default-lookup": 1
   },
   "tests/windows/test_refresh_lifecycle.py": {
-    "test-private-write": 10
+    "test-private-write": 7
   },
   "tests/windows/test_run_csv_batch.py": {
     "test-private-default-lookup": 2,
@@ -807,7 +806,7 @@
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_trusted_live_ui.py": {
-    "test-private-monkeypatch": 8,
+    "test-private-monkeypatch": 7,
     "test-private-write": 8
   },
   "tests/windows/test_trusted_plot_launch.py": {

@@ -72,7 +72,7 @@ class _RefreshHarness(RunActionHost, RunControlsMixin, qtw.QMainWindow):
         super().__init__()
         self.config = _Config()
         self.monitor = QtCore.QTimer(self)
-        self._database_load_generation = 0
+        self.database_load_generation = 0
         self._database_load_active = False
         self._loaded_database_instance = None
         self.automatic_refreshes = []
@@ -241,16 +241,16 @@ class RefreshTimerLifecycleTestCase(unittest.TestCase):
             self.assertEqual(self.window.automatic_refreshes, [])
 
             self.window._loaded_database_instance = instance_a
-            self.window._database_load_generation += 1
+            self.window.database_load_generation += 1
             self.window._apply_refresh_interval(0.1)
             self.window._loaded_database_instance = database_instance(source_b)
-            self.window._database_load_generation += 1
+            self.window.database_load_generation += 1
             self.window.monitor.timeout.emit()
             self.assertEqual(self.window.automatic_refreshes, [])
             self.assertFalse(self.window.monitor.isActive())
 
             self.window._loaded_database_instance = instance_a
-            self.window._database_load_generation += 1
+            self.window.database_load_generation += 1
             self.window._apply_refresh_interval(0.1)
             self.window.shutdown_automatic_refresh()
             self.window.monitor.timeout.emit()

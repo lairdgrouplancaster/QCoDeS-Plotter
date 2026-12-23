@@ -32,7 +32,7 @@ class LoadObservations(AvailabilityRecorder):
 
     from qplot.windows._database_actions import DatabaseActionsMixin as _Actions
 
-    _database_load_generation = _Actions._database_load_generation
+    database_load_generation = _Actions.database_load_generation
     _database_load_active = _Actions._database_load_active
     _database_load_state = _Actions._database_load_state
     _database_load_worker = _Actions._database_load_worker

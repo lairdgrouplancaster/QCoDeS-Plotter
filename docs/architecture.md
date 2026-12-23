@@ -303,6 +303,11 @@ operations where a pending load alone need not prevent access. Controls,
 shortcuts, deferred launches and export submissions use the same admission
 decision. Approval dialogs can change the active source, so export repeats
 admission after the dialog and retains independent source validation.
+Capture `database_load_generation` for current-view actions. Check it after
+callbacks, including in snapshot mode where two views can both have no live
+reader. Use `active_trusted_service_for_instance` for reader eligibility and
+`reload_if_database_instance_changed` for a changed source. Neither replaces
+the plot or export checks on the original sidecar observations.
 `sync_database_actions` supplies read and generation decisions to
 `RunControlsMixin.apply_database_availability`. Only the controls combine
 those decisions with the current target to enable buttons and commands.

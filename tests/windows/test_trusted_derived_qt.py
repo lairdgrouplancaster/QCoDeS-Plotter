@@ -1401,7 +1401,7 @@ def test_fast_baseline_commits_before_bridge_start_and_legacy_enrichment() -> No
         ),
     ):
         assert harness.load_file(second.logical_path)
-        generation = harness._database_load_generation
+        generation = harness.database_load_generation
         new_service.accepted = True
         runs = {9: {"guid": "guid-b", "run_timestamp": 9.0}}
         harness.database_load_finished(

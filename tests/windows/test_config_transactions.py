@@ -67,7 +67,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
                     (),
                     {"identity": (1, 1)},
                 )()
-                self._database_load_generation = 0
+                self.database_load_generation = 0
                 self.errors = []
                 self.empty_state_syncs = 0
 

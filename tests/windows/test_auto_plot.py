@@ -45,7 +45,9 @@ class Service:
 
 
 class Window(QtCore.QObject):
-    _database_access_mode = "trusted_live"
+    trusted_live = True
+    database_load_generation = 0
+    auto_plot_queue = None
     shutdown_started = False
 
     def run_action_allowed(self, *, notify):
@@ -59,11 +61,18 @@ class Window(QtCore.QObject):
         self.checked = True
         self.current = True
         self.metadata = {}
-        self.RunList = SimpleNamespace(all_run_metadata=lambda: self.metadata,
-                                       metadata_for_id=lambda run_id: self.metadata.get(run_id, {}))
+        self.RunList = SimpleNamespace(
+            metadata_for_guid=lambda guid: next(
+                (row for row in self.metadata.values() if row["guid"] == guid), {},
+            ),
+            metadata_for_id=lambda run_id: self.metadata.get(run_id, {}),
+        )
         self.autoPlotBox = SimpleNamespace(isChecked=lambda: self.checked)
         self.opened = []
         self.statuses = []
+
+    def active_trusted_service_for_instance(self):
+        return self.committed_reader
 
     def _current_dataset_key(self, guid):
         return DatasetKey("synthetic.db", guid)
@@ -98,11 +107,12 @@ def test_batch_exceeds_manual_request_cap_and_survives_refresh_selection(window)
     guids = [f"guid-{index}" for index in range(40)]
     enqueue_auto_plot(window, guids)
     queue = window.auto_plot_queue
-    for index, _guid in enumerate(guids):
+    assert any(timer.isActive() for timer in queue.findChildren(QtCore.QTimer))
+    for index, guid in enumerate(guids):
         queue.poll()
         assert len(window.committed_reader.requests) == index + 1
-        seed_run_selection(window, run_id=index)  # Unrelated selection and refresh epochs.
-        window.refresh_generation = index
+        seed_run_selection(window, run_id=index)
+        update_auto_plot(window, {index: {"guid": guid}})
         enqueue_auto_plot(window, guids)
         window.committed_reader.requests[-1].done = True
         queue.poll()
@@ -110,6 +120,7 @@ def test_batch_exceeds_manual_request_cap_and_survives_refresh_selection(window)
     enqueue_auto_plot(window, guids)  # Replay, even after a plot was closed.
     queue.poll()
     assert not queue.pending
+    assert not any(timer.isActive() for timer in queue.findChildren(QtCore.QTimer))
     assert all(window.plot_launches.dataset(DatasetKey("synthetic.db", guid)) is None for guid in guids)
 
 
@@ -133,6 +144,7 @@ def test_cancellation_discards_pending_and_completed_unpublished_work(window, in
     queue.poll()
     assert request.cancelled
     assert not queue.pending
+    assert not any(timer.isActive() for timer in queue.findChildren(QtCore.QTimer))
     assert not window.opened
 
 
@@ -206,3 +218,24 @@ def test_stale_callback_does_not_cancel_a_new_auto_plot_session(window):
     assert window.auto_plot_queue is new_queue
     finish_one(window, new_queue)
     assert window.opened == ["two"]
+
+
+@pytest.mark.parametrize("retire", ["disable", "close-all", "switch"])
+def test_snapshot_batch_stops_after_nested_retirement(monkeypatch, retire):
+    class SnapshotWindow(Window):
+        trusted_live = False
+
+    window = SnapshotWindow()
+
+    def open_plot(guid):
+        window.opened.append(guid)
+        if retire == "disable":
+            window.checked = False
+        elif retire == "close-all":
+            window.plot_launches.cancel()
+        else:
+            window.database_load_generation += 1
+
+    monkeypatch.setattr(window, "openPlot", open_plot)
+    enqueue_auto_plot(window, ["one", "two"])
+    assert window.opened == ["one"]

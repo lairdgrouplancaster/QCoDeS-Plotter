@@ -89,7 +89,7 @@ class DatabaseLoadPublication:
         window = self.window
         return bool(
             window._database_load_publication_active
-            and self.generation == window._database_load_generation
+            and self.generation == window.database_load_generation
             and not getattr(window, "_shutdown_started", False)
             and not getattr(window, "_shutdown_ready", False)
         )

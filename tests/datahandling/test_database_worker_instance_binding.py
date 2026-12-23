@@ -1078,7 +1078,7 @@ def test_load_instance_error_invalidates_generation_and_uses_replacement_reload(
         DatabaseInstanceChangedError("injected ABA mismatch"),
     )
 
-    assert harness._database_load_generation == 91
+    assert harness.database_load_generation == 91
     assert not harness._database_load_active
     assert harness._database_load_state is None
     assert harness._database_load_worker is None
