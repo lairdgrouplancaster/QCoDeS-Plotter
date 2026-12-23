@@ -41,6 +41,11 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         super().initMenu()
 
     def bind_appearance_dialog(self, dialog: PlotAppearanceDialog | None) -> None:
+        if dialog is None:
+            if self._axis_scale_dialog is self._plot_appearance_dialog:
+                self._axis_scale_dialog = None
+            if self.colorbar_scale_dialog is self._plot_appearance_dialog:
+                self.colorbar_scale_dialog = None
         self._plot_appearance_dialog = dialog
         self._trace_appearance_dialog = dialog
         self._heatmap_appearance_dialog = dialog
@@ -97,7 +102,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     def is_primary(self, kind: str, key: Any) -> bool:
         if kind == "trace":
             line = self.__dict__.get("line")
-            return line is not None and self.__dict__.get("lines", {}).get(key) is line
+            return line is not None and self.lines.get(key) is line
         return self.__dict__.get("heatmaps", {}).get(key) is self
 
     def plot_source(self, kind: str, key: Any) -> Any:

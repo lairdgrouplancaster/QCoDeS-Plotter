@@ -1814,6 +1814,17 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         tabs.currentChanged.connect(self._axis_scale_choice_changed)
         return editor
 
+    def attach_axis_editor(self, dialog: qtw.QDialog, page: qtw.QScrollArea) -> tuple[_AxisName, ...]:
+        """Host the plot's axis controls and report the axes participating in the edit."""
+        editor = self._axis_scale_editor
+        if editor is None:
+            editor = self._create_axis_scale_editor()
+        if page.widget() is not editor:
+            page.setWidget(editor)
+        self._axis_scale_dialog = dialog
+        self._sync_axis_scale_choices()
+        return tuple(axis for axis in self._axis_scale_controls if self._axis_scale_axis_is_used(axis))
+
     def _create_axis_scale_dialog(self) -> qtw.QDialog:
         """Standalone axis editor for windows without dataset controls."""
         dialog = qtw.QDialog(self)

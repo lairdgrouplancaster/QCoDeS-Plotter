@@ -55,16 +55,13 @@ def source_promotion_operation_error(
     """A line's Y-only operations cannot be preserved on its displayed X axis."""
     if source.operation_kind != "plot1d" or axis_order != ("y", "x"):
         return None
-    operations = source.oper_widget.list_order
-    if any(not operations.item(index).isHidden() for index in range(operations.count())):
+    if source.oper_widget.has_enabled_operations():
         return (
             "Swap this plot's X/Y axes before removing its primary dataset; "
             "the remaining transposed trace has data operations that must keep "
             "their original axis."
         )
     return None
-
-
 
 
 def _copy_window_layout(owner: Any, replacement: Any) -> None:

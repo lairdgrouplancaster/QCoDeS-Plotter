@@ -200,17 +200,10 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
     def _activate_settings_page(self, index):
         owner = self.owner
         if index == 1:
-            editor = owner.__dict__.get("_axis_scale_editor")
-            if editor is None:
-                editor = owner._create_axis_scale_editor()
-            if self.axes_page.widget() is not editor:
-                self.axes_page.setWidget(editor)
-            owner._axis_scale_dialog = self
-            owner._sync_axis_scale_choices()
+            axes = owner.attach_axis_editor(self, self.axes_page)
             if self.axis_edits is not None:
-                for axis in owner._axis_scale_controls:
-                    if owner._axis_scale_axis_is_used(axis):
-                        self.axis_edits.remember(owner, axis)
+                for axis in axes:
+                    self.axis_edits.remember(owner, axis)
         elif index == 2:
             controls = owner.__dict__.get("colorbar_scale_controls")
             if controls is not None:
@@ -434,13 +427,11 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         if owner is not self.owner:
             self.owner.windowTitleChanged.disconnect(self._set_plot_title)
             owner.windowTitleChanged.connect(self._set_plot_title)
-            for page, attr in ((self.axes_page, "_axis_scale_dialog"), (self.colour_page, "colorbar_scale_dialog")):
+            for page in (self.axes_page, self.colour_page):
                 content = page.takeWidget()
                 if content is not None:
                     content.setParent(self.owner)
                     content.hide()
-                if self.owner.__dict__.get(attr) is self:
-                    self.owner.__dict__[attr] = None
             self.owner.bind_appearance_dialog(None)
         self.owner = owner
         self.heatmap_controls.owner = owner

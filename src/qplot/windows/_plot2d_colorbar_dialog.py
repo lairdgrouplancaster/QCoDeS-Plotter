@@ -22,7 +22,6 @@ if TYPE_CHECKING:
         colorbar_copy_auto_limits_button: qtw.QPushButton
         colorbar_scale_action: QtGui.QAction
         colorbar_scale_controls: qtw.QWidget
-        colorbar_scale_dialog: qtw.QDialog
         _colour_range_state: RangeState
         colorbar_quantity: qtw.QLabel
 
@@ -45,6 +44,8 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
     Dialog and table controls for heatmap color-scale configuration.
 
     """
+
+    colorbar_scale_dialog: qtw.QDialog | None = None
 
     def _init_colorbar_scale_controls(self):
         """Build the shared range editor and the colour-map chooser."""
@@ -251,7 +252,7 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
             return
 
         self._sync_colorbar_scale_controls()
-        dialog = getattr(self, "colorbar_scale_dialog", None)
+        dialog = self.colorbar_scale_dialog
         if dialog is None:
             dialog = qtw.QDialog(cast(qtw.QWidget, self))
             dialog.setWindowTitle("Colour scale")
