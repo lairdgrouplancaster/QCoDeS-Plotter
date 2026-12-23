@@ -946,6 +946,9 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         target = self._axis_scale_viewbox(axis).linkedView(number)
         if target is None:
             return self._paused_axis_links.get(axis)
+        return self._link_for_view(axis, target)
+
+    def _link_for_view(self, axis: AxisName, target: pg.ViewBox) -> RangeLink:
         widget = target.getViewWidget()
         owner = widget.window() if widget is not None else None
         if isinstance(owner, PlotAxisScalingMixin):
@@ -963,7 +966,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         endpoint = link.endpoint() if link is not None else None
         if link is not None and endpoint is not None:
             target, target_axis = endpoint
-            if self._axis_scale_axis_number(target_axis) != number:
+            # Native links copy view coordinates, which are log10 values on
+            # logarithmic axes. They are meaningful only in matching scales.
+            if (self._axis_scale_axis_number(target_axis) != number
+                    or target.state["logMode"][number] != self._axis_scale_log_mode(axis)):
                 paused[axis] = link
                 target = None
         if view.linkedView(number) is not target:
@@ -1231,7 +1237,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 label += f" · {_axis_quantity_text(window.plot, target_axis)}"
             ui.linkCombo.addItem(label, paused)
             index = ui.linkCombo.count() - 1
-            tooltip = f"{label}\nThe link resumes when both axes have the same orientation. Choose None to remove it."
+            tooltip = (f"{label}\nThe link resumes when the axes have the same orientation "
+                       "and are both linear or both logarithmic. Choose None to remove it.")
             ui.linkCombo.setItemData(index, tooltip, QtCore.Qt.ItemDataRole.ToolTipRole)
         ui.linkCombo.setToolTip(tooltip)
         ui.linkCombo.setCurrentIndex(max(index, 0))
@@ -1656,20 +1663,17 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     def _axis_scale_link_changed(self, axis: AxisName) -> None:
         ui = self._axis_scale_controls[axis]
-        viewbox = self._axis_scale_viewbox(axis)
         target = ui.linkCombo.currentData() or None
         if isinstance(target, RangeLink):
             return
-        self._paused_axis_links.pop(axis, None)
+        if isinstance(target, str):
+            target = pg.ViewBox.NamedViews.get(target)
         if isinstance(target, ReferenceType):
             target = target()
             if target is None or sip.isdeleted(target):
                 self._sync_axis_scale_controls(axis)
                 return
-        if self._axis_scale_dimension(axis) == "x":
-            viewbox.setXLink(target)
-        else:
-            viewbox.setYLink(target)
+        self.resume_axis_link(axis, self._link_for_view(axis, target) if target is not None else None)
 
     def _axis_scale_visible_only_toggled(self, axis: AxisName, checked: bool) -> None:
         viewbox = self._axis_scale_viewbox(axis)
@@ -1754,6 +1758,15 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self._view_range_changed_programmatically()
 
     def _set_axis_log_mode(self, axis: AxisName, checked: bool) -> None:
+        link = self._range_link(axis)
+        with self.pause_following_range_links():
+            self.pause_axis_link(axis)
+            try:
+                self._map_axis_scale(axis, checked)
+            finally:
+                self.resume_axis_link(axis, link)
+
+    def _map_axis_scale(self, axis: AxisName, checked: bool) -> None:
         self.plot.getAxis(AXIS_BY_NAME[axis].side).setLogMode(checked)
         if axis in ("x", "y"):
             control_name = "logXCheck" if axis == "x" else "logYCheck"

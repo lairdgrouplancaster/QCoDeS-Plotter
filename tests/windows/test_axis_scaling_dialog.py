@@ -332,6 +332,48 @@ def test_cancel_reverts_only_previewed_linked_ranges(dialog_plot, link):
         assert plot.vb.viewRange()[0] == pytest.approx(before)
 
 
+@pytest.mark.parametrize("dialog_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("change_first", ["leader", "follower", "before-link"])
+def test_link_pauses_between_linear_and_logarithmic_scales(dialog_plot, change_first):
+    main, leader, app, guids = dialog_plot
+    main.openPlot(guid=guids[1])
+    wait_for(lambda: len(main.windows) == 2 and not main.windows[-1].worker.running)
+    follower = main.windows[-1]
+
+    def editor(plot):
+        plot.open_axis_scale_dialog("x")
+        app.processEvents()
+        dialog = next(w for w in app.topLevelWidgets() if isinstance(w, qtw.QDialog)
+                      and w.isVisible() and w.findChild(qtw.QCheckBox, "axisScaleLogCheck"))
+        log = next(c for c in dialog.findChildren(qtw.QCheckBox, "axisScaleLogCheck") if c.isVisible())
+        combo = next(c for c in dialog.findChildren(qtw.QComboBox)
+                     if c.isVisible() and c.accessibleName() == "Link range to")
+        return dialog, log, combo
+
+    def toggle(plot):
+        dialog, log, _ = editor(plot)
+        log.click()
+        dialog.accept()
+        app.processEvents()
+
+    if change_first == "before-link":
+        toggle(leader)
+    dialog, _, combo = editor(follower)
+    combo.setCurrentIndex(combo.findData(ref(leader.vb)))
+    dialog.accept()
+    if change_first != "before-link":
+        assert follower.vb.linkedView(0) is leader.vb
+        toggle(follower if change_first == "follower" else leader)
+    assert follower.vb.linkedView(0) is None
+    assert "Paused" in combo.currentText()
+    before = tuple(follower.vb.viewRange()[0])
+    leader.vb.setXRange(0.1, 0.4, padding=0)
+    assert tuple(follower.vb.viewRange()[0]) == before
+    toggle(leader if change_first == "follower" else follower)
+    assert follower.vb.linkedView(0) is leader.vb
+    assert "Paused" not in combo.currentText()
+
+
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
 def test_range_link_tracks_both_plots_through_swaps(mixed_plot):
     main, target, runs = mixed_plot
