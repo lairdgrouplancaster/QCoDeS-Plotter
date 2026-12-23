@@ -373,8 +373,6 @@ class plotWidget(
         self._plot_source_info = (
             dataset_key.database_path, self.ds.run_id, param.label or param.name,
         )
-        self._qplot_display_synchronized = False
-        self._qplot_display_uses_direct_sql = False
         self.name = str(self)
         self.label = f"ID:{self.ds.run_id} {self.param.name}"
         self._trace_key = TraceKey(self._dataset_key, self.param.name)
@@ -1769,8 +1767,7 @@ class plotWidget(
         self.visible = False
         self._closed = True
         if self.__dict__.get("_merged_trace_users", 0) <= 0:
-            self.monitor.stop()
-            self._cancel_plot_refresh()
+            self.cancel_plot_refresh()
         overlay = self.__dict__.get("plot_state_overlay")
         if overlay is not None:
             overlay.hide()

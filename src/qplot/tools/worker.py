@@ -498,7 +498,7 @@ class loader(QtCore.QRunnable):
         with self._publication_lock:
             if finished and self._cancelled.is_set():
                 finished = False
-                self.running = False
+                retire_plot_worker(self)
             self.result = result if finished else None
             try:
                 self.emitter.finished.emit(finished)
@@ -512,7 +512,7 @@ class loader(QtCore.QRunnable):
 
 
     def _finish_cancelled(self) -> None:
-        self.running = False
+        retire_plot_worker(self)
         self._emit_finished(False)
 
 
@@ -1535,6 +1535,15 @@ class loader(QtCore.QRunnable):
 
 
         
+def retire_plot_worker(worker: loader) -> None:
+    """End the running observation after GUI publication or standalone cancellation.
+
+    A completed result can still be awaiting delivery or rendering. Consumers
+    use the refresh session for admission and the publication for acceptance.
+    """
+    worker.running = False
+
+
 class _emitter(QtCore.QObject):
     """
     QRunnable cannot emit signals, use of QObject can

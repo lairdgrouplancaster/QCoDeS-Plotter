@@ -329,8 +329,14 @@ precision preference.
 `windows/_plot_refresh_controller.py` owns plot-refresh sessions, worker startup,
 cancellation and coalesced refresh requests. Its typed `PlotRefreshHost` interface
 is implemented by `_plot_refresh_ui.py`, which constructs workers, binds Qt
-signals to GUI-thread receivers and manages status feedback. Worker and pending
-request observations on the window are read-only. Construction, configuration,
+signals to GUI-thread receivers and manages status feedback. The controller
+admits one session at a time. The session owns the worker, a single phase
+(starting, submitted, publishing or retired) and any completion received
+before submission returns. The generation fence decides which session may
+publish. A cancelled or replaced job still releases its registration when its
+callback arrives. Retirement is idempotent, including when cancellation itself
+calls back. Worker and pending request observations on the window are
+read-only. Construction, configuration,
 signal connection, loading feedback and submission failures retire the failed
 job without replacing the displayed data. This includes a rejected trusted
 read request and a pool rejection after the trusted read finishes.
@@ -360,6 +366,13 @@ refresh usable while overlays retain it; final consumer release and shutdown
 cancel through the controller. Pool-registration cleanup also survives window
 destruction.
 
+`tools/worker.py` owns the `running` observation. A standalone cancellation
+can end it on the worker thread before the Qt callback. On a successful load
+the Qt adapter retires it after publication. Neither case determines when
+queued work may start. That decision uses the controller's current session.
+The direct `refreshPlot` entry point also retires through the controller,
+without waiting for a Qt callback.
+
 `windows/_plot_refresh.py` retains window lifetime and source identity checks
 and Qt presentation. A pre-render `RefreshSkipped` restores the previous display
 and owned cache entries without pausing updates. A competing cache publication
@@ -369,7 +382,17 @@ source are still current. Numerical processing remains in
 `tools/plot_processing.py` and database acquisition stays in the worker.
 
 `windows/_plot_publication.py` owns the current `RefreshPublication`, its
-generation and explicit terminal outcome. The `DisplaySamples` record installs
+generation and explicit terminal outcome. Its `DisplaySync` observation
+distinguishes a pending display, a completed parameter cache and a completed
+direct SQL read. A completed measurement must have a synchronised parameter
+cache both before drawing and at commit, unless the read bypasses that cache.
+Only a committed display publishes this observation, after the dependent
+views have finished. An invalid heatmap geometry remains retryable. Supported
+empty results and deliberate range or precision warnings can settle normally.
+Rejection follows the generation, cancellation and source checks, so a worker
+does not carry GUI acceptance flags.
+
+The `DisplaySamples` record installs
 the worker's axes, grid, parameters and complex samples. Its `PlotSnapshot`
 subclass also captures progress fields whose updates occur at separate points
 during publication. The same typed fields drive capture and installation,
@@ -423,8 +446,10 @@ including preparation, labels and final dependent-view updates. Worker result
 data and completion signals remain separate from publication ownership.
 
 `_plot_lifetime.py` retires the native Qt window after close, once its last
-overlay/cut consumer and refresh callbacks have finished. Disposal is deferred
-past in-progress startup and publication, including nested Qt event loops.
+overlay/cut consumer and refresh callbacks have finished. The window's
+`refresh_blocks_retirement` property combines session and Qt callback lifetimes
+through the refresh controller. Disposal waits for startup and publication to
+unwind, including nested Qt event loops.
 Closed retained sources stay usable; final consumer release requests retirement
 again. Refresh timers are children of their plot windows. This releases native
 widgets and their signal closures during repeated opening and closing, rather
@@ -451,8 +476,11 @@ infer sampling or interpolation, and a cropped view alone is not evidence of
 reduced resolution. Full-resolution volume planes and frozen slices retain their
 explicit resolution status.
 
-`windows/_heatmap_resolution_state.py` stages the report with its
-`RefreshPublication`. Only a committed result replaces the accepted explanation;
+`windows/_heatmap_resolution_state.py` uses `StagedDisplay` to stage the
+report with its `RefreshPublication`. The viewport and report share
+`CLEARED_HEATMAP_OUTCOMES` to handle a cleared image. Volume and cut records
+retain their accepted samples on rollback because those renderers can restore
+the previous display. Only a committed result replaces the accepted explanation;
 a cleared failed display or retired source has no warning. Nested publications
 cannot overwrite a newer report. `_heatmap_resolution_ui.py` owns the warning
 button and dialogue. Reports settle for hidden sources too, releasing completed
@@ -578,8 +606,11 @@ cleanup.
 
 `src/qplot/windows/_source_consumer.py` owns each secondary trace or heatmap's
 shared source-consumer registration and hidden-source interval connection.
-Release is idempotent. The line and heatmap owners retain their distinct final
-monitor, reload-timer, and worker-cancellation policies.
+Release is idempotent. The line and heatmap owners decide when their final
+consumer should stop refreshing. The registration then asks the source's
+`cancel_plot_refresh` to stop its monitor once, reset dependent timers and
+fence the worker. Heatmaps also cancel a standalone worker when the source has
+no refresh controller.
 
 `src/qplot/windows/_plot2d_colorbar.py` contains the heatmap colour bar mixin. It
 owns colour autoscaling, colour bar interaction handlers, and colour-map selection

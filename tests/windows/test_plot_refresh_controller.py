@@ -40,6 +40,10 @@ class Host:
         self.allowed = True
         self.required = True
 
+    @property
+    def has_pending_workers(self):
+        return bool(self.registered)
+
     def step(self, name):
         self.hooks.get(name, lambda: None)()
 
@@ -64,6 +68,7 @@ class Host:
         self.submitted.append(worker)
 
     def release_worker(self, worker):
+        worker.running = False
         self.registered.discard(worker)
         self.step("release")
 
@@ -413,3 +418,80 @@ def test_feedback_failure_does_not_escape_startup_or_prevent_retry(job, stage):
     assert not job.controller.busy
     job.host.hooks.clear()
     assert job.start()
+
+
+def test_cancelled_read_cannot_release_a_pending_refresh_before_its_callback(job):
+    assert job.start()
+    previous = job.controller.session
+    job.controller.queue(force=True)
+    # A cancelled reader can finish on its own thread before the Qt callback.
+    previous.worker.running = False
+    job.controller.run_pending()
+    assert job.controller.busy
+    assert job.host.refreshes == []
+    job.controller.finish(previous, False)
+    job.host.callbacks.pop()()
+    assert job.host.refreshes == [True]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_obsolete_completion_retires_the_worker_exactly_once(job, cancel):
+    assert job.start()
+    old = job.controller.session
+    releases = []
+    job.host.hooks["release"] = lambda: releases.append(True)
+    if cancel:
+        job.controller.cancel()
+    assert job.start()
+    job.controller.finish(old, False)
+    job.controller.finish(old, False)
+    assert not old.worker.running
+    assert releases == [True]
+    assert job.controller.busy
+    assert job.host.registered == {job.controller.worker}
+
+
+def test_cancel_after_early_completion_still_retires_the_submitted_worker(job):
+    def complete_then_cancel():
+        job.controller.finish(job.controller.session, True)
+        job.controller.cancel()
+
+    job.host.hooks["submit"] = complete_then_cancel
+    assert not job.start()
+    assert not job.host.publications
+    assert not job.controller.busy
+    assert not job.host.registered
+    assert not job.controller.worker.running
+    assert job.host.cancellations == 1
+
+
+def test_submission_error_inside_publication_cannot_abandon_accepted_result(job):
+    assert job.start()
+    session = job.controller.session
+    job.host.hooks["publish"] = lambda: job.controller.submission_failed(session, RuntimeError())
+    job.controller.finish(session, True)
+    assert job.host.publications == [(session.worker, True)]
+    assert job.host.settlements == [session]
+    assert not job.host.failures
+    assert not job.controller.retry_required
+
+
+def test_cancellation_blocks_retirement_until_startup_or_registered_work_finishes(job):
+    observed = []
+
+    def cancel_during_creation():
+        job.controller.cancel()
+        observed.append(job.controller.blocks_retirement)
+
+    job.host.hooks["create"] = cancel_during_creation
+    assert not job.start()
+    assert observed == [True]
+    assert not job.controller.blocks_retirement
+    job.host.hooks.clear()
+    assert job.start()
+    submitted = job.controller.session
+    job.controller.cancel()
+    assert not job.controller.busy
+    assert job.controller.blocks_retirement
+    job.controller.finish(submitted, False)
+    assert not job.controller.blocks_retirement

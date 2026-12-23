@@ -125,7 +125,7 @@ class ShutdownResources:
                     worker = getattr(window, "worker", None)
                     if worker is not None:
                         workers.add(worker)
-                    cancel_refresh = getattr(window, "_cancel_plot_refresh", None)
+                    cancel_refresh = getattr(window, "cancel_plot_refresh", None)
                     if callable(cancel_refresh):
                         cancel_refresh()
                         if worker is not None:

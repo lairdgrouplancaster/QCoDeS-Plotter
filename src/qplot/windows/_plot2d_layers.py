@@ -480,13 +480,7 @@ class HeatmapLayer:
             and getattr(source, "_closed", False)
             and not getattr(source, "visible", True)
         ):
-            monitor = getattr(source, "monitor", None)
-            if monitor is not None:
-                monitor.stop()
-            cancel_refresh = getattr(source, "_cancel_plot_refresh", None)
-            if callable(cancel_refresh):
-                cancel_refresh()
-            else:
+            if not self._source_consumer.stop_refresh():
                 worker = getattr(source, "worker", None)
                 cancel = getattr(worker, "cancel", None)
                 if bool(getattr(worker, "running", False)) and callable(cancel):

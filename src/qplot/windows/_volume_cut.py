@@ -581,8 +581,7 @@ class VolumeCut(plot1d):
         except (TypeError, RuntimeError):
             pass
         if remaining == 0 and self.source._closed:
-            self.source.monitor.stop()
-            self.source._cancel_plot_refresh()
+            self.source.cancel_plot_refresh()
             self.source._release_volume()
         super().closeEvent(event)
         self.volume = None

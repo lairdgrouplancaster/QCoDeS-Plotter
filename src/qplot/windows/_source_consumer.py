@@ -77,6 +77,17 @@ class SourceConsumerRegistration:
                     self._interval_slot = sync_interval
         return True
 
+    def stop_refresh(self) -> bool:
+        """Stop the source clock and report whether its owner handles cancellation."""
+        cancel = getattr(self.source, "cancel_plot_refresh", None)
+        if callable(cancel):
+            cancel()
+            return True
+        monitor = getattr(self.source, "monitor", None)
+        if monitor is not None:
+            monitor.stop()
+        return False
+
     def release(self) -> int | None:
         """Disconnect once; return remaining consumers, or None if already released."""
         if not self._registered:

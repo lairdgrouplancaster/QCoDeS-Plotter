@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ._fenced_work import DeferredCompletion, WorkFence, quietly, run_startup
 
 if TYPE_CHECKING:
+    from qplot.tools.worker import loader
+
     from ._heatmap_viewport import HeatmapOverview
 
 
@@ -23,19 +26,61 @@ class PlotRefreshRequest:
     automatic: bool = False
 
 
-@dataclass(eq=False)
+class _Phase(Enum):
+    STARTING = auto()
+    SUBMITTED = auto()
+    PUBLISHING = auto()
+    RETIRED = auto()
+
+
+@dataclass(eq=False, slots=True)
 class PlotRefreshSession:
+    """The event sequence for one job, independent of whether it still owns the plot."""
+
     generation: int
-    worker: Any = None
-    active: bool = True
-    starting: bool = True
-    publishing: bool = False
-    completion: DeferredCompletion[bool] = field(default_factory=DeferredCompletion)
-    request: PlotRefreshRequest | None = None
+    request: PlotRefreshRequest
+    _worker: loader | None = field(default=None, init=False)
+    _phase: _Phase = field(default=_Phase.STARTING, init=False)
+    _completion: DeferredCompletion[bool] = field(default_factory=DeferredCompletion, init=False)
+
+    @property
+    def worker(self) -> loader | None:
+        return self._worker
+
+    @property
+    def phase(self) -> _Phase:
+        return self._phase
+
+    @property
+    def in_callback(self) -> bool:
+        return self._phase in (_Phase.STARTING, _Phase.PUBLISHING)
+
+    def create(self, host: PlotRefreshHost) -> None:
+        self._worker = host.create_worker(self.request)
+
+    def submitted(self, deliver: Callable[[bool], None]) -> None:
+        self._phase = _Phase.SUBMITTED
+        self._completion.release(deliver)
+
+    def begin_publication(self, finished: bool) -> bool:
+        if self._phase is _Phase.STARTING:
+            self._completion.hold(finished)
+        if self._phase is not _Phase.SUBMITTED:
+            return False
+        self._phase = _Phase.PUBLISHING
+        return True
+
+    def retire(self) -> bool:
+        if self._phase is _Phase.RETIRED:
+            return False
+        self._phase = _Phase.RETIRED
+        return True
 
 
 class PlotRefreshHost(Protocol):
-    def create_worker(self, request: PlotRefreshRequest) -> Any: ...
+    @property
+    def has_pending_workers(self) -> bool: ...
+    def create_worker(self, request: PlotRefreshRequest) -> loader: ...
     def prepare_worker(self, worker: Any) -> None: ...
     def connect_worker(self, session: PlotRefreshSession) -> None: ...
     def show_loading(self, session: PlotRefreshSession, request: PlotRefreshRequest) -> None: ...
@@ -57,12 +102,20 @@ class PlotRefreshController:
     def __init__(self, host: PlotRefreshHost) -> None:
         self.host = host
         self._fence = WorkFence()
-        self.session: PlotRefreshSession | None = None
+        self._session: PlotRefreshSession | None = None
         # None: no request; False: automatic; True: explicitly forced.
-        self.pending: bool | None = None
+        self._pending: bool | None = None
         self._scheduled: object | None = None
         # Startup and display failures both wait for an explicit retry.
         self._retry_required = False
+
+    @property
+    def session(self) -> PlotRefreshSession | None:
+        return self._session
+
+    @property
+    def pending(self) -> bool | None:
+        return self._pending
 
     @property
     def retry_required(self) -> bool:
@@ -78,31 +131,37 @@ class PlotRefreshController:
 
     @property
     def worker(self) -> Any:
-        return self.session.worker if self.session is not None else None
+        return self._session.worker if self._session is not None else None
+
+    @property
+    def blocks_retirement(self) -> bool:
+        # A cancelled session can still be inside startup or publication.
+        return ((self._session is not None and self._session.in_callback)
+                or self.host.has_pending_workers)
 
     @property
     def busy(self) -> bool:
-        session = self.session
-        return bool(session is not None and session.active and (
-            session.starting or session.publishing or getattr(session.worker, "running", True)
-        ))
+        session = self._session
+        # A cancelled read can have stopped on its worker thread before the
+        # GUI has handled completion. Only the session may release queued work.
+        return session is not None and self.accepts(session)
 
     def current_worker(self, worker: Any) -> bool:
-        return self.session is not None and self.owns(self.session) and self.session.worker is worker
+        return self._session is not None and self.owns(self._session) and self._session.worker is worker
 
     @property
     def scheduled(self) -> bool:
         return self._scheduled is not None
 
     def owns(self, session: PlotRefreshSession) -> bool:
-        return self.session is session and self._fence.current(session.generation)
+        return self._session is session and self._fence.current(session.generation)
 
     def accepts(self, session: PlotRefreshSession) -> bool:
-        return self.owns(session) and session.active
+        return self.owns(session) and session.phase is not _Phase.RETIRED
 
     def publishing(self, worker: Any) -> bool:
-        session = self.session
-        return bool(session is not None and session.worker is worker and session.publishing)
+        session = self._session
+        return bool(session is not None and session.worker is worker and session.phase is _Phase.PUBLISHING)
 
     @staticmethod
     def _cancel(worker: Any) -> None:
@@ -110,19 +169,28 @@ class PlotRefreshController:
         if callable(cancel):
             quietly(cancel, "Plot worker cancellation failed", __name__)
 
+    def _retire(self, session: PlotRefreshSession, *, abandon: bool = False) -> None:
+        if not session.retire():
+            return
+        if abandon:
+            self._cancel(session.worker)
+        self._release(session.worker)
+
     def _release(self, worker: Any) -> None:
+        if worker is None:
+            return
         quietly(
             lambda: self.host.release_worker(worker),
             "Plot worker registration cleanup failed", __name__,
         )
 
-    def _abandon(self, session: PlotRefreshSession) -> None:
-        session.active = False
-        session.starting = False
-        self._cancel(session.worker)
-        if session.worker is not None:
-            session.worker.running = False
-        self._release(session.worker)
+    def finish_direct(self, worker: Any) -> None:
+        """Retire a direct refreshPlot call outside the Qt completion callback."""
+        session = self._session
+        if session is None or session.worker is not worker:
+            self._release(worker)
+        elif session.phase is _Phase.SUBMITTED:
+            self._retire(session)
 
     def _failed(self, error: Exception, *, startup: bool) -> None:
         self._retry_required = True
@@ -133,70 +201,69 @@ class PlotRefreshController:
         )
 
     def _settled(self, session: PlotRefreshSession) -> None:
-        quietly(lambda: self.host.settled(session), "Plot completion feedback failed", __name__)
-
-    def _start_failure(self, session: PlotRefreshSession, error: Exception) -> None:
-        if not self.owns(session):
-            return
-        self._failed(error, startup=True)
         if self.owns(session):
-            self._settled(session)
+            quietly(lambda: self.host.settled(session), "Plot completion feedback failed", __name__)
             if self.owns(session):
                 self.schedule_pending()
 
+    def _start_failure(self, session: PlotRefreshSession, error: Exception) -> None:
+        if self.owns(session):
+            self._failed(error, startup=True)
+            self._settled(session)
+
     def submission_failed(self, session: PlotRefreshSession, error: Exception) -> None:
         """Retire a trusted worker rejected by its pool after broker capture."""
-        if not self.accepts(session):
-            self._release(session.worker)
+        if session.phase is _Phase.PUBLISHING:
             return
-        self._abandon(session)
+        if not self.accepts(session):
+            self._retire(session)
+            return
+        self._retire(session, abandon=True)
         self._start_failure(session, error)
 
     def start(self, request: PlotRefreshRequest) -> bool:
         # A rejected start must not invalidate the failed job or a queued retry.
         if not self.allows_refresh(automatic=request.automatic):
             return False
-        previous = self.session
+        previous = self._session if self.busy else None
         session = PlotRefreshSession(self._fence.advance(), request=request)
-        self.session = session
+        self._session = session
         self._scheduled = None
         self._retry_required = False
-        if previous is not None and previous.active:
-            previous.active = False
+        if previous is not None:
             self._cancel(previous.worker)
         if not self.accepts(session):
+            self._retire(session)
             return False
-
-        def create() -> None:
-            session.worker = self.host.create_worker(request)
 
         if not run_startup(
             (
-                create,
+                lambda: session.create(self.host),
                 lambda: self.host.prepare_worker(session.worker),
                 lambda: self.host.connect_worker(session),
                 lambda: self.host.show_loading(session, request),
                 lambda: self.host.submit_worker(session.worker),
             ),
             current=lambda: self.accepts(session),
-            abandon=lambda: self._abandon(session),
+            abandon=lambda: self._retire(session, abandon=True),
             failed=lambda error: self._start_failure(session, error),
         ):
             return False
-        session.starting = False
-        if not self.accepts(session):
+        if session.phase is _Phase.RETIRED:
             return False
-        session.completion.release(lambda finished: self.finish(session, finished))
-        return True
+        # A synchronous completion may have been held before cancellation
+        # during submission. Drain it even if another session now owns the UI.
+        accepted = self.accepts(session)
+        session.submitted(lambda finished: self.finish(session, finished))
+        return accepted
 
     def cancel(self) -> None:
-        session = self.session
-        was_active = session is not None and session.active
+        session = self._session
+        was_active = self.busy
         generation = self._fence.advance()
-        self.pending = None
+        self._pending = None
         self._scheduled = None
         if session is not None and was_active:
-            session.active = False
             self._cancel(session.worker)
             # Keep the last worker available to display/export observations.
             # Its eventual completion releases the pool registry entry.
@@ -204,25 +271,23 @@ class PlotRefreshController:
                 self.host.cancelled()
 
     def forget_worker(self) -> None:
-        session = self.session
+        session = self._session
         self.cancel()
-        if self.session is session:
-            self.session = None
+        if self._session is session:
+            self._session = None
 
     def request_cancel(self, worker: Any) -> None:
         """Stop a read while retaining its terminal callback and queued refresh."""
         self._cancel(worker)
 
     def finish(self, session: PlotRefreshSession, finished: bool) -> None:
+        if session.phase in (_Phase.PUBLISHING, _Phase.RETIRED):
+            return
         if not self.accepts(session):
-            self._release(session.worker)
+            self._retire(session)
             return
-        if session.starting:
-            session.completion.hold(finished)
+        if not session.begin_publication(finished):
             return
-        if session.publishing:
-            return
-        session.publishing = True
         try:
             if self.host.can_refresh() and self.accepts(session):
                 self.host.publish(session.worker, finished)
@@ -230,14 +295,8 @@ class PlotRefreshController:
             if self.accepts(session):
                 self._failed(error, startup=False)
         finally:
-            session.publishing = False
-            session.active = False
-            session.worker.running = False
-            self._release(session.worker)
-            if self.owns(session):
-                self._settled(session)
-                if self.owns(session):
-                    self.schedule_pending()
+            self._retire(session)
+            self._settled(session)
 
     def status(self, session: PlotRefreshSession, message: str) -> None:
         if self.accepts(session):
@@ -248,18 +307,18 @@ class PlotRefreshController:
             self.host.error(session.worker, error)
 
     def queue(self, *, force: bool = False) -> None:
-        self.pending = bool(self.pending or force)
+        self._pending = bool(self._pending or force)
 
     def restore_pending(self, pending: bool, force: bool = False) -> None:
-        self.pending = force if pending else None
+        self._pending = force if pending else None
         self._scheduled = None
 
     def discard_automatic(self) -> None:
-        if self.pending is False:
+        if self._pending is False:
             self.restore_pending(False)
 
     def schedule_pending(self) -> None:
-        if self.pending is None or self._scheduled is not None:
+        if self._pending is None or self._scheduled is not None:
             return
         token = object()
         self._scheduled = token
@@ -278,20 +337,20 @@ class PlotRefreshController:
             raise
 
     def run_pending(self) -> None:
-        if self.pending is None:
+        if self._pending is None:
             return
         generation = self.generation
         allowed = self.host.can_refresh()
         if not self._fence.current(generation):
             return
         if not allowed:
-            self.pending = None
+            self._pending = None
             return
         if self.busy:
             # Completion schedules the retained request; never spin a zero timer.
             return
-        force = self.pending
-        self.pending = None
+        force = self._pending
+        self._pending = None
         if not self.allows_refresh(automatic=not force):
             return
         required = force or self.host.refresh_required()

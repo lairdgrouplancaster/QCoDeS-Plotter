@@ -9,7 +9,11 @@ from typing import Protocol
 
 from qplot.tools.heatmap_geometry import full_axis_ranges
 
-from ._plot_publication import PublicationOutcome, RefreshPublication
+from ._plot_publication import (
+    CLEARED_HEATMAP_OUTCOMES,
+    PublicationOutcome,
+    RefreshPublication,
+)
 
 RELOAD_DEBOUNCE_MS = 450
 _MIN_VIEW_FRACTION = 0.95
@@ -125,7 +129,7 @@ class HeatmapViewportController:
         if publication.outcome is PublicationOutcome.COMMITTED:
             self._accepted = state
             self._retry_required = False
-        elif publication.outcome in (PublicationOutcome.RENDER_FAILED, PublicationOutcome.ROLLED_BACK):
+        elif publication.outcome in CLEARED_HEATMAP_OUTCOMES:
             # A cleared renderer needs a retry even if the requested range is
             # identical to the last successful image's range.
             self._retry_required = True

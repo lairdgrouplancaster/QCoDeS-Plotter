@@ -31,7 +31,7 @@ from qplot.windows.plot2d import plot2d
 from tests._plot_results import capture_fake_plot_result
 from tests.support.heatmap_resolution import publish_resolution, set_resolution
 from tests.support.heatmap_viewport import set_viewport, stage_viewport
-from tests.support.plot_refresh import set_plot_worker
+from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 
 
@@ -674,8 +674,6 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         window._dataset_key = dataset_key
         window._dataset_holder = {dataset_key: DatasetHandle(dataset)}
         window.param = type("Param", (), {"name": "signal"})()
-        window._qplot_display_synchronized = False
-        window._qplot_display_uses_direct_sql = False
         window._set_param_axis_labels = lambda: None
         window.show_status = lambda *_args: None
         window.hide_plot_state = lambda: None
@@ -895,7 +893,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         self.assertGreater(window._heatmap_view_reload_timer.starts[0], 0)
         self.assertEqual(loads, [])
 
-        window.worker.running = False
+        window._refresh_controller().finish_direct(window.worker)
         window._reload_visible_heatmap_data()
 
         self.assertEqual(len(loads), 1)
@@ -980,7 +978,7 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
             self.workers.append(worker)
             set_plot_worker(self.cut, worker)
             self.cut.plot_state_overlay.track(worker)
-            self.cut._refresh_worker_will_start(worker)
+            self.cut.refresh_worker_will_start(worker)
 
     def setUp(self):
         self._cuts = []
@@ -1008,8 +1006,7 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
         cut._refresh_controller().restore_pending(False)
         cut._closed = False
         cut._merged_trace_users = 0
-        cut._qplot_display_synchronized = True
-        cut._qplot_display_uses_direct_sql = False
+        seed_cache_display(cut)
         cut._last_error_text = None
         cut.visible = False
 

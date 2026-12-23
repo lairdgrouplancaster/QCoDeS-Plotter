@@ -55,7 +55,7 @@ def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False, shaped=Fa
 
 def idle(plot):
     # A worker can finish before its queued publication callback reaches Qt.
-    wait_for(lambda: not plot._refresh_controller().session.active
+    wait_for(lambda: not plot._refresh_controller().busy
              and not plot._viewport_controller().pending)
 
 

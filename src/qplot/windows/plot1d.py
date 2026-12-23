@@ -255,18 +255,6 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
                         clear_display=clear_display,
                         ):
                     return
-                display_synchronized = self._mark_display_synchronized(
-                    plot_worker,
-                )
-                if (
-                    plot_worker.result.dataset_completed is True
-                    and not display_synchronized
-                ):
-                    return
-                if getattr(plot_worker, "_qplot_source_rejected", False):
-                    clear_display()
-                    return
-                self._commit_refresh_publication(plot_worker, clear_display=clear_display)
                 return
 
             # Main line
@@ -291,10 +279,6 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
                 refresh()
                 if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
                     return
-            self._mark_display_synchronized(plot_worker)
-            if getattr(plot_worker, "_qplot_source_rejected", False):
-                clear_display()
-                return
             self._commit_refresh_publication(plot_worker, preview_ready=True, clear_display=clear_display)
 
 

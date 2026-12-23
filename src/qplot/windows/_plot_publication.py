@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from qplot.datahandling.qcodes_cache import (
     CacheParameterPublicationState,
+    cache_parameter_is_synchronized,
     restore_cache_parameter_publication_state,
     snapshot_cache_parameter_publication_state,
 )
@@ -30,6 +31,25 @@ class PublicationOutcome(Enum):
     ROLLED_BACK = auto()
     RENDER_FAILED = auto()
     DISCARDED = auto()
+
+
+# A heatmap clears its image on either failure. Volume and cut snapshots
+# retain their accepted record on rollback, unless their renderer is cleared.
+CLEARED_HEATMAP_OUTCOMES = frozenset({PublicationOutcome.RENDER_FAILED, PublicationOutcome.ROLLED_BACK})
+
+
+class DisplaySync(Enum):
+    """How the accepted display can establish terminal source completion."""
+
+    PENDING = auto()
+    CACHE = auto()
+    DIRECT_SQL = auto()
+
+    def current(self, cache: Any, parameter_name: str) -> bool:
+        # A direct SQL heatmap deliberately bypasses the parameter cache.
+        return self is DisplaySync.DIRECT_SQL or (
+            self is DisplaySync.CACHE and cache_parameter_is_synchronized(cache, parameter_name)
+        )
 
 
 class Absent(Enum):
@@ -76,8 +96,6 @@ class PlotSnapshot(DisplaySamples):
 
     last_ds_len: int | Absent
     _live: bool | Absent
-    _qplot_display_synchronized: bool | Absent
-    _qplot_display_uses_direct_sql: bool | Absent
 
 
 @dataclass(eq=False)
@@ -90,8 +108,26 @@ class RefreshPublication:
     plot: PlotSnapshot
     published_cache: CacheParameterPublicationState | None = None
     outcome: PublicationOutcome = PublicationOutcome.PENDING
+    _candidate: DisplaySync = DisplaySync.PENDING
     completing: bool = False
     restore_renderer: Callable[[], None] | None = None
+
+    def prepare_display(self, result: PlotLoadResult) -> None:
+        # Observe synchronisation before drawing as well as at commit. A
+        # different plot can update this shared cache during either callback.
+        if result.dataset_completed is True:
+            source = DisplaySync.DIRECT_SQL if result.loaded_from_sql_heatmap else DisplaySync.CACHE
+            if source.current(self.cache, self.parameter_name):
+                self._candidate = source
+
+    def defer_display(self) -> None:
+        """The result was accepted, but unusable geometry still needs a retry."""
+        self._candidate = DisplaySync.PENDING
+
+    def display_at_commit(self) -> DisplaySync:
+        if self._candidate.current(self.cache, self.parameter_name):
+            return self._candidate
+        return DisplaySync.PENDING
 
 
 T = TypeVar("T")
@@ -99,6 +135,8 @@ T = TypeVar("T")
 
 class StagedDisplay(Generic[T]):
     """An immutable candidate becomes exportable only when its publication commits."""
+
+    clear_on = frozenset({PublicationOutcome.RENDER_FAILED})
 
     def __init__(self) -> None:
         self._accepted: T | None = None
@@ -117,7 +155,7 @@ class StagedDisplay(Generic[T]):
                 self._staged = None
                 if publication.outcome is PublicationOutcome.COMMITTED:
                     self._accepted = candidate
-                elif publication.outcome is PublicationOutcome.RENDER_FAILED:
+                elif publication.outcome in self.clear_on:
                     self._accepted = None
 
     @property
@@ -151,8 +189,28 @@ class PlotPublicationOwner:
     """
 
     def __init__(self) -> None:
-        self.generation = 0
-        self.current: RefreshPublication | None = None
+        self._generation = 0
+        self._current: RefreshPublication | None = None
+        self._display = DisplaySync.PENDING
+
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+    @property
+    def current(self) -> RefreshPublication | None:
+        return self._current
+
+    @property
+    def display(self) -> DisplaySync:
+        return self._display
+
+    def await_display(self) -> None:
+        self._display = DisplaySync.PENDING
+
+    def committed(self, publication: RefreshPublication | None) -> bool:
+        return (publication is not None and publication.generation == self.generation
+                and publication.outcome is PublicationOutcome.COMMITTED)
 
     def supersede(self, state: MutableMapping[str, Any]) -> None:
         """Restore accepted buffers before a replacement can observe the candidate.
@@ -181,9 +239,9 @@ class PlotPublicationOwner:
             # Partial test caches cannot receive the shared-cache mutation,
             # but their plot fields still need the same publication lifetime.
             prior_cache = None
-        self.generation += 1
+        self._generation += 1
         publication = RefreshPublication(worker, self.generation, cache, parameter_name, prior_cache, plot)
-        self.current = publication
+        self._current = publication
         return publication
 
     def for_worker(self, worker: Any) -> RefreshPublication | None:
@@ -209,13 +267,14 @@ class PlotPublicationOwner:
         publication = self.for_worker(worker)
         if publication is not None:
             publication.outcome = PublicationOutcome.DISCARDED
-            self.current = None
+            self._current = None
 
     def commit(self, publication: RefreshPublication, current_worker: Any) -> bool:
         if not self.owns(publication, current_worker):
             return False
+        self._display = publication.display_at_commit()
         publication.outcome = PublicationOutcome.COMMITTED
-        self.current = None
+        self._current = None
         return True
 
     def rollback(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any]) -> bool:
@@ -232,7 +291,7 @@ class PlotPublicationOwner:
             )
         publication.plot.install(state)
         publication.outcome = PublicationOutcome.ROLLED_BACK
-        self.current = None
+        self._current = None
         return True
 
     def render_failed(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any]) -> bool:
@@ -240,7 +299,7 @@ class PlotPublicationOwner:
         if publication is None or not self.owns(publication, current_worker):
             return False
         publication.plot.install(state)
-        state["_qplot_display_synchronized"] = False
+        self.await_display()
         publication.outcome = PublicationOutcome.RENDER_FAILED
-        self.current = None
+        self._current = None
         return True

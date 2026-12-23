@@ -77,8 +77,8 @@ def live_view(tmp_path, monkeypatch, rate, *, heatmap=False):
                     def fence_initial_load(plot, _worker):
                         if plot not in window.windows:
                             blockers.append(QtCore.QSignalBlocker(plot.monitor))
-                    launch_patch.setattr(plotWidget, "_refresh_worker_will_start",
-                                         fence_initial_load, raising=False)
+                    launch_patch.setattr(plotWidget, "refresh_worker_will_start",
+                                         fence_initial_load)
                     prior_plot_count = len(window.windows)
                     window.openPlot(guid=saver.dataset.guid, params=[parameters[name]], show=show)
                     wait_for(lambda prior_plot_count=prior_plot_count: len(window.windows) > prior_plot_count)

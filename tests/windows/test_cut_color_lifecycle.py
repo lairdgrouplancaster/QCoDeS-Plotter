@@ -48,7 +48,7 @@ def test_cut_color_before_first_data_and_after_initial_failure_or_empty_result(
     heatmap, monkeypatch, state,
 ):
     window, plot, errors = heatmap
-    original_start = sweeper._refresh_worker_will_start
+    original_start = sweeper.refresh_worker_will_start
     failures = []
 
     def first_result(cut, worker):
@@ -75,7 +75,7 @@ def test_cut_color_before_first_data_and_after_initial_failure_or_empty_result(
 
             monkeypatch.setattr(worker, "_emit_finished", empty_result)
 
-    monkeypatch.setattr(sweeper, "_refresh_worker_will_start", first_result)
+    monkeypatch.setattr(sweeper, "refresh_worker_will_start", first_result)
     monkeypatch.setattr(sweeper, "show_error", lambda self, *args: failures.append(args))
     cut = open_cut(window, plot)
     assert "dataGrid" not in cut.__dict__
@@ -87,7 +87,7 @@ def test_cut_color_before_first_data_and_after_initial_failure_or_empty_result(
     color = choose_color(cut, 1)
     assert not errors
     assert cut.sweep_id not in plot.sweep_lines
-    monkeypatch.setattr(sweeper, "_refresh_worker_will_start", original_start)
+    monkeypatch.setattr(sweeper, "refresh_worker_will_start", original_start)
     if state != "pending":
         cut.refreshWindow(force=True)
     ready(cut)

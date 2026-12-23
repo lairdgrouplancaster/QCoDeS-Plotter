@@ -15,6 +15,7 @@ from qplot.tools.heatmap_resolution import (
     FULL_HEATMAP_POINTS_KEY,
     HEATMAP_GRID_CELLS_KEY,
 )
+from qplot.tools.worker import retire_plot_worker
 
 from ._complex_plots import configured_complex_mode
 from ._plot_refresh_controller import PlotRefreshRequest, PlotRefreshSession
@@ -75,7 +76,7 @@ class PlotRefreshUi:
         finally:
             self._callback_depth -= 1
 
-    def create_worker(self, request: PlotRefreshRequest) -> Any:
+    def create_worker(self, request: PlotRefreshRequest) -> loader:
         window = self.window
         # A replacement can be admitted inside a display callback. Its result
         # may arrive much later, after the older callback has lost ownership.
@@ -110,6 +111,7 @@ class PlotRefreshUi:
 
     def connect_worker(self, session: PlotRefreshSession) -> None:
         worker = session.worker
+        assert worker is not None
         callbacks = _WorkerCallbacks(self, session)
         self._callbacks[id(worker)] = callbacks
         worker.emitter.finished.connect(callbacks.finished)
@@ -134,8 +136,7 @@ class PlotRefreshUi:
         window.show_plot_state(message, kind="loading")
         if not controller.accepts(session):
             return
-        if not getattr(window.ds, "running", False):
-            window._qplot_display_synchronized = False
+        window.refresh_loading()
         overlay = window.__dict__.get("plot_state_overlay")
         if overlay is not None:
             overlay.track(worker)
@@ -143,23 +144,24 @@ class PlotRefreshUi:
             window.show_status(message, 0)
         if not controller.accepts(session):
             return
-        will_start = getattr(type(window), "_refresh_worker_will_start", None)
-        if callable(will_start):
-            will_start(window, worker)
+        window.refresh_worker_will_start(worker)
 
     def submit_worker(self, worker: Any) -> None:
         worker.start(self.window.threadPool)
 
     def release_worker(self, worker: Any) -> None:
-        registry = getattr(getattr(self.window, "threadPool", None), "_qplot_workers", None)
-        if registry is not None:
-            registry.discard(worker)
+        retire_plot_worker(worker)
         callbacks = self._callbacks.pop(id(worker), None)
-        if callbacks is not None:
-            callbacks.deleteLater()
+        try:
+            registry = getattr(getattr(self.window, "threadPool", None), "_qplot_workers", None)
+            if registry is not None:
+                registry.discard(worker)
+        finally:
+            if callbacks is not None:
+                callbacks.deleteLater()
 
     def can_refresh(self) -> bool:
-        return self.window._can_process_refresh() and self.window._source_database_is_current()
+        return self.window.can_refresh_source()
 
     def refresh_required(self) -> bool:
         return self.window._refresh_monitor_required()
@@ -199,10 +201,12 @@ class PlotRefreshUi:
     def settled(self, session: PlotRefreshSession) -> None:
         window = self.window
         controller = window._refresh_controller()
-        generation = controller.generation
-        window.refresh_settled(session.worker)
-        window.end_wait.emit()
-        if generation == controller.generation and not getattr(session.worker, "_qplot_source_rejected", False):
+        try:
+            window.refresh_settled(session.worker)
+        finally:
+            if controller.owns(session):
+                window.end_wait.emit()
+        if controller.owns(session):
             window._ensure_refresh_monitor()
 
     def cancelled(self) -> None:

@@ -113,7 +113,7 @@ def test_cancel_during_drawing_cannot_commit_or_publish_a_preview(tmp_path, monk
         def cancel():
             original()
             records.append(plot._refresh_publication)
-            plot._cancel_plot_refresh()
+            plot.cancel_plot_refresh()
 
         with monkeypatch.context() as fault:
             fault.setattr(plot, stage, cancel)

@@ -192,12 +192,7 @@ class subplot1d(NativePlotDataItem):
         source = self.from_win
 
         if remaining == 0 and not getattr(source, "visible", True):
-            monitor = getattr(source, "monitor", None)
-            if monitor is not None:
-                monitor.stop()
-            cancel = getattr(source, "_cancel_plot_refresh", None)
-            if callable(cancel):
-                cancel()
+            self._source_consumer.stop_refresh()
 
 
     def disconnect_source_updates(self):

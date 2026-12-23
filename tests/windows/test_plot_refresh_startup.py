@@ -76,13 +76,14 @@ def test_real_worker_completion_runs_on_gui_thread_and_releases_after_render(tmp
             assert controller.busy
             assert worker in window._plot_workers
             original(finished, worker=worker)
+            callbacks.append(worker.running)
             assert controller.busy
             assert worker in window._plot_workers
 
         monkeypatch.setattr(plot, "refreshPlot", publish)
         assert plot.load_data()
         wait_for_plot_load(window, plot)
-        assert callbacks == [window.thread()]
+        assert callbacks == [window.thread(), True]
         assert not controller.busy
         assert controller.worker not in window._plot_workers
 

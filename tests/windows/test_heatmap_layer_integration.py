@@ -223,7 +223,7 @@ def test_preview_drop_adds_and_removes_real_secondary_heatmap(
             # A hidden source remains live while its overlay owns a consumer.
             assert source.load_data(force_sql_heatmap=True)
             _wait_for(lambda: source._large_heatmap_sql_mode
-                      and not source._refresh_controller().session.active
+                      and not source._refresh_controller().busy
                       and not source._viewport_controller().pending)
             assert source._large_heatmap_sql_mode
             np.testing.assert_allclose(layer.data_grid, expected_secondary)

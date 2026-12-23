@@ -1,8 +1,13 @@
 """Retire a closed Qt plot after its last consumer and refresh callback."""
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from PyQt6 import QtCore
+
+if TYPE_CHECKING:
+    from ._plot_refresh import PlotRefreshMixin
 
 
 def close_superseded_plot(window: Any) -> None:
@@ -13,7 +18,7 @@ def close_superseded_plot(window: Any) -> None:
     window.close()
 
 
-def retire_closed_plot(window: Any) -> None:
+def retire_closed_plot(window: PlotRefreshMixin) -> None:
     """Queue native deletion; retained overlay sources stay available."""
     if not isinstance(window, QtCore.QObject):
         return
@@ -31,13 +36,8 @@ def retire_closed_plot(window: Any) -> None:
             state.pop("_plot_retirement_timer", None)
             timer.deleteLater()
             return
-        controller = state.get("_plot_refresh_controller")
-        if controller is not None:
-            session = controller.session
-            if session is not None and (session.starting or session.publishing):
-                return
-            if getattr(controller.host, "has_pending_workers", False):
-                return
+        if window.refresh_blocks_retirement:
+            return
         timer.stop()
         window.deleteLater()
 

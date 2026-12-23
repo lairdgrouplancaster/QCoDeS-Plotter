@@ -418,7 +418,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         if transaction is not None and transaction.worker is not None:
             self._finalize_axis_change(transaction, "failure")
 
-    def _refresh_worker_will_start(self, worker: Any) -> None:
+    def refresh_worker_will_start(self, worker: Any) -> None:
         transaction = self.__dict__.get("_axis_change_transaction")
         if transaction is not None and transaction.worker is None:
             transaction.worker = worker
@@ -572,8 +572,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 labels.append("Sampled")
             self._cut_grid = ", ".join(labels)
             update_plot_title(self)
-            if self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
-                self._mark_display_synchronized(plot_worker)
+            self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut)
 
 
     @property
