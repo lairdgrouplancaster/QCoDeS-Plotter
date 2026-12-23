@@ -643,22 +643,35 @@ class _SelectionBridge:
         pass
 
 
-class _SelectionHarness(database_actions.DatabaseActionsMixin, AvailabilityRecorder):
-    _shutdown_started = False
-    _shutdown_ready = False
+class _SelectionHarness(_LifecycleHarness, AvailabilityRecorder):
+    apply_database_availability = AvailabilityRecorder.apply_database_availability
 
     def __init__(
         self, instance: DatabaseInstance, service: _FakeService, *, publish=None,
         mode=database_actions.TRUSTED_LIVE_MODE, bridge_available=True,
     ) -> None:
-        seed_load(self)
+        super().__init__(instance, None, close_dataset=self._count_released_dataset)
+        self.errors = []
+        self.prioritized = []
+        self.released_datasets = 0
+        self.on_release = None
+        if mode is not None:
+            worker = _FakeLoadWorker(service)
+            worker.access_mode = mode
+            with (
+                patch.object(database_actions, "database_instance", return_value=instance),
+                patch.object(load_ui, "DatabaseLoadWorker", return_value=worker),
+                patch.object(database_actions, "set_qcodes_database_location"),
+            ):
+                assert self.load_file(instance.logical_path)
+                self.database_load_finished(
+                    self._database_load_generation, instance.logical_path, {7: {"guid": "guid-7"}}, None,
+                )
+            if mode not in (database_actions.TRUSTED_LIVE_MODE, database_actions.SNAPSHOT_FALLBACK_MODE):
+                assert self.errors.pop()[0] == "Database Load Failed"
+            assert not self.errors
         self.bridge = _SelectionBridge(publish)
         self._trusted_derived_bridge = self.bridge if bridge_available else None
-        self._loaded_database_instance = instance
-        self._trusted_read_service = service if mode == database_actions.TRUSTED_LIVE_MODE else None
-        self._database_access_mode = mode
-        self.errors = []
-        run_selection(self, close_dataset=self._count_released_dataset)
         self._snapshot_setpoint_summary_cache = {"guid-7": object()}
         seed_run_selection(self, run_id=None, guid=None, dataset=object(), dataset_key=object())
 
@@ -668,10 +681,9 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin, AvailabilityRecor
         self.infoBox = _RecordingInfoBox()
         self.databaseDetailThreadPool = _ThreadPool()
         self.status_messages = []
-        self.prioritized = []
+        self.prioritized.clear()
         self.released_datasets = 0
         self.reloads = []
-        self.on_release = None
 
     def _count_released_dataset(self, _dataset, *, context) -> bool:
         if context == SELECTED_DATASET_CLEANUP:
@@ -685,8 +697,8 @@ class _SelectionHarness(database_actions.DatabaseActionsMixin, AvailabilityRecor
             run_ids = self.RunList.all_run_metadata()
         self.prioritized.append(list(run_ids))
 
-    def _prioritize_preview_runs(self, run_ids) -> None:
-        self.prioritized.append(list(run_ids))
+    def _prioritize_preview_runs(self, run_ids=None) -> None:
+        self.prioritized.append(list(run_ids or ()))
 
     def _reload_replaced_database(self, database_path: str) -> None:
         self.reloads.append(database_path)
