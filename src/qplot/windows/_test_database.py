@@ -450,7 +450,7 @@ class SyntheticDatabaseActionsMixin:
                 resolved_path = canonical_database_path(database_path)
                 read_services = tuple(
                     service
-                    for service in getattr(self, "_retired_trusted_read_services", ())
+                    for service in self.reader_retirement.services
                     if getattr(service, "database_instance", None) is not None
                     and service.database_instance.resolved_path == resolved_path
                 )

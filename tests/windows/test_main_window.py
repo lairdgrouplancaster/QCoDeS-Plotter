@@ -2314,7 +2314,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             "Harness",
             (),
             {
-                "_retired_trusted_read_services": {service},
+                "database_read_services": lambda self: {service},
                 "infoBox": type("InfoBox", (), {"preview": preview})(),
             },
         )()
@@ -2353,7 +2353,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
         holder.start()
         self.assertTrue(lock_held.wait(1.0))
         harness = SimpleNamespace(
-            _retired_trusted_read_services={Service()},
+            database_read_services=lambda: {Service()},
             infoBox=SimpleNamespace(preview=SimpleNamespace(_workers={})),
         )
         started = time.monotonic()
@@ -2679,6 +2679,9 @@ class CloseAllPlotsTestCase(unittest.TestCase):
                 key = DatasetKey("test.db", "guid")
                 self.dataset_holder = registry_for(self, {key: object()}, timer_factory=lambda: self.timer)
                 self.dataset_holder.release(key, lambda: 60)
+                self.reader_retirement = database_actions.ReaderRetirement(
+                    self.dataset_holder.retains_service, QtCore.QTimer(),
+                )
                 self.RunList = RunList()
                 self.infoBox = InfoBox()
                 self.emptyStateFrame = EmptyState()
@@ -2971,6 +2974,9 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             self.config = DatabaseLoadUiTestCase.Config()
             self.databaseLoadThreadPool = DatabaseLoadUiTestCase.ThreadPool()
             self.dataset_holder = registry_for(self)
+            self.reader_retirement = database_actions.ReaderRetirement(
+                self.dataset_holder.retains_service, QtCore.QTimer(self),
+            )
             self.localLastFile = None
             self.startup_database_path = None
             self.status_messages = []

@@ -121,7 +121,8 @@ _REAL_QTHREADPOOL_SHUTDOWN_PROBE = textwrap.dedent(
             self.startupDatabaseTimer = SimpleNamespace(stop=lambda: None)
             self._database_load_generation = 0
             self._shutdown_process_fail_safe = process_fail_safe
-            self._retired_trusted_read_services = (
+            self.database_read_services = lambda: set(self.readers)
+            self.readers = (
                 {StuckService()} if mode != "graceful" else set()
             )
             self._pending_trusted_read_services = {}
@@ -349,9 +350,6 @@ def test_normal_zero_resource_shutdown_finishes_immediately(
 
     harness = SimpleNamespace(
         _shutdown_timer=Timer(),
-        _retired_trusted_read_services=set(),
-        _pending_trusted_read_services={},
-        _trusted_read_service=None,
         infoBox=SimpleNamespace(preview=SimpleNamespace(_workers={})),
     )
     monkeypatch.setattr(
@@ -752,7 +750,7 @@ def test_qt_subprocess_exits_at_one_deadline_with_exact_diagnostics(
                 self.monitor = SimpleNamespace(stop=lambda: None)
                 self.startupDatabaseTimer = SimpleNamespace(stop=lambda: None)
                 self._database_load_generation = 0
-                self._retired_trusted_read_services = set()
+                self.database_read_services = lambda: {service}
                 self._pending_trusted_read_services = {}
                 self._trusted_read_service = service
                 self.infoBox = SimpleNamespace(
@@ -771,7 +769,6 @@ def test_qt_subprocess_exits_at_one_deadline_with_exact_diagnostics(
             def finish_database_shutdown(self):
                 service = self._trusted_read_service
                 self._trusted_read_service = None
-                self._retired_trusted_read_services.add(service)
                 service.close_async()
 
         application = qtw.QApplication.instance() or qtw.QApplication([])
@@ -839,6 +836,9 @@ def test_shutdown_reaps_reader_that_closes_during_liveness_probe():
     class ClosingReader:
         ready = False
 
+        def close_async(self):
+            pass
+
         def wait_closed(self, timeout):
             assert timeout == 0
             return self.ready
@@ -853,10 +853,9 @@ def test_shutdown_reaps_reader_that_closes_during_liveness_probe():
             )
 
     reader = ClosingReader()
-    window = SimpleNamespace(_retired_trusted_read_services={reader})
-    window._reap_retired_trusted_read_services = lambda: (
-        main_window.MainWindow._reap_retired_trusted_read_services(window)
-    )
-    assert not attach_shutdown(window).background_work_active()
-    assert not window._retired_trusted_read_services
+    window = SimpleNamespace()
+    shutdown = attach_shutdown(window)
+    window.reader_retirement.retire(reader)
+    assert not shutdown.background_work_active()
+    assert not window.reader_retirement.services
     assert window._shutdown.state.diagnostics == ()

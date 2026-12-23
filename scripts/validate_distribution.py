@@ -2537,9 +2537,8 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
                 message[:256] if isinstance(message, str) else type(message).__name__
                 for message in messages
             ]
-            state["retired_services"] = len(
-                attributes.get("_retired_trusted_read_services", ())
-            )
+            retirement = attributes.get("reader_retirement")
+            state["retired_services"] = len(retirement.services) if retirement is not None else 0
             bridge = attributes.get("_trusted_derived_bridge")
             bridge_attributes = vars(bridge) if bridge is not None else {}
             state["bridge"] = {
@@ -3212,7 +3211,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
                 window._shutdown_ready
                 and not window._shutdown_started
                 and not window._trusted_derived_bridge.background_active()
-                and not window._retired_trusted_read_services
+                and not window.reader_retirement.services
             ),
             timeout=45.0,
         )
@@ -3221,7 +3220,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
         assert window._shutdown.state.final_diagnostics == ()
         assert window._trusted_read_service is None
         assert not window._pending_trusted_read_services
-        assert not window._retired_trusted_read_services
+        assert not window.reader_retirement.services
         assert active_service.closed
         closed_liveness = active_service.liveness()
         assert closed_liveness.closed
@@ -3246,7 +3245,7 @@ def exercise_stage5c_mixed_size_wal_priority(temporary):
                     process_until(
                         lambda: (
                             not window._trusted_derived_bridge.background_active()
-                            and not window._retired_trusted_read_services
+                            and not window.reader_retirement.services
                         ),
                         timeout=45.0,
                     )

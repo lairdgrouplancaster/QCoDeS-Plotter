@@ -45,10 +45,10 @@ class DatabaseLoadUi:
         self.window.databaseLoadThreadPool.start(worker)
 
     def is_committed_service(self, service: TrustedLiveReadService) -> bool:
-        return service is getattr(self.window, "_trusted_read_service", None)
+        return service is self.window.committed_reader
 
     def retire_service(self, service: TrustedLiveReadService, *, force: bool = False) -> None:
-        self.window._retire_trusted_read_service(service, force=force)
+        self.window.retire_database_reader(service, force=force)
 
     def show_loading(self, message: str) -> None:
         self._apply_refresh_interval()

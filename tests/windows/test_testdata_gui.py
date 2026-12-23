@@ -44,6 +44,7 @@ class GuiHarness(DatabaseActionsMixin, SyntheticDatabaseActionsMixin, qtw.QWidge
     def __init__(self, directory):
         super().__init__()
         self.directory = str(directory)
+        self.reader_retirement = SimpleNamespace(services=())
         self.status_messages = []
         self.errors = []
         self._test_database_generation_active = False
@@ -537,9 +538,8 @@ def test_generation_releases_current_database_before_replacing_it(tmp_path):
         database_instance=database_instance(tmp_path / "other.db"),
         wait_closed=Mock(),
     )
-    harness._prepare_test_database_replacement = Mock(side_effect=lambda _path: setattr(
-        harness, "_retired_trusted_read_services", (retiring_reader, unrelated_reader),
-    ))
+    harness._prepare_test_database_replacement = Mock()
+    harness.reader_retirement = SimpleNamespace(services=(retiring_reader, unrelated_reader))
     harness._reload_replaced_database = Mock(return_value=True)
 
     try:

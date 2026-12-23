@@ -48,6 +48,7 @@ from ._preferences import (
     PreferencesDialog,
     create_preferences_action,
 )
+from ._reader_retirement import ReaderRetirement
 from ._run_controls import AUTO_PLOT_KEY, PREVIEW_SIZE_KEY, RunControlsMixin
 from ._run_selection import RunSelection
 from ._shared_refresh import iter_plot_sources
@@ -258,8 +259,9 @@ class MainWindow(
         self._loaded_database_instance = None  # type: ignore[assignment]
         self._snapshot_setpoint_summary_cache = {}
         self._trusted_read_service = None
-        self._retired_trusted_read_services = set()
-        self._retired_service_reap_diagnostics: dict[int, str] = {}
+        reaper_timer = QtCore.QTimer(self)
+        reaper_timer.setInterval(_RETIRED_SERVICE_REAPER_INTERVAL_MS)
+        self.reader_retirement = ReaderRetirement(self.dataset_holder.retains_service, reaper_timer)
         self._database_access_mode = None
         self._database_fallback_reason = None
         self._test_database_generation_active = False
@@ -269,13 +271,6 @@ class MainWindow(
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setInterval(25)
         self._shutdown_timer.timeout.connect(self._finish_deferred_shutdown)
-        self._retired_service_reaper_timer = QtCore.QTimer(self)
-        self._retired_service_reaper_timer.setInterval(
-            _RETIRED_SERVICE_REAPER_INTERVAL_MS
-        )
-        self._retired_service_reaper_timer.timeout.connect(
-            self._reap_retired_trusted_read_services
-        )
         self.localLastFile = None
         self.startup_database_path = startup_database_path
         

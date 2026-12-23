@@ -410,7 +410,7 @@ def test_real_wal_mixed_size_tiers_do_not_starve_selected_images(
             _process_until(
                 lambda: (
                     not window._trusted_derived_bridge.background_active()
-                    and not window._retired_trusted_read_services
+                    and not window.reader_retirement.services
                 ),
                 timeout=30.0,
             )
@@ -427,7 +427,7 @@ def test_real_wal_mixed_size_tiers_do_not_starve_selected_images(
             _process_until(
                 lambda: (
                     not window._trusted_derived_bridge.background_active()
-                    and not window._retired_trusted_read_services
+                    and not window.reader_retirement.services
                 ),
                 timeout=30.0,
             )

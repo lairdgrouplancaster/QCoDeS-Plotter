@@ -80,6 +80,15 @@ modules are in the configured mypy check. Startup failures cancel the pending
 worker, retire its reader and restore the controls. Callbacks must match the
 generation, path and worker; cancellation also invalidates queued retries.
 
+`_reader_retirement.py` owns displaced trusted readers. The window detaches the
+committed reader and takes pending readers from the load controller before
+requesting closure. Ordinary switches keep readers needed by `DatasetRegistry`,
+including plots still under construction. Forced closure overrides retention.
+The reaper retries failed close requests independently and holds each reader
+until `wait_closed(0)` confirms actual thread exit. Export protection and
+shutdown read immutable membership snapshots. A cleanup failure cannot keep
+the old view visible or erase another reader from the inventory.
+
 `_database_refresh_controller.py` owns each `RefreshSession`: its worker,
 generation, coalesced request and staged basic rows. Its typed
 `DatabaseRefreshHost` interface is implemented by `_database_refresh_ui.py`.

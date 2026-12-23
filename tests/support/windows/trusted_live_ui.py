@@ -5,12 +5,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from _database_load_fakes import PreviewPublicationGate
+from PyQt6 import QtCore
 
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
     logical_database_path,
 )
 from qplot.windows import _database_actions as database_actions
+from qplot.windows._reader_retirement import ReaderRetirement
 from tests._database_load_fakes import seed_load
 from tests._database_refresh_fakes import seed_refresh
 from tests.support.windows.dataset_registry import registry_for
@@ -189,6 +191,10 @@ class _FakeService:
     def close_async(self) -> None:
         self.close_async_calls += 1
 
+    def wait_closed(self, timeout):
+        assert timeout == 0
+        return self.closed
+
 
 class _FakeLoadWorker:
     def __init__(self, service: _FakeService) -> None:
@@ -231,7 +237,6 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self._trusted_read_service = service
         self._trusted_derived_bridge = derived_bridge
         seed_load(self, pending_services={})
-        self._retired_trusted_read_services = set()
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         self._database_fallback_reason = None
         self._loaded_database_identity = instance.identity
@@ -258,6 +263,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
 
         seed_run_selection(self, run_id=1, guid="guid-a", dataset=object(), dataset_key=object())
         self.dataset_holder = registry_for(self)
+        self.reader_retirement = ReaderRetirement(self.dataset_holder.retains_service, QtCore.QTimer())
         self.localLastFile = instance.logical_path
         self.status_messages = []
         self.error_messages = []

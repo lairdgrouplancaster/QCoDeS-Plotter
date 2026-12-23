@@ -39,6 +39,7 @@ from qplot.windows import _run_controls as run_controls
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import DatasetKey
+from qplot.windows._reader_retirement import ReaderRetirement
 from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
 from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows._widgets import treeWidgets
@@ -1578,19 +1579,19 @@ def test_retired_service_is_owned_until_broker_threads_really_exit():
                 instance.logical_path,
                 expected_database_instance=instance,
             )
-        owner = SimpleNamespace(_retired_trusted_read_services={service})
-        service.close_async()
+        owner = ReaderRetirement(lambda _: False, QtCore.QTimer())
+        owner.retire(service)
         assert control_body_done.wait(2)
         assert service.closed
         assert not service.wait_closed(0)
 
-        database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
-        assert owner._retired_trusted_read_services == {service}
+        owner.reap()
+        assert owner.services == {service}
 
         release_control_thread.set()
         assert service.wait_closed(2)
-        database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
-        assert owner._retired_trusted_read_services == set()
+        owner.reap()
+        assert owner.services == set()
     finally:
         release_control_thread.set()
         if service is not None:
@@ -1613,37 +1614,21 @@ def test_runtime_reaper_releases_delayed_quarantine_without_database_switch():
             return self.closed
 
     service = DelayedService()
-    owner = SimpleNamespace(
-        _trusted_read_service=None,
-        _retired_trusted_read_services=set(),
-        _retired_service_reap_diagnostics={},
-        _retired_service_reaper_timer=QtCore.QTimer(),
-    )
-    owner.dataset_holder = registry_for(owner)
-    owner._retired_service_reaper_timer.setInterval(5)
-    owner._retired_service_reaper_timer.timeout.connect(
-        lambda: (
-            database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(
-                owner
-            )
-        )
-    )
-
-    database_actions.DatabaseActionsMixin._retire_trusted_read_service(
-        owner,
-        service,
-    )
-    assert owner._retired_service_reaper_timer.isActive()
-    assert owner._retired_trusted_read_services == {service}
+    timer = QtCore.QTimer()
+    timer.setInterval(5)
+    owner = ReaderRetirement(lambda _: False, timer)
+    owner.retire(service)
+    assert timer.isActive()
+    assert owner.services == {service}
 
     QtCore.QTimer.singleShot(20, lambda: setattr(service, "closed", True))
     deadline = time.monotonic() + 1.0
-    while owner._retired_trusted_read_services and time.monotonic() < deadline:
+    while owner.services and time.monotonic() < deadline:
         qtw.QApplication.processEvents()
         QtTest.QTest.qWait(5)
 
-    assert owner._retired_trusted_read_services == set()
-    assert not owner._retired_service_reaper_timer.isActive()
+    assert owner.services == set()
+    assert not timer.isActive()
     assert service.close_async_calls == 1
     assert service.wait_timeouts
     assert set(service.wait_timeouts) == {0}
@@ -1654,12 +1639,13 @@ def test_service_survives_a_switch_during_first_plot_construction():
     owner = SimpleNamespace()
     owner.dataset_holder = registry_for(owner)
     key = DatasetKey("building.db", "run")
+    retirement = ReaderRetirement(owner.dataset_holder.retains_service, QtCore.QTimer())
     with owner.dataset_holder.constructing(key, SimpleNamespace(service=service)):
-        database_actions.DatabaseActionsMixin._retire_trusted_read_service(owner, service)
-        database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
+        retirement.retire(service)
+        retirement.reap()
         assert service.close_async_calls == 0
     owner.dataset_holder.release(key, lambda: 0)
-    database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services(owner)
+    retirement.reap()
     assert service.close_async_calls == 1
 
 
@@ -1669,24 +1655,68 @@ def test_plot_retained_service_closes_once_when_released_or_forced(force):
     owner = SimpleNamespace()
     key = DatasetKey("plot-source.db", "run")
     owner.dataset_holder = registry_for(owner, {key: SimpleNamespace(service=service)})
-    retire = database_actions.DatabaseActionsMixin._retire_trusted_read_service
-    reap = database_actions.DatabaseActionsMixin._reap_retired_trusted_read_services
+    retirement = ReaderRetirement(owner.dataset_holder.retains_service, QtCore.QTimer())
 
-    retire(owner, service)
-    assert service._qplot_retained_by_plots
+    retirement.retire(service)
+    assert service in retirement.services
     assert service.close_async_calls == 0
     if force:
-        retire(owner, service, force=True)
+        retirement.retire(service, force=True)
     else:
         owner.dataset_holder.release(key, lambda: 0)
-        reap(owner)
-    assert not service._qplot_retained_by_plots
+        retirement.reap()
     assert service.close_async_calls == 1
 
     # Replacement recovery and shutdown can both retire the same broker.
-    retire(owner, service, force=True)
-    reap(owner)
+    retirement.retire(service, force=True)
+    retirement.reap()
     assert service.close_async_calls == 1
+
+
+def test_retirement_retries_a_failed_close_before_waiting(monkeypatch):
+    previous = _FakeService(_instance("previous.db", (1, 1)))
+    current = _FakeService(_instance("current.db", (1, 2)))
+    window = _LifecycleHarness(current.database_instance, current)
+    calls = []
+
+    def close():
+        calls.append("close")
+        if len(calls) == 1:
+            raise RuntimeError("failed before starting close")
+
+    def wait(timeout):
+        assert timeout == 0
+        calls.append("wait")
+        return calls.count("close") == 2
+
+    monkeypatch.setattr(previous, "close_async", close)
+    monkeypatch.setattr(previous, "wait_closed", wait)
+    with pytest.raises(RuntimeError, match="failed before"):
+        window.retire_database_reader(previous, force=True)
+    assert previous in ShutdownResources(window).read_services()
+    window.reader_retirement.reap()
+    assert calls == ["close", "close", "wait"]
+    assert ShutdownResources(window).read_services() == {current}
+
+
+def test_close_failure_leaves_view_empty_and_every_reader_owned(monkeypatch):
+    active = _FakeService(_instance("active.db", (1, 1)))
+    pending = _FakeService(_instance("pending.db", (1, 2)))
+    window = _LifecycleHarness(active.database_instance, active)
+    seed_load(window, pending_services={5: pending})
+
+    def fail_close():
+        raise RuntimeError("injected close failure")
+
+    monkeypatch.setattr(active, "close_async", fail_close)
+    with pytest.raises(ExceptionGroup, match="Database reader retirement failed"):
+        window.close_database(status=False)
+    assert not window.fileTextbox.text()
+    assert not window.RunList.all_run_metadata()
+    assert window.committed_reader is None
+    assert window.reader_retirement.services == {active, pending}
+    assert pending.close_async_calls == 1
+    assert "injected close failure" in window.reader_retirement.diagnostics[0]
 
 
 def test_active_service_is_retained_until_pending_database_succeeds():
@@ -1743,7 +1773,7 @@ def test_active_service_is_retained_until_pending_database_succeeds():
     assert harness._pending_trusted_read_services == {}
     assert service_b.close_async_calls == 0
     assert service_a.close_async_calls == 1
-    assert service_a in harness._retired_trusted_read_services
+    assert service_a in harness.reader_retirement.services
     assert harness.fileTextbox.text() == instance_b.logical_path
     assert harness.RunList.runs == new_runs
     assert harness.infoBox.preview.database_runs == ("", {})
@@ -1908,7 +1938,7 @@ def test_pending_load_rejects_accepted_sidecar_change_before_gui_publication(
     }
     assert service_a.close_async_calls == 0
     assert service_b.close_async_calls == 1
-    assert service_b in harness._retired_trusted_read_services
+    assert service_b in harness.reader_retirement.services
     assert len(retry_callbacks) == 1
 
 
@@ -2069,7 +2099,7 @@ def test_cancelled_forced_same_instance_load_does_not_mutate_active_adapter():
     assert active_service.adapter_cursor == 17
     assert active_service.close_async_calls == 0
     assert pending_service.close_async_calls == 1
-    assert pending_service in harness._retired_trusted_read_services
+    assert pending_service in harness.reader_retirement.services
 
 
 def test_successful_forced_same_instance_load_commits_isolated_service():
@@ -2113,7 +2143,7 @@ def test_successful_forced_same_instance_load_commits_isolated_service():
 
     assert harness._trusted_read_service is pending_service
     assert active_service.close_async_calls == 1
-    assert active_service in harness._retired_trusted_read_services
+    assert active_service in harness.reader_retirement.services
     assert pending_service.close_async_calls == 0
     assert harness._pending_trusted_read_services == {}
     assert harness._database_access_mode == database_actions.TRUSTED_LIVE_MODE
@@ -2163,7 +2193,7 @@ def test_failed_forced_same_instance_load_does_not_retire_active_service():
     assert active_service.adapter_cache == {1: "committed selected-run detail"}
     assert active_service.close_async_calls == 0
     assert pending_service.close_async_calls == 1
-    assert pending_service in harness._retired_trusted_read_services
+    assert pending_service in harness.reader_retirement.services
     assert harness.fileTextbox.text() == instance.logical_path
     assert harness.RunList.all_run_metadata() == {
         1: {"guid": "guid-a", "run_timestamp": 1.0},
@@ -2210,7 +2240,7 @@ def test_stale_forced_same_instance_callback_does_not_retire_active_service():
     assert harness._trusted_read_service is active_service
     assert active_service.close_async_calls == 0
     assert pending_service.close_async_calls == 1
-    assert pending_service in harness._retired_trusted_read_services
+    assert pending_service in harness.reader_retirement.services
     assert harness._pending_trusted_read_services == {}
     assert harness.fileTextbox.text() == instance.logical_path
     assert harness.RunList.all_run_metadata() == {
@@ -2333,7 +2363,7 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
     assert harness.run_selection.dataset_key is old_dataset_key
     assert service_a.close_async_calls == 0
     assert service_b.close_async_calls == 1
-    assert service_b in harness._retired_trusted_read_services
+    assert service_b in harness.reader_retirement.services
     assert not getattr(harness, "_database_load_publication_active", False)
     assert harness.error_messages[-1] == (
         "Database Load Failed",
@@ -2405,7 +2435,7 @@ def test_rollback_failure_retires_b_and_leaves_a_view_safely_closed():
     assert harness._pending_trusted_read_services == {}
     assert service_a.close_async_calls == 1
     assert service_b.close_async_calls == 1
-    assert {service_a, service_b}.issubset(harness._retired_trusted_read_services)
+    assert {service_a, service_b}.issubset(harness.reader_retirement.services)
     assert harness.fileTextbox.text() == ""
     assert harness.RunList.all_run_metadata() == {}
     assert harness.error_messages[-1] == (
@@ -2579,7 +2609,7 @@ def test_post_commit_selection_failure_still_retires_old_service():
     assert harness._trusted_read_service is service_b
     assert harness._pending_trusted_read_services == {}
     assert service_a.close_async_calls == 1
-    assert service_a in harness._retired_trusted_read_services
+    assert service_a in harness.reader_retirement.services
     assert service_b.close_async_calls == 0
 
 
@@ -2754,7 +2784,7 @@ def test_close_during_b_row_staging_retires_b_and_leaves_closed_view_empty(gates
     assert harness._pending_trusted_read_services == {}
     assert service_a.close_async_calls == 1
     assert service_b.close_async_calls == 1
-    assert {service_a, service_b}.issubset(harness._retired_trusted_read_services)
+    assert {service_a, service_b}.issubset(harness.reader_retirement.services)
     assert harness.fileTextbox.text() == ""
     assert harness.RunList.all_run_metadata() == {}
     assert harness.default_selections == 0
@@ -2793,7 +2823,7 @@ def test_stale_load_callback_retires_only_its_pending_service():
     assert harness._trusted_read_service is service_a
     assert service_a.close_async_calls == 0
     assert service_b.close_async_calls == 1
-    assert service_b in harness._retired_trusted_read_services
+    assert service_b in harness.reader_retirement.services
     assert harness._pending_trusted_read_services == {12: service_c}
     assert service_c.close_async_calls == 0
     assert harness._database_load_active
@@ -2819,7 +2849,7 @@ def test_close_database_asynchronously_retires_active_and_pending_services():
     assert harness._pending_trusted_read_services == {}
     assert harness._database_access_mode is None
     assert harness._database_fallback_reason is None
-    assert harness._retired_trusted_read_services == {
+    assert harness.reader_retirement.services == {
         service_a,
         service_b,
         service_c,

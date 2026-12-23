@@ -3,13 +3,16 @@
 from types import SimpleNamespace
 
 import pytest
+from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows._reader_retirement import ReaderRetirement
 from qplot.windows._shutdown_coordinator import ShutdownCoordinator
 from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows.main import MainWindow
 from tests._database_load_fakes import seed_load
 from tests.support.windows.run_selection import run_selection
+from tests.support.windows.trusted_live_ui import _instance, _LifecycleHarness
 
 
 class Pool:
@@ -69,6 +72,8 @@ def shutdown(monkeypatch):
         def __init__(self):
             self.config = SimpleNamespace(get=lambda _key: False)
             self._shutdown_timer = Timer()
+            self.readers = set()
+            self.reader_retirement = ReaderRetirement(lambda _: False, QtCore.QTimer())
             self.startupDatabaseTimer = Timer()
             self.monitor = Timer()
             self.hide = lambda: None
@@ -92,7 +97,10 @@ def shutdown(monkeypatch):
             self._export_task_manager = manager
 
         def install_readers(self, *readers):
-            self._retired_trusted_read_services = set(readers)
+            self.readers = set(readers)
+
+        def database_read_services(self):
+            return self.readers
 
     window = Window()
     monkeypatch.setattr(qtw.QApplication, "closeAllWindows", lambda: closed.append(True))
@@ -317,23 +325,31 @@ def test_export_poll_failure_keeps_shutdown_pending_until_verified(shutdown):
 
 
 def test_reader_membership_is_live_and_each_service_is_probed_once():
-    first, second, later = Reader(), Reader(), Reader()
-    window = SimpleNamespace(
-        _trusted_read_service=first,
-        _pending_trusted_read_services={1: first, 2: second},
-        _retired_trusted_read_services={second},
-    )
+    class Broker(Reader):
+        closed = False
+
+        def close_async(self):
+            pass
+
+        def wait_closed(self, timeout):
+            assert timeout == 0
+            return self.closed
+
+    first, second, later = Broker(), Broker(), Broker()
+    window = _LifecycleHarness(_instance("active.db", (1, 1)), first)
+    seed_load(window, pending_services={1: first, 2: second})
+    window.retire_database_reader(second)
     resources = ShutdownResources(window)
     assert resources.inspect().active
     assert (first.probes, second.probes, later.probes) == (1, 1, 0)
 
-    window._trusted_read_service = None
-    window._pending_trusted_read_services = {3: later}
-    window._retired_trusted_read_services = {first, second}
+    window.retire_database_readers()
+    seed_load(window, pending_services={3: later})
     assert resources.inspect().active
     assert (first.probes, second.probes, later.probes) == (2, 2, 1)
 
-    window._retired_trusted_read_services.clear()
+    first.closed = second.closed = True
+    window.reader_retirement.reap()
     resources.escalate_cleanup()
     assert (first.escalations, second.escalations, later.escalations) == (0, 0, 1)
 
@@ -344,7 +360,10 @@ def test_failed_pool_probe_never_reports_quiescence(exception):
         def activeThreadCount(self):
             raise exception("probe unavailable")
 
-    resources = ShutdownResources(SimpleNamespace())
+    resources = ShutdownResources(SimpleNamespace(
+        database_read_services=set,
+        reader_retirement=ReaderRetirement(lambda _: False, QtCore.QTimer()),
+    ))
     resources.register_pool("unavailablePool", UnavailablePool())
     status = resources.inspect()
     assert status.active

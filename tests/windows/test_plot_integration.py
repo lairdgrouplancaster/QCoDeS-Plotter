@@ -563,14 +563,10 @@ def release_test_database_readers(window, database_path, *extra_datasets):
         derived_bridge.clear_database()
         wait_for(lambda: not derived_bridge.background_active())
 
-    database_actions_module.DatabaseActionsMixin._retire_all_trusted_read_services(
-        window
-    )
-    for service in tuple(window._retired_trusted_read_services):
+    window.retire_database_readers()
+    for service in window.reader_retirement.services:
         assert service.wait_closed(10), "Trusted reader retained database file handles"
-    database_actions_module.DatabaseActionsMixin._reap_retired_trusted_read_services(
-        window
-    )
+    window.reader_retirement.reap()
 
     source_path = Path(database_path).resolve()
     datasets = list(extra_datasets)
@@ -3656,7 +3652,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
         original_artifacts = trusted_database_artifact_state(database_path)
         release_test_database_readers(window, database_path)
         assert window._trusted_read_service is None
-        assert not window._retired_trusted_read_services
+        assert not window.reader_retirement.services
         assert not window._trusted_derived_bridge.background_active()
         assert window.dataset_holder[old_plot._dataset_key] is old_handle
         assert not old_handle.closed

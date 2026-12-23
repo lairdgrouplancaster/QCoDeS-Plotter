@@ -197,9 +197,9 @@ class DatabaseLoadPublication:
         # callback raises, while publication still holds the signal gates.
         with ExitStack() as cleanup:
             if self.access_mode != TRUSTED_LIVE_MODE and self.session.owns_trusted_service:
-                cleanup.callback(self.window._retire_trusted_read_service, self.pending_service, force=True)
+                cleanup.callback(self.window.retire_database_reader, self.pending_service, force=True)
             if self.old_service is not self.new_service:
-                cleanup.callback(self.window._retire_trusted_read_service, self.old_service, force=False)
+                cleanup.callback(self.window.retire_database_reader, self.old_service, force=False)
             if self.old_service is not self.new_service or self.new_service is None:
                 clear_derived = getattr(self.derived_bridge, "clear_database", None)
                 if callable(clear_derived):
@@ -256,11 +256,7 @@ class DatabaseLoadPublication:
             # observations; it performs no database read.
             # Close plots while their handles still exist. Otherwise clearing
             # the cursor readout on close can try to reload released metadata.
-            try:
+            with ExitStack() as cleanup:
+                cleanup.callback(self.window.close_database, status=False)
+                cleanup.callback(self.window.retire_database_reader, self.old_service, force=True)
                 self.window.close_plot_windows(confirm=False, status=False)
-            finally:
-                self.window._retire_trusted_read_service(
-                    self.old_service,
-                    force=True,
-                )
-                self.window.close_database(status=False)

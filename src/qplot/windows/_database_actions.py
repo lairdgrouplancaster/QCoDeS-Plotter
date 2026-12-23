@@ -53,6 +53,7 @@ from ._database_refresh_controller import (
 from ._database_refresh_ui import DatabaseRefreshUi
 from ._dataset_handle import canonical_database_path
 from ._export_sources import database_observations
+from ._reader_retirement import ReaderRetirement
 from ._run_selection import MAX_SELECTION_RESTORE_ATTEMPTS, RunSelection
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import (
@@ -260,7 +261,7 @@ class DatabaseActionsMixin:
     def protected_view_instances(self) -> tuple[DatabaseInstance, ...]:
         observations = database_observations(
             self._loaded_database_instance, self._database_info_instance, self._database_info_worker,
-            self._trusted_read_service, *self._retired_trusted_read_services,
+            self._trusted_read_service, *self.reader_retirement.services,
             path=self.fileTextbox.text(),
         )
         replacement = self._test_database_replacement_state
@@ -342,95 +343,51 @@ class DatabaseActionsMixin:
     _database_info_worker: DatabaseInfoWorker | None
     _database_info_instance: DatabaseInstance | None
 
-    def _reap_retired_trusted_read_services(self):
-        """Zero-wait reap retired brokers and drive polling only while needed."""
-        retired = getattr(self, "_retired_trusted_read_services", None)
-        diagnostics = getattr(self, "_retired_service_reap_diagnostics", None)
-        if diagnostics is None:
-            diagnostics = {}
-            self._retired_service_reap_diagnostics = diagnostics
-        if retired is not None:
-            for service in tuple(retired):
-                if getattr(service, "_qplot_retained_by_plots", False):
-                    if self.dataset_holder.retains_service(service):
-                        continue
-                    service._qplot_retained_by_plots = False
-                    service.close_async()
-                wait_closed = getattr(service, "wait_closed", None)
-                if not callable(wait_closed):
-                    continue
-                try:
-                    closed = wait_closed(0)
-                except BaseException as error:
-                    diagnostics[id(service)] = (
-                        "retired service zero-wait reap raised "
-                        f"{type(error).__name__}: {error}"
-                    )
-                    continue
-                diagnostics.pop(id(service), None)
-                if not closed:
-                    continue
-                retired.discard(service)
-        reaper_timer = getattr(self, "_retired_service_reaper_timer", None)
-        if reaper_timer is None:
-            return
-        if retired:
-            is_active = getattr(reaper_timer, "isActive", None)
-            if not callable(is_active) or not is_active():
-                reaper_timer.start()
-        else:
-            reaper_timer.stop()
+    reader_retirement: ReaderRetirement
+    _trusted_read_service: TrustedLiveReadService | None = None
+    _database_access_mode: str | None = None
+    _database_fallback_reason: str | None = None
 
+    @property
+    def committed_reader(self) -> TrustedLiveReadService | None:
+        return self._trusted_read_service
 
-    def _retire_trusted_read_service(self, service, *, force=False):
-        """Begin prompt off-GUI shutdown while retaining the service object."""
-        if service is None:
-            return
-        if (
-                not force
-                and service is getattr(self, "_trusted_read_service", None)
-                ):
-            return
-        retired = getattr(self, "_retired_trusted_read_services", None)
-        if retired is None:
-            retired = set()
-            self._retired_trusted_read_services = retired
-        already_retiring = service in retired
-        retired.add(service)
-        keep_plots = not force and self.dataset_holder.retains_service(service)
-        if keep_plots:
-            service._qplot_retained_by_plots = True
-        elif (not already_retiring
-              or getattr(service, "_qplot_retained_by_plots", False)):
-            service._qplot_retained_by_plots = False
-            service.close_async()
-        DatabaseActionsMixin._reap_retired_trusted_read_services(self)
+    def database_read_services(self) -> set[TrustedLiveReadService]:
+        """All brokers still owned by the view, a load or displaced plots."""
+        services = set(self.reader_retirement.services)
+        if self._trusted_read_service is not None:
+            services.add(self._trusted_read_service)
+        services.update(self._database_loader.pending_services.values())
+        return services
 
+    def retire_database_reader(self, service: TrustedLiveReadService | None, *, force: bool = False) -> None:
+        if service is not None and (force or service is not self._trusted_read_service):
+            self.reader_retirement.retire(service, force=force)
 
-    def _retire_all_trusted_read_services(self):
-        """Invalidate active and pending sessions without blocking Qt."""
-        active = getattr(self, "_trusted_read_service", None)
+    def _detach_database_reader(self) -> TrustedLiveReadService | None:
+        active = self._trusted_read_service
         self._trusted_read_service = None
-        pending = self._database_loader.take_pending_services()
         self._database_access_mode = None
         self._database_fallback_reason = None
+        return active
+
+    def retire_database_readers(self) -> None:
+        """Transfer every reader before surfacing any close failures."""
+        active = self._detach_database_reader()
+        pending = self._database_loader.take_pending_services()
         failures = []
-        for service in {active, *pending}:
-            if service is not None:
-                try:
-                    self._retire_trusted_read_service(service, force=True)
-                except BaseException as error:
-                    # Each reader enters the retired inventory before close_async.
-                    # Keep transferring the other pending readers even on failure.
-                    failures.append(error)
+        for service in {active, *pending, *self.reader_retirement.services}:
+            try:
+                self.retire_database_reader(service, force=True)
+            except BaseException as error:
+                failures.append(error)
         if failures:
             raise BaseExceptionGroup("Database reader retirement failed", failures)
-
 
     def _active_trusted_service_for_instance(self, instance=None):
         if getattr(self, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
             return None
-        service = getattr(self, "_trusted_read_service", None)
+        service = self._trusted_read_service
         if (
                 service is None
                 or getattr(service, "closing", False)
@@ -761,7 +718,14 @@ class DatabaseActionsMixin:
 
 
     def _release_database_view(self, *, status: bool) -> None:
-        self._retire_all_trusted_read_services()
+        try:
+            self.retire_database_readers()
+        finally:
+            self._clear_database_view()
+        if status:
+            self.show_status("Database closed.", 3000)
+
+    def _clear_database_view(self) -> None:
         self._loaded_database_identity = None
         self._loaded_database_instance = None
         if getattr(self, "_test_database_replacement_state", None) is None:
@@ -784,12 +748,11 @@ class DatabaseActionsMixin:
 
         self.dataset_holder.close_all()
 
-        self.RunList.blockSignals(True)
-        self.RunList.clearSelection()
-        self.RunList.clear()
-        self.RunList.watching = []
-        self.RunList.maxRunId = 0
-        self.RunList.blockSignals(False)
+        with blocked_signals(self.RunList):
+            self.RunList.clearSelection()
+            self.RunList.clear()
+            self.RunList.watching = []
+            self.RunList.maxRunId = 0
         self.RunList.scrollToTop()
 
         self.infoBox.clear()
@@ -807,9 +770,6 @@ class DatabaseActionsMixin:
         self.infoBox.scrollToTop()
         DatabaseActionsMixin._sync_database_generation_controls(self)
         self._sync_empty_state()
-
-        if status:
-            self.show_status("Database closed.", 3000)
 
 
     @QtCore.pyqtSlot()
@@ -1977,15 +1937,7 @@ class DatabaseActionsMixin:
         self._cancel_database_detail_load()
         self.run_selection.invalidate_publication()
         DatabaseActionsMixin._cancel_database_info(self)
-        active_service = getattr(self, "_trusted_read_service", None)
-        self._trusted_read_service = None
-        DatabaseActionsMixin._retire_trusted_read_service(
-            self,
-            active_service,
-            force=True,
-        )
-        self._database_access_mode = None
-        self._database_fallback_reason = None
+        self.retire_database_reader(self._detach_database_reader(), force=True)
 
         cancel_plot_work = getattr(self, "_cancel_plot_work", None)
         if callable(cancel_plot_work):
@@ -2066,9 +2018,9 @@ class DatabaseActionsMixin:
             selection=self.run_selection.snapshot(),
             local_last_file=getattr(self, "localLastFile", ""),
             preview_path=self.infoBox.preview.database_path,
-            trusted_service=getattr(self, "_trusted_read_service", None),
+            trusted_service=self._trusted_read_service,
             access_mode=getattr(self, "_database_access_mode", None),
-            fallback_reason=getattr(self, "_database_fallback_reason", None),
+            fallback_reason=self._database_fallback_reason,
             database_identity=getattr(self, "_loaded_database_identity", None),
             database_instance=getattr(self, "_loaded_database_instance", None),
             qcodes_database=get_DB_location(),
@@ -2220,10 +2172,7 @@ class DatabaseActionsMixin:
         state = publication.session
         abspath = state.abspath
         load_started_at = state.load_started_at
-        pending_service = publication.pending_service
-        owns_pending_service = state.owns_trusted_service
         publication_snapshot = publication.snapshot
-        old_service = publication_snapshot.trusted_service
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
 
         if publication.aborted:
@@ -2274,11 +2223,6 @@ class DatabaseActionsMixin:
                     )
 
         if publication.error is not None:
-            if owns_pending_service and pending_service is not old_service:
-                DatabaseActionsMixin._retire_trusted_read_service(
-                    self,
-                    pending_service,
-                )
             if publication.source_changed:
                 self._database_loader.queue_retry(state)
                 return False
