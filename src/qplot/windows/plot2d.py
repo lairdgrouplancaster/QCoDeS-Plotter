@@ -544,7 +544,7 @@ class plot2d(
                     # been applied, so style its axes immediately as well.
                     self.config.theme.style_plotItem(self)
                     self.apply_axis_major_tick_count_preference()
-                self.bar.show()
+                self._sync_colour_visibility()
                 if color_levels is not None:
                     self._set_colorbar_levels(*color_levels)
                 else:

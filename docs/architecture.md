@@ -383,8 +383,10 @@ equal-weight means in physical units. It retains exact binary totals where
 possible. `windows/_native_averaging.py` selects drawn traces using the
 same visibility predicate as annotation and snapping. It checks their
 published units and view boxes, then uses the physical transformations of
-`TransformedTrace`. Generated curves belong to the drawing view only. They
-cannot enter source registration, CSV selection or the native trace limit.
+`TransformedTrace`. Generated curves register for drawing with their coordinate owner.
+When different axes need interleaving, the mixed plot draws averages in
+foreground layers above opaque maps. They cannot enter source registration,
+CSV selection or the native trace limit.
 Drawn sources determine labels independently of axis occupancy and drop
 compatibility. Shared CSV columns validate each captured horizontal unit
 and each physical coordinate. The figure capture context asks the refresh
@@ -514,7 +516,10 @@ Source rejection restores the plot fields and conditionally restores shared
 cache slots, preserving any newer cache publication. Once a candidate has
 started updating labels, rollback also rebuilds the Qt axis labels, cursor
 context and complex-axis controls from the restored samples. This includes
-interruption before the concrete renderer starts. Rendering failure instead
+interruption before the concrete renderer starts. Cancellation during a
+drawing callback restores the accepted renderer before control returns.
+The publication owner fences exports during restoration. A failed restoration
+keeps the fence until a successful publication. Rendering failure instead
 retains valid shared cache data, restores plot fields and leaves the display
 retryable. The Qt adapter clears the incomplete renderer and presents the error.
 A nested newer publication replaces the record; older callbacks cannot commit,
@@ -606,9 +611,10 @@ explicit resolution status.
 
 `windows/_heatmap_resolution_state.py` uses `StagedDisplay` to stage the
 report with its `RefreshPublication`. The viewport and report share
-`CLEARED_HEATMAP_OUTCOMES` to handle a cleared image. Volume and cut records
-retain their accepted samples on rollback because those renderers can restore
-the previous display. Only a committed result replaces the accepted explanation;
+`CLEARED_HEATMAP_OUTCOMES` to handle a cleared image. The separate
+`RESTORED` outcome retains the prior viewport, resolution and samples on
+cancellation. Volume and cut records also retain their accepted samples
+when their renderers can restore the previous display. Only a committed result replaces the accepted explanation;
 a cleared failed display or retired source has no warning. Nested publications
 cannot overwrite a newer report. `_heatmap_resolution_ui.py` owns the warning
 button and dialogue. Reports settle for hidden sources too, releasing completed

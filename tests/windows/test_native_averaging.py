@@ -298,6 +298,7 @@ def test_mixed_host_respects_trace_units_and_heatmap_visibility(mixed_plot, no_c
             for hidden in (dict(visible=False), dict(opacity=0.)):
                 host.set_heatmap_style(grid, replace(initial, **hidden))
                 assert host.plot.getAxis("left").labelUnits == "Hz"
+                assert not host.bar.isVisible()
                 host.set_heatmap_style(grid, initial)
     click_average(host)
     assert not host.plot.avgCurves and "units" in host.plot.average_error
@@ -322,3 +323,21 @@ def test_mixed_host_identifies_resampling_beside_a_map(mixed_plot, no_callback_e
     trace.setData(x=np.array([0., 1., 2.1, 3.]), y=np.arange(4.))
     click_control(host, "fftCheck")
     assert "linear resampling" in host.plot.getAxis("left").labelText
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_average_paints_above_opaque_map_on_other_axes(mixed_plot, no_callback_errors):
+    _, host, runs = mixed_plot
+    _drop(host, runs["other_line"])
+    trace = _added(host, runs["other_line"])
+    key = next(k for k, item in host.lines.items() if item is trace)
+    host.set_trace_style(key, replace(host.trace_style(key), x_axis="Top", y_axis="Right"))
+    click_average(host)
+    x, y = trace.getOriginalDataset()
+    average = assert_average(host, x, y, 1)
+    QtWidgets.QApplication.processEvents()
+    assert host.image.isVisible() and average.curve.isVisible()
+    stack = host.plot.scene().items()
+    assert stack.index(average.curve) < stack.index(host.image)
+    click_average(host)
+    assert not average.isVisible()

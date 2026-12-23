@@ -55,6 +55,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _init_native_transform_labels(self):
         self.plot.average_units = self._average_units
+        self.plot.averageChanged.connect(self.sync_plot_item_order)
         self.plot.sourceVisibilityChanged.connect(self._sync_trace_axis_labels)
         super()._init_native_transform_labels()
 
@@ -330,6 +331,13 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _sync_data_drawing_layers(self, renderers):
         layers = self.__dict__.get("_plot_data_viewboxes", {})
+        # Coordinate owners can sit behind an opaque map. Give generated
+        # curves the foremost drawing layers without adding editable rows.
+        averages = {
+            ("average", key): (coordinate_viewbox(curve.getViewBox()), [curve])
+            for key, (_, curve) in self.plot.avgCurves.items() if curve.isVisible()
+        }
+        renderers = averages | renderers
         # A single axis pair already has a common graphics parent. Allocate
         # drawing layers only when independent axis pairs need to interleave.
         if not layers and len({owner for owner, _items in renderers.values()}) < 2:
@@ -390,8 +398,13 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self.sync_plot_item_order()
         self._ensure_colorbar_scale_action()
 
+    def _sync_colour_visibility(self) -> None:
+        if "bar" in self.__dict__ and self.bar is not None:
+            self.bar.setVisible(any(self.heatmap_contributes(self.heatmaps[key]) for key in self.heatmap_keys))
+
     def _set_layer_visibility(self, layer, visible):
         super()._set_layer_visibility(layer, visible)
+        self._sync_colour_visibility()
         self._sync_colorbar_axis_scaling()
         self._sync_mixed_axis_labels()
 
@@ -595,10 +608,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self.config.theme.style_plotItem(self)
             self.apply_axis_major_tick_count_preference()
             rescale = True
-        if line_host:
-            bar = self.__dict__.get("bar")
-            if bar is not None:
-                bar.show()
+        self._sync_colour_visibility()
         super()._sync_heatmap_colorbar_items(rescale=rescale)
         self._refresh_appearance_axis_warnings()
 
