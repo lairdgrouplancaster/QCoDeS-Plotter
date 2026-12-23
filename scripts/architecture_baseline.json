@@ -202,8 +202,8 @@
   },
   "src/qplot/windows/_plot2d_sweeps.py": {
     "foreign-private-access": 4,
-    "self-dict-get": 8,
-    "self-getattr-default": 6
+    "self-dict-get": 6,
+    "self-getattr-default": 5
   },
   "src/qplot/windows/_plotWin.py": {
     "cross-package-private-import": 3,
@@ -325,7 +325,7 @@
   },
   "src/qplot/windows/_volume_cut.py": {
     "foreign-private-access": 19,
-    "self-dict-get": 4
+    "self-dict-get": 3
   },
   "src/qplot/windows/_widgets/_preview_selection.py": {
     "foreign-private-access": 12
@@ -358,7 +358,7 @@
   },
   "src/qplot/windows/plot2d.py": {
     "foreign-private-access": 3,
-    "self-dict-get": 30,
+    "self-dict-get": 29,
     "self-getattr-default": 6,
     "self-hasattr": 3
   },

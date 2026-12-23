@@ -751,23 +751,18 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
             return
         # A popup can clear hover before the chosen action runs. Only a
         # non-menu invocation without a pointer defaults to the centre.
-        if "_context_cut_index" in self.__dict__:
-            target = self.__dict__["_context_cut_index"]
-            if target is None:
-                return
-        else:
-            target = self.__dict__.get("z_index") or (len(self.axis_data["x"])//2, len(self.axis_data["y"])//2)
-        i, j = target
-        if not (0 <= j < self.dataGrid.shape[0] and 0 <= i < self.dataGrid.shape[1]):
+        selected = self._resolve_cut(side, default_centre=True)
+        if selected is None:
             return
-        role = "x" if side == "h" else "y"
-        values = self.dataGrid[j, :] if side == "h" else self.dataGrid[:, i]
-        fixed = self.axis_param["y" if side == "h" else "x"]
-        coordinate = self.axis_data["y"][j] if side == "h" else self.axis_data["x"][i]
+        fixed_axis, index = selected
+        role = "x" if fixed_axis == "y" else "y"
+        values = self.dataGrid[index, :] if role == "x" else self.dataGrid[:, index]
+        fixed = self.axis_param[fixed_axis]
+        coordinate = self.axis_data[fixed_axis][index]
         param = ParamSpec(self.param.name, "numeric", label=self.display_param.label,
                          unit=self.display_param.unit, depends_on=[self.axis_param[role].name])
         result = replace(self._frozen_result, dataGrid=None, display_param=copy(self.display_param),
-                         complex_samples=self._cut_complex_samples(role, j if side == "h" else i),
+                         complex_samples=self._cut_complex_samples(role, index),
                          axis_data={"x": self.axis_data[role].copy(), "y": values.copy()},
                          axis_param={"x": self.axis_param[role], "y": copy(self.display_param)})
         description = f"{self._frozen_description} · {fixed.name} = {coordinate} {fixed.unit}"

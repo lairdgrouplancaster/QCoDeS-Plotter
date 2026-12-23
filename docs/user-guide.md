@@ -890,6 +890,10 @@ Colour-scale controls:
 
 * Right-click the heatmap and select **Horizontal cut** or **Vertical cut**.
 * A cut window opens, with a cursor shown on the heatmap.
+* A refresh while the menu is open preserves the selected physical
+  coordinate. If the grid changes and the selected centre is no longer
+  available, qPlot warns you. Refresh the heatmap and choose a new point.
+  This can happen when a growing scan changes the bin centres.
 * A **Zoomed** cut uses the region loaded in the heatmap when you opened the
   cut. Its slider and trace cover that region, even if you later pan or zoom
   the heatmap. Open another cut to use a different region.

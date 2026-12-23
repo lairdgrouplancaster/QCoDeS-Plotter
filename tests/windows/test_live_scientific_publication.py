@@ -162,6 +162,36 @@ def test_menu_cut_keeps_physical_coordinate_during_descending_growth(tmp_path, m
         np.testing.assert_array_equal(np.array(csv_rows(target)[1:], dtype=float)[:, 1], expected)
 
 
+@pytest.mark.parametrize("refresh_parent", [False, True], ids=["cut-read", "menu-open"])
+def test_pending_cut_declines_a_displaced_bin_centre(tmp_path, monkeypatch, refresh_parent):
+    points = [(x, y) for y in range(12) for x in range(12)]
+    with live_measurement(tmp_path, monkeypatch, points, budget=36) as (window, plot, append):
+        selected = plot.axis_data["y"][2]
+        plot.show_hover_pixel_outline(1, 2)
+        plot.vbMenu.popup(QtCore.QPoint(20, 20))
+        plot.hide_hover_pixel_outline()
+        append([(x, y) for y in [12, 13] for x in range(12)], finish=True)
+        if refresh_parent:
+            plot.refresh_plot_data()
+            idle(plot)
+            assert selected not in plot.axis_data["y"]
+        plot.vbMenu.hide()
+        next(a for a in plot.vbMenu.actions() if a.text() == "Horizontal cut").trigger()
+        if refresh_parent:
+            assert len(window.windows) == 1
+            assert "coordinate" in plot.plot_status.message
+        else:
+            # The cut reads its own data, which could have changed even if
+            # the parent still displays exactly the selected centre.
+            wait_for(lambda: len(window.windows) == 2 and not window.windows[-1].worker.running)
+            cut = window.windows[-1]
+            assert cut.fixed_value == selected
+            assert not cut.display_synchronized
+            assert cut.plot_retry_required
+            assert "coordinate" in cut.plot_status.message
+            assert not plot.sweep_lines
+
+
 @pytest.mark.parametrize("failure", [False, True], ids=["cancel", "error"])
 def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, monkeypatch, failure):
     points = [(x, 0) for x in range(8)]

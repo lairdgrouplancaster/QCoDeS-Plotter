@@ -350,12 +350,20 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
                 self.emissions.append(args)
 
         class Window(Plot2DSweepMixin):
+            overlay_source_ready = True
+
             def __init__(self):
                 self.z_index = [2, 3]
-                self.axis_options = {"x": "gate", "y": "field"}
+                self.axis_param = {"x": SimpleNamespace(name="gate"), "y": SimpleNamespace(name="field")}
                 self.open_subplot = Signal()
                 self._dataset_key = DatasetKey("database.db", "guid")
                 self.param = object()
+
+            def _heatmap_geometry(self):
+                return HeatmapGeometry.from_centres(np.arange(5.), np.arange(5.))
+
+            def _required_heatmap_geometry(self):
+                return self._heatmap_geometry()
 
         first = Window()
         second = Window()
@@ -2084,6 +2092,14 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             "Fit colour range to selection", "Selection statistics…",
         ])
 
+    @staticmethod
+    def dispose_menu_host(host, widget):
+        # These menu-only doubles are top-level widgets. A later real
+        # window must never discover one as a possible axis-link peer.
+        for item in (host, widget):
+            item.deleteLater()
+            qtw.QApplication.sendPostedEvents(item, QtCore.QEvent.Type.DeferredDelete)
+
     def test_context_menu_uses_short_cut_labels(self):
         class Host(plot2d):
             def __init__(self):
@@ -2111,23 +2127,19 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             self.assertNotIn("Plot Horizontal Cut", action_texts)
             self.assertNotIn("Plot Vertical Cut", action_texts)
         finally:
-            host.deleteLater()
-            widget.deleteLater()
+            self.dispose_menu_host(host, widget)
 
     def test_context_menu_cut_retains_pixel_after_popup_clears_hover(self):
         class Host(plot2d):
             def __init__(self):
                 qtw.QMainWindow.__init__(self)
-
-            @property
-            def axis_options(self):
-                return {"x": "gate", "y": "field"}
+                self.axis_param = {"x": SimpleNamespace(name="gate"), "y": SimpleNamespace(name="field")}
 
             def _init_colorbar_scale_controls(self):
                 pass
 
             def _heatmap_geometry(self):
-                return None
+                return HeatmapGeometry.from_centres(np.arange(10.), np.arange(10.))
 
         widget = pg.GraphicsLayoutWidget()
         host = Host()
@@ -2151,14 +2163,12 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
                 next(a for a in host.vbMenu.actions() if a.text() == label).trigger()
                 self.assertEqual(opened[-1][2][3], expected)
                 qtw.QApplication.processEvents()
-                self.assertNotIn("_context_cut_index", host.__dict__)
+                self.assertIsNone(host._cut_menu)
             host.z_index = [7, 8]
             host.openSweep("h")
             self.assertEqual(opened[-1][2][3], 8.0)
         finally:
-            host.close()
-            host.deleteLater()
-            widget.deleteLater()
+            self.dispose_menu_host(host, widget)
 
     def test_fit_colour_range_uses_data_inside_selection(self):
         window = plot2d.__new__(plot2d)
@@ -2935,8 +2945,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
             self.assertEqual(host.scale_calls, [True])
         finally:
-            host.deleteLater()
-            widget.deleteLater()
+            self.dispose_menu_host(host, widget)
 
     def test_downsample_warning_button_opens_details_dialog(self):
         class Worker:
