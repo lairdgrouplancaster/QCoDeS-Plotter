@@ -340,9 +340,11 @@ so clear counted patterns before renaming a file. The check also rejects any imp
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
 `qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
 
-The same check reserves the small set of fields in `PLOT_STATE_OWNERS` for
+The same check reserves the small set of fields in `STATE_OWNERS` for
 their defining modules. This catches a mixin using the same `self` to read or
-write another mixin's plot order, renderer registries or refresh owners. It
+write another owner's plot order, renderer registries, refresh state or
+selected-run publication records. Read accepted derived metadata through
+`TrustedDerivedQtBridge.derived_metadata`. It
 checks attribute names, assignment targets (including class defaults) and
 exact string literals, including dictionary keys.
 It does not resolve computed names or aliases of the underlying objects.

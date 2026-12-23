@@ -55,6 +55,10 @@ def run(root, *args):
 @pytest.mark.parametrize(
     "source,owner",
     [
+        ("self._metadata_by_guid.clear()", "_trusted_derived_qt"),
+        ("self._selected_detail_attempt = None", "_trusted_derived_qt"),
+        ("state.get('_selected_detail_publication')", "_trusted_derived_qt"),
+        ("self._restoring_selected_run_publication", "_database_actions"),
         ("self._plot_item_order = ()", "_mixed_plots"),
         ("class OtherMixin: _plot_item_order = ()", "_mixed_plots"),
         ("class Host: _plot_refresh_controller: object = None", "_plot_refresh"),
@@ -64,7 +68,7 @@ def run(root, *args):
         ("self._plot_refresh_controller", "_plot_refresh"),
     ],
 )
-def test_shared_mixin_receiver_cannot_bypass_plot_ownership(source, owner):
+def test_shared_mixin_receiver_cannot_bypass_ownership(source, owner):
     violation, = analyse_source(source, WINDOW).layering
     assert violation.endswith(f" belongs to qplot.windows.{owner}")
     assert not analyse_source(source, f"src/qplot/windows/{owner}.py").layering

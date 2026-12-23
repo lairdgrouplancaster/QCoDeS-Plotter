@@ -1948,6 +1948,8 @@ complexity patterns from growing. `qplot.datahandling`, `qplot.tools` and
 counts of patterns such as `self.__dict__.get`, private access to other
 objects, explicit mixin dispatch, manual signal blocking and hand-built SQLite
 URIs are frozen in `scripts/architecture_baseline.json`, so they can only fall.
+The `STATE_OWNERS` map also reserves specific rendering and run publication
+fields for one module, including accesses through a shared mixin receiver.
 When a fix seems to need another counted pattern, move the invariant into the
 object that owns it: `blocked_signals` in `windows/_signal_blocking.py` for
 signal suppression, and `sqlite_read_only_uri` in `datahandling/readonly.py` for
