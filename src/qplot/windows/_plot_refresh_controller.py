@@ -218,11 +218,15 @@ class PlotRefreshController:
             quietly(lambda: self.host.settled(session), "Plot completion feedback failed", __name__)
             if self.owns(session):
                 self.schedule_pending()
+        elif self._session is session:
+            # The worker retired before release or error feedback cancelled
+            # its generation. No replacement owns the outstanding waiter.
+            self.host.cancelled()
 
     def _start_failure(self, session: PlotRefreshSession, error: Exception) -> None:
         if self.owns(session):
             self._failed(error, startup=True)
-            self._settled(session)
+        self._settled(session)
 
     def submission_failed(self, session: PlotRefreshSession, error: Exception) -> None:
         """Retire a trusted worker rejected by its pool after broker capture."""
@@ -312,8 +316,11 @@ class PlotRefreshController:
             if self.accepts(session):
                 self._failed(error, startup=False)
         finally:
+            # Cancellation before retirement already notified its waiters.
+            notify = self.accepts(session)
             self._retire(session)
-            self._settled(session)
+            if notify:
+                self._settled(session)
 
     def status(self, session: PlotRefreshSession, message: str) -> None:
         if self.accepts(session):

@@ -508,3 +508,18 @@ def test_cancellation_blocks_retirement_until_startup_or_registered_work_finishe
     assert job.controller.blocks_retirement
     job.controller.finish(submitted, False)
     assert not job.controller.blocks_retirement
+
+
+@pytest.mark.parametrize("stage", ["release", "failed", "publish"])
+def test_cancellation_during_completion_releases_waiter_once(job, stage):
+    assert job.start()
+    session = job.controller.session
+    job.host.hooks[stage] = job.controller.cancel
+    if stage == "failed":
+        job.controller.submission_failed(session, RuntimeError("pool rejected worker"))
+    else:
+        job.controller.finish(session, True)
+    assert job.host.cancellations == 1
+    assert not job.host.settlements
+    assert not job.controller.busy
+    assert not job.host.registered
