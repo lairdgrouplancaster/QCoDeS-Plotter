@@ -849,6 +849,10 @@ thumbnails. It also handles preview selection and drag payloads. Trusted
 sessions receive decoded Stage 5C images from the bridge; retained compatibility
 paths may still use the bounded legacy preview queue. The widget checks its
 source binding before and after the read and assembles each QImage.
+`PreviewTab.accepts_plot_preview` checks whether a provisional image could
+fill a pending or unavailable measurement. The plot asks before rendering
+on the GUI thread and the tab checks again before accepting the image.
+Neither check changes cache order.
 `datahandling/snapshot_preview.py` opens a protected snapshot, resolves each
 measurement's axes and column types, and delivers one bounded result at a time.
 Its cancellation signal and deadline cover snapshot acquisition and queries.

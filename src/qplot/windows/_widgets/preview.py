@@ -472,23 +472,25 @@ class PreviewTab(qtw.QWidget):
             for p in previews
         ]
 
+    def accepts_plot_preview(self, guid: str, parameter: str) -> bool:
+        """Check before rendering and again at publication without touching LRU order."""
+        if self._shutting_down or not guid or not parameter or guid not in self.run_metadata:
+            return False
+        cached = self.cache.get(guid)
+        return not cached or any(
+            p.get("parameter") == parameter and p.get("unsupported") for p in cached
+        )
+
     def publish_plot_preview(self, guid, preview):
         """Use an unmodified plot when its run preview is pending or unavailable."""
 
         guid = str(guid or "")
         parameter = str(preview.get("parameter") or "")
-        if (
-            self._shutting_down or not guid or not parameter
-            or guid not in self.run_metadata or preview.get("image") is None
-        ):
+        if preview.get("image") is None or not self.accepts_plot_preview(guid, parameter):
             return
         plotted = dict(preview, _from_plot=True)
         cached = self.cache.get(guid)
         if cached is not None:
-            if cached and not any(
-                p.get("parameter") == parameter and p.get("unsupported") for p in cached
-            ):
-                return
             previews = [
                 plotted if p.get("parameter") == parameter else p for p in cached
             ] or [plotted]

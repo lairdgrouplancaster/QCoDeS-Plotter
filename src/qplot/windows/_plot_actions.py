@@ -543,10 +543,13 @@ class PlotActionsMixin(_PlotActionsBase):
         """Show one displayed measurement while run previews are queued."""
 
         preview = getattr(getattr(self, "infoBox", None), "preview", None)
-        if preview is None or getattr(preview, "_shutting_down", False):
+        if preview is None:
             return
         key = getattr(plot, "_dataset_key", None)
-        if not isinstance(key, DatasetKey) or key.guid not in preview.run_metadata:
+        parameter = getattr(plot, "param", None)
+        if not isinstance(key, DatasetKey) or not preview.accepts_plot_preview(
+            key.guid, getattr(parameter, "name", "")
+        ):
             return
         if getattr(result, "dataset_completed", None) is not True:
             # For an active run, reuse only the same row prefix currently
@@ -576,11 +579,7 @@ class PlotActionsMixin(_PlotActionsBase):
 
         from ._widgets.preview import render_displayed_plot_preview
 
-        plot_preview = render_displayed_plot_preview(
-            result,
-            getattr(plot, "param", None),
-            preview.preview_size,
-        )
+        plot_preview = render_displayed_plot_preview(result, parameter, preview.preview_size)
         if plot_preview is not None and plot_preview.get("complex"):
             from qplot.datahandling.complex_data import COMPLEX_1D_KEY, COMPLEX_ND_KEY
 
