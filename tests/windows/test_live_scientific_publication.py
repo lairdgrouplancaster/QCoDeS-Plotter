@@ -1,0 +1,205 @@
+"""Physical selections and accepted samples across real live plot updates."""
+
+import xml.etree.ElementTree as ET
+from contextlib import ExitStack, closing, contextmanager
+
+import numpy as np
+import pytest
+from PyQt6 import QtCore
+from PyQt6 import QtWidgets as qtw
+from qcodes.dataset import (
+    Measurement,
+    initialise_or_create_database_at,
+    load_or_create_experiment,
+)
+from qcodes.dataset.sqlite.database import connect
+
+from qplot.configuration.config import config
+from qplot.windows._heatmap_viewport import AxisRanges
+from qplot.windows._widgets.operations import OperationEntry, OperationsState
+from qplot.windows.main import MainWindow
+from tests._window_lifecycle import close_main_window
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    configure_temp_qplot,
+    csv_rows,
+    export_real_plot_csv,
+    trusted_database_artifact_state,
+    wait_for,
+)
+from tests.support.windows.sql_heatmap import idle, view
+
+
+@contextmanager
+def live_measurement(tmp_path, monkeypatch, points, *, heatmap=True, budget=200):
+    configure_temp_qplot(monkeypatch, tmp_path)
+    config().update_many({
+        "user_preference.default_refresh_rate": 60.,
+        "user_preference.confirm_close": False,
+        "user_preference.confirm_close_all": False,
+    })
+    database = tmp_path / "growing.db"
+    assert not database.exists()
+    initialise_or_create_database_at(str(database), journal_mode="WAL")
+    with closing(connect(str(database))) as writer, ExitStack() as run:
+        exp = load_or_create_experiment("live", "synthetic", conn=writer)
+        measurement = Measurement(exp=exp)
+        measurement.register_custom_parameter("gate", label="Gate", unit="mV")
+        if heatmap:
+            measurement.register_custom_parameter("bias", label="Bias", unit="V")
+        measurement.register_custom_parameter(
+            "signal", label="Current", unit="nA", setpoints=("bias", "gate") if heatmap else ("gate",),
+        )
+        saver = run.enter_context(measurement.run(write_in_background=False))
+        before = None
+
+        def append(samples, *, finish=False):
+            nonlocal before
+            if before is not None:
+                assert_database_artifacts_unchanged_except_trusted_shm(database, before)
+            for x, y in samples:
+                if heatmap:
+                    saver.add_result(("bias", y), ("gate", x), ("signal", 100 * y + x))
+                else:
+                    saver.add_result(("gate", x), ("signal", 20 + 3 * x))
+            saver.flush_data_to_database(block=True)
+            if finish:
+                run.close()
+            trusted_database_artifact_state(database)
+            before = trusted_database_artifact_state(database)
+
+        append(points, finish=not heatmap)
+        window = MainWindow()
+        try:
+            window.startupDatabaseTimer.stop()
+            window.monitor.stop()
+            window.config.config["runtime_settings"].update(
+                max_full_heatmap_points=budget, max_heatmap_grid_cells=budget,
+            )
+            assert window.load_file(str(database))
+            wait_for(lambda: window.run_selection.guid is not None and not window._database_load_active)
+            window.openPlot(guid=saver.dataset.guid)
+            wait_for(lambda: len(window.windows) == 1)
+            plot = window.windows[0]
+            if heatmap:
+                idle(plot)
+            else:
+                wait_for(lambda: plot.display_synchronized)
+            yield window, plot, append
+        finally:
+            close_main_window(window)
+            assert_database_artifacts_unchanged_except_trusted_shm(database, before)
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_first_zoom_after_completion_covers_final_rows(tmp_path, monkeypatch, direction):
+    def raster(rows):
+        return [(x, direction * row) for row in rows
+                for x in (range(12) if row % 2 == 0 else reversed(range(12)))]
+
+    with live_measurement(tmp_path, monkeypatch, raster(range(12)), budget=36) as (window, plot, append):
+        assert plot.monitor.isActive() and not plot.display_synchronized
+        assert plot.worker.result.loaded_from_sql_heatmap
+        updates = []
+        plot.trace_updated.connect(lambda: updates.append(plot.dataGrid.copy()))
+        append(raster([12, 13]), finish=True)
+        area = AxisRanges((2.5, 5.5), (3.5, 16.5) if direction > 0 else (-16.5, -3.5))
+        view(plot, area)
+        plot.vb.sigRangeChangedManually.emit([True, True])
+        idle(plot)
+        plot.monitor.timeout.emit()
+        idle(plot)
+        expected_y = sorted(direction * row for row in range(4, 14))
+        expected = [[100 * y + x for x in range(3, 6)] for y in expected_y]
+        assert plot.display_synchronized and plot.display_uses_direct_sql
+        assert not plot.monitor.isActive()
+        np.testing.assert_array_equal(updates, [expected])
+        np.testing.assert_array_equal(plot.axis_data["y"], expected_y)
+        np.testing.assert_array_equal(plot.axis_data["x"], [3, 4, 5])
+        sample = plot.heatmap_sample_at(4, direction * 13)
+        assert sample is not None and sample[2:] == (4, direction * 13, direction * 1300 + 4)
+        target = tmp_path / "terminal.csv"
+        assert export_real_plot_csv(monkeypatch, plot, target)
+        np.testing.assert_array_equal(
+            np.array(csv_rows(target)[1:], dtype=float),
+            [(x, y, 100 * y + x) for y in expected_y for x in range(3, 6)],
+        )
+        plot.show_hover_pixel_outline(*sample[:2])
+        plot.openSweep("h")
+        wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
+        cut = window.windows[-1]
+        np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], direction * 1300 + np.arange(3, 6))
+
+
+@pytest.mark.parametrize("horizontal", [True, False])
+def test_menu_cut_keeps_physical_coordinate_during_descending_growth(tmp_path, monkeypatch, horizontal):
+    def raster(rows):
+        return [(x, y) if horizontal else (y, x) for y in rows for x in range(5)]
+
+    with live_measurement(tmp_path, monkeypatch, raster([4, 3, 2, 1])) as (window, plot, append):
+        view(plot, AxisRanges((-.5, 4.5), (-.5, 4.5)))
+        qtw.QApplication.processEvents()
+        sample = plot.heatmap_sample_at(*((2, 3) if horizontal else (3, 2)))
+        assert sample is not None and sample[-1] == (302 if horizontal else 203)
+        plot.show_hover_pixel_outline(*sample[:2])
+        plot.vbMenu.popup(QtCore.QPoint(20, 20))
+        plot.hide_hover_pixel_outline()
+        append(raster([0]), finish=True)
+        plot.refresh_plot_data()
+        idle(plot)
+        assert plot.vbMenu.isVisible()
+        plot.vbMenu.hide()
+        label = "Horizontal cut" if horizontal else "Vertical cut"
+        next(a for a in plot.vbMenu.actions() if a.text() == label).trigger()
+        wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
+        cut = window.windows[-1]
+        assert cut.fixed_indep == ("bias" if horizontal else "gate")
+        assert cut.fixed_value == 3
+        expected = 300 + np.arange(5) if horizontal else 100 * np.arange(5) + 3
+        np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], expected)
+        target = tmp_path / "cut.csv"
+        assert export_real_plot_csv(monkeypatch, cut, target)
+        np.testing.assert_array_equal(np.array(csv_rows(target)[1:], dtype=float)[:, 1], expected)
+
+
+@pytest.mark.parametrize("failure", [False, True], ids=["cancel", "error"])
+def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, monkeypatch, failure):
+    points = [(x, 0) for x in range(8)]
+    with live_measurement(tmp_path, monkeypatch, points, heatmap=False) as (_, plot, _append):
+        axis = plot.plot.getAxis("left")
+        assert axis.labelUnits == "nA"
+        previous = 20 + 3 * np.arange(8)
+        plot.oper_widget.restore_state(OperationsState((OperationEntry("line_derivative", None),), 1))
+        set_label = plot.plot.setLabel
+        interrupted = []
+
+        def after_label(*args, **kwargs):
+            result = set_label(*args, **kwargs)
+            if kwargs.get("axis") == "left" and axis.labelUnits == "nA/mV":
+                interrupted.append(plot.worker)
+                if failure:
+                    raise RuntimeError("injected label failure")
+                plot.worker.cancel()
+            return result
+
+        with monkeypatch.context() as fault:
+            fault.setattr(plot.plot, "setLabel", after_label)
+            plot.refresh_plot_data()
+            wait_for(lambda: interrupted and not plot.worker.running)
+        assert plot.plot_retry_required is failure
+        np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], previous)
+        assert plot.display_param.unit == "nA"
+        assert (axis.labelText, axis.labelUnits) == ("Current", "nA")
+        assert "nA" in axis.label.toPlainText() and "nA/mV" not in axis.label.toPlainText()
+        svg = ET.fromstring(plot._plot_svg_bytes())
+        text = "".join("".join(node.itertext()) for node in svg.iter("{http://www.w3.org/2000/svg}text"))
+        assert "Current" in text and "nA" in text and "nA/mV" not in text
+        assert plot._plot_image_at_size(QtCore.QSize(800, 600)).save(str(tmp_path / "accepted.png"))
+        target = tmp_path / "accepted.csv"
+        assert export_real_plot_csv(monkeypatch, plot, target)
+        np.testing.assert_array_equal(np.array(csv_rows(target)[1:], dtype=float)[:, 1], previous)
+        plot.refresh_plot_data()
+        wait_for(lambda: plot.display_synchronized and not plot.worker.running)
+        assert axis.labelUnits == plot.display_param.unit == "nA/mV"
+        np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], np.full(8, 3.))
+

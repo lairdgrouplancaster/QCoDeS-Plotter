@@ -17,6 +17,7 @@ from qcodes.dataset import (
 from qplot.configuration.config import config
 from qplot.datahandling.trusted_live_service import TrustedReadQueueFullError
 from qplot.datahandling.trusted_plot import TrustedPlotDataset
+from qplot.tools.worker import loader
 from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
@@ -211,6 +212,41 @@ def test_failed_hidden_source_warns_its_host_until_refresh(tmp_path, monkeypatch
         assert not warning.isVisible()
         assert source.monitor.isActive()
         np.testing.assert_array_equal(_layer_values(layer, False), [11., 12., 13., 14.])
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+@pytest.mark.parametrize("close_source", [False, True], ids=["hidden", "closed"])
+def test_failed_worker_warns_overlay_until_next_commit(tmp_path, monkeypatch, heatmap, close_source):
+    with _live_mixed_plot(tmp_path, monkeypatch, False, heatmap, visible=close_source) as (
+        window, host, layer, append,
+    ):
+        source = layer.from_win
+        if close_source:
+            source.close()
+            _wait_for(lambda: source not in window.windows)
+        warning = host.findChild(qtw.QLabel, "plotSourceStartFailure")
+        assert warning is not None and not warning.isVisible()
+        append(2, 4)
+
+        def fail_read(worker, pool):
+            worker.emitter.finished.emit(False)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(loader, "start", fail_read)
+            source.refreshWindow(force=True)
+            _wait_for(lambda: _idle(source))
+        assert source.plot_state_overlay.title_label.text() == "Plot load failed"
+        assert not source.plot_retry_required
+        assert warning.isVisible() and "for b." in warning.text()
+        assert "out of date" in warning.text()
+        host.refreshWindow(force=True)
+        _wait_for(lambda: _idle(host))
+        assert warning.isVisible()
+        np.testing.assert_array_equal(_layer_values(layer, heatmap).ravel(), [11., 12.])
+        _manual_refresh(host)
+        _wait_for(lambda: _idle(host) and _idle(source))
+        assert not warning.isVisible()
+        np.testing.assert_array_equal(_layer_values(layer, heatmap).ravel(), [11., 12., 13., 14.])
 
 
 def _record_loads(monkeypatch, *plots):
