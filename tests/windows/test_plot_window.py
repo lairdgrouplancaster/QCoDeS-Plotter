@@ -136,12 +136,11 @@ class _ExportSourceWindow(qtw.QMainWindow):
     def protected_database_instances(self):
         return () if self.dataset_key is None else (self.dataset_key.database_instance,)
 
+    def require_stable_display(self):
+        """These export doubles own immutable scenes with no active worker."""
+
 
 class _AtomicPrintHost(_ExportSourceWindow):
-    def require_stable_display(self):
-        """The print test owns an immutable scene with no active worker."""
-
-
     print_plot = plotWidget.print_plot
     _prepare_print_pdf_destination = plotWidget._prepare_print_pdf_destination
     _print_plot_pdf_atomically = plotWidget._print_plot_pdf_atomically
