@@ -122,3 +122,16 @@ def test_downward_label_keeps_warning_upright_and_moves_with_rotation(
         axis.setLabel("Updated label", units="S")
         assert not badge.isVisible()
     assert badge.isVisible()
+
+
+def test_repeated_hover_reuses_one_hidden_warning_per_axis(warning_plot):
+    _widget, plot, line, hover = warning_plot
+    axis = plot.getAxis("left")
+    existing = len(axis.childItems())
+    for _ in range(8):
+        hover.set_trace(line, ("bottom", "left"), warning_axes=("left",))
+        badge = hover.warning_badges["left"]
+        assert badge.isVisible()
+        hover.clear()
+        assert not badge.isVisible()
+    assert len(axis.childItems()) == existing + 1
