@@ -208,6 +208,12 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
         refusals = []
 
         def after_label(*args, **kwargs):
+            if interrupted and kwargs.get("axis") == "left" and axis.labelUnits == requested_units:
+                # Restoring accepted units can itself trigger nested export.
+                try:
+                    plot.require_stable_display()
+                except ValueError as error:
+                    refusals.append(str(error))
             result = set_label(*args, **kwargs)
             if kwargs.get("axis") == "left" and axis.labelUnits == requested_units:
                 interrupted.append(plot.worker)
@@ -234,7 +240,7 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
                 fault.setattr(plot.plot, "setLabel", after_label)
                 plot.refresh_plot_data()
                 wait_for(lambda: interrupted and not plot.worker.running)
-            assert len(refusals) == 2 and all("finish drawing" in reason for reason in refusals)
+            assert len(refusals) == 3 and all("finish drawing" in reason for reason in refusals)
             assert plot.plot_retry_required is failure
             assert plot.plot_update_failed
             if not failure:

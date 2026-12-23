@@ -192,6 +192,17 @@ class PlotPublicationOwner:
         self._generation = 0
         self._current: RefreshPublication | None = None
         self._display = DisplaySync.PENDING
+        self._restoration_pending = False
+
+    @property
+    def display_stable(self) -> bool:
+        return not self._restoration_pending and (self.current is None or self.current.restore_renderer is None)
+
+    def restore_display(self, restore: Callable[[], None]) -> None:
+        """Fence exports during rollback, including a failed restoration."""
+        self._restoration_pending = True
+        restore()
+        self._restoration_pending = False
 
     @property
     def generation(self) -> int:
@@ -224,7 +235,7 @@ class PlotPublicationOwner:
             self.discard(publication.worker)
             # Retire the transaction before a graphics update can emit signals.
             if publication.restore_renderer is not None:
-                publication.restore_renderer()
+                self.restore_display(publication.restore_renderer)
 
     def begin(
         self, worker: Any, state: MutableMapping[str, Any], *,
@@ -273,6 +284,7 @@ class PlotPublicationOwner:
         if not self.owns(publication, current_worker):
             return False
         self._display = publication.display_at_commit()
+        self._restoration_pending = False
         publication.outcome = PublicationOutcome.COMMITTED
         self._current = None
         return True

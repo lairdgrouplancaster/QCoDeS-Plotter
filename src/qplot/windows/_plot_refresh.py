@@ -261,8 +261,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
     @property
     def _display_stable(self) -> bool:
-        publication = self._refresh_publication
-        return publication is None or publication.restore_renderer is None
+        return self._publication_owner().display_stable
 
     @property
     def overlay_source_ready(self) -> bool:
@@ -286,10 +285,18 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _rollback_refresh_publication(self, worker: Any) -> None:
         # A label or cursor callback may abort after the new units have
         # reached Qt, even before the concrete renderer starts drawing.
-        labels_staged = not self._display_stable
-        if self._publication_owner().rollback(worker, self._refresh_controller().worker, self.__dict__):
-            if labels_staged:
-                self._restore_display_labels()
+        owner = self._publication_owner()
+        publication = owner.for_worker(worker)
+        if (publication is not None and owner.rollback(worker, self._refresh_controller().worker, self.__dict__)
+                and publication.restore_renderer is not None):
+            try:
+                owner.restore_display(self._restore_display_labels)
+            except Exception as error:
+                if self._source_database_matches_key():
+                    raise
+                # The replacement guard must still retire the invalid source.
+                # Capture remains disabled until the next accepted publication.
+                log_exception("Cannot restore labels after database replacement", error, __name__)
 
     def _refresh_publication_source_is_current(
             self,
