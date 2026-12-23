@@ -1123,8 +1123,16 @@ class plot2d(
             self.hover_pixel_outline.hide()
             return
 
-        self.hover_pixel_outline.setRect(QtCore.QRectF(*cell_rect))
-        self.hover_pixel_outline.show()
+        # Match heatmap_scene_sample and the painted item. Converting image
+        # edges back to absolute coordinates first can move them by pixels.
+        outline = self.hover_pixel_outline
+        if geometry.is_uniform:
+            outline.setTransform(self.image.transform())
+            outline.setRect(QtCore.QRectF(i, j, 1, 1))
+        else:
+            outline.resetTransform()
+            outline.setRect(QtCore.QRectF(*cell_rect))
+        outline.show()
 
 
     def _marquee_move_edges(self) -> tuple[tuple[float, ...] | None, tuple[float, ...] | None]:

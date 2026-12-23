@@ -144,4 +144,10 @@ def test_epoch_readout_tracks_painted_transition(tmp_path, monkeypatch, qapplica
                 scene = plot.widget.mapToScene(column, left.y())
                 plot.mouseMoved(scene)
                 assert float(plot.pos_labels["z"].text()) == expected
+                outline = plot.hover_pixel_outline
+                assert outline.isVisible()
+                rect = outline.rect()
+                corner = rect.topRight() if expected == -35. else rect.topLeft()
+                pixel = plot.widget.mapFromScene(outline.mapToScene(corner))
+                assert abs(pixel.x() - split) <= 1  # The colour transition rounds to a pixel.
             plot.hide_hover_pixel_outline()
