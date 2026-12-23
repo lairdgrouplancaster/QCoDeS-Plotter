@@ -80,6 +80,18 @@ def exact_finite_mean(values, *, check_cancelled=lambda: None) -> Fraction:
     return sum((sample_fraction(v) for v in _checked_samples(values, check_cancelled)), Fraction()) / values.size
 
 
+def packed_float_mean(values: memoryview) -> float:
+    """Mean one bounded interval of finite binary64 samples in a packed strip.
+
+    Iterating the one-dimensional buffer yields Python floats directly.
+    General arrays and cancellable jobs use finite_mean instead.
+    """
+    try:
+        return math.fsum(values) / len(values)
+    except OverflowError:
+        return float(exact_finite_mean(values))
+
+
 def finite_mean(values, *, check_cancelled=lambda: None):
     """Mean finite recorded samples, retaining integer and decimal precision."""
     values = np.asarray(values)

@@ -2033,10 +2033,13 @@ They share these rules:
   pixels averages finite cells only. Snapshot and plot-derived rasters
   assign centres to equal pixel widths, rebase tightly spaced coordinates
   and compute a single finite mean for each rectangular footprint. This
-  avoids weighting rows equally when their valid counts differ. The shared
-  finite mean recovers overflow and cancellation. Line previews retain gaps
-  at known invalid samples,
-  including breaks skipped by bounded drawing of an acquired array.
+  avoids weighting rows equally when their valid counts differ.
+  `preview_raster` packs one strip of finite readings at a time. Cumulative
+  counts locate each footprint in the strip without rounding partial sums.
+  `sample_statistics.packed_float_mean` sums those binary64 readings with
+  `math.fsum` and recovers overflowing totals with `exact_finite_mean`.
+  Line previews retain gaps at known invalid samples, including breaks
+  skipped by bounded drawing of an acquired array.
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.
