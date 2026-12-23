@@ -58,6 +58,16 @@ SIGNAL_BLOCKING_HELPER = "src/qplot/windows/_signal_blocking.py"
 SQLITE_URI_HELPER = ("src/qplot/datahandling/readonly.py", "sqlite_read_only_uri")
 SQLITE_MODES = ("mode=ro", "mode=rw")
 
+# Mixins share a receiver, so a private access through self can cross an
+# ownership boundary. Reserve only state with an established single owner.
+PLOT_STATE_OWNERS = {
+    "_plot_item_order": "qplot.windows._mixed_plots",
+    "_trace_controls": "qplot.windows._plot1d_traces",
+    "_heatmap_renderer_viewboxes": "qplot.windows._plot2d_layers",
+    "_plot_refresh_controller": "qplot.windows._plot_refresh",
+    "_plot_publication_owner": "qplot.windows._plot_refresh",
+}
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -306,6 +316,13 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
     }
 
     for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute | ast.Constant):
+            name = node.attr if isinstance(node, ast.Attribute) else node.value
+            owner = PLOT_STATE_OWNERS.get(name)
+            if owner is not None and current != owner:
+                report.layering.append(
+                    f"{relative_path}:{node.lineno}: {name} belongs to {owner}"
+                )
         if isinstance(node, ast.Attribute):
             if id(node) in dispatched:
                 report.record_access("explicit-class-dispatch", node, ast.unparse(node))

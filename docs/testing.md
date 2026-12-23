@@ -278,8 +278,8 @@ file protection, cleanup and writer checkpoint progress after termination.
 
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 197 of the 231 application
-modules. The other 34 have individual reasons in `[tool.qplot.typing.deferred]`.
+The explicit mypy targets in `pyproject.toml` cover 201 of the 232 application
+modules. The other 31 have individual reasons in `[tool.qplot.typing.deferred]`.
 `follow_imports = "silent"` allows mypy to use imported types while suppressing
 diagnostics from modules outside the explicit targets; this is partial coverage,
 not a claim that every function is fully annotated.
@@ -339,6 +339,12 @@ even if the code matches the proposed count. Missing entries count as zero,
 so clear counted patterns before renaming a file. The check also rejects any import of
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
 `qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
+
+The same check reserves the small set of fields in `PLOT_STATE_OWNERS` for
+their defining modules. This catches a mixin using the same `self` to read or
+write another mixin's plot order, renderer registries or refresh owners. It
+checks attribute names and exact string literals, including dictionary keys.
+It does not resolve computed names or aliases of the underlying objects.
 
 The import rule covers literal `__import__` and `importlib.import_module` calls,
 including imported aliases, literal `fromlist` entries and relative imports

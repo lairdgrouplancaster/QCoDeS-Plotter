@@ -47,12 +47,6 @@ isolated interpreter mode (`-I`). No compiler is required during setup.
 persisted JSON backups into named validated records before registry mutation;
 installation rollback and removal share restoration of those records.
 
-`_windows_launcher.py` builds a windowed `qPlot.exe` using the pinned distlib
-launcher and embeds qPlot's icon before appending the Python payload. Windows
-file properties can therefore extract the application icon from the executable.
-It starts the existing bootstrap in the selected Python environment with isolated
-interpreter mode (`-I`). No compiler is required during setup.
-
 `_macos_identity.py` shares one bounded interpreter-identity preflight between
 desktop installation and runtime-bundle creation. Each caller keeps its own
 signing and publication sequence.
@@ -572,7 +566,7 @@ readout, and snap marker display.
 
 `src/qplot/windows/_plot1d_traces.py` contains the line-plot trace mixin. It
 owns secondary trace controls, added-trace refresh handling, right-axis viewbox
-synchronization, and cleanup of hidden trace windows.
+synchronisation and cleanup of hidden trace windows.
 
 `_mixed_plots.py` owns primary identification, source lookup and the immutable
 front-to-back `plot_item_order`. New datasets appear at the front. Reordering,
@@ -584,6 +578,8 @@ values and apply edits to their own renderers. The dialogue retains an opening
 `PlotAppearance` and previews removals by changing visibility. Cancel removes
 additions and restores styles and order before linked axis settings. Deferred
 additions check the original edit session's cancellation decision.
+During a preview the plot binds the dialogue to its editors. The axis owner
+attaches its controls and identifies the axes whose settings need saving.
 
 `_plot_drop_axes.py` uses named axis identities and candidate
 priorities to select compatible axes before mutating the target plot.

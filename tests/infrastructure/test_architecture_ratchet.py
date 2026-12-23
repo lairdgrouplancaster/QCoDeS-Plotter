@@ -52,6 +52,22 @@ def run(root, *args):
     return main(["--root", str(root), *args])
 
 
+@pytest.mark.parametrize(
+    "source,owner",
+    [
+        ("self._plot_item_order = ()", "_mixed_plots"),
+        ("self._trace_controls.clear()", "_plot1d_traces"),
+        ("state.get('_heatmap_renderer_viewboxes')", "_plot2d_layers"),
+        ("self.__dict__['_plot_publication_owner']", "_plot_refresh"),
+        ("self._plot_refresh_controller", "_plot_refresh"),
+    ],
+)
+def test_shared_mixin_receiver_cannot_bypass_plot_ownership(source, owner):
+    violation, = analyse_source(source, WINDOW).layering
+    assert violation.endswith(f" belongs to qplot.windows.{owner}")
+    assert not analyse_source(source, f"src/qplot/windows/{owner}.py").layering
+
+
 def test_repository_matches_its_baseline():
     assert run(Path(__file__).resolve().parents[2]) == 0
 
