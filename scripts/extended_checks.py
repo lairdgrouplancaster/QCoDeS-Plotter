@@ -38,8 +38,8 @@ TIMING = (
 # A missing target, collection failure, skip, crash or timeout is inconclusive.
 FAULTS = {
     "shift-bin": (
-        "tools/plot_processing.py", "x_index = np.searchsorted(unique_x, x_data)",
-        "x_index = (np.searchsorted(unique_x, x_data) + 1) % unique_x.size",
+        "tools/heatmap_gridding.py", "columns = exact_axis_indices(x, unique_x)",
+        "columns = (exact_axis_indices(x, unique_x) + 1) % unique_x.size",
         "tests/workers/test_heatmap_routes.py::test_equivalent_exact_cells[buffered-scalar]",
         "at x=",
     ),

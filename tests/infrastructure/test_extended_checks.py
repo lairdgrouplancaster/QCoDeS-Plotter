@@ -1,8 +1,10 @@
 """Calibration must distinguish a detected fault from a broken test run."""
 
+from pathlib import Path
+
 import pytest
 
-from scripts.extended_checks import classify_result
+from scripts.extended_checks import FAULTS, classify_result
 
 pytestmark = pytest.mark.pure
 
@@ -31,3 +33,9 @@ def test_missing_truncated_or_unrelated_report_is_inconclusive(tmp_path):
     assert classify_result(*args) == "invalid report"
     report.write_text('<testsuite><testcase name="test_other"/></testsuite>', encoding="utf-8")
     assert classify_result(*args) == "wrong test"
+
+@pytest.mark.parametrize("name", FAULTS)
+def test_each_mutation_still_has_one_target(name):
+    path, old, *_ = FAULTS[name]
+    source = (Path(__file__).resolve().parents[2] / "src/qplot" / path).read_text(encoding="utf-8")
+    assert source.count(old) == 1, f"Update {name} for the current {path}"

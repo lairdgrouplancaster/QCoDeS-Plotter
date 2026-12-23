@@ -13,6 +13,7 @@ from scripts.check_architecture_ratchet import (
     analyse_test_source,
     main,
     new_ownership_sites,
+    new_private_accesses,
 )
 
 pytestmark = pytest.mark.pure
@@ -305,6 +306,9 @@ def test_git_comparison_rejects_same_count_substitution_and_untracked_bypasses(t
     git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Base")
     write_module(tmp_path, WINDOW, "\n\ndef f(): other._old = 2")
     assert run(tmp_path, "--base-commit", "HEAD") == 0
+    write_module(tmp_path, WINDOW, "def f(): return other._new")
+    assert run(tmp_path, "--base-commit", "HEAD") == 1
+    assert "foreign-private-access other._new" in capsys.readouterr().err
     write_module(tmp_path, WINDOW, "def f(): other._new = 1")
     write_module(tmp_path, "tests/test_new.py", "import lib\nlib.public = fake")
     assert run(tmp_path, "--base-commit", "HEAD") == 1
@@ -1038,3 +1042,25 @@ def test_patch_targets_resolve_modules_from_the_source_tree(tmp_path, capsys):
         in error
     )
     assert f"{TEST_FILE}:1:" not in error
+
+@pytest.mark.parametrize("replacement", [
+    "other._different",
+    "second._old",
+    "self.child._old",
+    "getattr(other, '_old')",
+    "hasattr(other, '_old')",
+    "getattr(self, '_other', None)",
+    "AnotherMixin.display(self)",
+    "self.__dict__.get('_other')",
+])
+def test_production_access_cannot_spend_an_existing_allowance_on_another_target(replacement):
+    before = "other._old; getattr(self, '_x', 0); OneMixin.display(self); self.__dict__.get('_x')"
+    errors = new_private_accesses(WINDOW, before, replacement)
+    assert len(errors) == 1 and f"{WINDOW}:1" in errors[0]
+
+
+def test_private_access_comparison_ignores_line_moves_and_own_or_library_members():
+    source = "other._old; getattr(self, '_x', 0); OneMixin.display(self); self.__dict__.get('_x')"
+    after = "import os\nself._state = point._replace(x=1)\nos._exit(0)\n" + source
+    assert new_private_accesses(WINDOW, source, after) == []
+    assert len(new_private_accesses(WINDOW, source, after + "\nother._old")) == 1

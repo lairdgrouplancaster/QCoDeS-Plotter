@@ -357,6 +357,13 @@ and mutations include indexed members and aliases captured by callbacks.
 An argument with the same name shadows the enclosing alias.
 Use the same command locally before review.
 
+For application code the same comparison also checks the receiver and member
+of each counted private access, the target of explicit class dispatch and
+the key of defensive lookups on `self`. Moving these operations within their
+file preserves their count. Replacing a private read with another, including
+a call to `getattr`, fails even when the file total falls. Test observations
+remain advisory.
+
 The comparison reports new database opens and likely destructive file calls
 for human review. Check the purpose, path, access mode, cancellation and
 cleanup of each. This syntactic approximation cannot prove path safety or
