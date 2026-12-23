@@ -385,6 +385,10 @@ same visibility predicate as annotation and snapping. It checks their
 published units and view boxes, then uses the physical transformations of
 `TransformedTrace`. Generated curves belong to the drawing view only. They
 cannot enter source registration, CSV selection or the native trace limit.
+Drawn sources determine labels independently of axis occupancy and drop
+compatibility. Shared CSV columns validate each captured horizontal unit
+and each physical coordinate. The figure capture context asks the refresh
+owner to reject mid-publication graphics before invoking a renderer.
 Clipping and log mapping act on the completed mean. The mean follows the
 drawing view's zoom without recalculating the full trace. Source data,
 visibility, display availability, mappings or controls can require a rebuild.
@@ -394,7 +398,9 @@ coalesces user interaction. `AxisGeometry` requires strictly interior cell
 centres with a representable gap to each boundary. Scaling adjacent
 floating-point values in Qt can produce identical positions. Hover tests
 project cell edges into scene space to avoid losing low bits when inverting
-a large translation.
+a large translation. Reduced axes carry exterior boundaries from the
+source extent as well as the comparison thresholds. The mesh draws
+uneven widths even when the rounded centres appear evenly spaced.
 Colour labelling and fitting use the drawn layers. The reference for accepting
 an overlay remains stable when a layer is hidden. Each overlay retains its
 quantity with the CSV metadata captured at publication.
@@ -2010,8 +2016,11 @@ They share these rules:
 * **No invented values.** No preview interpolates. Missing, infinite and
   not-yet-measured cells take the neutral missing colour. Reducing cells to
   pixels averages finite cells only. Snapshot and plot-derived rasters
-  assign centres to equal pixel widths and carry sums and counts through
-  both reductions. Line previews retain gaps at known invalid samples,
+  assign centres to equal pixel widths, rebase tightly spaced coordinates
+  and compute a single finite mean for each rectangular footprint. This
+  avoids weighting rows equally when their valid counts differ. The shared
+  finite mean recovers overflow and cancellation. Line previews retain gaps
+  at known invalid samples,
   including breaks skipped by bounded drawing of an acquired array.
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep

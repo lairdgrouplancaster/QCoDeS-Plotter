@@ -398,7 +398,9 @@ columns need more room, use the horizontal scroll bar below the table.
 
 When a trace has a different number of readings from its planned length,
 the run details distinguish acquired and planned points. A planned shape
-alone does not confirm that every position was measured.
+alone does not confirm that every position was measured. When only a plan
+is available, the Setpoints column marks it as planned. The Overview can
+omit the acquired count because one database row may hold many samples.
 
 Thumbnails are guides to structure. A sampled preview can omit a narrow peak
 or an invalid reading. Retained breaks in a line indicate missing samples.
@@ -754,6 +756,8 @@ visible traces. Hidden traces, zero opacity and traces with neither line
 nor markers contribute nothing. The source strip identifies the measurements
 and the number of contributing traces. The generated line is a visual result.
 Plot CSV exports the selected measurements in their own sweep orders.
+When traces with different units share an axis, its label lists those units.
+qPlot performs no automatic conversion. Use separate axes to compare them.
 
 Use this control for repeats of the same physical quantity. qPlot checks
 both units, the axis assignment and the full transformed X coordinates.
@@ -773,6 +777,10 @@ keeps its place in the data. Lines between consecutive recorded samples
 can still span large intervals when acquisition itself was sparse.
 
 ### Heatmaps
+
+When just one row or column has been acquired, a large reduced map may
+remain an overview even after zooming. Check the resolution indicator
+before interpreting individual cells. The raw export retains the readings.
 
 qPlot uses the recorded pairs of finite setpoints for the selected measurement.
 A position still counts if every reading there was NaN or infinite. A whole
@@ -1103,8 +1111,12 @@ resampling, so the resampled DC need not vanish.
 
 The resampled spectrum describes the linear interpolant. Interpolation
 can reduce amplitudes and create spurious peaks, especially near the
-Nyquist frequency `1 / (2 h)`. Use well-sampled signals and check the
-original coordinates before using amplitudes quantitatively. qPlot refuses
+Nyquist frequency `1 / (2 h)`. Strongly alternating intervals can even produce
+a dominant peak at the wrong frequency. Verify peaks against the original
+timestamps and use a faster, steadier acquisition when possible. Changing
+a transform clears the previous cursor sample. Move the pointer to read
+a new bin. The index refers to the plotted array, which omits DC on a
+logarithmic frequency axis. qPlot refuses
 FFT if any interval is at most `h / 2` or at least `3 h / 2`. Such an interval
 is no closer to one expected step than to zero or two steps and can indicate
 clustering or missing readings. These checks cannot detect every missing
@@ -1216,7 +1228,14 @@ are included when selected. Generated average curves are omitted from this
 measurement selection. The initial choice is all measurement traces for a line
 plot, or the primary grid for a heatmap plot.
 This is a single-choice list: choose one measurement or **All traces**.
-**Columns** is shown only when exporting multiple traces.
+**Columns** is shown only when exporting multiple traces. A single shared
+X column requires matching X coordinates and units after the selected
+processing. Choose **(x,y) per plot** for independent coordinates, including
+when the numbers agree but one sweep uses seconds and another milliseconds.
+
+When a plot is changing its values and labels, wait for drawing to finish
+before copying, printing or exporting. After a cancelled update the previous
+accepted measurements and their labels remain together.
 
 **Descriptive headers** includes run numbers, quantity labels and units in
 line and heatmap column headings. Multiple traces are numbered in export
