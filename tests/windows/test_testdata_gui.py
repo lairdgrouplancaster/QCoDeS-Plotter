@@ -1,5 +1,6 @@
 import csv
 import sqlite3
+import sys
 import threading
 from contextlib import closing
 from pathlib import Path
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
-from PyQt6 import QtGui
+from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 from qcodes.dataset import Measurement, initialise_or_create_database_at, new_experiment
 from qcodes.dataset.sqlite.database import connect
@@ -70,6 +71,13 @@ class GuiHarness(DatabaseActionsMixin, SyntheticDatabaseActionsMixin, qtw.QWidge
     def _reload_replaced_database(self, database_path, *, generation_recovery=False):
         self.reloads.append((database_path, generation_recovery))
         return True
+
+    def begin_generation(self, path):
+        worker = test_database_module.TestDatabaseGenerationWorker([], str(path))
+        self.database_generation.begin(str(path))
+        self.database_generation.attach(worker)
+        worker.signals.finished.connect(self.test_database_generation_finished)
+        return worker
 
     def database_open_directory(self):
         return self.directory
@@ -418,6 +426,92 @@ def test_generation_start_failure_recovers_controller_and_preserves_files(
         harness.deleteLater()
 
 
+@pytest.mark.parametrize("source", ["direct", "foreign", "wrong-path"])
+def test_generation_requires_current_signal_and_target(tmp_path, source):
+    class ForeignSignals(QtCore.QObject):
+        finished = QtCore.pyqtSignal(str, object, object, bool)
+
+    harness = GuiHarness(tmp_path)
+    path = str(tmp_path / "output.db")
+    try:
+        worker = harness.begin_generation(path)
+        if source == "direct":
+            harness.test_database_generation_finished(path, [], None, True)
+        elif source == "foreign":
+            foreign = ForeignSignals()
+            foreign.finished.connect(harness.test_database_generation_finished)
+            foreign.finished.emit(path, [], None, True)
+        else:
+            worker.signals.finished.emit(path + ".other", [], None, True)
+        assert harness.database_generation.worker is worker
+        assert harness.status_messages == []
+
+        worker.signals.finished.emit(path, [], None, True)
+        worker.signals.finished.emit(path, [], RuntimeError("duplicate"), False)
+        assert not harness.database_generation.active
+        assert len(harness.status_messages) == 1
+        assert not harness.errors
+    finally:
+        harness.shutdown_test_database_generation()
+        harness.deleteLater()
+
+
+@pytest.fixture
+def pending_generation(tmp_path, monkeypatch):
+    harness = GuiHarness(tmp_path)
+    csv_path = tmp_path / "input.csv"
+    path = str(tmp_path / "output.db")
+    write_small_specification(csv_path)
+    monkeypatch.setattr(qtw.QFileDialog, "getOpenFileName", lambda *a, **kw: (str(csv_path), ""))
+    monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *a, **kw: (path, ""))
+    harness.testDatabaseGenerationThreadPool = Mock()
+    try:
+        yield harness, path
+    finally:
+        harness.deleteLater()
+
+
+def test_failed_startup_does_not_change_previous_success_dialog(pending_generation, monkeypatch):
+    harness, path = pending_generation
+    assert harness.generate_test_database_from_csv()
+    worker = harness.database_generation.worker
+    worker.signals.finished.emit(path, worker.specifications, None, True)
+    previous = harness.findChild(test_database_module.GenerationProgress)
+    assert previous.status.text() == "Database ready."
+
+    factory = Mock(side_effect=RuntimeError("construction failed"))
+    monkeypatch.setattr(test_database_module, "TestDatabaseGenerationWorker", factory)
+    assert not harness.generate_test_database_from_csv()
+    assert not harness.database_generation.active
+    assert harness.errors[-1][2] == "construction failed"
+    assert previous.status.text() == "Database ready."
+    assert not previous.open_file.isHidden()
+
+
+@pytest.mark.parametrize("callback", ["show_status", "show_error", "progress"])
+def test_generation_feedback_failure_still_releases_and_recovers(pending_generation, monkeypatch, callback):
+    harness, path = pending_generation
+    harness.fileTextbox.setText(path)
+    harness.load_file = Mock(return_value=True)
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args))
+    assert harness.generate_test_database_from_csv()
+    worker = harness.database_generation.worker
+    fail = Mock(side_effect=RuntimeError("feedback failed"))
+    if callback == "progress":
+        monkeypatch.setattr(harness.findChild(test_database_module.GenerationProgress), "finish", fail)
+    else:
+        monkeypatch.setattr(harness, callback, fail)
+    error = GenerationCancelled() if callback == "show_status" else RuntimeError("worker failed")
+    worker.signals.finished.emit(path, [], error, False)
+
+    fail.assert_called_once()
+    assert not harness.database_generation.active
+    assert harness.database_generation.worker is None
+    harness.load_file.assert_called_once_with(path, force=True, generation_recovery=True)
+    assert not errors
+
+
 def test_generation_ignores_old_signals_even_for_same_path(tmp_path):
     harness = GuiHarness(tmp_path)
     path = str(tmp_path / "selected.db")
@@ -458,9 +552,9 @@ def test_generation_feedback_can_supersede_the_job_before_recovery(tmp_path, mon
 
     monkeypatch.setattr(harness, "show_error", supersede)
     try:
-        job.begin(path)
+        worker = harness.begin_generation(path)
         harness._prepare_test_database_replacement(path)
-        harness.test_database_generation_finished(path, [], RuntimeError("failed"))
+        worker.signals.finished.emit(path, [], RuntimeError("failed"), False)
         assert job.worker is replacement and job.active
         assert not harness.reloads
     finally:
@@ -477,13 +571,13 @@ def test_generation_completion_force_reloads_replaced_current_database(tmp_path)
         {"text": lambda _self: str(database_path)},
     )()
     specification = Mock(point_count=5)
-    harness.database_generation.begin(str(database_path))
+    worker = harness.begin_generation(database_path)
 
     try:
         with patch(
             "qplot.windows._test_database.quarantine_wal_for_replaced_database"
         ) as quarantine:
-            harness.test_database_generation_finished(
+            worker.signals.finished.emit(
                 str(database_path),
                 [specification],
                 None,
@@ -716,7 +810,7 @@ def test_ambiguous_sidecar_failure_keeps_guarded_database_unloaded(tmp_path):
         (),
         {"text": lambda _self: str(database_path)},
     )()
-    harness.database_generation.begin(str(database_path))
+    worker = harness.begin_generation(database_path)
     harness._prepare_test_database_replacement(str(database_path))
     harness.load_file = Mock(return_value=True)
     publication_error = RuntimeError(
@@ -727,10 +821,11 @@ def test_ambiguous_sidecar_failure_keeps_guarded_database_unloaded(tmp_path):
         with patch(
             "qplot.windows._test_database.quarantine_wal_for_replaced_database"
         ) as quarantine:
-            harness.test_database_generation_finished(
+            worker.signals.finished.emit(
                 str(database_path),
                 [Mock(point_count=5)],
                 publication_error,
+                False,
             )
 
         quarantine.assert_not_called()

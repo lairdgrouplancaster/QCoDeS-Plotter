@@ -3663,12 +3663,11 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
             overwrite=True,
         )
         generated_artifacts = database_artifact_state(database_path)
+        worker = test_database_module.TestDatabaseGenerationWorker([replacement_specification], database_path)
         window.database_generation.begin(str(database_path))
-        window.test_database_generation_finished(
-            str(database_path),
-            [replacement_specification],
-            None,
-        )
+        window.database_generation.attach(worker)
+        worker.signals.finished.connect(window.test_database_generation_finished)
+        worker.signals.finished.emit(str(database_path), worker.specifications, None, True)
         wait_for(
             lambda: (
                 not window._database_load_active

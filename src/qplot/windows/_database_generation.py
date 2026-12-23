@@ -108,10 +108,20 @@ class DatabaseGeneration:
             raise RuntimeError("Test database generation is no longer starting.")
         self._worker = worker
 
-    def take_result(self, path: str) -> int | None:
-        """Detach the worker before feedback can dispatch duplicate signals."""
+    def take_result(self, path: str, sender: object) -> int | None:
+        """Only the attached worker can complete the current destination."""
+        if self._worker is None or sender is None or sender is not self._worker.signals:
+            return None
         if self._target != logical_database_path(path):
             return None
+        return self._detach()
+
+    def take_start_failure(self, token: int) -> int | None:
+        """Startup has its own authority, including before a worker exists."""
+        return self._detach() if self.is_current(token) else None
+
+    def _detach(self) -> int:
+        """Invalidate signal and startup callbacks before cancellation or feedback."""
         self._worker = None
         return self._fence.advance()
 

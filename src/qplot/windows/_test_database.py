@@ -51,7 +51,7 @@ from ._export_paths import (
     prepare_export_destination,
     write_export_atomically,
 )
-from ._fenced_work import cancel_quietly
+from ._fenced_work import cancel_quietly, quietly
 from ._file_manager import reveal_file_in_file_manager
 from ._generation_dialog import GenerationProgress, GenerationReview
 
@@ -407,20 +407,14 @@ class SyntheticDatabaseActionsMixin(_SyntheticDatabaseBase):
                 specifications, database_path, confirmed_destination, token
             )
         except Exception as error:
-            # Construction, signal wiring and pool submission all precede a
-            # worker-owned outcome. Recover through the same terminal path as
-            # a failed generation so a released source cannot stay stranded.
-            if not self.database_generation.is_current(token):
+            worker = self.database_generation.worker
+            completion = self.database_generation.take_start_failure(token)
+            if completion is None:
                 return False
-            cancel_quietly(self.database_generation.worker, "Generation startup cancellation failed", __name__)
-            if not self.database_generation.is_current(token):
-                return False
+            cancel_quietly(worker, "Generation startup cancellation failed", __name__)
             log_exception("Test database generation could not start", error, __name__)
-            self.test_database_generation_finished(
-                database_path,
-                specifications,
-                error,
-                False,
+            self._complete_test_database_generation(
+                completion, worker, database_path, specifications, error, False,
             )
             return False
         return True
@@ -525,52 +519,26 @@ class SyntheticDatabaseActionsMixin(_SyntheticDatabaseBase):
         database_path,
         specifications,
         error,
-        publication_completed=False,
+        publication_completed,
     ):
-        """Apply the result of background test-database generation."""
+        """Accept only the attached worker's own terminal signal."""
+        worker = self.database_generation.worker
+        token = self.database_generation.take_result(database_path, self.sender())
+        if token is not None:
+            self._complete_test_database_generation(
+                token, worker, database_path, specifications, error, publication_completed,
+            )
+
+    def _complete_test_database_generation(
+        self, token, worker, database_path, specifications, error, publication_completed,
+    ):
         job = self.database_generation
-        worker = job.worker
-        sender = self.sender()
-        if isinstance(sender, TestDatabaseGenerationSignals) and (
-            worker is None or sender is not worker.signals
-        ):
-            return
-        token = job.take_result(database_path)
-        if token is None:
-            return
-        cancelled = isinstance(error, GenerationCancelled)
-        progress = self._generation_progress
-        if progress is not None:
-            outcome = "Database ready."
-            if cancelled:
-                outcome = "Generation cancelled."
-            elif error is not None:
-                outcome = "Database generation failed."
-            progress.finish(outcome, error is None)
         if not job.is_current(token):
             return
-
-        if cancelled:
-            self.show_status("Test database generation cancelled.", 3000)
-        elif error is not None:
-            self.show_error(
-                "Test Database Generation Failed",
-                "Could not generate the test database.",
-                str(error),
-            )
-
-        if error is None:
-            run_count = len(specifications)
-            point_count = sum(
-                specification.point_count for specification in specifications
-            )
-            run_word = "run" if run_count == 1 else "runs"
-            self.show_status(
-                f"Generated {os.path.basename(database_path)} with {run_count} "
-                f"{run_word} and {point_count} points.",
-                7000,
-            )
-
+        quietly(
+            partial(self._report_generation_outcome, token, worker, database_path, specifications, error),
+            "Generation result feedback failed", __name__,
+        )
         # Feedback can close the application or start loading another database.
         if not job.is_current(token):
             return
@@ -594,3 +562,39 @@ class SyntheticDatabaseActionsMixin(_SyntheticDatabaseBase):
             self._reload_replaced_database(database_path)
         else:
             self.load_file(database_path, force=True)
+
+    def _report_generation_outcome(self, token, worker, database_path, specifications, error):
+        cancelled = isinstance(error, GenerationCancelled)
+        progress = self._generation_progress
+        if worker is not None and progress is not None and progress.worker is worker:
+            outcome = "Database ready."
+            if cancelled:
+                outcome = "Generation cancelled."
+            elif error is not None:
+                outcome = "Database generation failed."
+            quietly(
+                partial(progress.finish, outcome, error is None),
+                "Generation progress update failed", __name__,
+            )
+        if not self.database_generation.is_current(token):
+            return
+
+        if cancelled:
+            self.show_status("Test database generation cancelled.", 3000)
+        elif error is not None:
+            self.show_error(
+                "Test Database Generation Failed",
+                "Could not generate the test database.",
+                str(error),
+            )
+        else:
+            run_count = len(specifications)
+            point_count = sum(
+                specification.point_count for specification in specifications
+            )
+            run_word = "run" if run_count == 1 else "runs"
+            self.show_status(
+                f"Generated {os.path.basename(database_path)} with {run_count} "
+                f"{run_word} and {point_count} points.",
+                7000,
+            )
