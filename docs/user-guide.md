@@ -1307,6 +1307,13 @@ sources, including a closed volume that supplies a cut. Applying operations,
 changing a setting that reloads the plot or reopening the plot also retries
 it. Changing the refresh interval alone leaves it stopped.
 
+If a source fails to update, plots using it can retain its last accepted
+samples. A warning names the affected source, including when its own window
+is closed. The warning remains until that source publishes a new display.
+Refresh the plot and check the warning has cleared before using the data as
+current. Snapshot reads can be declined while a writer creates a temporary
+rollback journal. Retry after the writer finishes.
+
 ## Keyboard and Mouse Controls
 
 **Help → Keyboard and mouse controls** shows the bindings for your platform.

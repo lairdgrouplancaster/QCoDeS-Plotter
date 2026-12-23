@@ -138,6 +138,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
         return self._refresh_controller().retry_required
 
     @property
+    def plot_update_failed(self) -> bool:
+        """A source update failed without a subsequent accepted display."""
+        return self._refresh_controller().update_failed
+
+    @property
     def worker(self) -> Any:
         worker = self._refresh_controller().worker
         if worker is None:
@@ -335,6 +340,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
         if not self._publication_owner().commit(publication, self._refresh_controller().worker):
             return
+        self._refresh_controller().display_committed(worker)
         publish_preview = self.__dict__.get("_plot_preview_sink")
         result = getattr(worker, "result", None)
         if (
@@ -855,6 +861,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
 
         if worker is not None and getattr(worker, "database_replaced", False):
+            # A transient writer journal may already have disappeared when
+            # the GUI checks the retained source again. Keep the diagnostic.
+            log_exception("Plot source changed during read", err, __name__)
             self._source_database_is_current()
             return
 

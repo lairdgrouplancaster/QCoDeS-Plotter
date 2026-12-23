@@ -36,6 +36,14 @@ class _Phase(Enum):
     RETIRED = auto()
 
 
+class _UpdateState(Enum):
+    """Failure feedback survives an attempted retry until display commit."""
+
+    CURRENT = auto()
+    STALE = auto()
+    RETRY_REQUIRED = auto()
+
+
 @dataclass(eq=False, slots=True)
 class PlotRefreshSession:
     """The event sequence for one job, independent of whether it still owns the plot."""
@@ -110,8 +118,7 @@ class PlotRefreshController:
         # None: no request; False: automatic; True: explicitly forced.
         self._pending: bool | None = None
         self._scheduled: object | None = None
-        # Startup and display failures both wait for an explicit retry.
-        self._retry_required = False
+        self._update = _UpdateState.CURRENT
 
     @property
     def session(self) -> PlotRefreshSession | None:
@@ -123,7 +130,16 @@ class PlotRefreshController:
 
     @property
     def retry_required(self) -> bool:
-        return self._retry_required
+        return self._update is _UpdateState.RETRY_REQUIRED
+
+    @property
+    def update_failed(self) -> bool:
+        return self._update is not _UpdateState.CURRENT
+
+    def display_committed(self, worker: Any) -> None:
+        """A worker finishing or a user requesting a retry is insufficient."""
+        if self.current_worker(worker):
+            self._update = _UpdateState.CURRENT
 
     def allows_refresh(self, *, automatic: bool) -> bool:
         """A failed job waits for an explicit retry, including a queued one."""
@@ -212,7 +228,7 @@ class PlotRefreshController:
             self._retire(session)
 
     def _failed(self, error: Exception, *, startup: bool) -> None:
-        self._retry_required = True
+        self._update = _UpdateState.RETRY_REQUIRED
         self.discard_automatic()
         quietly(
             lambda: self.host.failed(error, startup=startup),
@@ -259,7 +275,8 @@ class PlotRefreshController:
         self._session = session
         self._wait_generation = session.generation
         self._scheduled = None
-        self._retry_required = False
+        if self.retry_required:
+            self._update = _UpdateState.STALE
         if previous is not None:
             self._cancel(previous.worker)
         if not self.accepts(session):
@@ -319,6 +336,10 @@ class PlotRefreshController:
             return
         try:
             if self.host.can_refresh() and self.accepts(session):
+                if not finished:
+                    # Read failures allow normal polling. Consumers still
+                    # need to know that the previous display may be stale.
+                    self._update = _UpdateState.STALE
                 self.host.publish(session.worker, finished)
         except Exception as error:
             if self.accepts(session):

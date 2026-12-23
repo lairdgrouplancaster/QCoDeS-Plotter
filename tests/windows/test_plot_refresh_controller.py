@@ -122,6 +122,25 @@ def fail():
     raise RuntimeError("injected fault")
 
 
+def test_stale_source_warning_requires_a_current_display_commit(job):
+    controller = job.controller
+    assert job.start()
+    failed = controller.session
+    controller.finish(failed, False)
+    assert controller.update_failed and controller.allows_refresh(automatic=True)
+    assert job.start()
+    skipped = controller.session
+    controller.finish(skipped, True)  # Worker finished, display skipped.
+    assert controller.update_failed
+    assert job.start()
+    controller.display_committed(skipped.worker)
+    assert controller.update_failed
+    current = controller.session
+    job.host.hooks["publish"] = lambda: controller.display_committed(current.worker)
+    controller.finish(current, True)
+    assert not controller.update_failed
+
+
 @pytest.mark.parametrize("stage", ["create", "prepare", "connect", "loading", "submit"])
 def test_failed_start_retires_registration_and_allows_retry(job, stage):
     job.host.hooks[stage] = fail

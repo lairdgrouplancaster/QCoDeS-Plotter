@@ -435,6 +435,12 @@ by refreshing the plot or all plots, reapplying settings or operations, or
 reopening the plot. Errors reported by a running worker follow the separate
 **Plot load failed** path.
 
+The controller distinguishes failed updates that can continue polling from
+failures that require a manual retry. A current display commit clears the
+failure observation. Neither a new load nor a successful worker callback is
+sufficient. Each source-consumer registration uses this observation for a
+persistent warning on the consuming window, independent of its own loads.
+
 The plot's refresh monitor stops even for a running measurement. A queued
 heatmap zoom cannot restart it. Automatic volume publications update a failed
 cut's inputs without restarting the cut. A manual refresh of the volume can
