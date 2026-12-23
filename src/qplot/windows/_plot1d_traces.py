@@ -20,6 +20,7 @@ from ._drawing_controls import (
     colour_swatch_icon,
     drawing_controls_row,
 )
+from ._native_averaging import NativePlotItem
 from ._plot_appearance import (
     CenteredPreviewDelegate,
     PlotAppearance,
@@ -1199,12 +1200,10 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             sync_log_mode = getattr(self, "_sync_axis_scale_line_log_mode", None)
             if callable(sync_log_mode):
                 sync_log_mode(label, line)
+            if isinstance(self.plot, NativePlotItem):
+                self.plot.refresh_contributors()
 
         self._sync_trace_axis_labels()
-        if isinstance(line, pg.PlotDataItem):
-            self.plot.average_units = self._average_units
-            self.plot.recomputeAverages()
-            self._update_plot_annotation()
 
         z = style.order
         set_z = getattr(line, "setZValue", None)

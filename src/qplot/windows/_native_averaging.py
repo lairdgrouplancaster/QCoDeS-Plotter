@@ -57,8 +57,8 @@ class NativePlotItem(pg.PlotItem):
                 self._skipped.add(item)
             super().addItem(item, *args, **kwargs)
             item.sigPlotChanged.connect(self.recomputeAverages)
-            item.visibleChanged.connect(self._visibility_changed)
-            item.opacityChanged.connect(self._visibility_changed)
+            item.visibleChanged.connect(self.refresh_contributors)
+            item.opacityChanged.connect(self.refresh_contributors)
             display_changed = getattr(item, "sigDisplayChanged", None)
             if display_changed is not None:
                 display_changed.connect(self._queue_view_averages)
@@ -70,8 +70,8 @@ class NativePlotItem(pg.PlotItem):
         if source:
             self._skipped.discard(item)
             item.sigPlotChanged.disconnect(self.recomputeAverages)
-            item.visibleChanged.disconnect(self._visibility_changed)
-            item.opacityChanged.disconnect(self._visibility_changed)
+            item.visibleChanged.disconnect(self.refresh_contributors)
+            item.opacityChanged.disconnect(self.refresh_contributors)
             display_changed = getattr(item, "sigDisplayChanged", None)
             if display_changed is not None:
                 display_changed.disconnect(self._queue_view_averages)
@@ -92,9 +92,12 @@ class NativePlotItem(pg.PlotItem):
         self._qplot_average_display_sources = ()
         self._qplot_average_refresh_timer.stop()
 
-    def _visibility_changed(self):
-        self.recomputeAverages()
-        self.averageChanged.emit()
+    def refresh_contributors(self) -> None:
+        """Refresh contributors after changing visibility, style or axis assignments."""
+        if self.ctrl.averageGroup.isChecked():
+            self.recomputeAverages()
+        else:
+            self.averageChanged.emit()
 
     def _set_average_error(self, error):
         self.average_error = error

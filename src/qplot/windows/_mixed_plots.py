@@ -533,14 +533,17 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self._sync_heatmap_colorbar_items(rescale=True)
 
     def _colorbar_display_parameter(self):
+        primary = self.__dict__.get("display_param", self.__dict__.get("param"))
+        if not self.heatmap_keys and self.operation_kind == "plot2d":
+            # The primary colour bar is formatted before layer registration.
+            return primary
         quantities = []
         for key in self.heatmap_keys:
             layer = self.heatmaps[key]
             if not self.heatmap_contributes(layer):
                 continue
             if layer is self:
-                param = self.__dict__.get("display_param", self.__dict__.get("param"))
-                quantities.append(AxisQuantity.from_parameter(param))
+                quantities.append(AxisQuantity.from_parameter(primary))
             else:
                 quantities.append(layer.csv_metadata.quantity)
         if not quantities:
