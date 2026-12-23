@@ -226,3 +226,28 @@ def test_binned_cut_discloses_averaging_in_window_and_csv(tmp_path, monkeypatch,
         for transformed in (False, True):
             capture = cut._capture_line_csv(CSVExporter(cut.plot), transformed=transformed)
             assert dict(capture.constants)["cut_grid"] == ("Zoomed, Binned" if zoom else "Binned")
+
+
+def test_zoomed_cut_overlay_keeps_the_fixed_value_of_its_displayed_row(tmp_path, monkeypatch):
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=12, show=True, shaped=True) as (window, plot):
+        view(plot, subset(plot._viewport_state.full, .24, .76))
+        plot._reload_visible_heatmap_data()
+        idle(plot)
+        plot.show_hover_pixel_outline(0, 0)
+        plot.openSweep("h")
+        cut = window.windows[-1]
+        wait_for(lambda: cut.display_synchronized)
+        assert plot.add_preview_trace(cut, axis_plan=None)
+        exporter = CSVExporter(plot.plot)
+        before = plot._capture_line_csv(exporter)
+        assert dict(before.constants)["cut_grid"] == "Zoomed"
+        attempts = []
+        cut.line.sigPlotChanged.connect(lambda *_: attempts.append(plot._capture_line_csv(exporter)))
+        cut.picker.slider.setValue(cut.picker.slider.maximum())
+        assert attempts
+        for capture in attempts:
+            np.testing.assert_array_equal(capture.columns[1], before.columns[1])
+            assert capture.constants == before.constants
+        after = plot._capture_line_csv(exporter)
+        assert dict(after.constants)["fixed_value"] == cut.fixed_value != dict(before.constants)["fixed_value"]
+        np.testing.assert_array_equal(after.columns[1], cut.axis_data["y"])

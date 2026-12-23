@@ -6,6 +6,7 @@ from PyQt6.QtGui import QColor
 
 from .._native_transforms import NativePlotDataItem
 from .._plot_drop_axes import DroppedAxisMapping
+from .._plot_export import CutCsvMetadata
 from .._plot_refresh import PlotRefreshMixin, plot_refresh_required
 from .._refresh_interval import refresh_interval_value
 from .._source_consumer import SourceConsumerRegistration
@@ -88,6 +89,7 @@ class subplot1d(NativePlotDataItem):
 
         self.choose_from: tuple[str, str] | None = None
         self.axis_param = {}
+        self._cut_csv_metadata: CutCsvMetadata | None = None
         self._source_update_signal = getattr(from_win, "trace_updated", None)
         if self._source_update_signal is not None:
             self._source_update_signal.connect(self._source_trace_updated)
@@ -136,6 +138,11 @@ class subplot1d(NativePlotDataItem):
             return
 
         self.call_update()
+
+
+    @property
+    def cut_csv_metadata(self) -> CutCsvMetadata | None:
+        return self._cut_csv_metadata
 
 
     def source_axis_order(self):
@@ -230,7 +237,8 @@ class subplot1d(NativePlotDataItem):
 
         x, y = (self.from_win.axis_data[axis] for axis in choose_from)
         source_params = getattr(self.from_win, "axis_param", {})
-        previous_params = self.axis_param
+        previous_params, previous_cut = self.axis_param, self._cut_csv_metadata
+        cut = getattr(self.from_win, "cut_csv_metadata", None)
         previous_x, _ = self.getOriginalDataset()
         # setData emits sigPlotChanged synchronously after installing the
         # samples. Its observers must already see the corresponding units.
@@ -239,12 +247,13 @@ class subplot1d(NativePlotDataItem):
             for axis, source_axis in zip(("x", "y"), choose_from, strict=True)
             if source_axis in source_params
             }
+        self._cut_csv_metadata = cut
         try:
             self.setData(x=x, y=y)
         except Exception:
             # PyQtGraph may fail either before or after replacing its dataset.
             if self.getOriginalDataset()[0] is previous_x:
-                self.axis_param = previous_params
+                self.axis_param, self._cut_csv_metadata = previous_params, previous_cut
             raise
         sync_labels = getattr(self.parent, "_sync_trace_axis_labels", None)
         if callable(sync_labels):

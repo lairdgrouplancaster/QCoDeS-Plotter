@@ -427,10 +427,13 @@ metadata, depth navigation and coverage buffers in one record, so the
 coverage dialogue and CSV always use the same selection. During drawing,
 Qt can signal a change to the samples before the matching metadata commits.
 Line and heatmap CSV capture decline that interval and resume on commit.
-Secondary traces install their mapped parameters before signalling a sample
-change. Each secondary heatmap retains the CSV headers and slice provenance
-of its own oriented grid. Export can therefore use a displayed overlay while
-its source is loading or drawing a replacement.
+Secondary traces install their mapped parameters and cut provenance before
+signalling a sample change. Cut owners supply the coordinate or operation
+metadata for that row. A volume cut binds coverage to its accepted record,
+while CSV resolves unit columns after any native transforms.
+Each secondary heatmap retains the CSV headers and slice provenance of its
+own oriented grid. Export can therefore use a displayed overlay while its
+source is loading or drawing a replacement.
 `windows/_volume_publication.py` associates the displayed
 plane with the refresh generation, worker result, geometry, projection,
 operations and depth parameter. A requested depth belongs to navigation
@@ -831,8 +834,9 @@ mandatory on their respective paths.
 
 Plot CSV captures copies of loaded arrays and operation flags on the GUI thread.
 `tools/plot_csv.py` transforms and serialises those detached values in the worker.
-Line exports explicitly select underlying or native-transformed samples;
-heatmaps export their current primary grid. Neither mode triggers a source read.
+Line exports explicitly select underlying or native-transformed samples.
+Heatmap exports use the selected layer's loaded grid and its matching
+metadata. Neither mode triggers a source read.
 
 `_numeric_arrays.py` shares NPY header inspection and bounded numeric BLOB
 slices. The worker retains ownership of its read-only SQLite handle; preview

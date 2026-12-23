@@ -1,7 +1,8 @@
 import os
 import weakref
+from collections.abc import Callable
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from os import path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -96,14 +97,27 @@ def _descriptive_headers(exporter: CSVExporter) -> bool:
     return option is not None and bool(option.value())
 
 
-def _quantity_header(source: Any, parameter: Any, fallback: str) -> str:
+@dataclass(frozen=True, slots=True)
+class CutCsvMetadata:
+    """Provenance of one row, with unit columns resolved after native transforms."""
+
+    constants: tuple[tuple[str, object], ...]
+    label: str = ""
+    unit_columns: tuple[tuple[str, Literal["x", "y"]], ...] = ()
+    coverage: Callable[[CsvColumns, Any], CsvColumns] | None = None
+
+
+def _trace_metadata_owner(owner: Any, trace: Any) -> Any:
+    """The window publishes its main line. Each overlay publishes its own samples."""
+    return owner if trace is owner.__dict__.get("line") else trace
+
+
+def _quantity_header(source: Any, parameter: Any, fallback: str, cut: CutCsvMetadata | None = None) -> str:
     """Use the published quantity and source, including for hidden overlays."""
     info = source.__dict__.get("_plot_source_info")
     parts = [f"Run {info[1]}"] if info else []
-    if "sweep_id" in source.__dict__:
-        parts.append(f"cut {source.sweep_id + 1}")
-        if source._cut_grid:
-            parts.append(source._cut_grid)
+    if cut is not None and cut.label:
+        parts.append(cut.label)
     return " · ".join((*parts, quantity_text(parameter) or fallback))
 
 
@@ -115,9 +129,11 @@ def _trace_parameters(owner: Any, trace: Any) -> dict[str, Any]:
 
 
 def _trace_header(owner: Any, trace: Any, parameter: Any, fallback: str, number: int | None) -> str:
-    source = owner if trace is owner.__dict__.get("line") else getattr(trace, "from_win", None)
+    provider = _trace_metadata_owner(owner, trace)
+    source = owner if provider is owner else getattr(trace, "from_win", None)
     # A user-added reference curve need not belong to any measurement.
-    label = _quantity_header(source, parameter, fallback) if source is not None else fallback
+    label = (_quantity_header(source, parameter, fallback, getattr(provider, "cut_csv_metadata", None))
+             if source is not None else fallback)
     return f"Trace {number} · {label}" if number is not None else label
 
 
@@ -157,13 +173,15 @@ def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | T
     if len(items) != 1:
         return capture
     trace = items[0]
-    source = owner if trace is owner.__dict__.get("line") else getattr(trace, "from_win", None)
-    attach = getattr(source, "_add_cut_csv_metadata", None)
-    if not callable(attach):
+    metadata: CutCsvMetadata | None = getattr(_trace_metadata_owner(owner, trace), "cut_csv_metadata", None)
+    if metadata is None:
         return capture
     if quantities is None:
         quantities = _trace_parameters(owner, trace)
-    return attach(capture, quantities["x"], quantities["y"])
+    if isinstance(capture, CsvColumns) and metadata.coverage is not None:
+        capture = metadata.coverage(capture, quantities["y"])
+    units = tuple((name, quantities[axis].unit) for name, axis in metadata.unit_columns)
+    return replace(capture, constants=(*capture.constants, *metadata.constants, *units))
 
 
 def _csv_heatmap_report(source: Any) -> Any:

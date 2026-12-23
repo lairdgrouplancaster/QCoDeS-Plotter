@@ -13,6 +13,7 @@ from qcodes.dataset import (
     load_or_create_experiment,
 )
 
+from qplot.windows._plot_csv_selection import csv_measurements
 from qplot.windows._plot_drop_axes import DropAxisPlan
 from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
 from tests.support.windows.plot3d import main as main
@@ -268,6 +269,38 @@ def test_combined_csv_does_not_label_other_samples_with_frozen_cut_coordinates(m
     np.testing.assert_allclose([[float(r[key]) for key in columns] for r in rows], [
         [bias, signal(2., bias, -3.), bias, signal(2., bias, 0.)] for bias in BIASES
     ])
+
+    dialog = select_exporter(cut, CSVExporter)
+    exporter = dialog.currentExporter
+    token, overlay = next((key, entry.item) for key, entry in csv_measurements(cut).items()
+                          if entry.source is reference)
+    combo = dialog.controls.fields["measurements"]
+    combo.setCurrentIndex(combo.findData(token))
+    prior = cut._capture_line_csv(exporter)
+    attempts = []
+    reference.line.sigPlotChanged.connect(lambda *_: attempts.append(cut._capture_line_csv(exporter)))
+    # Let the source publish before testing a rejected overlay redraw.
+    with monkeypatch.context() as defer:
+        defer.setattr(overlay, "refresh", lambda **kwargs: None)
+        apply_operation(reference, "line_derivative")
+
+    def reject(**kwargs):
+        raise RuntimeError("rejected overlay")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(overlay, "setData", reject)
+        with pytest.raises(RuntimeError, match="rejected overlay"):
+            overlay.refresh()
+    assert attempts
+    for snapshot in (*attempts, cut._capture_line_csv(exporter)):
+        np.testing.assert_array_equal(snapshot.columns[1], prior.columns[1])
+        assert snapshot.constants == prior.constants
+    overlay.refresh()
+    published = cut._capture_line_csv(exporter)
+    np.testing.assert_allclose(published.columns[1], [2., 2., 2.])
+    assert dict(published.constants)["value_unit"] == "nA/mV"
+    assert "line_derivative" in dict(published.constants)["cut_operations"]
+    dialog.close()
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
     assert not errors
 

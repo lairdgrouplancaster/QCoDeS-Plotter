@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -9,6 +9,7 @@ from qplot.windows._commands import bind_panel_toggle
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._native_transforms import NativePlotDataItem
 from qplot.windows._plot1d_snap import Plot1DSnapMixin
+from qplot.windows._plot_export import CutCsvMetadata
 from qplot.windows._plot_publication import Absent, PlotSnapshot
 from qplot.windows._plot_title import update_plot_title
 from qplot.windows._plotWin import plotWidget
@@ -112,15 +113,17 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         if ranges:
             self._cut_region = {source.axis_param[axis].name: limits for axis, limits in ranges.items()}
 
-    def _add_cut_csv_metadata(self, capture, x_param, y_param):
+    @property
+    def cut_csv_metadata(self) -> CutCsvMetadata:
+        label = f"cut {self.sweep_id + 1}"
         if not self._cut_grid:
-            return capture
-        return replace(capture, constants=(
-            *capture.constants, ("cut_grid", self._cut_grid), ("fixed_parameter", self.fixed_indep),
+            return CutCsvMetadata((), label)
+        return CutCsvMetadata((
+            ("cut_grid", self._cut_grid), ("fixed_parameter", self.fixed_indep),
             ("fixed_value", self.fixed_value), ("fixed_unit", self.param_dict[self.fixed_indep].unit),
-        ))
-        
-        
+        ), f"{label} · {self._cut_grid}")
+
+
     def _set_cut_trace_identity(self) -> None:
         """Give this cut a unique internal key and a distinguishable label."""
 
