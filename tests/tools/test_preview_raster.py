@@ -173,3 +173,16 @@ def test_grid_colour_indices_match_the_scalar_index():
          np.nextafter(1.0, 0.0), np.nextafter(0.0, 1.0)],
     ])
     assert colour_indices(fractions).tolist() == [colour_index(float(value)) for value in fractions]
+
+
+def test_preview_preserves_physical_peak_for_non_divisible_widths():
+    grid = np.zeros((1, 300))
+    grid[0, 200] = 1
+    for size in (150, 199, 200, 201, 299):
+        assert display_grid(grid, size).argmax() == (401 * size) // 600
+
+
+def test_preview_weights_each_finite_cell_once_in_either_orientation():
+    grid = np.array([[0., np.nan], [0., 90.]])
+    for values in (grid, grid.T, grid[::-1], grid[:, ::-1]):
+        np.testing.assert_array_equal(display_grid(values, 1), [[30.]])

@@ -124,13 +124,27 @@ def display_grid(grid, size, *, x=None, y=None) -> np.ndarray:
     if grid.size == 0:
         return grid
     size = max(1, int(size))
+    totals = counts = None
     for axis, centres in ((0, y), (1, x)):
-        geometry = non_uniform_axis(centres, grid.shape[axis])
-        if geometry is not None:
-            grid = _resample_by_coordinate(grid, geometry, size, axis)
-        elif grid.shape[axis] > size:
-            grid = _downsample_axis(grid, size, axis)
-    return grid
+        length = grid.shape[axis]
+        geometry = non_uniform_axis(centres, length)
+        if geometry is None and length <= size:
+            continue
+        if totals is None:
+            finite = np.isfinite(grid)
+            totals = np.where(finite, grid, 0.)
+            counts = finite.astype(np.intp)
+        if geometry is None:
+            # Assign source cell centres to equal physical pixel widths.
+            owner = (2 * np.arange(length) + 1) * size // (2 * length)
+            containing = None
+        else:
+            owner, containing = _pixel_mapping(geometry, size)
+        totals = _reduce_pixels(totals, owner, containing, size, axis)
+        counts = _reduce_pixels(counts, owner, containing, size, axis)
+    if totals is None:
+        return grid
+    return np.divide(totals, counts, out=np.full_like(totals, np.nan), where=counts > 0)
 
 
 def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
@@ -154,45 +168,26 @@ def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
     return geometry
 
 
-def _downsample_axis(grid, target_count, axis):
-    parts = np.array_split(np.arange(grid.shape[axis]), target_count)
-    return np.stack([_finite_mean(np.take(grid, part, axis=axis), axis) for part in parts], axis=axis)
+def _reduce_pixels(values, owner, containing, pixels, axis):
+    cells = np.moveaxis(values, axis, 0)
+    result = np.zeros((pixels, *cells.shape[1:]), dtype=cells.dtype)
+    np.add.at(result, owner, cells)
+    if containing is not None:
+        # Only empty physical footprints inherit a wider cell. A footprint
+        # containing recorded but invalid samples must remain empty.
+        empty = np.bincount(owner, minlength=pixels) == 0
+        result[empty] = cells[containing[empty]]
+    return np.moveaxis(result, 0, axis)
 
 
-def _finite_mean(values, axis):
-    finite = np.isfinite(values)
-    count = np.sum(finite, axis=axis)
-    total = np.sum(np.where(finite, values, 0.0), axis=axis)
-    out = np.full(total.shape, np.nan)
-    np.divide(total, count, out=out, where=count > 0)
-    return out
-
-
-def _resample_by_coordinate(grid, geometry, pixels, axis):
-    """Give each of ``pixels`` equal coordinate intervals its cells' finite mean.
-
-    Cells span midway to their neighbours, as in the plot. A pixel holding
-    one or more cell centres averages them; a pixel inside a wider cell
-    takes that cell's value.
-    """
+def _pixel_mapping(geometry, pixels):
     centres = np.asarray(geometry.centres)
     edges = np.asarray(geometry.edges)
     low, span = edges[0], geometry.span
     owner = np.clip(((centres - low) / span * pixels).astype(np.intp), 0, pixels - 1)
-    cells = np.moveaxis(grid, axis, 0)
-    finite = np.isfinite(cells)
-    totals = np.zeros((pixels, *cells.shape[1:]))
-    counts = np.zeros((pixels, *cells.shape[1:]))
-    np.add.at(totals, owner, np.where(finite, cells, 0.0))
-    np.add.at(counts, owner, finite)
-    means = np.full(totals.shape, np.nan)
-    np.divide(totals, counts, out=means, where=counts > 0)
     pixel_centres = low + (np.arange(pixels) + 0.5) * (span / pixels)
     containing = np.clip(np.searchsorted(edges, pixel_centres, side="right") - 1, 0, centres.size - 1)
-    has_centre = np.bincount(owner, minlength=pixels) > 0
-    shape = (pixels,) + (1,) * (cells.ndim - 1)
-    resampled = np.where(has_centre.reshape(shape), means, cells[containing])
-    return np.moveaxis(resampled, 0, axis)
+    return owner, containing
 
 
 def nearest_coordinate_bins(pixel_count: int, positions) -> tuple[int, ...]:
