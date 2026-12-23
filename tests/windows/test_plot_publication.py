@@ -50,13 +50,25 @@ def publish(owner, worker, state, cache):
     owner.record_cache(worker)
 
 
-def test_source_rollback_restores_exact_fields_and_only_owned_cache_slots(publication):
-    owner, worker, record, state, cache = publication
+@pytest.fixture
+def after_committed_display(publication):
+    owner, worker, first, state, cache = publication
+    first.prepare_display(SimpleNamespace(dataset_completed=True, loaded_from_sql_heatmap=True))
+    assert owner.commit(first, worker)
+    worker = object()
+    record = owner.begin(worker, state, cache=cache, parameter_name="signal", snapshot=SampleSnapshot)
+    assert owner.display is DisplaySync.DIRECT_SQL
+    return owner, worker, record, state, cache
+
+
+def test_source_rollback_restores_exact_fields_and_only_owned_cache_slots(after_committed_display):
+    owner, worker, record, state, cache = after_committed_display
     prior = dict(state)
     prior_data = cache._data["signal"]
     unrelated = cache._data["other"]
     publish(owner, worker, state, cache)
     assert owner.rollback(worker, worker, state)
+    assert owner.display is DisplaySync.DIRECT_SQL
     assert state["axis_data"] is prior["axis_data"]
     assert state["axis_data"][0] == 2**63 + 1
     assert "dataGrid" not in state
@@ -99,8 +111,8 @@ def test_rollback_preserves_a_newer_shared_cache_write(publication):
     assert record.outcome is PublicationOutcome.ROLLED_BACK
 
 
-def test_render_failure_keeps_valid_cache_and_restores_retryable_plot(publication):
-    owner, worker, record, state, cache = publication
+def test_render_failure_keeps_valid_cache_and_restores_retryable_plot(after_committed_display):
+    owner, worker, record, state, cache = after_committed_display
     prior_axis = state["axis_data"]
     publish(owner, worker, state, cache)
     loaded = cache._data["signal"]

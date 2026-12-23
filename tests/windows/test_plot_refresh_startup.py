@@ -138,3 +138,21 @@ def test_pool_registration_is_released_after_window_destruction(tmp_path, monkey
         worker.emitter.finished.emit(False)
         QtCore.QCoreApplication.processEvents()
         assert worker not in window._plot_workers
+
+
+def test_cancelling_in_settled_still_releases_waiter_once(tmp_path, monkeypatch):
+    with live_view(tmp_path, monkeypatch, 0.) as (_window, open_plot):
+        plot = open_plot("signal_a")
+        signals = []
+        loop = QtCore.QEventLoop()
+        plot.end_wait.connect(lambda: signals.append(plot.worker))
+        plot.end_wait.connect(loop.quit)
+        monkeypatch.setattr(plot, "refresh_settled", lambda worker: plot.cancel_plot_refresh())
+        timeout = QtCore.QTimer(loop)
+        timeout.setSingleShot(True)
+        timeout.timeout.connect(loop.quit)
+        timeout.start(5000)
+        assert plot.load_data()
+        if not signals:
+            loop.exec()
+        assert signals == [plot.worker]

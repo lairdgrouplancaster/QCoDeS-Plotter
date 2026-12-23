@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Protocol
@@ -51,10 +52,6 @@ class PlotRefreshSession:
     def phase(self) -> _Phase:
         return self._phase
 
-    @property
-    def in_callback(self) -> bool:
-        return self._phase in (_Phase.STARTING, _Phase.PUBLISHING)
-
     def create(self, host: PlotRefreshHost) -> None:
         self._worker = host.create_worker(self.request)
 
@@ -102,6 +99,7 @@ class PlotRefreshController:
     def __init__(self, host: PlotRefreshHost) -> None:
         self.host = host
         self._fence = WorkFence()
+        self._callback_depth = 0
         self._session: PlotRefreshSession | None = None
         # None: no request; False: automatic; True: explicitly forced.
         self._pending: bool | None = None
@@ -135,9 +133,16 @@ class PlotRefreshController:
 
     @property
     def blocks_retirement(self) -> bool:
-        # A cancelled session can still be inside startup or publication.
-        return ((self._session is not None and self._session.in_callback)
-                or self.host.has_pending_workers)
+        return bool(self._callback_depth or self.host.has_pending_workers)
+
+    @contextmanager
+    def worker_callback(self) -> Iterator[None]:
+        """Protect nested startup and feedback even after a session has retired."""
+        self._callback_depth += 1
+        try:
+            yield
+        finally:
+            self._callback_depth -= 1
 
     @property
     def busy(self) -> bool:
@@ -166,8 +171,16 @@ class PlotRefreshController:
     @staticmethod
     def _cancel(worker: Any) -> None:
         cancel = getattr(worker, "cancel", None)
-        if callable(cancel):
-            quietly(cancel, "Plot worker cancellation failed", __name__)
+        if not callable(cancel):
+            return
+
+        def request() -> None:
+            # Abandoning startup can follow cancellation in a setup callback.
+            cancelled = getattr(worker, "is_cancelled", None)
+            if not callable(cancelled) or not cancelled():
+                cancel()
+
+        quietly(request, "Plot worker cancellation failed", __name__)
 
     def _retire(self, session: PlotRefreshSession, *, abandon: bool = False) -> None:
         if not session.retire():
@@ -222,6 +235,10 @@ class PlotRefreshController:
         self._start_failure(session, error)
 
     def start(self, request: PlotRefreshRequest) -> bool:
+        with self.worker_callback():
+            return self._start(request)
+
+    def _start(self, request: PlotRefreshRequest) -> bool:
         # A rejected start must not invalidate the failed job or a queued retry.
         if not self.allows_refresh(automatic=request.automatic):
             return False

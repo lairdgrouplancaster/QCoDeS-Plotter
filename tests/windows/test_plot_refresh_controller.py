@@ -18,6 +18,9 @@ class Worker:
         self.cancelled = 0
         self.on_cancel = lambda: None
 
+    def is_cancelled(self):
+        return self.cancelled > 0
+
     def cancel(self):
         self.cancelled += 1
         self.on_cancel()
@@ -164,7 +167,7 @@ def test_cancellation_during_startup_never_submits(job, stage):
     assert not job.host.submitted
     assert not job.host.registered
     assert not job.controller.busy
-    assert job.host.workers[0].cancelled >= 1
+    assert job.host.workers[0].cancelled == 1
 
 
 @pytest.mark.parametrize("stage", ["create", "prepare", "connect", "loading", "submit"])
@@ -180,6 +183,16 @@ def test_reentrant_start_cannot_be_cleared_by_outer_start(job, stage):
     assert current.worker.cancelled == 0
     assert current.worker in job.host.registered
     assert not job.host.failures
+
+
+@pytest.mark.parametrize("fail_start", [False, True])
+def test_synchronous_settlement_blocks_retirement_until_start_returns(job, fail_start):
+    observed = []
+    job.host.hooks["submit"] = fail if fail_start else lambda: job.controller.finish(job.controller.session, True)
+    job.host.hooks["settled"] = lambda: observed.append(job.controller.blocks_retirement)
+    assert job.start() is not fail_start
+    assert observed == [True]
+    assert not job.controller.blocks_retirement
 
 
 def test_synchronous_completion_waits_until_submission_returns(job):
