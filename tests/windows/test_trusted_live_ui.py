@@ -1187,7 +1187,7 @@ def test_snapshot_selection_is_basic_only_and_starts_no_detail_snapshot(tmp_path
         qcodes_opener.assert_not_called()
         sqlite_opener.assert_not_called()
         widget_opener.assert_not_called()
-    assert harness.status_messages[-1][0] == "Selected run 7 with 12 points."
+    assert harness.status_messages[-1][0] == "Selected run 7."
 
 
 def test_snapshot_basic_only_publication_restores_reentrant_selection():

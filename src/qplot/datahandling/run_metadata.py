@@ -495,3 +495,14 @@ def _point_shape_from_setpoint_shape(shape, measure_parameters=None, result_coun
             shape = shape + [measure_count]
 
     return shape
+
+
+def logical_point_count(metadata: Mapping[str, Any]) -> int | None:
+    """Only an observed logical count describes acquired samples across layouts."""
+    acquired = metadata.get("read_setpoint_count")
+    if type(acquired) is int and acquired >= 0:
+        return acquired
+    observed = metadata.get("setpoint_count")
+    if metadata.get("setpoint_count_source") == "observed" and type(observed) is int and observed >= 0:
+        return observed
+    return None
