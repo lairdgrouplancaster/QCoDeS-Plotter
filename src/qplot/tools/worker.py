@@ -1271,7 +1271,7 @@ class loader(QtCore.QRunnable):
             centres = reduction.centres if reduction is not None else distinct[i]
             assert centres is not None
             axes.append(centres)
-        edges = [item.thresholds if isinstance(item, SpatialBins) else None for item in reductions]
+        edges = [item.edges if isinstance(item, SpatialBins) else None for item in reductions]
         means = self.processing.heatmap_bin_means((axes[1].size, axes[0].size))
 
         def accumulate(*, replay=False):
@@ -1397,7 +1397,7 @@ class loader(QtCore.QRunnable):
                 continue
             axes[i] = item.centres
             if isinstance(item, SpatialBins):
-                edges[i] = item.thresholds
+                edges[i] = item.edges
                 key, bindings = snapshot_spatial_group(conn, i, columns[i], item)
             else:
                 key, bindings = expressions[i]

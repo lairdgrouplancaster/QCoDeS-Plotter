@@ -497,7 +497,7 @@ def axis_cell_indices(
     if reduction is None:
         return unique_values, exact_axis_indices(values, unique_values), None
     return reduction.centres, reduction.indices(values), (
-        reduction.thresholds if isinstance(reduction, SpatialBins) else None
+        reduction.edges if isinstance(reduction, SpatialBins) else None
     )
 
 

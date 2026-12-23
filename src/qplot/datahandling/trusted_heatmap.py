@@ -221,7 +221,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             continue
         axes.append(item.centres)
         if isinstance(item, SpatialBins):
-            edges[axis] = item.thresholds
+            edges[axis] = item.edges
             assignment = spatial_group(name, item)
             if assignment is None:
                 # Beyond the SQL expression budget, retain the original

@@ -88,7 +88,12 @@ class SpatialBins:
     """Centres and right-owned cuts computed from the same physical extent."""
 
     centres: npt.NDArray[np.float64]
-    thresholds: npt.NDArray[np.float64]
+    edges: npt.NDArray[np.float64]
+
+    @property
+    def thresholds(self) -> npt.NDArray[np.float64]:
+        """Only interior boundaries decide which bin owns a reading."""
+        return self.edges[1:-1]
 
     def indices(self, values: np.ndarray) -> np.ndarray:
         if not self.centres.size:
@@ -97,6 +102,30 @@ class SpatialBins:
 
     def index(self, value: float) -> int:
         return bisect_right(self.thresholds, value)
+
+
+def _directed_edge(numerator: int, denominator: int, *, upward: bool = True) -> float:
+    """Round an exact physical edge towards its inclusive side."""
+    try:
+        edge = numerator / denominator
+    except OverflowError:
+        # Exterior framing alone may extend beyond the binary64 domain.
+        return math.nextafter(math.inf if numerator > 0 else -math.inf, 0.)
+    a, b = edge.as_integer_ratio()
+    difference = a * denominator - numerator * b
+    if upward and difference < 0:
+        return math.nextafter(edge, math.inf)
+    if not upward and difference > 0:
+        return math.nextafter(edge, -math.inf)
+    return edge
+
+
+def _upper_midpoint(left: float, right: float) -> float:
+    """First representable position at or to the right of the true midpoint."""
+    middle = left / 2 + right / 2
+    if math.fsum((left, -middle, right, -middle)) > 0:
+        return math.nextafter(middle, math.inf)
+    return middle
 
 
 def spatial_axis_bins(
@@ -127,19 +156,17 @@ def spatial_axis_bins(
     left = (2 * (n - 1) * lo - span) * k
     half_width = span * n
     centres = np.empty(k)
-    thresholds = np.empty(k - 1)
+    edges = np.empty(k + 1)
     for i in range(k):
         if i % 4096 == 0 and check_cancelled is not None:
             check_cancelled()
         centres[i] = (left + half_width) / denominator
-        if i:
-            edge = left / denominator
-            a, b = edge.as_integer_ratio()
-            if a * denominator < left * b:
-                edge = math.nextafter(edge, math.inf)
-            thresholds[i - 1] = edge
+        # Exterior boundaries enclose all acquired positions. Extrapolating
+        # from rounded centres can remove an endpoint at a large offset.
+        edges[i] = _directed_edge(left, denominator, upward=i > 0)
         left += 2 * half_width
-    return SpatialBins(centres, thresholds)
+    edges[k] = _directed_edge(left, denominator)
+    return SpatialBins(centres, edges)
 
 
 def spatial_singleton_width(lower, upper, count):
@@ -224,16 +251,18 @@ class AxisGeometry:
             raise ValueError("Heatmap axis centres must be strictly increasing.")
 
         derived_edges: tuple[float, ...]
-        if len(values) == 1:
+        if spatial_edges is not None and spatial_edges.size:
+            if len(spatial_edges) != len(values) + 1:
+                raise ValueError("Spatial heatmap boundaries do not match the displayed axis.")
+            derived_edges = tuple(map(float, spatial_edges))
+        elif len(values) == 1:
             half_span = span / 2.0
             derived_edges = (values[0] - half_span, values[0] + half_span)
         else:
-            interior_edges = tuple(map(float, spatial_edges)) if spatial_edges is not None else tuple(
-                left / 2.0 + right / 2.0
+            interior_edges = tuple(
+                _upper_midpoint(left, right)
                 for left, right in zip(values[:-1], values[1:], strict=True)
             )
-            if len(interior_edges) != len(values) - 1:
-                raise ValueError("Spatial heatmap boundaries do not match the displayed axis.")
             derived_edges = (
                 values[0] - (interior_edges[0] - values[0]),
                 *interior_edges,
@@ -263,6 +292,12 @@ class AxisGeometry:
             for delta in deltas[1:]
         )
 
+        # ImageItem draws equal widths between the outer edges. Use the
+        # mesh when rounded cuts no longer follow that same subdivision.
+        if uniform and deltas:
+            width = derived_edges[1] - derived_edges[0]
+            uniform = all(math.isclose(right - left, width, rel_tol=rel_tol, abs_tol=abs_tol)
+                          for left, right in zip(derived_edges[1:-1], derived_edges[2:], strict=True))
         object.__setattr__(self, "centres", values)
         object.__setattr__(self, "edges", derived_edges)
         object.__setattr__(self, "is_uniform", uniform)
