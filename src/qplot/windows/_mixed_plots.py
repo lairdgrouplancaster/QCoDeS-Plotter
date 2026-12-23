@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pyqtgraph as pg
-from PyQt6 import QtGui
+from PyQt6 import QtGui, sip
 
 from qplot.diagnostics import log_exception
 
@@ -44,6 +44,7 @@ def _restored_order[Key](saved: Sequence[Key], current: Collection[Key]) -> tupl
 
 class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _MixedPlotBase):
     _appearance_preview_hidden: bool = False
+    _appearance_closing: bool = False
     _plot_item_order: tuple[PlotEntry, ...] = ()
     _plot_appearance_dialog: PlotAppearanceDialog | None = None
 
@@ -53,6 +54,11 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self.appearance_action = QtGui.QAction("Plot settings…", self)
         self.appearance_action.triggered.connect(lambda _checked: self.open_plot_appearance_dialog())
         super().initMenu()
+
+    @property
+    def appearance_available(self) -> bool:
+        """A preview can outlive both its source and the source's native widgets."""
+        return not sip.isdeleted(self) and not self._appearance_closing
 
     def bind_appearance_dialog(self, dialog: PlotAppearanceDialog | None) -> None:
         if dialog is None:
@@ -70,6 +76,8 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self.hide()
 
     def finish_preview(self, *, restore: bool) -> None:
+        if not self._appearance_preview_hidden:
+            return
         self._appearance_preview_hidden = False
         if restore:
             self.__dict__.pop("_preview_drop_replacement", None)
@@ -180,10 +188,15 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     def plot_item_removal_error(self, selected: Collection[PlotEntry]) -> str | None:
         return plan_removal(self, selected).error
 
+    @property
+    def heatmap_keys(self) -> tuple[Any, ...]:
+        """In colour reference order, including before a line plot's first overlay."""
+        return tuple(self.heatmaps) if "heatmaps" in self.__dict__ else ()
+
     def capture_appearance(self) -> PlotAppearance:
         return replace(
             super().capture_appearance(), order=self.plot_item_order,
-            heatmaps=tuple((key, self.heatmap_style(key)) for key in self.heatmaps),
+            heatmaps=tuple((key, self.heatmap_style(key)) for key in self.heatmap_keys),
             colour=self._current_colorbar_colormap_name(),
             colour_scale=self._capture_colour_range_settings() if "colorbar_range_entry" in self.__dict__ else None,
         )
@@ -205,7 +218,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self._install_plot_order(
             _restored_order(saved.order, self.plot_item_order),
             _restored_order([key for key, _ in saved.traces], self.lines),
-            _restored_order([key for key, _ in saved.heatmaps], self.heatmaps),
+            _restored_order([key for key, _ in saved.heatmaps], self.heatmap_keys),
         )
         return True
 
@@ -553,6 +566,9 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             unit = window_display_unit(heatmap_colour_source(self))
             if unit != self.__dict__.get("_shared_heatmap_unit"):
                 self._shared_heatmap_unit = unit
+                # A change of reference can restore or clear entire layers.
+                # Fit the resulting union, unless manual levels take priority.
+                rescale = True
                 for layer in layers.values():
                     layer.refresh(sync_colorbar=False)
         self._update_plot_annotation()

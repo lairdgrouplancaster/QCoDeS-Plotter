@@ -517,7 +517,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             qtw.QMessageBox.critical(self, "Could not apply plot settings", str(error))
             return
         self._preview_removed.clear()
-        for window in retiring:
+        for window in session.retiring(keep=True):
             window.finish_preview(restore=False)
             with window._pause_following_range_links(replacement=committed):
                 close_superseded_plot(window)
@@ -538,23 +538,20 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             self._pending_added_entry = None
             self._preview_removed.clear()
             root = session.root
-            if (root is not None and not sip.isdeleted(root) and not root.__dict__.get("_closed", False)
-                    and not root.__dict__.get("_appearance_closing", False)):
+            if root is not None:
                 self._bind_owner(root)
                 extras = [entry for entry in root.plot_item_order if entry not in self._opening.order]
                 if extras:
                     root.remove_plot_items(extras)
                 self.revert_appearance()
                 session.restore()
-                if retiring:
-                    root.finish_preview(restore=True)
+                root.finish_preview(restore=True)
             else:
                 # Closing the plot rejects its editor. Its own view is going
                 # away, but any linked windows still own their original ranges.
                 session.restore(include_root=False)
-            for window in retiring:
-                if not window.__dict__.get("_appearance_closing", False):
-                    close_superseded_plot(window)
+            for window in session.retiring(keep=False):
+                close_superseded_plot(window)
             self.axis_edits = None
         super().reject()
 

@@ -1,7 +1,7 @@
 """Rebuild a composition when adding a volume or removing its primary source."""
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 from weakref import ref
 
@@ -10,7 +10,7 @@ from PyQt6 import QtWidgets as qtw
 from ._plot1d_traces import TraceStyle
 from ._plot2d_layers import DEFAULT_OVERLAY_OPACITY, HeatmapStyle
 from ._plot_appearance import PlotEntry
-from ._plot_drop_axes import DropAxisPlan, plan_drop_axes
+from ._plot_drop_axes import DropAxisPlan, heatmap_colour_source, plan_drop_axes
 from ._plot_title import inherit_plot_title
 from ._refresh_interval import refresh_interval_value
 from ._signal_blocking import blocked_signals
@@ -121,13 +121,23 @@ def _restore_source_controls(replacement: Any, primary: _DatasetAppearance) -> N
 
 
 def _restore_datasets(
+    owner: "MixedPlotMixin",
     replacement: Any,
     datasets: list[_DatasetAppearance],
     primary: _DatasetAppearance,
 ) -> None:
-    """Rebuild retained layers from bottom to top, keeping their appearance."""
-    remapped_order: list[PlotEntry] = []
-    for dataset in reversed(datasets):
+    """Rebuild in registry order so the colour reference precedes its peers."""
+    reference = heatmap_colour_source(owner)
+    priority = {key: index for index, key in enumerate(owner.heatmap_keys)}
+    remapped: dict[PlotEntry, PlotEntry] = {}
+    # Preserve the existing bottom-up trace construction. The heatmap
+    # registry also defines which units a dropped layer was approved against.
+    traces = [item for item in reversed(datasets) if item.kind == "trace"]
+    heatmaps = sorted(
+        (item for item in datasets if item.kind == "heatmap"),
+        key=lambda item: priority.get(item.key, -1),
+    )
+    for dataset in (*traces, *heatmaps):
         key = dataset.key
         if dataset is primary:
             key = replacement.label if dataset.kind == "trace" else replacement._primary_heatmap_key
@@ -135,13 +145,19 @@ def _restore_datasets(
             replacement.add_preview_trace(dataset.source, dataset.plan)
             key = replacement._window_trace_key(dataset.source)
         else:
-            replacement.add_heatmap(dataset.source, axis_plan=dataset.plan)
+            plan = dataset.plan
+            approval = primary.plan.colour_unit_override
+            if dataset.source is reference and approval is not None:
+                # The approved pair has exchanged roles. No other mismatch
+                # inherits the approval, including subsequent unit changes.
+                plan = replace(plan, colour_unit_override=(approval[1], approval[0]))
+            replacement.add_heatmap(dataset.source, axis_plan=plan)
         if isinstance(dataset.style, TraceStyle):
             replacement.set_trace_style(key, dataset.style)
         else:
             replacement.set_heatmap_style(key, dataset.style)
-        remapped_order.append((dataset.kind, key))
-    replacement.restore_drawing_order(remapped_order[::-1])
+        remapped[dataset.kind, dataset.key] = dataset.kind, key
+    replacement.restore_drawing_order([remapped[item.kind, item.key] for item in datasets])
 
 
 def _restore_display(owner: Any, replacement: Any) -> None:
@@ -197,6 +213,14 @@ def promote_plot_source(
     dialog_geometry = dialog.saveGeometry() if show_dialog else None
     replacement = None
 
+    def still_open(window: "MixedPlotMixin") -> bool:
+        if window not in main.windows:
+            return False
+        if owner not in main.windows:
+            window.close()
+            return False
+        return True
+
     def place_replacement(_main: Any, window: Any) -> None:
         # A nested event loop can open other windows. Keep the exact window
         # being placed and leave the normal tiling cursor alone.
@@ -218,11 +242,15 @@ def promote_plot_source(
             args = (param,)
         main.openWin(widget, key, *args,
                      refrate=refresh_interval_value(owner.spinBox), show=True, place=place_replacement)
-        assert replacement is not None
+        if replacement is None or not still_open(replacement):
+            return None
         replacement.snap_to_trace_action.setChecked(owner.snap_to_trace_action.isChecked())
         if volume is not None:
             plan = plan_drop_axes(owner, replacement)
-            if not plan.approve(owner, replacement):
+            approved = plan.approve(owner, replacement)
+            if not still_open(replacement):
+                return None
+            if not approved:
                 replacement.close()
                 return None
             primary = _DatasetAppearance(
@@ -232,11 +260,13 @@ def promote_plot_source(
             datasets.insert(0, primary)
         assert primary is not None
         _restore_source_controls(replacement, primary)
-        _restore_datasets(replacement, datasets, primary)
+        _restore_datasets(owner, replacement, datasets, primary)
         _restore_display(owner, replacement)
         if volume is not None and replacement._colorbar_manual_levels is not None:
             replacement._set_locked_mode()
         replacement.refreshWindow(force=True)
+        if not still_open(replacement):
+            return None
     except Exception:
         if replacement is not None and replacement in main.windows:
             replacement.close()
@@ -250,6 +280,8 @@ def promote_plot_source(
         if not owner.close():
             replacement.close()
             return None
+    if replacement not in main.windows:
+        return None
     owner._preview_drop_replacement = ref(replacement)
     replacement.show()
     if show_dialog:

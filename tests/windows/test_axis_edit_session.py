@@ -32,6 +32,8 @@ class _Settings:
 
 
 class _Plot:
+    appearance_available = True
+
     def __init__(self, **settings):
         self.axes = settings
         self.restored = []

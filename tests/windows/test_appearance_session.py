@@ -4,7 +4,7 @@ import threading
 from weakref import ref
 
 import pytest
-from PyQt6 import QtCore, QtTest
+from PyQt6 import QtCore, QtTest, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.windows._export_tasks import start_export_task
@@ -475,7 +475,7 @@ def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
     preferences.close()
 
 
-@pytest.mark.parametrize("action", ["inherited", "new-link", "navigate-peer", "keep"])
+@pytest.mark.parametrize("action", ["inherited", "new-link", "navigate-peer", "close-preview", "keep"])
 def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeypatch, action):
     from qplot.windows._plot_drop_axes import DropAxisPlan
 
@@ -517,7 +517,10 @@ def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeyp
         dialog.accept()
         assert original._closed and preview.vb.linkedView(0) is peer.vb
     else:
-        dialog.reject()
+        if action == "close-preview":
+            preview.close()
+        else:
+            dialog.reject()
         assert preview._closed and original.isVisible()
         assert original.vb.linkedView(0) is (None if action == "new-link" else peer.vb)
     qtw.QApplication.processEvents()
@@ -525,6 +528,67 @@ def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeyp
     _assert_reader_artifact_invariant(path, original_files)
     expected = [3, 7] if action == "navigate-peer" else [1, 5]
     assert peer.vb.viewRange()[0] == (changed if action == "keep" else expected)
+
+
+def test_volume_preview_keeps_approved_demoted_heatmap(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+    from tests.support.windows.differentiation_integration import (
+        apply_operations,
+        operation_option,
+    )
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "preview-units.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[2][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    original = window.windows[-1]
+    operation_option(original, "dz/dx").input.click()
+    assert apply_operations(original)[1:] == ([True], [])
+    assert original.display_param.unit == "A/V"
+    editor = original.open_plot_appearance_dialog()
+    add(editor, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: editor.owner is not original and loaded(editor.owner))
+    replacement = editor.owner
+    editor.accept()
+    replacement.refresh_secondary_heatmaps()
+    layer, = (item for item in replacement.heatmaps.values() if item is not replacement)
+    assert layer.compatibility_error is None
+    assert layer.geometry is not None
+    assert not errors
+
+
+def test_keep_volume_preview_after_original_source_retires(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "retired-preview.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[1][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    original = window.windows[-1]
+    editor = original.open_plot_appearance_dialog()
+    add(editor, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: editor.owner is not original and loaded(editor.owner))
+    replacement = editor.owner
+    replacement.detach_secondary_sources(lambda key: key == original.dataset_key)
+    original.close()
+
+    def retired():
+        qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        return sip.isdeleted(original)
+
+    _wait_for(retired)
+    editor.accept()
+    assert replacement.isVisible()
+    assert not editor.isVisible()
+    assert not errors
 
 
 def test_volume_preview_keeps_distinct_cuts_of_one_measurement(volume_main, tmp_path, monkeypatch):

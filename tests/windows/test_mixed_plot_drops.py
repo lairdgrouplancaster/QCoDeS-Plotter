@@ -336,6 +336,26 @@ def test_cancel_preserves_registry_priority_and_drawing_order(mixed_plot, monkey
     _assert_scene_data_order(target)
 
 
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_cancel_restores_colour_fit_after_changing_reference(mixed_plot, monkeypatch):
+    _window, target, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    _add_ordering_data(target, runs)
+    first, second = target.heatmaps.values()
+    operation_option(second.from_win, "Subtract Row Mean").input.click()
+    assert apply_operations(second.from_win)[1:] == ([True], [])
+    target.scaleColorbar()
+    levels = target.bar.levels()
+    assert levels[0] < 0 and levels[1] > 10
+    dialog = target.open_plot_appearance_dialog()
+    order = target.plot_item_order
+    target.set_plot_item_order((*order[:2], order[3], order[2]))
+    assert first.compatibility_error is not None
+    dialog.reject()
+    assert first.compatibility_error is None
+    assert target.bar.levels() == pytest.approx(levels)
+
+
 def test_new_data_is_on_top_before_dialog_opens_and_after_removal(mixed_plot, monkeypatch):
     _window, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
@@ -1082,7 +1102,7 @@ def test_removing_source_promotes_bottom_remaining_dataset(
         assert not final._plot_appearance_dialog.remove_item_button.isEnabled()
 
 
-@pytest.mark.parametrize("failure_stage", ["construction", "layer-appearance", "display-controls", "nested"])
+@pytest.mark.parametrize("failure_stage", ["construction", "layer-appearance", "display-controls", "nested", "closed"])
 def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, monkeypatch, failure_stage):
     window, target, runs = mixed_plot
     errors = []
@@ -1107,6 +1127,8 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
         replacement = next(win for win in window.windows if win not in original_windows)
         if failure_stage == "layer-appearance":
             monkeypatch.setattr(replacement, "set_trace_style", fail)
+        elif failure_stage == "closed":
+            monkeypatch.setattr(replacement, "refreshWindow", lambda **kwargs: replacement.close())
         elif failure_stage == "nested":
             def open_unrelated_then_fail(*args):
                 open_window(type(target), target.dataset_key, target.param, show=False)
@@ -1120,7 +1142,7 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
     dialog.table.clearSelection()
     dialog.table.selectRow(next(row for row in range(2) if dialog._row_entry(row) == original_entry))
     _commit_removal(dialog)
-    assert len(errors) == 1
+    assert len(errors) == (0 if failure_stage == "closed" else 1)
     assert window.windows == original_windows
     assert (window._plot_tile_grid, window._next_plot_tile) == original_position
     assert _data_identities(target) == original_order
@@ -1130,13 +1152,26 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
 
 
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
-def test_promotion_keeps_approved_heatmap_reference(mixed_plot, monkeypatch):
+def test_plain_line_appearance_round_trip_before_opening_settings(mixed_plot):
+    _window, target, _runs = mixed_plot
+    saved = target.capture_appearance()
+    assert not saved.heatmaps
+    assert target.restore_appearance(saved)
+    assert target.capture_appearance() == saved
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("reordered", [False, True])
+def test_promotion_keeps_approved_heatmap_reference(mixed_plot, monkeypatch, reordered):
     _window, target, runs = mixed_plot
     monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
     original = target.plot_item_order[0]
     for name in ("other_line", "heatmap", "other_heatmap"):
         _drop(target, runs[name])
         _added(target, runs[name])
+    if reordered:
+        volts, amps, *lines = target.plot_item_order
+        target.set_plot_item_order((amps, volts, *lines))
     assert [layer.from_win.display_param.unit for layer in target.heatmaps.values()] == ["A", "V"]
     replacement = target.remove_plot_items([original])
     _wait_for(lambda: not replacement.worker.running)
