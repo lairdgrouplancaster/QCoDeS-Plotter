@@ -9,6 +9,7 @@ import numpy as np
 
 from qplot.diagnostics import log_exception
 from qplot.tools import preview_gridding
+from qplot.tools.heatmap_geometry import spatial_axis_bins
 from qplot.tools.preview_gridding import PreviewGrid, Shape
 from qplot.tools.preview_raster import (
     ASCENDING,
@@ -28,7 +29,7 @@ from .heatmap_reduction import (
     located_rows,
     planned_group,
     snapshot_planned_axes,
-    spatial_group,
+    snapshot_spatial_group,
 )
 
 # Other operational errors, including interrupted reads, must propagate.
@@ -118,14 +119,6 @@ def _counter_origin(low, high) -> int | None:
     return None
 
 
-def _preview_axis_group(column, low, high, count, bins):
-    if _counter_origin(low, high) is not None and low != high and bins > 1:
-        _, expression, bindings = spatial_group(f"({column} - ?)", 0., float(high - low), count, bins)
-        return expression, (low, *bindings)
-    _, expression, bindings = spatial_group(column, float(low), float(high), count, bins)
-    return expression, bindings
-
-
 def _spatial_plan(
     cursor: sqlite3.Cursor, table_name: str, parameter: str, *,
     x_axis: str, y_axis: str, grid_shape: Shape | None, size: int, check_cancelled: Callable[[], None],
@@ -204,7 +197,12 @@ def _spatial_plan(
             # except the last is the inclusive upper bound of its own cell.
             expression = planned_group(coordinates[index], axis[:-1])
         if expression is None:
-            return (*_preview_axis_group(column, low, high, count, bins), None)
+            origin = _counter_origin(low, high)
+            if origin is not None:
+                column = f"({column} - ({origin:d}))"
+                low, high = 0, high - origin
+            spatial = spatial_axis_bins(low, high, count, bins, check_cancelled=check_cancelled)
+            return (*snapshot_spatial_group(cursor.connection, index, column, spatial), None)
         if count > bins:
             # Reduce whole setpoints to pixels, never split a jitter cluster.
             sql, bindings = expression

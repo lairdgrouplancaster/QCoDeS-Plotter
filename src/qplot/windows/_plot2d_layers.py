@@ -19,7 +19,6 @@ from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
 from qplot.tools.heatmap_geometry import (
-    DEFAULT_SINGLETON_SPANS,
     HeatmapGeometry,
     canonicalize_heatmap_data,
 )
@@ -327,21 +326,18 @@ class HeatmapLayer:
             if axis_order == ("y", "x"):
                 data_grid = data_grid.transpose()
             source_geometry = getattr(self.from_win, "heatmap_geometry", None)
-            x_span, y_span = DEFAULT_SINGLETON_SPANS
             if isinstance(source_geometry, HeatmapGeometry):
-                if np.size(x_data) == 1:
-                    x_span = getattr(source_geometry, source_x_axis).span
-                if np.size(y_data) == 1:
-                    y_span = getattr(source_geometry, source_y_axis).span
-            x_data, y_data, data_grid = canonicalize_heatmap_data(
-                x_data,
-                y_data,
-                data_grid,
-                singleton_spans=(x_span, y_span),
-            )
-            geometry = HeatmapGeometry.from_centres(
-                x_data, y_data, x_singleton_span=x_span, y_singleton_span=y_span,
-            )
+                # Reuse the accepted immutable axes, including spatial
+                # thresholds that cannot be recovered from rounded centres.
+                geometry = HeatmapGeometry(
+                    getattr(source_geometry, source_x_axis), getattr(source_geometry, source_y_axis),
+                )
+                if (data_grid.shape != geometry.shape or not np.array_equal(x_data, geometry.x.centres)
+                        or not np.array_equal(y_data, geometry.y.centres)):
+                    raise ValueError("The layer coordinates do not match the source geometry.")
+            else:
+                x_data, y_data, data_grid = canonicalize_heatmap_data(x_data, y_data, data_grid)
+                geometry = HeatmapGeometry.from_centres(x_data, y_data)
         except (KeyError, TypeError, ValueError):
             self._clear_data()
             if sync_colorbar:

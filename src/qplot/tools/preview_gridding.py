@@ -201,8 +201,8 @@ def _binned_preview_grid(x, y, z, size, grid_shape=None, *, check_cancelled=lamb
     rows, columns = _preview_bin_shape(
         grid_shape, size, max_cells=max(1, measured // PREVIEW_SAMPLES_PER_CELL),
     )
-    x_centres, column_index = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
-    y_centres, row_index = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
+    x_centres, column_index, _ = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
+    y_centres, row_index, _ = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
     grid = mean_grid(
         (y_centres.size, x_centres.size), row_index, column_index, z,
         check_cancelled=check_cancelled, occupied_only=True,

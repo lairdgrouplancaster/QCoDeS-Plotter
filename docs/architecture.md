@@ -1754,12 +1754,23 @@ to be finite. The grouped snapshot query retains groups with zero finite
 readings so even an exact companion axis can have a wholly missing band.
 
 `tools/heatmap_geometry.py` defines the common spatial bins for reduced
-numeric grids. A viewport filters observations. The outer remaining
-setpoints are cell centres. A power-of-two scale bounds the span, then
-the common offset is removed before extending each end by half a source
-step. Deferring division avoids rounding the pitch before assigning
-observations on a boundary. `datahandling/heatmap_reduction.py` uses the
-same order in bound SQL expressions. It identifies totals that need another
+numeric grids. A viewport filters observations. For *n* positions from
+*a* to *b*, extend both ends by half the nominal step `(b - a) / (n - 1)`
+and divide the interval into equal bins. `spatial_axis_bins` evaluates the
+centres and edges as integer ratios of the recorded binary64 endpoints.
+Centres round to nearest. Each interior threshold is the smallest binary64
+value greater than or equal to the exact edge. The sample at the threshold
+belongs to the upper bin. This is exact for representable coordinates,
+including subnormals, and requires no tolerance. The worker passes these
+thresholds to the plot geometry and the complex cursor index. Secondary
+layers reuse the source geometry, including when the axes are transposed.
+
+`datahandling/heatmap_reduction.py` generates a balanced SQL comparison
+tree within the same statement bounds as planned groups. For a longer axis
+the private snapshot registers a connection-local scalar lookup. The trusted
+reader groups by the raw coordinate on that axis and assigns the returned
+groups to bins during its bounded page merge and any exact replay.
+Neither approach creates a source table. The reduction module identifies totals that need another
 pass over original samples and shares grouped means between snapshot plots
 and spatial previews. The trusted reader retains its bounded query pages.
 Relative preview colours can preserve steps in a large integer counter even
@@ -1783,14 +1794,14 @@ thumbnail renderer does not use it. The trusted live heatmap reader in
 `datahandling` takes its bin shape and planned-setpoint groups from it, but
 keeps its own SQL reductions.
 
-The streamed array path is a deliberate exception. When snapshot array records
+When snapshot array records
 exceed the buffered-row limit, the worker streams them twice from its private
 snapshot: once to accumulate means, and again only to replay risky cells
-exactly. It keeps its own exact-or-spatial axis decision and accumulation loop
-because its replay re-reads the database rather than retained samples, and a
-saturated axis has only a cardinality lower bound. It still takes its bin
-shape, spatial bins and accumulators from `heatmap_gridding` through the plot
-processor.
+exactly. Its accumulation loop re-reads the database and reuses the same
+axis assignments for every chunk. `heatmap_gridding.axis_reduction` selects
+exact coordinates, planned groups or spatial bins for memory, streamed,
+snapshot SQL and trusted plots. A saturated axis has only a cardinality
+lower bound, so it always needs spatial bins.
 
 #### Planned-shape binning of read-back coordinates
 

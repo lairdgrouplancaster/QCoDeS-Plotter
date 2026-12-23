@@ -155,3 +155,36 @@ def test_zoom_from_buffered_overview_retains_every_edge(tmp_path, main, monkeypa
         assert {(float(a), float(b)): float(v) for a, b, v in rows[1:] if v} == expected
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+def test_reduced_hover_uses_physical_edge_before_rounding_centres(tmp_path, main, monkeypatch):
+    # Even correctly rounded display centres have a midpoint one float too low.
+    window, errors = main
+    path = tmp_path / "midpoint.db"
+    hi = .027
+    midpoint = hi / 2
+    prior = np.nextafter(midpoint, 0.)
+    x = np.linspace(0, hi, 7)
+    x[3] = prior
+    z = np.array([0, 0, 0, 120, 0, 0, 0])
+    _, guid = write_records(path, [(np.repeat(np.arange(3), 7), np.tile(x, 3), np.tile(z, 3))],
+                             "scalar", live=True)
+    protected = trusted_database_artifact_state(path)
+    window.config.config["runtime_settings"].update(max_full_heatmap_points=20, max_heatmap_grid_cells=2)
+    assert window.load_file(str(path))
+    wait_for(lambda: window.run_selection.guid == guid)
+    window.monitor.stop()
+    window.openPlot(guid=guid, show=True)
+    wait_for(lambda: len(window.windows) == 1)
+    plot = window.windows[0]
+    plot.monitor.stop()
+    idle(plot)
+    assert plot.heatmap_sample_at(prior, 1.)[0] == 0
+    assert plot.heatmap_sample_at(midpoint, 1.)[0] == 1
+    np.testing.assert_array_equal(plot.dataGrid, [[30., 0.]])
+    target = tmp_path / "midpoint.csv"
+    assert export_real_plot_csv(monkeypatch, plot, target)
+    np.testing.assert_array_equal(np.array(csv_rows(target)[1:], float)[:, [0, 2]],
+                                  np.column_stack((plot.axis_data["x"], [30., 0.])))
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)

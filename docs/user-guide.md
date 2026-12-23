@@ -801,6 +801,12 @@ In a reduced plot each cell can combine several positions, so a narrow gap
 can share a cell with valid readings. Zooming in uses the measured extent,
 including the outermost recorded positions.
 
+For spatial averaging, qPlot extends each end of a reduced axis by half
+the nominal spacing between source positions and divides that extent into
+equal bins. A reading exactly on an interior boundary belongs to the bin
+at the higher coordinate. Hover and cuts use those same boundaries.
+The displayed and exported positions are bin centres.
+
 Some instruments record a slightly different value each time they return to
 a setpoint. A 100 ? 100 scan can then look like sparse stripes. If the run
 has a planned shape, qPlot looks for separate clusters of these read-back

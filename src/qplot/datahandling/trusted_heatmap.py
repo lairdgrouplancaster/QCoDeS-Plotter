@@ -9,10 +9,16 @@ from fractions import Fraction
 
 import numpy as np
 
-from qplot.tools.heatmap_geometry import MAX_AGGREGATED_HEATMAP_CELLS
+from qplot.tools.heatmap_geometry import (
+    MAX_AGGREGATED_HEATMAP_CELLS,
+    NO_SPATIAL_EDGES,
+    SpatialBins,
+    SpatialEdges,
+)
 from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
     PlannedGridCheck,
+    axis_reduction,
     choose_bin_shape,
     planned_axis_groupings,
 )
@@ -92,11 +98,14 @@ class NumericHeatmap:
     # Planned group counts per axis, and each attempted axis's outcome.
     planned_groups: tuple = (None, None)
     planned_binning: dict | None = None
+    spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
     @property
     def disk_bytes(self):
         # Share the broker's bounded cache accounting with private prefixes.
-        return self.grid.nbytes + sum(axis.nbytes for axis in self.axes)
+        return self.grid.nbytes + sum(
+            a.nbytes for a in (*self.axes, *self.spatial_edges) if a is not None
+        )
 
 
 def numeric_heatmap(executor, dataset, plan, watermark, completed):
@@ -163,8 +172,9 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         executor.report_progress("Scanning coordinates", stop, watermark)
         yield
 
-    counts = tuple(len(values) if values is not None else MAX_AXIS_VALUES + 1 for values in unique)
-    exact = tuple(values is not None for values in unique)
+    x_count, y_count = (len(values) if values is not None else MAX_AXIS_VALUES + 1 for values in unique)
+    counts = (x_count, y_count)
+    exact = (unique[0] is not None, unique[1] is not None)
     if not matching:
         return NumericHeatmap(row_count, selected, 0, completed, (np.array([]), np.array([])),
                               np.empty((0, 0)), counts, exact, tuple(zip(lower, upper, strict=True)))
@@ -172,7 +182,8 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     # Use the same geometry as the existing SQL heatmap renderer. Read-back
     # coordinates may be grouped to the planned shape from the distinct
     # values already retained by the scan; a saturated axis stays as before.
-    distinct = tuple(None if values is None else np.array(sorted(values), dtype=float) for values in unique)
+    xs, ys = (None if values is None else np.array(sorted(values), dtype=float) for values in unique)
+    distinct = (xs, ys)
     groupings = planned_axis_groupings(
         distinct, plan.planned, observations=matching, cropped=any(limits is not None for limits in plan.ranges),
         observed_counts=counts, check_cancelled=executor.check_cancelled,
@@ -185,40 +196,45 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             check.add_rows(executor.query(sql, bindings).rows, executor.check_cancelled)
             yield
     groupings = check.finish(matching)
-    groups = tuple(grouping.groups for grouping in groupings)
+    groups = (groupings[0].groups, groupings[1].groups)
     bins = choose_bin_shape(counts, max_cells=plan.max_cells, exact=exact, planned=groups)
     if bins[0] * bins[1] > MAX_NUMERIC_HEATMAP_CELLS:
         raise TrustedLiveResultLimitError(
             "The numeric heatmap exceeds its bounded aggregation memory budget. "
             f"Reduce max_heatmap_grid_cells to at most {MAX_NUMERIC_HEATMAP_CELLS:,}.")
     axes, groups_sql = [], []
+    edges: list[np.ndarray | None] = [None, None]
+    wide: dict[int, SpatialBins] = {}
+    exact_keys = set()
     group_bindings: list[int | float] = []
     for axis, (name, size) in enumerate(zip((x, y), bins, strict=True)):
-        axis_groups = groups[axis]
-        if axis_groups is not None and size >= axis_groups.count:
-            expression, bindings = expressions[axis]
-            axes.append(axis_groups.centres)
-            groups_sql.append(expression)
-            group_bindings.extend(bindings)
-        elif axis_groups is not None:
-            lo, hi = lower[axis], upper[axis]
-            assert lo is not None and hi is not None
-            centres, expression, bindings = spatial_group(name, float(lo), float(hi), axis_groups.count, size)
-            axes.append(centres)
-            groups_sql.append(expression)
-            group_bindings.extend(bindings)
-        elif exact[axis] and size >= counts[axis]:
+        lo, hi = lower[axis], upper[axis]
+        assert lo is not None and hi is not None
+        item = axis_reduction(lo, hi, counts[axis], size, exact=exact[axis], groups=groups[axis],
+                              check_cancelled=executor.check_cancelled)
+        if item is None:
             centres = distinct[axis]
             assert centres is not None
             axes.append(centres)
             groups_sql.append(name)
+            exact_keys.add(axis)
+            continue
+        axes.append(item.centres)
+        if isinstance(item, SpatialBins):
+            edges[axis] = item.thresholds
+            assignment = spatial_group(name, item)
+            if assignment is None:
+                # Beyond the SQL expression budget, retain the original
+                # coordinate as the group key. The same bounded page merge
+                # and exact replay then combine groups in each spatial bin.
+                wide[axis] = item
+                groups_sql.append(name)
+                continue
+            expression, bindings = assignment
         else:
-            lo, hi = lower[axis], upper[axis]
-            assert lo is not None and hi is not None
-            centres, expression, bindings = spatial_group(name, float(lo), float(hi), counts[axis], size)
-            axes.append(centres)
-            groups_sql.append(expression)
-            group_bindings.extend(bindings)
+            expression, bindings = expressions[axis]
+        groups_sql.append(expression)
+        group_bindings.extend(bindings)
     shape = (len(axes[1]), len(axes[0]))
     sums = np.zeros(shape)
     samples = np.zeros(shape, dtype=np.int64)
@@ -226,11 +242,15 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     integers = np.zeros(shape, dtype=bool)
     fractional = np.zeros(shape, dtype=bool)
 
+    def index(axis, value):
+        if axis in wide:
+            return wide[axis].index(value)
+        if axis in exact_keys:
+            return int(np.searchsorted(axes[axis], value))
+        return int(value)
+
     def indices(gx, gy):
-        return tuple(int(np.searchsorted(axes[axis], value))
-                     if groups[axis] is None and exact[axis] and bins[axis] >= counts[axis]
-                     else int(value)
-                     for axis, value in ((1, gy), (0, gx)))
+        return index(1, gy), index(0, gx)
 
     def source(start, stop):
         sql = (f'SELECT id, {groups_sql[0]} AS gx, {groups_sql[1]} AS gy, {z} AS v '
@@ -306,4 +326,4 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     return NumericHeatmap(row_count, selected, int(samples.sum()), completed, tuple(axes), grid,
                           counts, exact, tuple(zip(lower, upper, strict=True)),
                           planned_groups=tuple(None if g is None else g.count for g in groups),
-                          planned_binning=attempted or None)
+                          planned_binning=attempted or None, spatial_edges=(edges[0], edges[1]))

@@ -11,8 +11,10 @@ from PyQt6 import QtWidgets as qtw
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
+    NO_SPATIAL_EDGES,
     AxisGeometry,
     HeatmapGeometry,
+    SpatialEdges,
     canonicalize_heatmap_data,
 )
 from qplot.tools.heatmap_resolution import (
@@ -22,6 +24,7 @@ from qplot.tools.heatmap_resolution import (
     resolution_report,
     source_grid_size,
 )
+from qplot.tools.plot_result import PlotLoadResult
 
 from ._commands import command_spec, create_action
 from ._display_precision import (
@@ -483,7 +486,7 @@ class plot2d(
                     return
 
                 try:
-                    geometry = self._update_heatmap_geometry(plot_worker.result.heatmap_singleton_spans)
+                    geometry = self._update_heatmap_geometry(plot_worker.result)
                 except (TypeError, ValueError) as error:
                     self._invalidate_heatmap_geometry()
                     if not self._refresh_publication_source_is_current(
@@ -612,7 +615,7 @@ class plot2d(
         full = (AxisRanges.normalise(result.heatmap_source_axis_ranges)
                 or AxisRanges.normalise(self._axis_ranges_from_data(result.axis_data)))
         edges = AxisRanges.normalise(self._axis_view_ranges_from_data(
-            result.heatmap_singleton_spans, result.axis_data,
+            result.heatmap_singleton_spans, result.axis_data, result.heatmap_spatial_edges,
         ))
         if full is None or edges is None:
             return False
@@ -655,7 +658,8 @@ class plot2d(
                 full = (AxisRanges.normalise(getattr(worker, "heatmap_source_axis_ranges", None))
                         or AxisRanges.normalise(self._axis_ranges_from_data(self.axis_data)))
                 spans = getattr(worker, "heatmap_singleton_spans", DEFAULT_SINGLETON_SPANS)
-                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans, self.axis_data))
+                edges = getattr(worker, "heatmap_spatial_edges", NO_SPATIAL_EDGES)
+                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans, self.axis_data, edges))
             state = HeatmapViewportState(True, full, full_view, displayed)
         controller.stage(publication, state)
 
@@ -756,6 +760,7 @@ class plot2d(
     def _axis_view_ranges_from_data(
             spans: tuple[float, float],
             axis_data: Mapping[str, Any],
+            spatial_edges: SpatialEdges = NO_SPATIAL_EDGES,
             ) -> dict[str, tuple[float, float]] | None:
         try:
             geometry = HeatmapGeometry.from_centres(
@@ -763,6 +768,7 @@ class plot2d(
                 axis_data.get("y", []),
                 x_singleton_span=spans[0],
                 y_singleton_span=spans[1],
+                spatial_edges=spatial_edges,
                 )
         except (TypeError, ValueError):
             return None
@@ -847,22 +853,24 @@ class plot2d(
             )
 
 
-    def _update_heatmap_geometry(
-            self, spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS,
-            ) -> HeatmapGeometry:
+    def _update_heatmap_geometry(self, result: PlotLoadResult | None = None) -> HeatmapGeometry:
         """Build and install geometry from the current setpoint centres."""
 
         self.__dict__.pop("heatmap_geometry", None)
         self.__dict__.pop("rect", None)
         self._reset_heatmap_hover()
+        spans = result.heatmap_singleton_spans if result is not None else DEFAULT_SINGLETON_SPANS
+        spatial_edges = result.heatmap_spatial_edges if result is not None else NO_SPATIAL_EDGES
         x_centres, y_centres, data_grid = canonicalize_heatmap_data(
             self.axis_data["x"],
             self.axis_data["y"],
             self.dataGrid,
             singleton_spans=spans,
+            spatial_edges=spatial_edges,
             )
         geometry = HeatmapGeometry.from_centres(
             x_centres, y_centres, x_singleton_span=spans[0], y_singleton_span=spans[1],
+            spatial_edges=spatial_edges,
         )
 
         axis_data = dict(self.axis_data)

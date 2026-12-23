@@ -50,7 +50,10 @@ from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.finite_means import FiniteBinMeans
 from qplot.tools.heatmap_geometry import (
     MAX_AGGREGATED_HEATMAP_CELLS,
+    NO_SPATIAL_EDGES,
     AxisGeometry,
+    SpatialBins,
+    SpatialEdges,
     bounded_grid_shape,
     spatial_axis_bins,
     spatial_singleton_width,
@@ -75,6 +78,7 @@ class HeatmapGrid:
     # True when the bounded binning policy formed the cells. An axis that
     # fits its bin count still keeps its exact coordinates.
     binned: bool
+    spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
 
 # Crossing a reader threshold must not change which setpoints are merged.
@@ -459,26 +463,18 @@ def exact_axis_indices(values: np.ndarray, unique_values: np.ndarray) -> np.ndar
     return np.searchsorted(unique_values, values)
 
 
-def spatial_bin_indices(
-    values: np.ndarray,
-    bounds: tuple[float, float],
-    source_count: int,
-    bin_count: int,
-    *,
-    check_cancelled: CancellationCheck = _not_cancelled,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Assign samples to spatial bins with the same edges as grouped SQL.
-
-    ``bounds`` are the outer observed coordinates, which are the outer cell
-    centres. Returns the bin centres and each sample's bin index.
-    """
+def axis_reduction(
+    lower: float, upper: float, source_count: int, bin_count: int, *,
+    groups: PlannedAxisGroups | None, exact: bool = True, check_cancelled: CancellationCheck,
+) -> PlannedAxisGroups | SpatialBins | None:
+    """Keep observed positions or accepted groups when they fit. Bin a saturated axis."""
     check_cancelled()
-    lower, upper = bounds
-    bins = spatial_axis_bins(lower, upper, source_count, bin_count)
-    check_cancelled()
-    indices = bins.indices(values)
-    check_cancelled()
-    return bins.centres, indices
+    if groups is not None:
+        source_count = groups.count
+        exact = True
+    if exact and source_count <= bin_count:
+        return groups
+    return spatial_axis_bins(lower, upper, source_count, bin_count, check_cancelled=check_cancelled)
 
 
 def axis_cell_indices(
@@ -488,32 +484,20 @@ def axis_cell_indices(
     *,
     groups: PlannedAxisGroups | None = None,
     check_cancelled: CancellationCheck = _not_cancelled,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Keep an axis exact unless its own cardinality needs binning.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Return centres, sample indices and any retained spatial boundaries.
 
     A planned grouping gives each group its own cell when the bins allow;
     otherwise its group count, not its read-back count, sets the spatial bins.
     """
-    check_cancelled()
-    if groups is not None:
-        if groups.count <= bin_count:
-            indices = groups.indices(values)
-            check_cancelled()
-            return groups.centres, indices
-        bounds = float(unique_values[0]), float(unique_values[-1])
-        return spatial_bin_indices(
-            values, bounds, groups.count, bin_count, check_cancelled=check_cancelled,
-        )
-    if unique_values.size <= bin_count:
-        indices = exact_axis_indices(values, unique_values)
-        check_cancelled()
-        return unique_values, indices
-
-    # A viewport filters the observations. Its limits need not be recorded
-    # setpoints. Use the observed extent, as on streamed and SQL paths.
-    bounds = float(unique_values[0]), float(unique_values[-1])
-    return spatial_bin_indices(
-        values, bounds, unique_values.size, bin_count, check_cancelled=check_cancelled,
+    reduction = axis_reduction(
+        unique_values[0], unique_values[-1], unique_values.size, bin_count,
+        groups=groups, check_cancelled=check_cancelled,
+    ) if unique_values.size else None
+    if reduction is None:
+        return unique_values, exact_axis_indices(values, unique_values), None
+    return reduction.centres, reduction.indices(values), (
+        reduction.thresholds if isinstance(reduction, SpatialBins) else None
     )
 
 
@@ -713,13 +697,14 @@ def binned_grid(
     unique_x, unique_y = unique
     x_bins, y_bins = bins
     x_groups, y_groups = planned or (None, None)
-    x_centres, columns = axis_cell_indices(
+    x_centres, columns, x_edges = axis_cell_indices(
         x, unique_x, x_bins, groups=x_groups, check_cancelled=check_cancelled)
-    y_centres, rows = axis_cell_indices(
+    y_centres, rows, y_edges = axis_cell_indices(
         y, unique_y, y_bins, groups=y_groups, check_cancelled=check_cancelled)
     check_cancelled()
     grid = mean_grid(
         (y_centres.size, x_centres.size), rows, columns, values,
         check_cancelled=check_cancelled, chunk_size=chunk_size, complex_mode=complex_mode,
     )
-    return HeatmapGrid(x_centres, y_centres, grid, (int(unique_x.size), int(unique_y.size)), True)
+    return HeatmapGrid(x_centres, y_centres, grid, (int(unique_x.size), int(unique_y.size)),
+                       True, (x_edges, y_edges))

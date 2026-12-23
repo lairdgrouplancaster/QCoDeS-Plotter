@@ -30,6 +30,8 @@ from qplot.tools.general import data2matrix
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
     MAX_AGGREGATED_HEATMAP_CELLS,
+    NO_SPATIAL_EDGES,
+    SpatialEdges,
     axis_bounds,
     canonicalize_heatmap_data,
     full_axis_ranges,
@@ -109,6 +111,7 @@ class PlotProcessingResult:
     # present only when an axis had more distinct coordinates than planned.
     heatmap_planned_binning: dict[str, Any] | None = None
     aggregated_source_rows: int | None = None
+    heatmap_spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +123,7 @@ class SpatialHeatmap:
     unique_counts: tuple[int, int]
     bounds: tuple[tuple[float, float], tuple[float, float]]
     cardinality_exact: tuple[bool, bool] = (True, True)
+    spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +171,7 @@ class PlotProcessor:
         self.heatmap_source_grid_shape: tuple[int, int] | None = None
         self.heatmap_source_axis_ranges: dict | None = None
         self.heatmap_singleton_spans = DEFAULT_SINGLETON_SPANS
+        self.heatmap_spatial_edges = NO_SPATIAL_EDGES
         self.heatmap_planned_binning: dict[str, Any] | None = None
         self._spatial: SpatialHeatmap | None = None
         self._read = HeatmapRead()
@@ -189,6 +194,7 @@ class PlotProcessor:
         self.heatmap_source_axis_ranges = full_axis_ranges(self.heatmap_full_axis_ranges)
         if spatial is None:
             return
+        self.heatmap_spatial_edges = spatial.spatial_edges
         self.heatmap_singleton_spans = spatial_singleton_spans(
             spatial.axes, spatial.unique_counts, spatial.bounds,
         )
@@ -284,6 +290,7 @@ class PlotProcessor:
                 self.axis_data["y"],
                 bounds=(axis_bounds(self.heatmap_axis_ranges, "x"), axis_bounds(self.heatmap_axis_ranges, "y")),
                 singleton_spans=self.heatmap_singleton_spans,
+                spatial_edges=self.heatmap_spatial_edges,
                 check=self._check_cancelled,
             )
         return self.snapshot()
@@ -313,6 +320,7 @@ class PlotProcessor:
             ),
             complex_samples=self.complex_samples,
             heatmap_singleton_spans=self.heatmap_singleton_spans,
+            heatmap_spatial_edges=self.heatmap_spatial_edges,
             heatmap_planned_binning=(
                 dict(self.heatmap_planned_binning)
                 if self.heatmap_planned_binning is not None
@@ -471,6 +479,7 @@ class PlotProcessor:
             y_data,
             data_grid,
             singleton_spans=self.heatmap_singleton_spans,
+            spatial_edges=self.heatmap_spatial_edges,
         )
         self._check_cancelled()
         self.axis_data["x"] = x_data
@@ -753,6 +762,7 @@ class PlotProcessor:
             x_data, y_data, z_data, bins, unique=(unique_x, unique_y), planned=groups,
             **self._gridding_options(),
         )
+        self.heatmap_spatial_edges = grid.spatial_edges
         x_axis, y_axis, data_grid = grid.x, grid.y, grid.values
         self.heatmap_singleton_spans = spatial_singleton_spans(
             (x_axis, y_axis), (unique_x.size, unique_y.size),

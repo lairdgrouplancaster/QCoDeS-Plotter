@@ -77,66 +77,69 @@ def bounded_grid_shape(x_count, y_count, *, max_cells, exact=(True, True)):
     return scaled_x, scaled_y
 
 
+# Interior edges are the first representable coordinates in the upper bin.
+# An exact or planned axis derives its edges from its displayed centres.
+SpatialEdges = tuple[np.ndarray | None, np.ndarray | None]
+NO_SPATIAL_EDGES: SpatialEdges = (None, None)
+
+
 @dataclass(frozen=True, slots=True)
 class SpatialBins:
-    """Scaled, relative coordinates for assigning samples to physical bins."""
+    """Centres and right-owned cuts computed from the same physical extent."""
 
     centres: npt.NDArray[np.float64]
-    scale: float
-    origin: float
-    span: float = 0.
-    intervals: int = 0
+    thresholds: npt.NDArray[np.float64]
 
-    @property
-    def denominator(self) -> float:
-        return 2 * (self.intervals + 1) * self.span
-
-    def indices(self, values):
+    def indices(self, values: np.ndarray) -> np.ndarray:
         if not self.centres.size:
             return np.array([], dtype=np.int64)
-        if self.centres.size == 1:
-            return np.zeros(values.size, dtype=np.int64)
-        # Use one temporary buffer, keeping the original samples intact.
-        positions = np.asarray(values, dtype=float) / self.scale
-        positions -= self.origin
-        # Scale numerator and denominator of (relative + half_step) / bin_width by
-        # twice the interval count before dividing. Rounding a pitch of 4/3
-        # first can move a sample exactly on the edge into the previous bin.
-        positions *= 2 * self.intervals
-        positions += self.span
-        positions *= self.centres.size
-        positions /= self.denominator
-        np.clip(positions, 0, self.centres.size - 1, out=positions)
-        return positions.astype(np.int64)
+        return np.searchsorted(self.thresholds, np.asarray(values, dtype=float), side="right")
+
+    def index(self, value: float) -> int:
+        return bisect_right(self.thresholds, value)
 
 
-def spatial_axis_bins(lower, upper, source_count, bin_count) -> SpatialBins:
-    """Extend by half a source step *after* removing the common offset.
+def spatial_axis_bins(
+    lower: float, upper: float, source_count: int, bin_count: int, *,
+    check_cancelled: Callable[[], None] | None = None,
+) -> SpatialBins:
+    """Divide the measured extent, extended by half a source step at both ends.
 
-    Scaling by a power of two handles both subnormal coordinates and sweeps
-    crossing the finite float extremes. Even then, subtracting a half step
-    directly from a GHz carrier can round the edge onto the adjacent sample.
-    SQL and NumPy must use the same operation order when assigning a bin.
+    Evaluate each boundary once as an exact integer ratio. The first binary64
+    number on or above it is the exact comparison threshold for every allowed
+    coordinate. A rounded-down ratio needs one directed step, even near zero.
+    Neither the pitch nor the common coordinate offset is rounded in advance.
     """
     if not np.isfinite(lower) or not np.isfinite(upper):
-        return SpatialBins(np.array([], dtype=float), 1., 0.)
-    magnitude = max(abs(lower), abs(upper))
-    exponent = math.frexp(magnitude)[1] - 1 if magnitude else 0
-    scale = math.ldexp(1.0, max(-1022, min(1023, exponent)))
-    origin = lower / scale
+        return SpatialBins(np.empty(0), np.empty(0))
     if source_count <= 1 or lower == upper:
-        return SpatialBins(np.array([lower], dtype=float), scale, origin)
-    if bin_count <= 1:
-        # Centre the only bin on the observed extent. Scaling keeps the
-        # midpoint finite even for two coordinates near the float limit.
-        centre = ((origin + upper / scale) / 2) * scale
-        return SpatialBins(np.array([centre], dtype=float), scale, origin)
-    span = upper / scale - origin
-    intervals = source_count - 1
-    # (i + 1/2) bin widths from the first edge, less half a source step.
-    centred = (2 * np.arange(bin_count, dtype=float) + 1) * source_count - bin_count
-    relative = centred * span / (2 * bin_count * intervals)
-    return SpatialBins((origin + relative) * scale, scale, origin, span, intervals)
+        return SpatialBins(np.array([lower], dtype=float), np.empty(0))
+    n, k = int(source_count), max(1, int(bin_count))
+    lo, d1 = float(lower).as_integer_ratio()
+    hi, d2 = float(upper).as_integer_ratio()
+    # Binary64 denominators are powers of two. Use a shared unit, then
+    # express both the left edge and half-bin pitch in this integer scale.
+    unit = max(d1, d2)
+    lo *= unit // d1
+    hi *= unit // d2
+    span = hi - lo
+    denominator = unit * 2 * (n - 1) * k
+    left = (2 * (n - 1) * lo - span) * k
+    half_width = span * n
+    centres = np.empty(k)
+    thresholds = np.empty(k - 1)
+    for i in range(k):
+        if i % 4096 == 0 and check_cancelled is not None:
+            check_cancelled()
+        centres[i] = (left + half_width) / denominator
+        if i:
+            edge = left / denominator
+            a, b = edge.as_integer_ratio()
+            if a * denominator < left * b:
+                edge = math.nextafter(edge, math.inf)
+            thresholds[i - 1] = edge
+        left += 2 * half_width
+    return SpatialBins(centres, thresholds)
 
 
 def spatial_singleton_width(lower, upper, count):
@@ -172,6 +175,9 @@ class AxisGeometry:
     singleton_span:
         Width assigned to an axis containing one centre.  Callers can supply a
         known neighbouring step; otherwise one coordinate unit is used.
+    spatial_edges:
+        Exact comparison thresholds retained by spatial reduction. Rebuilding
+        them from the rounded display centres can move a boundary by one ULP.
     uniform_rel_tol, uniform_abs_tol:
         Tolerances used only when classifying an axis as uniform.
     """
@@ -185,6 +191,7 @@ class AxisGeometry:
             centres: Iterable[float],
             *,
             singleton_span: float = _DEFAULT_SINGLETON_SPAN,
+            spatial_edges: np.ndarray | None = None,
             uniform_rel_tol: float = _DEFAULT_UNIFORM_REL_TOL,
             uniform_abs_tol: float = 0.0,
             ) -> None:
@@ -221,10 +228,12 @@ class AxisGeometry:
             half_span = span / 2.0
             derived_edges = (values[0] - half_span, values[0] + half_span)
         else:
-            interior_edges = tuple(
+            interior_edges = tuple(map(float, spatial_edges)) if spatial_edges is not None else tuple(
                 left / 2.0 + right / 2.0
                 for left, right in zip(values[:-1], values[1:], strict=True)
             )
+            if len(interior_edges) != len(values) - 1:
+                raise ValueError("Spatial heatmap boundaries do not match the displayed axis.")
             derived_edges = (
                 values[0] - (interior_edges[0] - values[0]),
                 *interior_edges,
@@ -383,6 +392,7 @@ class HeatmapGeometry:
             *,
             x_singleton_span: float = _DEFAULT_SINGLETON_SPAN,
             y_singleton_span: float = _DEFAULT_SINGLETON_SPAN,
+            spatial_edges: SpatialEdges = NO_SPATIAL_EDGES,
             uniform_rel_tol: float = _DEFAULT_UNIFORM_REL_TOL,
             uniform_abs_tol: float = 0.0,
             ) -> "HeatmapGeometry":
@@ -392,12 +402,14 @@ class HeatmapGeometry:
             x=AxisGeometry(
                 x_centres,
                 singleton_span=x_singleton_span,
+                spatial_edges=spatial_edges[0],
                 uniform_rel_tol=uniform_rel_tol,
                 uniform_abs_tol=uniform_abs_tol,
             ),
             y=AxisGeometry(
                 y_centres,
                 singleton_span=y_singleton_span,
+                spatial_edges=spatial_edges[1],
                 uniform_rel_tol=uniform_rel_tol,
                 uniform_abs_tol=uniform_abs_tol,
             ),
@@ -470,6 +482,7 @@ def canonicalize_heatmap_data(
         data_grid: npt.ArrayLike,
         *,
         singleton_spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS,
+        spatial_edges: SpatialEdges = NO_SPATIAL_EDGES,
         ) -> tuple[
             npt.NDArray[np.float64],
             npt.NDArray[np.float64],
@@ -499,6 +512,6 @@ def canonicalize_heatmap_data(
         y_values = y_values[order]
         grid = grid[order, :]
 
-    AxisGeometry(x_values, singleton_span=singleton_spans[0])
-    AxisGeometry(y_values, singleton_span=singleton_spans[1])
+    AxisGeometry(x_values, singleton_span=singleton_spans[0], spatial_edges=spatial_edges[0])
+    AxisGeometry(y_values, singleton_span=singleton_spans[1], spatial_edges=spatial_edges[1])
     return x_values, y_values, grid

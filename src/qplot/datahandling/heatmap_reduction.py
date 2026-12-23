@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from qplot.tools.heatmap_geometry import spatial_axis_bins
+from qplot.tools.heatmap_geometry import SpatialBins
 from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
     MAX_PLANNED_GROUPS,
@@ -35,18 +35,7 @@ def nullable_reading(column: str) -> str:
     return f"CASE WHEN {finite_numeric(column)} THEN {column} END"
 
 
-def spatial_group(column, lower, upper, count, bins):
-    """Return display centres and the corresponding bound SQLite expression."""
-    axis = spatial_axis_bins(lower, upper, count, bins)
-    if axis.centres.size <= 1:
-        return axis.centres, "0", ()
-    # Keep the division last, matching SpatialBins.indices at exact edges.
-    expression = f"MIN(CAST((({column} / ? - ?) * ? + ?) * ? / ? AS INTEGER), ?)"
-    bindings = (axis.scale, axis.origin, 2 * axis.intervals, axis.span, bins, axis.denominator, bins - 1)
-    return axis.centres, expression, bindings
-
-
-# A planned grouping is a binary CASE tree with one bound edge per split.
+# Each grouping is a binary CASE tree with one bound edge per split.
 # These bounds keep two grouped axes within one trusted query's limits on
 # bindings (4,096) and SQL text (256 KiB).
 MAX_PLANNED_GROUP_EDGES = MAX_PLANNED_GROUPS - 1
@@ -60,9 +49,32 @@ def planned_group(column, thresholds):
     is the number of thresholds below it, as in ``PlannedAxisGroups.indices``.
     Returns ``None`` if the expression would exceed its bounds.
     """
-    edges = [float(value) for value in thresholds]
-    if len(edges) > MAX_PLANNED_GROUP_EDGES:
+    return _group_tree(column, thresholds, ">")
+
+
+def spatial_group(column: str, bins: SpatialBins) -> tuple[str, tuple] | None:
+    """Spatial thresholds are inclusive lower bounds, unlike planned splits."""
+    return _group_tree(column, bins.thresholds, ">=")
+
+
+def snapshot_spatial_group(
+    connection: sqlite3.Connection, index: int, column: str, bins: SpatialBins,
+) -> tuple[str, tuple]:
+    """Use the same comparisons even for axes too long for one SQL expression."""
+    expression = spatial_group(column, bins)
+    if expression is not None:
+        return expression
+    # This is a private snapshot connection. A connection-local scalar
+    # function can search the retained thresholds without a temporary table.
+    name = ("qplot_x_bin", "qplot_y_bin")[index]
+    connection.create_function(name, 1, bins.index, deterministic=True)
+    return f"{name}({column})", ()
+
+
+def _group_tree(column, thresholds, comparison):
+    if len(thresholds) > MAX_PLANNED_GROUP_EDGES:
         return None
+    edges = [float(value) for value in thresholds]
 
     # A long instrument name repeated at every branch can fill the query
     # budget by itself. Bind it once in a one-row projection in that case.
@@ -75,7 +87,7 @@ def planned_group(column, thresholds):
         middle = (first + last + 1) // 2
         above, above_bindings = tree(middle, last)
         below, below_bindings = tree(first, middle - 1)
-        return (f"CASE WHEN {coordinate} > ? THEN {above} ELSE {below} END",
+        return (f"CASE WHEN {coordinate} {comparison} ? THEN {above} ELSE {below} END",
                 [edges[middle - 1], *above_bindings, *below_bindings])
 
     expression, bindings = tree(0, len(edges))

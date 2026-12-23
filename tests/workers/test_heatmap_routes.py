@@ -402,6 +402,20 @@ def test_interior_edges_and_adjacent_floats_against_rational_intervals(low, high
     expected = [(Fraction(v) - left) // width for v in probes]
     bins = spatial_axis_bins(low, high, n, k)
     np.testing.assert_array_equal(bins.indices(probes), expected)
+    np.testing.assert_array_equal(bins.centres, [float(left + (2 * i + 1) * width / 2) for i in range(k)])
+
+
+def test_large_axis_construction_checks_for_interruption():
+    calls = 0
+
+    def interrupt():
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        spatial_axis_bins(-.01, .02, 1_000_000, 250_000, check_cancelled=interrupt)
 
 
 @pytest.mark.skipif(_SEED is None, reason="extended spatial checks")
@@ -444,5 +458,32 @@ def test_default_limit_central_ridge(tmp_path):
         indices = [(Fraction(v) + half_step) * 706 // (Fraction(x[-1]) + 2 * half_step) for v in x]
         expected = np.zeros((353, 706))
         expected[:, indices[1000]] = 120 / indices.count(indices[1000])
+        np.testing.assert_array_equal(worker.result.dataGrid, expected)
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route", ["paged", "grouped"])
+def test_spatial_axis_beyond_sql_expression_budget(tmp_path, monkeypatch, route):
+    # More boundaries than can fit a bound SQL tree. Repeated groups span
+    # trusted pages. Cancelling large signals must still replay exactly.
+    n, k = 2051, 1026
+    x = np.linspace(0., .07, n)
+    x[n // 2] = .035
+    z = np.zeros(n)
+    z[n // 2] = 120
+    x = np.r_[x, .035, .035]
+    z = np.r_[z, 1e18, -1e18]
+    path = tmp_path / "wide.db"
+    run_id, guid = write_records(path, [(np.zeros_like(x), x, z)], "scalar", live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", n + 1)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 500)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=1, max_heatmap_grid_cells=k)
+        run_worker(worker)
+        h = Fraction(.07) / (2 * (n - 1))
+        members = [(Fraction(v) + h) * k // (Fraction(.07) + 2 * h) for v in x]
+        expected = np.zeros((1, k))
+        expected[0, k // 2] = 120 / members.count(k // 2)
         np.testing.assert_array_equal(worker.result.dataGrid, expected)
     assert protected_state(path) == before

@@ -7,7 +7,11 @@ import numpy as np
 
 from qplot.datahandling.complex_data import ComplexSamples
 from qplot.datahandling.file_identity import DatabaseFileIdentity
-from qplot.tools.heatmap_geometry import DEFAULT_SINGLETON_SPANS
+from qplot.tools.heatmap_geometry import (
+    DEFAULT_SINGLETON_SPANS,
+    NO_SPATIAL_EDGES,
+    SpatialEdges,
+)
 from qplot.tools.plot_processing import PlotProcessingResult
 
 
@@ -62,6 +66,7 @@ class PlotLoadResult:
     complex_samples: ComplexSamples | None = None
     heatmap_singleton_spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS
     heatmap_planned_binning: dict[str, Any] | None = None
+    heatmap_spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
 
 def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None = None) -> PlotLoadResult:
@@ -115,5 +120,6 @@ def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None =
         _heatmap_source_sample_stride=getattr(worker, "_heatmap_source_sample_stride", None),
         complex_samples=processed.complex_samples,
         heatmap_singleton_spans=processed.heatmap_singleton_spans,
+        heatmap_spatial_edges=processed.heatmap_spatial_edges,
         heatmap_planned_binning=processed.heatmap_planned_binning,
     )
