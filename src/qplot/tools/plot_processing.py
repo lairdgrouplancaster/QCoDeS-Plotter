@@ -25,7 +25,6 @@ from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
     integer_preserving_dtype,
     numeric_isfinite,
-    numeric_isnan,
 )
 from qplot.tools.general import data2matrix
 from qplot.tools.heatmap_geometry import (
