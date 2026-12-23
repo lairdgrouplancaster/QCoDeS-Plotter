@@ -26,7 +26,8 @@ from fractions import Fraction
 import numpy as np
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
-from qplot.tools.heatmap_geometry import AxisGeometry
+from qplot.tools.heatmap_geometry import AxisGeometry, HeatmapPrecisionError
+from qplot.tools.sample_statistics import finite_mean
 
 MISSING_CELL_RGB = (230, 230, 230)
 # Matplotlib's 256-entry viridis table, as packed RGB bytes.
@@ -124,27 +125,54 @@ def display_grid(grid, size, *, x=None, y=None) -> np.ndarray:
     if grid.size == 0:
         return grid
     size = max(1, int(size))
-    totals = counts = None
-    for axis, centres in ((0, y), (1, x)):
-        length = grid.shape[axis]
-        geometry = non_uniform_axis(centres, length)
-        if geometry is None and length <= size:
-            continue
-        if totals is None:
-            finite = np.isfinite(grid)
-            totals = np.where(finite, grid, 0.)
-            counts = finite.astype(np.intp)
-        if geometry is None:
-            # Assign source cell centres to equal physical pixel widths.
-            owner = (2 * np.arange(length) + 1) * size // (2 * length)
-            containing = None
-        else:
-            owner, containing = _pixel_mapping(geometry, size)
-        totals = _reduce_pixels(totals, owner, containing, size, axis)
-        counts = _reduce_pixels(counts, owner, containing, size, axis)
-    if totals is None or counts is None:
+    try:
+        rows = _pixel_spans(y, grid.shape[0], size)
+        columns = _pixel_spans(x, grid.shape[1], size)
+    except HeatmapPrecisionError:
+        # An unresolved coordinate mapping cannot be replaced by index space.
+        return np.full((1, 1), np.nan)
+    if rows is None and columns is None:
         return grid
-    return np.divide(totals, counts, out=np.full_like(totals, np.nan), where=counts > 0)
+    if rows is None:
+        rows = [slice(i, i + 1) for i in range(grid.shape[0])]
+    if columns is None:
+        columns = [slice(i, i + 1) for i in range(grid.shape[1])]
+    # Read each rectangular footprint directly. Combining partial means
+    # distorts sparse cells and partial sums can overflow or lose residuals
+    # before encountering the opposite sign on the second axis.
+    result = np.full((len(rows), len(columns)), np.nan)
+    finite = np.isfinite(grid)
+    for j, row in enumerate(rows):
+        for i, column in enumerate(columns):
+            cells = grid[row, column]
+            if cells.size == 1:
+                result[j, i] = cells.item()
+                continue
+            readings = cells[finite[row, column]]
+            if readings.size:
+                result[j, i] = finite_mean(readings)
+    return result
+
+
+def _pixel_spans(centres, length: int, size: int) -> list[slice] | None:
+    """Return the contiguous source interval represented by each pixel."""
+    geometry = non_uniform_axis(centres, length)
+    if geometry is None:
+        if length <= size:
+            return None
+        owner = (2 * np.arange(length) + 1) * size // (2 * length)
+        containing = None
+    else:
+        owner, containing = _pixel_mapping(geometry, size)
+    boundaries = np.searchsorted(owner, np.arange(size + 1))
+    first, last = boundaries[:-1], boundaries[1:]
+    if containing is not None:
+        # Only a footprint with no recorded centre inherits a wider cell.
+        # A recorded but invalid sample still occupies its own footprint.
+        empty = first == last
+        first = np.where(empty, containing, first)
+        last = np.where(empty, containing + 1, last)
+    return [slice(a, b) for a, b in zip(first, last, strict=True)]
 
 
 def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
@@ -160,24 +188,17 @@ def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
     if centres.ndim != 1 or centres.size != count or count < 3:
         return None
     try:
-        geometry = AxisGeometry(centres.astype(float))
+        # Unlike an interactive plot, a thumbnail needs only relative
+        # positions. Subtract a nearby origin before constructing edges.
+        coordinates = preview_values(centres)
+        geometry = AxisGeometry(relative_preview_signal(coordinates))
+    except HeatmapPrecisionError:
+        raise
     except (TypeError, ValueError):
         return None
     if geometry.is_uniform or not math.isfinite(geometry.span):
         return None
     return geometry
-
-
-def _reduce_pixels(values, owner, containing, pixels, axis):
-    cells = np.moveaxis(values, axis, 0)
-    result = np.zeros((pixels, *cells.shape[1:]), dtype=cells.dtype)
-    np.add.at(result, owner, cells)
-    if containing is not None:
-        # Only empty physical footprints inherit a wider cell. A footprint
-        # containing recorded but invalid samples must remain empty.
-        empty = np.bincount(owner, minlength=pixels) == 0
-        result[empty] = cells[containing[empty]]
-    return np.moveaxis(result, 0, axis)
 
 
 def _pixel_mapping(geometry, pixels):

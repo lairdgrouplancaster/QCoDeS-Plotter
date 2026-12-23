@@ -186,3 +186,21 @@ def test_preview_weights_each_finite_cell_once_in_either_orientation():
     grid = np.array([[0., np.nan], [0., 90.]])
     for values in (grid, grid.T, grid[::-1], grid[:, ::-1]):
         np.testing.assert_array_equal(display_grid(values, 1), [[30.]])
+
+
+@pytest.mark.parametrize("grid,expected", [
+    ([[1e18, 1.], [-1e18, 1.]], .5),
+    ([[1e308, 0.], [1e308, 1e308]], 7.5e307),
+])
+def test_pixel_means_survive_cancellation_and_overflow(grid, expected):
+    for cells in (np.array(grid), np.array(grid).T):
+        np.testing.assert_array_equal(display_grid(cells, 1), [[expected]])
+
+
+def test_irregular_preview_uses_relative_time_at_an_epoch():
+    epoch = 1_700_000_000.
+    time = np.array([0, 64, 65, 8192]) * np.spacing(epoch)
+    readings = np.array([[0., 10., 99., 7.]])
+    relative = display_grid(readings, 200, x=time)
+    assert relative[0, 120] == 7.
+    np.testing.assert_array_equal(display_grid(readings, 200, x=epoch + time), relative)
