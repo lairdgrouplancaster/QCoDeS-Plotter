@@ -1099,7 +1099,7 @@ class TemporaryConfigTestCase(unittest.TestCase):
                 patch.object(DatabaseActionsMixin, "_apply_basic_new_runs"),
                 patch.object(window, "openPlot") as open_plot,
             ):
-                window._apply_database_refresh_result(new_runs, {})
+                window._apply_database_refresh_result(new_runs, {}, is_current=lambda: True)
             open_plot.assert_not_called()
         finally:
             close_main_window(window)

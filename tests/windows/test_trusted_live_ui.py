@@ -518,7 +518,7 @@ def test_trusted_refresh_updates_selected_completed_row_and_reloads_detail(uncha
         harness._apply_database_refresh_result(
             {},
             {"selected-guid": status, "finishing-guid": {"is_completed": True, "result_count": 4}},
-            unchanged_bootstrap_source=unchanged_bootstrap,
+            unchanged_bootstrap_source=unchanged_bootstrap, is_current=lambda: True,
         )
 
         item = harness.RunList._item_for_guid("selected-guid")

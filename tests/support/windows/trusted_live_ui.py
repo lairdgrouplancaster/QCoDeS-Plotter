@@ -153,6 +153,8 @@ class _LifecycleRunList(PreviewPublicationGate):
     def clear(self) -> None:
         for watcher in self.watching:
             watcher.valid = False
+        self.watching = []
+        self.maxRunId = 0
         self.runs = {}
 
     def addRuns(self, runs, *, continue_loading=None) -> bool:

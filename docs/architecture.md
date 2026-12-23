@@ -135,7 +135,10 @@ A confirmed replacement is quarantined before recovery. An ambiguous guard
 prevents recovery, and only an unchanged original may recover its selection.
 The load controller retains the recovery session across a retry. During
 staging, cancellation stops inserting rows and allows rollback, while closing
-the view invalidates the transaction. Failure or cancellation of recovery clears
+the view invalidates the transaction. The snapshot captures table focus and
+selected GUIDs separately from the typed run so a rollback restores both.
+`RunList` owns the row index, watched items and maximum run ID. Clearing
+the list invalidates unfinished insertions, including snapshot refresh pages. Failure or cancellation of recovery clears
 only the released view. Plots retained from other databases keep their readers. An
 unrelated load failure instead allows deferred recovery to proceed.
 

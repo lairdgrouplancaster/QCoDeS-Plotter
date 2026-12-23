@@ -2635,6 +2635,8 @@ class CloseAllPlotsTestCase(unittest.TestCase):
 
             def clear(self):
                 self.cleared = True
+                self.watching = []
+                self.maxRunId = 0
 
             def scrollToTop(self):
                 self.scrolled = True
@@ -2858,6 +2860,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
 
         def clear(self):
             self.runs = {}
+            self.watching = []
+            self.maxRunId = 0
 
         def addRuns(self, runs, *, continue_loading=None):
             if callable(continue_loading) and not continue_loading():
@@ -4378,7 +4382,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             "completed_timestamp": None,
         }
         harness.RunList.updated_runs = {7: running_metadata}
-        harness._apply_database_refresh_result({}, {"selected-guid": running_metadata})
+        harness._apply_database_refresh_result({}, {"selected-guid": running_metadata}, is_current=lambda: True)
 
         running_overview = harness.overview_values(details)
         self.assertEqual(running_overview["Status"], "Running (unknown)")
@@ -4395,7 +4399,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
         }
         harness.RunList.updated_runs = {7: completed_metadata}
         harness._apply_database_refresh_result(
-            {}, {"selected-guid": completed_metadata}
+            {}, {"selected-guid": completed_metadata}, is_current=lambda: True,
         )
 
         completed_overview = harness.overview_values(details)
@@ -4434,12 +4438,12 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             "completed_timestamp": 200.0,
         }
         harness.RunList.updated_runs = {8: unrelated}
-        harness._apply_database_refresh_result({}, {"other-guid": unrelated})
+        harness._apply_database_refresh_result({}, {"other-guid": unrelated}, is_current=lambda: True)
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
         self.assertEqual(harness.infoBox.live_updates, [])
 
         harness.RunList.updated_runs = {}
-        harness._apply_database_refresh_result({}, {})
+        harness._apply_database_refresh_result({}, {}, is_current=lambda: True)
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
 
         harness.run_selection.clear()
@@ -4452,7 +4456,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
                 "completed_timestamp": 130.0,
             }
         }
-        harness._apply_database_refresh_result({}, {})
+        harness._apply_database_refresh_result({}, {}, is_current=lambda: True)
         self.assertEqual(harness.overview_values(harness.infoBox.details), before)
 
     def test_refresh_result_from_previous_database_path_is_ignored(self):
@@ -4491,8 +4495,12 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
             self.checked_watching = True
             return {}
 
-        def addRuns(self, runs):
+        def addRuns(self, runs, *, continue_loading, commit_check):
+            if not continue_loading() or (commit_check and not commit_check()):
+                return False
             self.added_runs = runs
+            self.maxRunId = max(self.maxRunId, max(runs))
+            return True
 
         def all_run_metadata(self):
             return self.added_runs or {}
@@ -4559,6 +4567,64 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
         def _start_database_detail_load(self, path, runs):
             self.details.append((path, runs))
 
+        def switch_view(self, path):
+            self._cancel_database_refresh()
+            self.fileTextbox.setText(path)
+            self.RunList.clear()
+
+    def test_snapshot_refresh_abandons_rows_when_the_view_changes(self):
+        additions = {
+            run_id: {"guid": f"old-{run_id}", "is_completed": False}
+            for run_id in range(11, 12 + treeWidgets.RUN_LIST_EVENT_YIELD_ROWS)
+        }
+        for change, cursor, watching in (
+            ("close", 0, []),
+            ("switch", 3, ["replacement"]),
+            ("change path", 10, ["original"]),
+        ):
+            with self.subTest(change=change):
+                harness = self.Harness(auto_plot_checked=True)
+                tree = treeWidgets.RunList()
+                self.addCleanup(tree.deleteLater)
+                harness.RunList = tree
+                tree.addRuns({10: {"guid": "original", "is_completed": False}})
+                harness.refreshMain()
+
+                def switch(*_args, change=change, harness=harness):
+                    if change == "change path":
+                        # Keep the original tree. Only its staged rows must be removed.
+                        harness.fileTextbox.setText("other.db")
+                    elif change == "close":
+                        harness.switch_view("")
+                    else:
+                        harness.switch_view("other.db")
+                        harness.RunList.addRuns({3: {"guid": "replacement", "is_completed": False}})
+
+                with patch.object(QtCore.QCoreApplication, "processEvents", side_effect=switch):
+                    harness.database_refresh_finished(
+                        harness._database_refresh_generation, "loaded.db", additions, {}, None,
+                    )
+
+                self.assertEqual(tree.topLevelItemCount(), len(watching))
+                self.assertEqual(tree.maxRunId, cursor)
+                self.assertEqual([item.guid for item in tree.watching], watching)
+                self.assertTrue(tree.isSortingEnabled())
+                self.assertIsNone(harness.infoBox.preview.added_runs)
+                self.assertEqual(harness.details, [])
+                self.assertEqual(harness.plotted_guids, [])
+                self.assertEqual(harness.sync_count, 0)
+
+    def test_snapshot_refresh_rechecks_ownership_after_status_before_auto_plot(self):
+        harness = self.Harness(auto_plot_checked=True)
+        harness.refreshMain()
+        harness.RunList = treeWidgets.RunList()
+        self.addCleanup(harness.RunList.deleteLater)
+        with patch.object(harness, "show_status", side_effect=lambda *_: harness.switch_view("other.db")):
+            harness.database_refresh_finished(
+                harness._database_refresh_generation, "loaded.db", {11: {"guid": "old"}}, {}, None,
+            )
+        self.assertEqual(harness.plotted_guids, [])
+
     def test_refresh_auto_plots_new_runs_when_enabled(self):
         new_runs = {
             11: {"guid": "guid-11", "run_timestamp": None},
@@ -4622,7 +4688,7 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
         }
         harness = self.Harness(auto_plot_checked=True)
         harness._database_access_mode = database_actions.TRUSTED_LIVE_MODE
-        harness._apply_database_refresh_result(new_runs, {})
+        harness._apply_database_refresh_result(new_runs, {}, is_current=lambda: True)
 
         enqueue.assert_called_once_with(harness, ["guid-11"])
 

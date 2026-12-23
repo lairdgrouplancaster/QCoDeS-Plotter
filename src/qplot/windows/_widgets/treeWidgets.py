@@ -410,6 +410,13 @@ class RunList(qtw.QTreeWidget):
         if not runs:
             return True
 
+        # clear() replaces this index before destroying its Qt items. A nested
+        # close or switch leaves no rows in the new view for us to roll back.
+        original_index = self._items_by_guid
+
+        def current():
+            return (continue_loading is None or continue_loading()) and self._items_by_guid is original_index
+
         previous_max_run_id = self.maxRunId
         added_items: list[SortableTreeWidgetItem] = []
         guid_history: list[
@@ -433,6 +440,8 @@ class RunList(qtw.QTreeWidget):
                 cell.deleteLater()
 
             for item in reversed(added_items):
+                if self._items_by_guid is not original_index:
+                    return
                 for watching_index in range(len(self.watching) - 1, -1, -1):
                     if self.watching[watching_index] is item:
                         del self.watching[watching_index]
@@ -448,8 +457,6 @@ class RunList(qtw.QTreeWidget):
                 else:
                     self._items_by_guid[guid] = previous_item
 
-            self.maxRunId = previous_max_run_id
-
         try:
             if (
                 self._preview_widgets_enabled
@@ -462,7 +469,7 @@ class RunList(qtw.QTreeWidget):
 
             run_count = len(runs)
             for row_index, (run_id, metadata) in enumerate(runs.items(), start=1):
-                if callable(continue_loading) and not continue_loading():
+                if not current():
                     return False
                 append_to_watching = False
                 measurement_count = measured_parameter_count(metadata)
@@ -573,24 +580,26 @@ class RunList(qtw.QTreeWidget):
                         QtCore.QEventLoop.ProcessEventsFlag.AllEvents,
                         5,
                     )
-                    if callable(continue_loading) and not continue_loading():
+                    if not current():
                         return False
 
             # Callers that stage database-backed rows may need one last source
             # identity observation after the nested event yields above.  Keep
             # it inside this transaction so failure removes the entire page.
-            if callable(commit_check) and not commit_check():
+            if commit_check is not None and not commit_check():
                 return False
 
             self._setpoints_delegate.invalidate_width_cache()
             self.setSortingEnabled(True)
+            if not current():
+                return False
             # maxRunId is the accepted GUI cursor.  Publish it only after every
             # row in this page and the final view update have succeeded.
             self.maxRunId = max(previous_max_run_id, max(runs, default=0))
             committed = True
             return True
         finally:
-            if not committed:
+            if not committed and self._items_by_guid is original_index:
                 roll_back_added_items()
                 self._setpoints_delegate.invalidate_width_cache()
                 self.setSortingEnabled(True)
@@ -831,10 +840,13 @@ class RunList(qtw.QTreeWidget):
         self._preview_selection_anchor = None
         self.preview_cells = {}
         self._items_by_guid = {}
+        self.watching = []
+        self.maxRunId = 0
         self._preview_widgets_enabled = True
         self.setUniformRowHeights(False)
         self._setpoints_delegate.invalidate_width_cache()
         super().clear()
+        self.setSortingEnabled(True)
 
     def preview_selection_labels(self):
         """Use current row order, ignoring removed and hidden thumbnails."""
@@ -1354,11 +1366,6 @@ class RunList(qtw.QTreeWidget):
 
         """
         self.clear()
-        self.watching = []
-        self.preview_cells.clear()
-        self._items_by_guid.clear()
-        self.maxRunId = 0
-
         self.addRuns(runs)
         return runs
 

@@ -145,8 +145,6 @@ class DatabaseLoadPublication:
                 # A nested close may leave a final row inserted before cancellation.
                 window.RunList.clearSelection()
                 window.RunList.clear()
-                window.RunList.watching = []
-                window.RunList.maxRunId = 0
 
     def _can_stage(self) -> bool:
         return self.is_current() and not self.window.load_publication_cancelled

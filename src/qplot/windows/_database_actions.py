@@ -687,8 +687,6 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         with blocked_signals(self.RunList):
             self.RunList.clearSelection()
             self.RunList.clear()
-            self.RunList.watching = []
-            self.RunList.maxRunId = 0
         self.RunList.scrollToTop()
 
         self.infoBox.clear()
@@ -1012,7 +1010,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         if not is_current():
             return
         self._apply_database_refresh_result(
-            new_runs, statuses,
+            new_runs, statuses, is_current=is_current,
             unchanged_bootstrap_source=getattr(session.worker, "unchanged_bootstrap_source", False) is True,
         )
         if not is_current():
@@ -1025,7 +1023,9 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             return
 
 
-    def _apply_database_refresh_result(self, new_runs, statuses, *, unchanged_bootstrap_source=False):
+    def _apply_database_refresh_result(
+        self, new_runs, statuses, *, is_current: Callable[[], bool], unchanged_bootstrap_source=False,
+    ):
         if self._database_generation_transaction_blocks_path():
             return
         updated_runs = self.RunList.checkWatching(statuses) or {}
@@ -1068,11 +1068,17 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                     prioritize_previews()
             self._refresh_selected_run_details(updated_runs, live_only=True)
 
-        if new_runs:
-            self._apply_basic_new_runs(new_runs)
+        if not is_current():
+            return
+        if new_runs and not self._apply_basic_new_runs(new_runs, continue_loading=is_current):
+            return
 
         update_auto_plot(self, updated_runs)
+        if not is_current():
+            return
         self._sync_empty_state()
+        if not is_current():
+            return
         checked_at = datetime.now().astimezone().strftime("%H:%M:%S")
         status_prefix = f"Last checked {checked_at} · "
         if not new_runs:
@@ -1086,7 +1092,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         noun = "run" if count == 1 else "runs"
         self.show_status(status_prefix + f"Found {count} new {noun}", 5000)
 
-        if self.autoPlotBox.isChecked():
+        if is_current() and self.autoPlotBox.isChecked():
             enqueue_auto_plot(self, [run["guid"] for run in new_runs.values()])
 
 
@@ -1094,8 +1100,8 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             self,
             new_runs,
             *,
-            continue_loading=None,
-            commit_check=None,
+            continue_loading: Callable[[], bool],
+            commit_check: Callable[[], bool] | None = None,
             ):
         """Add bounded basic rows immediately, then queue their metadata work."""
         if not new_runs:
@@ -1125,54 +1131,38 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         }
         if not additions:
             return True
-        numeric_run_ids = []
-        for run_id in additions:
-            try:
-                numeric_run_ids.append(int(run_id))
-            except (TypeError, ValueError):
-                continue
-        previous_max_run_id = self.RunList.maxRunId
-        publication_complete = False
-        try:
-            if continue_loading is None and commit_check is None:
-                published = self.RunList.addRuns(additions)
-            else:
-                published = self.RunList.addRuns(
-                    additions,
-                    continue_loading=continue_loading,
-                    commit_check=commit_check,
-                )
-            if published is False:
-                return False
-            if numeric_run_ids:
-                self.RunList.maxRunId = max(
-                    previous_max_run_id,
-                    max(numeric_run_ids),
-                )
-            publication_complete = True
-        finally:
-            if not publication_complete:
-                self.RunList.maxRunId = previous_max_run_id
+        # RunList owns the cursor as part of its row transaction. In particular
+        # a stale callback must never restore the previous cursor after clear().
+        published = self.RunList.addRuns(
+            additions, continue_loading=continue_loading, commit_check=commit_check,
+        )
+        if not published or not continue_loading():
+            return False
         if self.trusted_live:
             bridge = getattr(self, "_trusted_derived_bridge", None)
             if bridge is not None:
                 bridge.reconcile_runs(self.RunList.all_run_metadata())
         else:
             self.infoBox.preview.add_runs(additions)
+            if not continue_loading():
+                return False
             prioritize_previews = getattr(self, "_prioritize_preview_runs", None)
             if callable(prioritize_previews):
                 prioritize_previews()
-            self._restart_database_detail_load_for_current_runs()
-        return True
+            if not continue_loading():
+                return False
+            self._restart_database_detail_load_for_current_runs(continue_loading)
+        return continue_loading()
 
 
-    def _restart_database_detail_load_for_current_runs(self):
+    def _restart_database_detail_load_for_current_runs(self, is_current: Callable[[], bool]):
         database_path = self.fileTextbox.text()
         if not database_path:
             return
         runs = self.RunList.all_run_metadata()
         self._cancel_database_detail_load()
-        self._start_database_detail_load(database_path, runs)
+        if is_current():
+            self._start_database_detail_load(database_path, runs)
 
 
     def _cancel_database_refresh(self):
@@ -1708,8 +1698,6 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
         self.RunList.clearSelection()
         self.RunList.clear()
-        self.RunList.watching = []
-        self.RunList.maxRunId = 0
         self.RunList.scrollToTop()
 
         if clear_details:
@@ -1806,7 +1794,6 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self.measurementBox.setText(snapshot.measurement_text)
         self.RunList.clearSelection()
         self.RunList.clear()
-        self.RunList.watching = []
         restored = self.RunList.addRuns(
             snapshot.runs,
             continue_loading=continue_loading,
