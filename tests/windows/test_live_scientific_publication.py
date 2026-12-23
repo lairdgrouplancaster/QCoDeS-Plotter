@@ -205,11 +205,19 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
         plot.oper_widget.restore_state(OperationsState((OperationEntry("line_derivative", None),), 1))
         set_label = plot.plot.setLabel
         interrupted = []
+        refusals = []
 
         def after_label(*args, **kwargs):
             result = set_label(*args, **kwargs)
             if kwargs.get("axis") == "left" and axis.labelUnits == requested_units:
                 interrupted.append(plot.worker)
+                # Re-entrant callbacks can fire while the old curve and
+                # prospective labels coexist, before rollback starts.
+                for capture in (plot._plot_svg_bytes, lambda: plot._plot_image_at_size(QtCore.QSize(800, 600))):
+                    try:
+                        capture()
+                    except ValueError as error:
+                        refusals.append(str(error))
                 if failure:
                     raise RuntimeError("injected label failure")
                 plot.worker.cancel()
@@ -221,10 +229,12 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
             ("derivative", "d(Current)/d(Gate)", "nA/mV", "nA", slope, previous),
         ):
             interrupted.clear()
+            refusals.clear()
             with monkeypatch.context() as fault:
                 fault.setattr(plot.plot, "setLabel", after_label)
                 plot.refresh_plot_data()
                 wait_for(lambda: interrupted and not plot.worker.running)
+            assert len(refusals) == 2 and all("finish drawing" in reason for reason in refusals)
             assert plot.plot_retry_required is failure
             assert plot.plot_update_failed
             if not failure:

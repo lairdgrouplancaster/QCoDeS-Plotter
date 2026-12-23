@@ -41,7 +41,7 @@ def test_csv_capture_waits_for_samples_and_labels_to_agree(tmp_path, monkeypatch
         monkeypatch.setattr(plot.plot, "setLabel", observe)
         plot.refresh_plot_data()
         wait_for(lambda: loaded(plot) and plot.axis_data is not old)
-        assert attempts == ["Wait for the plot to finish drawing before exporting CSV."]
+        assert attempts == ["Wait for the plot to finish drawing before exporting."]
         assert capture() is not None
 
 
@@ -272,7 +272,7 @@ def test_cut_notifies_observers_only_after_provenance_commits(horizontal_cut, tr
     plot.select_slice(2)
     wait_for(lambda: loaded(plot) and loaded(cut) and updates)
     assert during_drawing
-    assert all(message == "Wait for the plot to finish drawing before exporting CSV." for message in during_drawing)
+    assert all(message == "Wait for the plot to finish drawing before exporting." for message in during_drawing)
     published, = updates
     np.testing.assert_array_equal(published.columns[1], [434, 430, 455])
     assert "field=4.0 V" in dict(published.constants)["cut"]

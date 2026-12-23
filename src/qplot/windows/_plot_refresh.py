@@ -271,7 +271,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
     def require_stable_display(self) -> None:
         if not self._display_stable:
-            raise ValueError("Wait for the plot to finish drawing before exporting CSV.")
+            raise ValueError("Wait for the plot to finish drawing before exporting.")
 
     def _restore_display_labels(self) -> None:
         if "axis_param" in self.__dict__:

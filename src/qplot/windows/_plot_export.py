@@ -86,8 +86,9 @@ _SAFE_PYQTGRAPH_FILE_EXPORTERS = (ImageExporter, CSVExporter, SVGExporter)
 _SAFE_PYQTGRAPH_COPY_EXPORTERS = (ImageExporter, SVGExporter)
 
 
-def _without_hover_highlight(window: Any):
-    """Keep transient inspection cues out of published plot graphics."""
+def _figure_capture(window: Any):
+    """Capture only settled measurements, without transient inspection cues."""
+    window.require_stable_display()
     highlight = window.__dict__.get("_hover_highlight")
     return highlight.suspended() if highlight is not None else nullcontext()
 
@@ -982,7 +983,7 @@ class PlotExportMixin(_PlotExportBase):
             painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             painter.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
             painter.fillRect(printable, QtGui.QColor("white"))
-            with _without_hover_highlight(self):
+            with _figure_capture(self):
                 widget.render(
                     painter,
                     destination,
@@ -1222,24 +1223,27 @@ class PlotExportMixin(_PlotExportBase):
                     derivative=bool(options.get("derivativeMode")),
                     phase=bool(options.get("phasemapMode")),
                     subtract_mean=bool(options.get("subtractMeanMode")),
+                    x_unit=quantities["x"].unit,
                 ))
             return _with_cut_csv_metadata(self, items, TransformedCsv(tuple(traces), shared_x), quantities)
 
         collector = CSVExporter(exporter.item)
         collector.params.restoreState(exporter.params.saveState())
         coordinates = []
+        units = []
         for trace_index, item in enumerate(items, 1):
             if isinstance(item, ErrorBarItem):
                 collector._exportErrorBarItem(item)
             else:
                 dataset = (item.getOriginalDataset() if hasattr(item, "getOriginalDataset")
                            else item.getData())
+                parameters = _trace_parameters(self, item)
                 if dataset[0] is not None:
                     coordinates.append(frozen_array(dataset[0]))
+                    units.append(AxisQuantity.from_parameter(parameters.get("x")).unit)
                 start = len(collector.header)
                 collector._exportPlotDataItem(item)
                 if descriptive and len(collector.header) > start:
-                    parameters = _trace_parameters(self, item)
                     number = trace_index if len(items) > 1 else None
                     axes = ("x", "y") if len(collector.header) - start == 2 else ("y",)
                     for index, axis in enumerate(axes, start):
@@ -1250,7 +1254,8 @@ class PlotExportMixin(_PlotExportBase):
         if shared_x and collector.data:
             # Error bars can supply the first coordinate column too.
             coordinates.insert(0, frozen_array(collector.data[0][0]))
-        capture = CsvColumns(tuple(collector.header), columns, tuple(coordinates), shared_x)
+        capture = CsvColumns(tuple(collector.header), columns, tuple(coordinates), shared_x,
+                             coordinate_units=tuple(units))
         return _with_cut_csv_metadata(self, items, capture)
 
 
@@ -1349,7 +1354,7 @@ class PlotExportMixin(_PlotExportBase):
                     ),
                 )
                 return True
-            with _without_hover_highlight(self):
+            with _figure_capture(self):
                 saved = write_export_atomically(
                     destination,
                     writer,
@@ -1408,7 +1413,7 @@ class PlotExportMixin(_PlotExportBase):
             self.show_status("Copy is disabled for that export format.", 5000)
             return False
         try:
-            with _without_hover_highlight(self):
+            with _figure_capture(self):
                 if type(exporter) is SVGExporter:
                     clipboard = qtw.QApplication.clipboard()
                     if clipboard is None:
@@ -1541,7 +1546,11 @@ class PlotExportMixin(_PlotExportBase):
         Saves the already-laid-out plot widget as a single-page PDF.
 
         """
-        pixmap = self._plot_image_pixmap()
+        try:
+            pixmap = self._plot_image_pixmap()
+        except ValueError as error:
+            self.show_status(str(error), 5000)
+            return False
         if pixmap.isNull():
             return False
 
@@ -1642,7 +1651,11 @@ class PlotExportMixin(_PlotExportBase):
             self.show_status("No clipboard available.", 5000)
             return False
 
-        pixmap = self._plot_image_pixmap()
+        try:
+            pixmap = self._plot_image_pixmap()
+        except ValueError as error:
+            self.show_status(str(error), 5000)
+            return False
         if pixmap.isNull():
             self.show_status("Could not copy plot image.", 5000)
             return False
@@ -1668,7 +1681,7 @@ class PlotExportMixin(_PlotExportBase):
         Captures the plot widget without the surrounding QMainWindow chrome.
 
         """
-        with _without_hover_highlight(self):
+        with _figure_capture(self):
             return self.widget.grab()
 
 
@@ -1740,7 +1753,7 @@ class PlotExportMixin(_PlotExportBase):
 
         painter = QtGui.QPainter(generator)
         try:
-            with _without_hover_highlight(self), svg_plot_geometry(scene, generator):
+            with _figure_capture(self), svg_plot_geometry(scene, generator):
                 scene.render(
                     painter,
                     QtCore.QRectF(0, 0, size.width(), size.height()),
@@ -1897,7 +1910,7 @@ class PlotExportMixin(_PlotExportBase):
             size.height(),
             blockSignal=exporter.heightChanged,
             )
-        with _without_hover_highlight(self):
+        with _figure_capture(self):
             return exporter.export(toBytes=True)
 
 

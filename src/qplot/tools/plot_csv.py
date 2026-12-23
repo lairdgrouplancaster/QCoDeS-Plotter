@@ -90,6 +90,7 @@ class CsvColumns:
     coordinates: tuple[np.ndarray, ...] = ()
     shared_x: bool = False
     constants: tuple[tuple[str, object], ...] = ()
+    coordinate_units: tuple[str, ...] = ()
 
     def write(self, filename, cancelled=lambda: False, progress=lambda *_: None, *, separator=","):
         _check(cancelled)
@@ -101,6 +102,11 @@ class CsvColumns:
                     "The traces have different X coordinates and cannot share one "
                     "CSV coordinate column. Select '(x,y) per plot' to retain "
                     "each trace's coordinates."
+                )
+            if len(set(self.coordinate_units)) > 1:
+                raise ValueError(
+                    "The traces have different X units and cannot share one CSV coordinate column. "
+                    "Select '(x,y) per plot' to retain each trace's coordinates."
                 )
         total = max((len(column) for column in self.columns), default=0)
         progress("Writing plot values", 0, total)
@@ -126,6 +132,7 @@ class TransformedTrace:
     derivative: bool = False
     phase: bool = False
     subtract_mean: bool = False
+    x_unit: str = ""
 
     def values(self, cancelled=lambda: False):
         _check(cancelled)
@@ -171,9 +178,10 @@ class TransformedCsv:
             else:
                 headers.extend(trace.headers)
                 columns.extend((x, y))
-        return CsvColumns(tuple(headers), tuple(columns), tuple(coordinates), self.shared_x, self.constants).write(
-            filename, cancelled, progress, separator=separator,
-        )
+        return CsvColumns(
+            tuple(headers), tuple(columns), tuple(coordinates), self.shared_x, self.constants,
+            tuple(trace.x_unit for trace in self.traces),
+        ).write(filename, cancelled, progress, separator=separator)
 
 
 @dataclass(frozen=True)
