@@ -46,6 +46,12 @@ def _assert_overlays(window, viewbox):
         assert item not in window.plot.curves
 
 
+def _set_positive_start(line):
+    # Exercise actual downsampling with every X inside the log domain.
+    x, y = line.getOriginalDataset()
+    line.setData(np.r_[0.5, x[1:]], y)
+
+
 @pytest.mark.parametrize("axes", [
     ("Bottom", "Left"), ("Bottom", "Right"),
     ("Top", "Left"), ("Top", "Right"),
@@ -55,6 +61,8 @@ def test_qt_marquee_drag_uses_main_trace_axes(loaded_plot, axes, log_modes):
     window = loaded_plot
     window.ensure_axis_views(top=True, right=True)
     owner = _assign_trace_axes(window, window.label, *axes)
+    if log_modes[0]:
+        _set_positive_start(window.line)
     x_axis = "x2" if axes[0] == "Top" else "x"
     y_axis = "y2" if axes[1] == "Right" else "y"
     for axis, logarithmic in zip((x_axis, y_axis), log_modes, strict=True):
@@ -446,12 +454,14 @@ def test_plot_csv_and_native_controls_exclude_selection_overlays(
 
 
 @pytest.mark.parametrize("method", ["subsample", "mean", "peak"])
-@pytest.mark.parametrize("logarithmic", [False, True])
+@pytest.mark.parametrize(("logarithmic", "positive_start"), [(False, False), (True, True), (True, False)])
 def test_snap_and_statistics_use_full_samples_after_downsampling(
-    loaded_plot, method, logarithmic,
+    loaded_plot, method, logarithmic, positive_start,
 ):
     window = loaded_plot
     line = window.line
+    if positive_start:
+        _set_positive_start(line)
     line.setLogMode(logarithmic, logarithmic)
     window.plot.getAxis("bottom").setLogMode(logarithmic)
     window.plot.getAxis("left").setLogMode(logarithmic)
@@ -460,7 +470,12 @@ def test_snap_and_statistics_use_full_samples_after_downsampling(
     transform = np.log10 if logarithmic else np.asarray
     window.vb.setRange(xRange=transform([40, 54]), yRange=transform([50, 64]), padding=0)
     qtw.QApplication.processEvents()
-    assert len(line.getData()[0]) < 64
+    if logarithmic and not positive_start:
+        # log(0) leaves an invalid coordinate. Keep it out of reduced blocks.
+        assert len(line.getData()[0]) == 64
+        assert np.isnan(line.getData()[0][0])
+    else:
+        assert len(line.getData()[0]) < 64
 
     point = QtCore.QPointF(float(transform(47)), float(transform(57)))
     scene_pos = window.vb.mapViewToScene(point)

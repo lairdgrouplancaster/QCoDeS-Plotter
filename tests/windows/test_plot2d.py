@@ -706,7 +706,9 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         window._has_plottable_heatmap_data = lambda: True
         window._update_heatmap_geometry = lambda _spans: HeatmapGeometry.from_centres([0., 1.], [0., 1.])
         window._primary_heatmap_viewbox = lambda: SimpleNamespace(width=lambda: 500., height=lambda: 300.)
-        window.bar = SimpleNamespace(levels=lambda: (1.0, 4.0), setLevels=lambda _levels: None, show=lambda: None)
+        window.bar = SimpleNamespace(
+            levels=lambda: (1.0, 4.0), setLevels=lambda _levels: None, show=lambda: None, hide=lambda: None,
+        )
         window._sync_colorbar_axis_scaling = lambda: None
         window._restore_heatmap_interactions = lambda: None
         window._colorbar_manual_levels = None

@@ -331,6 +331,8 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _sync_data_drawing_layers(self, renderers):
         layers = self.__dict__.get("_plot_data_viewboxes", {})
+        if not layers and not renderers:
+            return
         # Coordinate owners can sit behind an opaque map. Give generated
         # curves the foremost drawing layers without adding editable rows.
         averages = {
