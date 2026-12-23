@@ -778,8 +778,12 @@ qPlot uses the recorded pairs of finite setpoints for the selected measurement.
 A position still counts if every reading there was NaN or infinite. A whole
 failed sweep can therefore appear as a blank band. Only finite readings
 contribute to an average. A cell with none stays empty unless a plot operation
-supplies a value. A derivative can be missing where its calculation needs a
-failed reading. qPlot does not infer the coordinates of unwritten samples.
+supplies a value. qPlot does not infer the coordinates of unwritten samples.
+
+The **Operations** derivatives for traces, grids, slices and cuts leave a
+gap at a missing reading, even on a uniform axis where the slope could be
+calculated from its two neighbours. Adjacent derivatives that need that
+reading are also unavailable.
 
 When a heatmap is displayed at reduced resolution, its warning button opens a
 modeless report showing the source and displayed grid dimensions (columns ×

@@ -98,11 +98,11 @@ def test_rounded_uniform_intervals_do_not_bridge_missing_centre(coordinates, rev
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("surface", ["line", "x", "y"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int64, np.uint64, object])
-def test_exact_uniform_intervals_still_ignore_missing_centre(reverse, surface, dtype):
+def test_exact_uniform_intervals_preserve_missing_centre(reverse, surface, dtype):
     x, y = np.array([0, 1, 2], dtype=dtype), np.array([0., np.nan, 2.])
     if reverse:
         x, y = x[::-1], y[::-1]
-    np.testing.assert_array_equal(_operate(x, y, surface), [np.nan, 1., np.nan])
+    np.testing.assert_array_equal(_operate(x, y, surface), [np.nan] * 3)
 
 
 def test_randomized_rounded_uniform_intervals_match_exact_polynomial():

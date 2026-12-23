@@ -64,11 +64,11 @@ def test_extreme_stencils_match_rational_oracle(coordinates, axis):
                                rtol=2e-15, atol=0)
 
 
-def test_extreme_uniform_stencil_does_not_use_missing_centre():
+def test_extreme_uniform_stencil_preserves_missing_centre():
     coordinates = np.array([-1e308, 0., 1e308])
     values = np.array([-1e308, np.nan, 1e308])
     actual = differentiate("x", {"x": coordinates, "y": values, "z": None})["y"]
-    np.testing.assert_array_equal(actual, [np.nan, 1., np.nan])
+    np.testing.assert_array_equal(actual, [np.nan] * 3)
 
 
 def test_extreme_uniform_spacing_with_exact_integer_samples():

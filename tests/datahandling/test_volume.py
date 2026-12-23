@@ -137,6 +137,30 @@ def test_all_six_planes_preserve_coordinates(volume):
             assert np.all(frame.counts == 1)
 
 
+def test_uniform_plane_derivative_preserves_missing_and_unwritten_cells():
+    # The complete row has slope 2. The others have no local slope at
+    # the missing centre or either neighbour, regardless of the gap's cause.
+    x, y = np.meshgrid(np.arange(5.), np.arange(3.))
+    z = 2 * x + y
+    z[0, 2] = np.nan
+    take = (y != 1) | (x != 2)
+    columns = np.zeros(take.sum()), y[take], x[take], z[take]
+    store = VolumeStore.from_chunks(("field", "bias", "gate"), [columns])
+    try:
+        params = {name: SimpleNamespace(name=name, label=name, unit="V") for name in store.names}
+        signal = SimpleNamespace(name="signal", label="Signal", unit="A")
+        operations = [OperationCall("dz/dx", lambda data: differentiate("x", data), derivative_axis="x")]
+        frame, _ = processed_plane(store.plane("gate", "bias", 0), operations, signal,
+                                   {"x": params["gate"], "y": params["bias"]})
+        expected = np.full_like(z, 2.)
+        expected[:2, 1:4] = np.nan
+        np.testing.assert_array_equal(frame.values, expected)
+        cut = CutSelection("h", "gate", "bias", "field", 2., 1., 0.)
+        np.testing.assert_array_equal(extract_cut(store, cut, operations, signal, params)[1], expected[1])
+    finally:
+        store.directory.cleanup()
+
+
 def test_depth_cut_matches_processed_slice_and_physical_derivative(volume):
     params = {name: SimpleNamespace(name=name, label=name, unit="V") for name in volume.names}
     signal = SimpleNamespace(name="signal", label="Signal", unit="A")

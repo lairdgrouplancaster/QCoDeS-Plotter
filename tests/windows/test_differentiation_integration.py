@@ -393,8 +393,8 @@ def test_valid_derivative_preserves_order_and_updates_metadata(sweep_plot):
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])
-def test_registered_heatmap_derivative_preserves_missing_data(tmp_path, axis):
-    coordinates = np.array([0.0, 0.5, 2.0, 3.0, 5.0])
+@pytest.mark.parametrize("coordinates", [np.array([0.0, 0.5, 2.0, 3.0, 5.0]), np.arange(5.)])
+def test_registered_heatmap_derivative_preserves_missing_data(tmp_path, axis, coordinates):
     values = coordinates[:, None] + 3 * coordinates[None, :]
     values[2, 2] = np.nan
     records = [
@@ -410,6 +410,7 @@ def test_registered_heatmap_derivative_preserves_missing_data(tmp_path, axis):
             run_worker(worker)
         assert not [warning for warning in emitted if issubclass(warning.category, RuntimeWarning)]
         expected = np.gradient(values, coordinates, axis=1 if axis == "x" else 0)
+        expected[2, 2] = np.nan
         assert np.isnan(expected).any()
         assert np.isfinite(expected).any()
         np.testing.assert_allclose(worker.dataGrid, expected, equal_nan=True)
