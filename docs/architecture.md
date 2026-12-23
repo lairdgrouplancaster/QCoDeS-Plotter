@@ -378,6 +378,22 @@ share these shortcuts, which apply only when the canvas or a child has focus.
 
 ## Plot Windows
 
+`tools/trace_average.py` validates coordinate alignment and computes
+equal-weight means in physical units. It retains exact binary totals where
+possible. `windows/_native_averaging.py` selects drawn traces using the
+same visibility predicate as annotation and snapping. It checks their
+published units and view boxes, then uses the physical transformations of
+`TransformedTrace`. Generated curves belong to the drawing view only. They
+cannot enter source registration, CSV selection or the native trace limit.
+Clipping and log mapping act on the completed mean.
+
+The viewport controller compares normalised query bounds exactly. Its timer
+coalesces user interaction. `AxisGeometry` requires strictly interior cell
+centres so a rounded mesh boundary cannot take a sample from a neighbour.
+Colour labelling and fitting use the drawn layers. The reference for accepting
+an overlay remains stable when a layer is hidden. Each overlay retains its
+quantity with the CSV metadata captured at publication.
+
 `src/qplot/windows/_plotWin.py` is the shared base for plot windows. It owns
 common plotting behaviour such as refresh timers, axis selection controls,
 context menus, plot-area resizing, and operation panels.
@@ -1932,7 +1948,10 @@ They share these rules:
 
 * **No invented values.** No preview interpolates. Missing, infinite and
   not-yet-measured cells take the neutral missing colour. Reducing cells to
-  pixels averages finite cells only.
+  pixels averages finite cells only. Snapshot and plot-derived rasters
+  assign centres to equal pixel widths and carry sums and counts through
+  both reductions. Line previews retain gaps at known invalid samples,
+  including breaks skipped by bounded drawing of an acquired array.
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.

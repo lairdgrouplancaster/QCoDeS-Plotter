@@ -396,6 +396,15 @@ columns need more room, use the horizontal scroll bar below the table.
 
 ## Main Window
 
+When a trace has a different number of readings from its planned length,
+the run details distinguish acquired and planned points. A planned shape
+alone does not confirm that every position was measured.
+
+Thumbnails are guides to structure. A sampled preview can omit a narrow peak
+or an invalid reading. Retained breaks in a line indicate missing samples.
+For reduced raster previews, each finite cell assigned to a pixel has equal
+weight. Use the plot or raw data for quantitative measurements.
+
 The main window is the database and run-selection hub.
 
 Common actions:
@@ -729,6 +738,31 @@ When multiple traces use different Y axes:
 * Interacting with a side axis controls that axis only.
 * Secondary traces attached to the right axis cannot be rotated.
 
+#### Averaging measurements
+
+**Plot options → Average** draws an equal-weight arithmetic mean of the
+visible traces. Hidden traces, zero opacity and traces with neither line
+nor markers contribute nothing. The source strip identifies the measurements
+and the number of contributing traces. The generated line is a visual result.
+Plot CSV exports the selected measurements in their own sweep orders.
+
+Use this control for repeats of the same physical quantity. qPlot checks
+both units, the axis assignment and the full transformed X coordinates.
+Matching units alone cannot establish that the signals represent the same
+quantity or calibration. Values at identical coordinates are paired in order.
+An exactly reversed, strictly monotonic sweep is aligned to the first.
+Different lengths or displaced coordinates make the mean unavailable. No
+trace is truncated, interpolated or given extra weight. Previously, averaging
+by array position could combine unrelated voltages or give a replacement
+trace the weight of several measurements.
+
+Processing applies to each trace first. For example, an average of FFT
+magnitudes differs from the FFT of the mean waveform. Log axes, clipping
+and rendering downsampling apply *after* the arithmetic mean. Every trace
+must have a finite value at a position for the mean there to exist. A gap
+keeps its place in the data. Lines between consecutive recorded samples
+can still span large intervals when acquisition itself was sparse.
+
 ### Heatmaps
 
 When a heatmap is displayed at reduced resolution, its warning button opens a
@@ -795,8 +829,17 @@ trace. Large hidden heatmap sources also follow the visible window's viewport
 when qPlot reloads zoomed data.
 
 Cursor readout, selection statistics, fitting the colour range to a selection,
-and 1D cut extraction use the original heatmap in the window. Heatmaps also add the following
-colour-scale and cut controls.
+and 1D cut extraction use the original heatmap in the window, even when
+hidden. Check the source before interpreting the readout. The colour scale
+names the drawn layers. A fully transparent map does not contribute. When
+units differ and you explicitly accept a shared scale, the layer values are
+shown numerically without unit conversion. Cuts break at missing cells.
+
+Viewport requests use the physical bounds in the selected units. For a single
+isolated sample in a detailed crop, the query width supplies a display width
+when neighbouring spacing is unknown. If the display cannot represent a
+boundary between two centres, qPlot declines that mesh. Use coordinates
+relative to a nearby origin to resolve small differences at a large offset.
 
 Colour-scale controls:
 
