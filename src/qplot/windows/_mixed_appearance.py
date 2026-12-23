@@ -69,6 +69,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
     def __init__(self, owner: "MixedPlotMixin"):
         super().__init__(owner)
         self.axis_edits: AxisEditSession | None = None
+        self._pending_added_entry: PlotEntry | None = None
         self._preview_removed: dict[PlotEntry, bool] = {}
         self.appearance_buttons.removeButton(self.revert_button)
         assert self.revert_button is not None
@@ -433,11 +434,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         self._set_plot_title(owner.windowTitle())
         owner.bind_appearance_dialog(self)
 
-    def pending_preview(self) -> AxisEditSession | None:
-        if self.axis_edits is None or self.axis_edits.finishing or self._pending_added_entry is None:
-            return None
-        return self.axis_edits
-
     def adopt_preview(self, replacement):
         """Retain the original source while a volume previews new controls."""
         assert self.axis_edits is not None
@@ -588,7 +584,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         selected = set(self._selected_entries())
         current = self._row_entry(self.table.currentRow())
         self.owner.sync_plot_item_order()
-        pending = self.__dict__.get("_pending_added_entry")
+        pending = self._pending_added_entry
         if pending is not None and pending in self.owner.plot_item_order:
             selected = {pending}
             current = pending

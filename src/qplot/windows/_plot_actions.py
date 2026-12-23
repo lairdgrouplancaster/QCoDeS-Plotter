@@ -33,6 +33,7 @@ from qplot.datahandling.trusted_live_service import (
 )
 from qplot.diagnostics import log_exception
 
+from ._axis_edit_session import AxisEditSession
 from ._csv_filenames import csv_filename
 from ._dataset_handle import (
     DatasetKey,
@@ -749,7 +750,7 @@ class PlotActionsMixin:
                         target_window, key, name, axes_from_drop=True,
                     )
                     win._heatmap_add_request = lambda key, name, target_window=win: self.add_heatmap_to_plot(
-                        target_window, key, name, axes_from_drop=True,
+                        target_window, key, name, axes_from_drop=True, preview=target_window.appearance_session,
                     )
                 if window_type == "plot1d":
                     win.get_mergables.connect(lambda: self.get_1d_wins(win))
@@ -1715,6 +1716,7 @@ class PlotActionsMixin:
             param=None,
             *,
             axes_from_drop=False,
+            preview: AxisEditSession | None = None,
             ):
         """Add a heatmap layer, or rebuild the composition with its own volume."""
 
@@ -1769,7 +1771,9 @@ class PlotActionsMixin:
             if isinstance(target_win, plot3d):
                 self.show_status("Each plot window can contain only one 3D measurement.", 5000)
                 return False
-            return promote_plot_source(self, target_win, [], volume=(source_key, param)) is not None
+            return promote_plot_source(
+                self, target_win, [], volume=(source_key, param), preview=preview,
+            ) is not None
         if isinstance(target_win, plot3d):
             axes_from_drop = True
         if len(source_axes) != 2:

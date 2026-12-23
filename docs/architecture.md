@@ -601,8 +601,10 @@ values and apply edits to their own renderers. The dialogue retains an opening
 additions and restores styles and order before linked axis settings. The
 original edit session decides whether a deferred addition still belongs to
 its target. Trace, heatmap and volume additions recheck that decision after
-the axis warning closes. A volume preview also checks after construction and
-refresh, before replacing its owner.
+the axis warning closes. A settings request carries its edit session through
+volume construction and refresh independently of the selected table row.
+The new volume takes its overlays from the composition after approval, so
+another addition completed during the warning is retained.
 A preview identifies each source by its full trace key, including the cut
 number. Database replacement asks each plot to release matching overlays
 and the dialogue drops any pending removals for sources that disappeared.

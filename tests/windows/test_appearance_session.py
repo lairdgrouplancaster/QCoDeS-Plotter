@@ -645,6 +645,50 @@ def test_cancel_during_axis_approval_abandons_overlay(mixed_plot, monkeypatch, n
     assert not dialog.isVisible()
 
 
+@pytest.mark.parametrize("stage", ["before_volume", "during_approval"])
+def test_volume_preview_keeps_intervening_addition_and_original_edit(volume_main, tmp_path, monkeypatch, stage):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    path = tmp_path / "overlapping.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: not window._database_load_active)
+    for count, dimension in enumerate((2, 1), start=1):
+        window.openPlot(runs[dimension][0])
+        _wait_for(lambda count=count: len(window.windows) == count and loaded(window.windows[-1]))
+    original, line = window.windows
+    opening = original.plot_item_order
+    dialog = original.open_plot_appearance_dialog()
+    requests = []
+    submit = window.add_heatmap_to_plot
+
+    def delay(*args, **kwargs):
+        requests.append(lambda: submit(*args, **kwargs))
+
+    def approve(_plan, _target, source):
+        if stage == "during_approval" and source.param.name == runs[3][1]:
+            add(dialog, type("Line", (), {"name": runs[1][1]})(), "trace")
+        return True
+
+    monkeypatch.setattr(window, "add_heatmap_to_plot", delay)
+    monkeypatch.setattr(DropAxisPlan, "approve", approve)
+    add(dialog, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    assert len(requests) == 1
+    if stage == "before_volume":
+        add(dialog, type("Line", (), {"name": runs[1][1]})(), "trace")
+        assert len(original.plot_item_order) == 2
+    requests[0]()
+    _wait_for(lambda: any(plot not in (original, line) and loaded(plot) for plot in window.windows))
+    assert dialog.owner is not original
+    assert len(dialog.owner.plot_item_order) == 3
+    dialog.reject()
+    assert window.windows == [original, line]
+    assert original.isVisible()
+    assert original.plot_item_order == opening
+    assert not errors
+
+
 def test_cancel_during_axis_approval_abandons_volume_preview(volume_main, tmp_path, monkeypatch):
     from qplot.windows._plot_drop_axes import DropAxisPlan
 

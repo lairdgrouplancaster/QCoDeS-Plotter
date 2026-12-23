@@ -16,6 +16,7 @@ from ._refresh_interval import refresh_interval_value
 from ._signal_blocking import blocked_signals
 
 if TYPE_CHECKING:
+    from ._axis_edit_session import AxisEditSession
     from ._mixed_plots import MixedPlotMixin
 
 
@@ -190,6 +191,7 @@ def _restore_display(owner: Any, replacement: Any) -> None:
 
 def promote_plot_source(
     main: Any, owner: Any, selected: list[PlotEntry], *, volume=None,
+    preview: "AxisEditSession | None" = None,
 ) -> Any:
     """Rebuild the source-specific controls and release the old plot owner.
 
@@ -198,7 +200,6 @@ def promote_plot_source(
     A newly added volume owns its controls and keeps all existing datasets as
     overlays. Removing it promotes an ordinary source, removing slice controls.
     """
-    datasets = _remaining_datasets(owner, selected)
     primary = None
     if volume is None:
         removal = plan_removal(owner, selected)
@@ -206,10 +207,10 @@ def promote_plot_source(
             raise ValueError(removal.error)
         if removal.replacement is None:
             raise ValueError("Select the primary dataset to replace its source.")
+        datasets = _remaining_datasets(owner, selected)
         primary = next(item for item in datasets if (item.kind, item.key) == removal.replacement)
     source = primary.source if primary is not None else None
     dialog = owner.__dict__.get("_plot_appearance_dialog")
-    preview = dialog.pending_preview() if volume is not None and dialog is not None else None
     show_dialog = dialog is not None and dialog.isVisible()
     dialog_geometry = dialog.saveGeometry() if show_dialog else None
     replacement = None
@@ -257,7 +258,8 @@ def promote_plot_source(
                 "heatmap", replacement._primary_heatmap_key, replacement, plan,
                 HeatmapStyle(plan.x_side, plan.y_side, DEFAULT_OVERLAY_OPACITY, True),
             )
-            datasets.insert(0, primary)
+            # Other pending additions can finish inside the axis warning.
+            datasets = [primary, *_remaining_datasets(owner, selected)]
         assert primary is not None
         _restore_source_controls(replacement, primary)
         _restore_datasets(owner, replacement, datasets, primary)
