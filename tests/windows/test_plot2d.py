@@ -246,6 +246,8 @@ def _cursor_window():
     window = heatmap_window()
     # Include off-grid cursor positions inside the plotted area.
     window.vb.setRange(xRange=(-2, 30), yRange=(-2, 30), padding=0)
+    # Eight pixels per unit keeps half-cell edges exact through both Qt transforms.
+    window.vb.setGeometry(QtCore.QRectF(32, 32, 256, 256))
     return window
 
 
@@ -2254,6 +2256,8 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window.show_hover_pixel_outline = lambda i, j: shown_indices.append((i, j))
         window.hide_hover_pixel_outline = lambda: shown_indices.append(None)
         scene_pos = plot_item.vb.mapViewToScene(QtCore.QPointF(1.5, 1.5))
+        mapped = plot_item.vb.mapSceneToView(scene_pos)
+        self.assertEqual((mapped.x(), mapped.y()), (1.5, 1.5))
 
         plotWidget.mouseMoved(window, scene_pos)
 
