@@ -4,6 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -282,7 +283,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         def __init__(self, number_of_results=10, running=True):
             self.number_of_results = number_of_results
             self.running = running
-            self.cache = object()
+            self.cache = SimpleNamespace()
 
     class Worker:
         def __init__(self, running):
@@ -296,13 +297,16 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
 
     def _window(self, *, worker_running):
         window = plotWidget.__new__(plotWidget)
+        qtw.QMainWindow.__init__(window)
+        self.addCleanup(sip.delete, window)
+        window.param = SimpleNamespace(name="signal")
         window.monitor = self.Timer()
         window.spinBox = self.SpinBox()
         window._guid = "guid"
         window._dataset_key = DatasetKey("database.db", "guid")
         window._dataset_holder = {window._dataset_key: DatasetHandle(self.Dataset())}
         set_plot_worker(window, self.Worker(worker_running))
-        seed_cache_display(window)
+        seed_cache_display(window, cache=window.ds.cache)
         window.last_ds_len = 0
         window.load_calls = []
         window.restart_intervals = []

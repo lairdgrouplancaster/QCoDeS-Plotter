@@ -32,11 +32,12 @@ def set_plot_worker(window, worker):
             controller.finish_direct(worker)
 
 
-def seed_cache_display(window):
+def seed_cache_display(window, *, cache=None):
     """Commit a completed parameter display before exercising a subsequent read."""
     owner = window._publication_owner()
     worker = object()
-    cache = SimpleNamespace()
+    if cache is None:
+        cache = SimpleNamespace()
     set_cache_parameter_synchronized(cache, "signal")
     publication = owner.begin(worker, {}, cache=cache, parameter_name="signal")
     publication.prepare_display(SimpleNamespace(dataset_completed=True, loaded_from_sql_heatmap=False))
