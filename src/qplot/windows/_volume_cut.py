@@ -512,6 +512,11 @@ class VolumeCut(plot1d):
         return cut.description if cut is not None else None
 
     @property
+    def overlay_source_ready(self) -> bool:
+        # A cancelled retry can leave restored buffers without a displayed cut.
+        return super().overlay_source_ready and self._cut.accepted is not None
+
+    @property
     def cut_csv_metadata(self) -> CutCsvMetadata:
         cut = self._cut.accepted
         if cut is None:

@@ -122,16 +122,14 @@ class subplot1d(NativePlotDataItem):
         # Update live state
         self.running = plot_refresh_required(from_win)
         
+        if isinstance(from_win, PlotRefreshMixin) and not from_win.overlay_source_ready:
+            return
         self.choose_from = self.source_axis_order()
         if self.choose_from is None:
             self.setData(x=[], y=[])
             return
 
         # Wait for data to finish
-        # A loader creation failure leaves no worker. Keep the last displayed
-        # trace until the source publishes a replacement.
-        if isinstance(from_win, PlotRefreshMixin) and from_win.plot_retry_required:
-            return
         if from_win.worker.running and not source_ready:
             if self._source_update_signal is None:
                 from_win.end_wait.connect(self.call_update)

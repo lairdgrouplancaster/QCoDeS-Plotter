@@ -51,7 +51,7 @@ from ._plot_drop_axes import (
 )
 from ._plot_export import HeatmapCsvMetadata, capture_heatmap_csv_metadata
 from ._plot_host import PlotHost
-from ._plot_refresh import plot_refresh_required
+from ._plot_refresh import PlotRefreshMixin, plot_refresh_required
 from ._refresh_interval import refresh_interval_value
 from ._source_consumer import SourceConsumerRegistration
 
@@ -269,6 +269,8 @@ class HeatmapLayer:
 
         self._disconnect_pending_end_wait()
         self.running = plot_refresh_required(self.from_win)
+        if isinstance(self.from_win, PlotRefreshMixin) and not self.from_win.overlay_source_ready:
+            return False
 
         if self._dropped_axis_mapping is None:
             axis_order, compatibility_error = _heatmap_layer_compatibility(self.parent, self.from_win)

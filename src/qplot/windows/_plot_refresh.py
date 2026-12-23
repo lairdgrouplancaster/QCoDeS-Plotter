@@ -248,9 +248,19 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def refresh_settled(self, worker: Any) -> None:
         """Finish dependent transactions even if admission failed after startup."""
 
-    def require_stable_display(self) -> None:
+    @property
+    def _display_stable(self) -> bool:
         publication = self._refresh_publication
-        if publication is not None and publication.restore_renderer is not None:
+        return publication is None or publication.restore_renderer is None
+
+    @property
+    def overlay_source_ready(self) -> bool:
+        """Even a synchronous trace_updated can arrive mid-render during an axis swap."""
+        controller = self._refresh_controller()
+        return self._display_stable and controller.worker is not None and not controller.retry_required
+
+    def require_stable_display(self) -> None:
+        if not self._display_stable:
             raise ValueError("Wait for the plot to finish drawing before exporting CSV.")
 
     def _restore_display_labels(self) -> None:

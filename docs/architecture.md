@@ -427,6 +427,10 @@ metadata, depth navigation and coverage buffers in one record, so the
 coverage dialogue and CSV always use the same selection. During drawing,
 Qt can signal a change to the samples before the matching metadata commits.
 Line and heatmap CSV capture decline that interval and resume on commit.
+The same check protects overlay updates, even when swapping axes emits a
+signal during drawing. A volume cut must also have an accepted record.
+If a retry is cancelled after a failed render, the host keeps its previous
+overlay until the cut publishes a replacement.
 Secondary traces install their mapped parameters and cut provenance before
 signalling a sample change. Cut owners supply the coordinate or operation
 metadata for that row. A volume cut binds coverage to its accepted record,
