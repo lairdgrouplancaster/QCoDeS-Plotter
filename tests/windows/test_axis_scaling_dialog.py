@@ -333,15 +333,15 @@ def test_cancel_reverts_only_previewed_linked_ranges(dialog_plot, link):
 
 
 @pytest.mark.parametrize("dialog_plot", ["line"], indirect=True)
-@pytest.mark.parametrize("change_first", ["leader", "follower", "before-link"])
+@pytest.mark.parametrize("change_first", ["leader", "follower", "before-link", "inactive", "cancel"])
 def test_link_pauses_between_linear_and_logarithmic_scales(dialog_plot, change_first):
     main, leader, app, guids = dialog_plot
     main.openPlot(guid=guids[1])
     wait_for(lambda: len(main.windows) == 2 and not main.windows[-1].worker.running)
     follower = main.windows[-1]
 
-    def editor(plot):
-        plot.open_axis_scale_dialog("x")
+    def editor(plot, axis="x"):
+        plot.open_axis_scale_dialog(axis)
         app.processEvents()
         dialog = next(w for w in app.topLevelWidgets() if isinstance(w, qtw.QDialog)
                       and w.isVisible() and w.findChild(qtw.QCheckBox, "axisScaleLogCheck"))
@@ -356,14 +356,35 @@ def test_link_pauses_between_linear_and_logarithmic_scales(dialog_plot, change_f
         dialog.accept()
         app.processEvents()
 
-    if change_first == "before-link":
+    def move_follower(side):
+        dialog = follower.open_plot_appearance_dialog()
+        dialog.x_axis.setCurrentText(side)
+        dialog.accept()
+        app.processEvents()
+        assert follower.uses_axis("x" if side == "Bottom" else "x2")
+
+    if change_first in ("before-link", "cancel"):
         toggle(leader)
+    if change_first == "cancel":
+        draft = leader.open_plot_appearance_dialog()
+        draft.x_axis.setCurrentText("Top")
+        _, top_log, _ = editor(leader, "x2")
+        top_log.click()
+        assert top_log.isChecked()
+        draft.reject()
+        app.processEvents()
+        assert leader.capture_axis_settings("x").log
+        assert leader.vb.state["logMode"][0] and not leader.top_vb.state["logMode"][0]
     dialog, _, combo = editor(follower)
     combo.setCurrentIndex(combo.findData(ref(leader.vb)))
     dialog.accept()
-    if change_first != "before-link":
+    if change_first not in ("before-link", "cancel"):
         assert follower.vb.linkedView(0) is leader.vb
+        if change_first == "inactive":
+            move_follower("Top")
         toggle(follower if change_first == "follower" else leader)
+        if change_first == "inactive":
+            move_follower("Bottom")
     assert follower.vb.linkedView(0) is None
     assert "Paused" in combo.currentText()
     before = tuple(follower.vb.viewRange()[0])

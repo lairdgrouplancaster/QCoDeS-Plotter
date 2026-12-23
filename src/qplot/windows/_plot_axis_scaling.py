@@ -985,11 +985,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         return not sip.isdeleted(self) and not self._closed
 
     def links_to(self, source: "PlotAxisScalingMixin") -> Iterator[tuple[AxisName, RangeLink]]:
-        for axis in AXIS_BY_NAME:
-            if self.uses_axis(axis):
-                link = self._range_link(axis)
-                if link is not None and link.owner() is source:
-                    yield axis, link
+        for spec in AXIS_SPECS:
+            # Unassigned sides retain their links. Only a secondary view
+            # that has never been created aliases the primary view.
+            if spec.name != spec.dimension and self._axis_scale_viewbox(spec.name) is self.vb:
+                continue
+            link = self._range_link(spec.name)
+            if link is not None and link.owner() is source:
+                yield spec.name, link
 
     def pause_axis_link(self, axis: AxisName) -> None:
         """Detach the native link without changing the editor's choices."""
@@ -1767,7 +1770,18 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 self.resume_axis_link(axis, link)
 
     def _map_axis_scale(self, axis: AxisName, checked: bool) -> None:
-        self.plot.getAxis(AXIS_BY_NAME[axis].side).setLogMode(checked)
+        spec = AXIS_BY_NAME[axis]
+        item = self.plot.getAxis(spec.side)
+        item.setLogMode(checked)
+        # An unassigned axis mirrors the opposite view. PyQtGraph forwards
+        # setLogMode to that view even when Cancel is restoring the hidden
+        # side. Keep each view's limits in its own coordinate system.
+        view = self._axis_scale_viewbox(axis)
+        linked = item.linkedView()
+        if linked is not view:
+            view.setLogMode(spec.dimension, checked)
+            if linked is not None:
+                linked.setLogMode(spec.dimension, self._axis_scale_log_mode(spec.opposite))
         if axis in ("x", "y"):
             control_name = "logXCheck" if axis == "x" else "logYCheck"
             plot_control = getattr(
