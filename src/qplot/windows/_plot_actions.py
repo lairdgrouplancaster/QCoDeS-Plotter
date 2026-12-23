@@ -1114,6 +1114,12 @@ class PlotActionsMixin(_PlotActionsBase):
                 and self.run_action_allowed(target_path, notify=False)
             )
 
+        def should_report(error: Exception) -> bool:
+            # A stale in-use handle starts recovery before the registry
+            # error reaches us. That reload invalidates this launch, but the
+            # user still needs to know why their plot could not open.
+            return isinstance(error, ActiveDatasetChanged) or current()
+
         self.show_status("Opening plots...", 0)
         if not current():
             return
@@ -1154,7 +1160,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     ds,
                     context="Unused plot dataset cleanup failed",
                 )
-            if not current():
+            if not should_report(err):
                 return
             log_exception("Plot run load failed", err, __name__)
             self.show_error("Run Load Failed", "Could not load the selected run.", str(err))
@@ -1232,7 +1238,7 @@ class PlotActionsMixin(_PlotActionsBase):
                 self.show_status("No plottable parameters found for this run.", 5000)
 
         except Exception as err:
-            if not current():
+            if not should_report(err):
                 return
             log_exception("Plot open failed", err, __name__)
             self.show_error("Plot Open Failed", "Could not open plot windows.", str(err))
