@@ -42,6 +42,7 @@ from qplot.windows._database_detail_state import detail_controller
 
 from ._auto_plot import cancel_auto_plot, enqueue_auto_plot, update_auto_plot
 from ._config_persistence import persist_config_value
+from ._database_generation import DatabaseGeneration, Recovery, ReleasedDatabase
 from ._database_load_controller import DatabaseLoadController
 from ._database_load_publication import DatabaseLoadPublication
 from ._database_load_state import DatabaseLoadSession, DatabaseViewSnapshot
@@ -51,7 +52,6 @@ from ._database_refresh_controller import (
     RefreshPublicationAborted,
 )
 from ._database_refresh_ui import DatabaseRefreshUi
-from ._dataset_handle import canonical_database_path
 from ._export_sources import database_observations
 from ._reader_retirement import ReaderRetirement
 from ._run_selection import MAX_SELECTION_RESTORE_ATTEMPTS, RunSelection
@@ -231,22 +231,6 @@ def _database_info_rows_clipboard_text(rows):
     return "\n".join("\t".join(row) for row in rows)
 
 
-@dataclass(slots=True)
-class _TestDatabaseReplacementState:
-    """Controller state retained while a loaded database may be replaced."""
-
-    database_path: str
-    original_instance: DatabaseInstance
-    selected_guid: str | None
-    selected_run_id: int | str | None
-    run_id_text: str
-    measurement_text: str
-    details_tab_index: int | None
-    monitor_was_active: bool
-    monitor_interval_ms: int
-    outcome: str | None = None
-
-
 class DatabaseActionsMixin:
     """
     Database loading, refresh, recent-file, and database-status actions.
@@ -258,6 +242,8 @@ class DatabaseActionsMixin:
     _loaded_database_instance: DatabaseInstance | None
     _database_loader: DatabaseLoadController
     _restoring_selected_run_publication = False
+    database_generation: DatabaseGeneration
+    _loaded_database_instance: DatabaseInstance | None = None
 
     def protected_view_instances(self) -> tuple[DatabaseInstance, ...]:
         observations = database_observations(
@@ -265,7 +251,7 @@ class DatabaseActionsMixin:
             self._trusted_read_service, *self.reader_retirement.services,
             path=self.fileTextbox.text(),
         )
-        replacement = self._test_database_replacement_state
+        replacement = self.database_generation.replacement
         if replacement is not None:
             observations += database_observations(
                 replacement.original_instance, path=replacement.database_path,
@@ -273,6 +259,7 @@ class DatabaseActionsMixin:
         return observations
 
     def _init_database_loader(self) -> None:
+        self.database_generation = DatabaseGeneration()
         self._database_loader = DatabaseLoadController(
             DatabaseLoadUi(self),
             observe_instance=lambda path: database_instance(path),
@@ -341,13 +328,19 @@ class DatabaseActionsMixin:
     def _database_refresh_publication_active(self) -> bool:
         return self._database_refresher.publication_active
 
-    _database_info_worker: DatabaseInfoWorker | None
-    _database_info_instance: DatabaseInstance | None
+    _database_info_worker: DatabaseInfoWorker | None = None
+    _database_info_instance: DatabaseInstance | None = None
+    _database_info_dialog: DatabaseInfoDialog | None = None
+    _database_info_generation: int = 0
 
     reader_retirement: ReaderRetirement
     _trusted_read_service: TrustedLiveReadService | None = None
     _database_access_mode: str | None = None
     _database_fallback_reason: str | None = None
+
+    @property
+    def database_info_active(self) -> bool:
+        return self._database_info_worker is not None
 
     @property
     def committed_reader(self) -> TrustedLiveReadService | None:
@@ -386,17 +379,17 @@ class DatabaseActionsMixin:
             raise BaseExceptionGroup("Database reader retirement failed", failures)
 
     def _active_trusted_service_for_instance(self, instance=None):
-        if getattr(self, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
+        if self._database_access_mode != TRUSTED_LIVE_MODE:
             return None
         service = self._trusted_read_service
         if (
                 service is None
-                or getattr(service, "closing", False)
-                or getattr(service, "closed", False)
+                or service.closing
+                or service.closed
                 ):
             return None
         if instance is None:
-            instance = getattr(self, "_loaded_database_instance", None)
+            instance = self._loaded_database_instance
         if not isinstance(instance, DatabaseInstance):
             return None
         try:
@@ -419,7 +412,7 @@ class DatabaseActionsMixin:
         later guard can then distinguish another legitimate addition from the
         removal or replacement of a sidecar already observed for this view.
         """
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        loaded_instance = self._loaded_database_instance
         if not isinstance(loaded_instance, DatabaseInstance) or not isinstance(
                 current_instance,
                 DatabaseInstance,
@@ -430,79 +423,46 @@ class DatabaseActionsMixin:
             return False
         if next_instance is not loaded_instance:
             self._loaded_database_instance = next_instance
-            self._loaded_database_identity = next_instance.identity
         return True
 
 
-    def _database_generation_transaction_blocks_path(self, database_path=None):
-        """Return whether a publication transaction blocks database actions.
+    @property
+    def _database_publication_active(self) -> bool:
+        return self._database_load_publication_active or self._database_refresh_publication_active
 
-        A database-load publication is path-independent while its nested Qt
-        event yields stage a new run model.  The test-database transaction
-        remains owned while the released view is being recovered, and while an
-        ambiguous publication guard prevents safe recovery.  Comparing both
-        the selected logical path and the accepted resolved source keeps aliases
-        of the owned database behind the same gate without touching SQLite.
-        """
-        if (
-                getattr(self, "_database_load_publication_active", False)
-                or getattr(self, "_database_refresh_publication_active", False)
-                ):
+    def _database_generation_transaction_blocks_path(self, database_path=None) -> bool:
+        """Publication blocks every path. Generation retains its released source only."""
+        if self._database_publication_active:
             return True
-        state = getattr(self, "_test_database_replacement_state", None)
-        if state is None:
-            return False
-
-        if database_path is None:
-            file_textbox = getattr(self, "fileTextbox", None)
-            database_path = file_textbox.text() if file_textbox is not None else ""
-        if not database_path:
-            return False
-
-        owned_path = getattr(state, "database_path", "")
-        if not owned_path:
-            return False
-        if logical_database_path(database_path) == logical_database_path(owned_path):
-            return True
-
-        candidate_resolved = canonical_database_path(database_path)
-        original_instance = getattr(state, "original_instance", None)
-        original_resolved = getattr(original_instance, "resolved_path", None)
-        return bool(
-            candidate_resolved == canonical_database_path(owned_path)
-            or (
-                original_resolved
-                and candidate_resolved == canonical_database_path(original_resolved)
-            )
+        view = self.database_generation.replacement
+        return view is not None and view.owns(
+            self.fileTextbox.text() if database_path is None else database_path,
         )
 
-
     def database_generation_read_allowed(
-            self,
-            database_path=None,
-            *,
-            operation="accessing the database",
-            notify=True,
-            ):
+        self, database_path=None, *, operation="accessing the database", notify=True,
+    ) -> bool:
         """Central gate for actions that could acquire a database consumer."""
-        blocked = self._database_generation_transaction_blocks_path(database_path)
-        if blocked and notify:
-            if (
-                    getattr(self, "_database_load_publication_active", False)
-                    or getattr(self, "_database_refresh_publication_active", False)
-                    ):
-                message = (
-                    "Wait for the current database view to finish loading before "
-                    f"{operation}."
-                )
-            else:
-                message = (
-                    "Wait for test-database generation to finish before "
-                    f"{operation}."
-                )
-            self.show_status(message, 5000)
-        return not blocked
+        if not self._database_generation_transaction_blocks_path(database_path):
+            return True
+        if notify:
+            reason = ("the current database view to finish loading" if self._database_publication_active
+                      else "test-database generation to finish")
+            self.show_status(f"Wait for {reason} before {operation}.", 5000)
+        return False
 
+    def _database_generation_block_reason(self) -> str | None:
+        """Use the same decision for enabling, starting and confirming generation."""
+        if self._database_publication_active:
+            return "Wait for the current database view to finish loading before generating a test database."
+        if self.database_generation.active:
+            return "A test database is already being generated."
+        if (
+            self._shutdown_started or self._shutdown_ready
+            or self._database_load_active or self.database_generation.replacement is not None
+        ):
+            return "Wait for the current database recovery to finish."
+        return None
 
     def run_action_allowed(
             self, database_path: str | None = None, *,
@@ -520,8 +480,6 @@ class DatabaseActionsMixin:
 
     def _sync_database_generation_controls(self):
         """Keep read-producing controls aligned with the path transaction."""
-        blocked = DatabaseActionsMixin._database_generation_transaction_blocks_path(self)
-        load_active = bool(getattr(self, "_database_load_active", False))
         enabled = self.run_action_allowed(notify=False)
         sync_available = getattr(self, "_sync_available_actions", None)
         if callable(sync_available):
@@ -540,83 +498,23 @@ class DatabaseActionsMixin:
         generation_action = getattr(self, "generateTestDatabaseAction", None)
         set_generation_enabled = getattr(generation_action, "setEnabled", None)
         if callable(set_generation_enabled):
-            set_generation_enabled(
-                not blocked
-                and not getattr(self, "_test_database_generation_active", False)
-                and getattr(self, "_test_database_replacement_state", None) is None
-                and not load_active
-            )
+            set_generation_enabled(self._database_generation_block_reason() is None)
 
-
-    def _release_database_generation_path(self) -> None:
-        self._test_database_replacement_state = None
-        self._database_view_released_for_generation = False
-
-
-    def _clear_test_database_generation_transaction(self):
-        """Release the path gate after recovery or a newer view takes over."""
-        self._release_database_generation_path()
-        DatabaseActionsMixin._sync_database_generation_controls(self)
-
-
-    def _pending_database_load_targets_another_path(self, database_path):
-        if not getattr(self, "_database_load_active", False):
+    def _resume_test_database_generation_recovery(self, ended: DatabaseLoadSession | None = None) -> bool:
+        """Only the released view may resume after an unrelated load ends."""
+        if self.database_generation.replacement is None or self._shutdown_started or self._shutdown_ready:
             return False
-        state = getattr(self, "_database_load_state", None)
-        pending_path = state.abspath if state is not None else None
-        return bool(
-            pending_path
-            and logical_database_path(pending_path)
-            != logical_database_path(database_path)
-        )
-
-
-    def _resume_test_database_generation_recovery(self):
-        """Resume a deferred terminal recovery after an unrelated load ends."""
-        state = getattr(self, "_test_database_replacement_state", None)
-        if state is None or getattr(self, "_test_database_generation_active", False):
+        view = self.database_generation.recovery(self.fileTextbox.text(), loading=self._database_load_active)
+        if view is None:
+            self._sync_database_generation_controls()
             return False
-        database_path = getattr(state, "database_path", "")
-        if not database_path or not (
-                DatabaseActionsMixin._database_generation_transaction_blocks_path(
-                    self,
-                    database_path,
-                )
-                ):
+        if ended is not None and ended.generation_recovery:
+            # A cancelled or failed recovery must not recursively restart itself.
+            self.close_database(status=False)
             return False
-
-        file_textbox = getattr(self, "fileTextbox", None)
-        current_path = file_textbox.text() if file_textbox is not None else ""
-        if (
-                current_path
-                and not (
-                    DatabaseActionsMixin._database_generation_transaction_blocks_path(
-                        self,
-                        current_path,
-                    )
-                )
-                ):
-            DatabaseActionsMixin._clear_test_database_generation_transaction(self)
-            return False
-        if DatabaseActionsMixin._pending_database_load_targets_another_path(
-                self,
-                database_path,
-                ):
-            return False
-
-        outcome = getattr(state, "outcome", None)
-        if outcome == "replacement":
-            return self._reload_replaced_database(
-                database_path,
-                generation_recovery=True,
-            )
-        if outcome == "recovering-original":
-            return self.load_file(
-                database_path,
-                force=True,
-                generation_recovery=True,
-            )
-        return False
+        if view.outcome is Recovery.REPLACEMENT:
+            return self._reload_replaced_database(view.database_path, generation_recovery=True)
+        return self.load_file(view.database_path, force=True, generation_recovery=True)
 
     def load_startup_database(self):
         """
@@ -713,12 +611,10 @@ class DatabaseActionsMixin:
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.clear_database()
-        cancel_detail_load = getattr(self, "_cancel_database_detail_load", None)
-        if callable(cancel_detail_load):
-            cancel_detail_load()
-        DatabaseActionsMixin._cancel_database_refresh(self)
+        self._cancel_database_detail_load()
+        self._cancel_database_refresh()
         self.run_selection.invalidate_publication()
-        DatabaseActionsMixin._cancel_database_info(self)
+        self._cancel_database_info()
         self._release_database_view(status=status)
 
 
@@ -738,14 +634,10 @@ class DatabaseActionsMixin:
             self.show_status("Database closed.", 3000)
 
     def _clear_database_view(self) -> None:
-        self._loaded_database_identity = None
         self._loaded_database_instance = None
-        if getattr(self, "_test_database_replacement_state", None) is None:
-            self._database_view_released_for_generation = False
-        if hasattr(self, "_set_database_load_controls_enabled"):
-            self._set_database_load_controls_enabled(True)
-        if hasattr(self, "_hide_database_load_panel"):
-            self._hide_database_load_panel()
+        self.database_generation.close_view()
+        self._set_database_load_controls_enabled(True)
+        self._hide_database_load_panel()
 
         apply_refresh_interval = getattr(self, "_apply_refresh_interval", None)
         if callable(apply_refresh_interval):
@@ -768,19 +660,13 @@ class DatabaseActionsMixin:
         self.RunList.scrollToTop()
 
         self.infoBox.clear()
-        clear_summary_cache = getattr(
-            self,
-            "_clear_snapshot_setpoint_summary_cache",
-            None,
-        )
-        if callable(clear_summary_cache):
-            clear_summary_cache()
+        self._clear_snapshot_setpoint_summary_cache()
         clear_database_cache = getattr(self.infoBox, "clear_database_cache", None)
         if callable(clear_database_cache):
             clear_database_cache()
         self.infoBox.preview.set_database_runs("", {})
         self.infoBox.scrollToTop()
-        DatabaseActionsMixin._sync_database_generation_controls(self)
+        self._sync_database_generation_controls()
         self._sync_empty_state()
 
 
@@ -794,7 +680,7 @@ class DatabaseActionsMixin:
         if not database_path:
             self.show_status("No database is loaded.", 5000)
             return
-        if getattr(self, "_database_load_active", False):
+        if self._database_load_active:
             self.show_status("Wait for database loading to finish before reading information.", 5000)
             return
         if not self.database_generation_read_allowed(
@@ -802,22 +688,17 @@ class DatabaseActionsMixin:
                 operation="showing database information",
                 ):
             return
-        if DatabaseActionsMixin._reload_if_database_instance_changed(
-                self,
-                database_path,
-                ):
+        if self._reload_if_database_instance_changed(database_path):
             return
 
-        if getattr(self, "_database_info_active", False):
+        if self.database_info_active:
             self.show_status("Database information is already loading.", 3000)
             return
 
-        instance = getattr(self, "_loaded_database_instance", None)
-        trusted_service = DatabaseActionsMixin._active_trusted_service_for_instance(
-            self, instance,
-        )
+        instance = self._loaded_database_instance
+        trusted_service = self._active_trusted_service_for_instance(instance)
         if (
-                getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE
+                self._database_access_mode == TRUSTED_LIVE_MODE
                 and trusted_service is None
                 ):
             self.show_error(
@@ -827,7 +708,7 @@ class DatabaseActionsMixin:
             )
             return
 
-        self._database_info_generation = getattr(self, "_database_info_generation", 0) + 1
+        self._database_info_generation += 1
         worker = DatabaseInfoWorker(
             self._database_info_generation,
             database_path,
@@ -837,20 +718,18 @@ class DatabaseActionsMixin:
         )
         self._database_info_worker = worker
         self._database_info_instance = worker.database_instance
-        self._database_info_active = True
         worker.signals.finished.connect(self.database_info_finished)
         self.show_status("Reading database information...", 0)
         self.databaseDetailThreadPool.start(worker)
 
 
     def _cancel_database_info(self):
-        dialog = getattr(self, "_database_info_dialog", None)
-        worker = getattr(self, "_database_info_worker", None)
-        self._database_info_generation = getattr(self, "_database_info_generation", 0) + 1
+        dialog = self._database_info_dialog
+        worker = self._database_info_worker
+        self._database_info_generation += 1
         self._database_info_dialog = None
         self._database_info_worker = None
         self._database_info_instance = None
-        self._database_info_active = False
         try:
             if dialog is not None:
                 dialog.close()
@@ -861,20 +740,17 @@ class DatabaseActionsMixin:
 
     @QtCore.pyqtSlot(int, str, object, object)
     def database_info_finished(self, generation, database_path, rows, error):
-        if generation != getattr(self, "_database_info_generation", 0):
+        if generation != self._database_info_generation:
             return
-        instance = getattr(self, "_database_info_instance", None)
+        instance = self._database_info_instance
         self._database_info_worker = None
         self._database_info_instance = None
-        self._database_info_active = False
         if (
                 not _database_paths_equal(database_path, self.fileTextbox.text())
-                or getattr(self, "_database_load_active", False)
+                or self._database_load_active
                 or getattr(self, "_shutdown_started", False)
                 or getattr(self, "_shutdown_ready", False)
-                or DatabaseActionsMixin._reload_if_worker_database_instance_changed(
-                    self, database_path, instance,
-                )
+                or self._reload_if_worker_database_instance_changed(database_path, instance)
                 ):
             return
         if error is not None:
@@ -887,7 +763,7 @@ class DatabaseActionsMixin:
             return
 
         self.show_status("Database information loaded.", 3000)
-        previous = getattr(self, "_database_info_dialog", None)
+        previous = self._database_info_dialog
         if previous is not None:
             previous.close()
         mode = "Trusted live reader" if self._database_access_mode == TRUSTED_LIVE_MODE else "Protected snapshot"
@@ -906,7 +782,7 @@ class DatabaseActionsMixin:
         On self.monitor timer or force refresh, check for new runs in Database
 
         """
-        if automatic and getattr(self, "_loaded_database_instance", None) is None:
+        if automatic and self._loaded_database_instance is None:
             # The automatic path is silent: its lifecycle guard has already
             # invalidated this timer, so do not turn a stale queued timeout
             # into repeated "Load a database" status messages.
@@ -927,16 +803,13 @@ class DatabaseActionsMixin:
             return
 
         if (
-                getattr(self, "_database_load_active", False)
-                or getattr(self, "_database_load_publication_active", False)
+                self._database_load_active
+                or self._database_load_publication_active
                 ):
             self.show_status("Database reload already in progress.", 3000)
             return
 
-        if DatabaseActionsMixin._reload_if_database_instance_changed(
-                self,
-                database_path,
-                ):
+        if self._reload_if_database_instance_changed(database_path):
             return
 
         current_instance = database_instance(database_path)
@@ -958,11 +831,7 @@ class DatabaseActionsMixin:
         # acknowledgement. Freeze that observation across all GUI callbacks.
         refresh_instance = session.publication_instance
         database_path = session.path
-        publication_baseline_instance = getattr(
-            self,
-            "_loaded_database_instance",
-            None,
-        )
+        publication_baseline_instance = self._loaded_database_instance
         def publication_source_is_current():
             """Perform the final source check inside RunList's rollback scope."""
 
@@ -982,10 +851,7 @@ class DatabaseActionsMixin:
                     ):
                 publication_source_changed = True
                 return False
-            if not DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-                    self,
-                    current_instance,
-                    ):
+            if not self._advance_loaded_database_sidecar_baseline(current_instance):
                 publication_source_changed = True
                 return False
             return True
@@ -996,8 +862,7 @@ class DatabaseActionsMixin:
             raise RefreshPublicationAborted(
                 "The selected database changed before refresh publication."
             )
-        if DatabaseActionsMixin._reload_if_worker_database_instance_changed(
-                self,
+        if self._reload_if_worker_database_instance_changed(
                 database_path,
                 refresh_instance,
                 ):
@@ -1007,13 +872,8 @@ class DatabaseActionsMixin:
         # The preflight may legitimately bind a newly appeared WAL/SHM.
         # Freeze that promoted observation for the nested-event commit
         # guard so removal/replacement cannot look like another addition.
-        publication_baseline_instance = getattr(
-            self,
-            "_loaded_database_instance",
-            publication_baseline_instance,
-        )
-        published = DatabaseActionsMixin._apply_basic_new_runs(
-            self,
+        publication_baseline_instance = self._loaded_database_instance
+        published = self._apply_basic_new_runs(
             new_runs or {},
             continue_loading=publication_is_current,
             commit_check=publication_source_is_current,
@@ -1064,22 +924,19 @@ class DatabaseActionsMixin:
 
     def _complete_database_refresh(self, session, new_runs, statuses, error, is_current):
         database_path = session.path
-        if DatabaseActionsMixin._database_generation_transaction_blocks_path(
-                self,
-                database_path,
-                ):
-            DatabaseActionsMixin._cancel_database_refresh(self)
+        if self._database_generation_transaction_blocks_path(database_path):
+            self._cancel_database_refresh()
             return
 
         if not _database_paths_equal(database_path, self.fileTextbox.text()):
             return
         if isinstance(error, DatabaseInstanceChangedError):
-            DatabaseActionsMixin._cancel_database_refresh(self)
+            self._cancel_database_refresh()
             self._reload_replaced_database(database_path)
             return
         refresh_instance = session.publication_instance
         current_instance = database_instance(database_path)
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        loaded_instance = self._loaded_database_instance
         if (
                 database_observation_invalidated(
                     refresh_instance,
@@ -1092,10 +949,7 @@ class DatabaseActionsMixin:
                 ):
             self._reload_replaced_database(database_path)
             return
-        DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-            self,
-            current_instance,
-        )
+        self._advance_loaded_database_sidecar_baseline(current_instance)
         if not is_current():
             return
         if error is not None:
@@ -1130,8 +984,7 @@ class DatabaseActionsMixin:
         )
         if not is_current():
             return
-        if DatabaseActionsMixin._reload_if_worker_database_instance_changed(
-                self,
+        if self._reload_if_worker_database_instance_changed(
                 database_path,
                 refresh_instance,
                 discard_stale_publication=True,
@@ -1140,7 +993,7 @@ class DatabaseActionsMixin:
 
 
     def _apply_database_refresh_result(self, new_runs, statuses, *, unchanged_bootstrap_source=False):
-        if DatabaseActionsMixin._database_generation_transaction_blocks_path(self):
+        if self._database_generation_transaction_blocks_path():
             return
         updated_runs = self.RunList.checkWatching(statuses) or {}
         unchanged_completed_run = None
@@ -1170,7 +1023,7 @@ class DatabaseActionsMixin:
                     unchanged_completed_run = run_id
             updated_runs.update(update_runs(remaining_statuses))
         if updated_runs:
-            if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
+            if self._database_access_mode == TRUSTED_LIVE_MODE:
                 bridge = getattr(self, "_trusted_derived_bridge", None)
                 changed = tuple(run_id for run_id in updated_runs if run_id != unchanged_completed_run)
                 if bridge is not None and changed:
@@ -1183,7 +1036,7 @@ class DatabaseActionsMixin:
             self._refresh_selected_run_details(updated_runs, live_only=True)
 
         if new_runs:
-            DatabaseActionsMixin._apply_basic_new_runs(self, new_runs)
+            self._apply_basic_new_runs(new_runs)
 
         update_auto_plot(self, updated_runs)
         self._sync_empty_state()
@@ -1267,28 +1120,21 @@ class DatabaseActionsMixin:
         finally:
             if not publication_complete:
                 self.RunList.maxRunId = previous_max_run_id
-        if getattr(self, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
+        if self._database_access_mode != TRUSTED_LIVE_MODE:
             self.infoBox.preview.add_runs(additions)
             prioritize_previews = getattr(self, "_prioritize_preview_runs", None)
             if callable(prioritize_previews):
                 prioritize_previews()
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
+        if self._database_access_mode == TRUSTED_LIVE_MODE:
             bridge = getattr(self, "_trusted_derived_bridge", None)
             if bridge is not None:
                 bridge.reconcile_runs(self.RunList.all_run_metadata())
             else:
-                DatabaseActionsMixin._queue_incremental_trusted_detail_runs(
-                    self,
+                self._queue_incremental_trusted_detail_runs(
                     tuple(additions),
                 )
         else:
-            restart_details = getattr(
-                self,
-                "_restart_database_detail_load_for_current_runs",
-                None,
-            )
-            if callable(restart_details):
-                restart_details()
+            self._restart_database_detail_load_for_current_runs()
         return True
 
 
@@ -1344,28 +1190,22 @@ class DatabaseActionsMixin:
             ):
         """Start replacement reload before any action reads a changed source."""
 
-        if DatabaseActionsMixin._database_generation_transaction_blocks_path(
-                self,
-                database_path,
-                ):
+        if self._database_generation_transaction_blocks_path(database_path):
             if discard_stale_publication:
-                DatabaseActionsMixin._discard_stale_worker_publication(self)
+                self._discard_stale_worker_publication()
             return True
 
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        loaded_instance = self._loaded_database_instance
         current_instance = database_instance(database_path)
         changed = database_observation_invalidated(
             loaded_instance, current_instance,
         )
         if not changed:
             if loaded_instance is not None:
-                DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-                    self,
-                    current_instance,
-                )
+                self._advance_loaded_database_sidecar_baseline(current_instance)
             return False
         if discard_stale_publication:
-            DatabaseActionsMixin._discard_stale_worker_publication(self)
+            self._discard_stale_worker_publication()
         self._reload_replaced_database(database_path)
         return True
 
@@ -1379,14 +1219,13 @@ class DatabaseActionsMixin:
             ):
         """Reject a metadata callback not bound to the accepted DB instance."""
         if not isinstance(expected_instance, DatabaseInstance):
-            return DatabaseActionsMixin._reload_if_database_instance_changed(
-                self,
+            return self._reload_if_database_instance_changed(
                 database_path,
                 discard_stale_publication=discard_stale_publication,
             )
 
         current_instance = database_instance(expected_instance.logical_path)
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        loaded_instance = self._loaded_database_instance
         if (
                 database_observation_invalidated(
                     expected_instance,
@@ -1401,13 +1240,10 @@ class DatabaseActionsMixin:
                 )
                 ):
             if discard_stale_publication:
-                DatabaseActionsMixin._discard_stale_worker_publication(self)
+                self._discard_stale_worker_publication()
             self._reload_replaced_database(database_path)
             return True
-        DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-            self,
-            current_instance,
-        )
+        self._advance_loaded_database_sidecar_baseline(current_instance)
         return False
 
 
@@ -1419,80 +1255,9 @@ class DatabaseActionsMixin:
         visible model before that reload is requested, so it cannot leave a
         mixed-source view when reload startup is asynchronous or overridden.
         """
-        run_id_box = getattr(self, "run_idBox", None)
-        run_list = getattr(self, "RunList", None)
-        run_id_signals_blocked = None
-        run_list_signals_blocked = None
-        if run_id_box is not None:
-            block_signals = getattr(run_id_box, "blockSignals", None)
-            if callable(block_signals):
-                run_id_signals_blocked = block_signals(True)
-        if run_list is not None:
-            block_signals = getattr(run_list, "blockSignals", None)
-            if callable(block_signals):
-                run_list_signals_blocked = block_signals(True)
-
-        try:
-            if run_id_box is not None:
-                set_text = getattr(run_id_box, "setText", None)
-                if callable(set_text):
-                    set_text("")
-            measurement_box = getattr(self, "measurementBox", None)
-            set_measurement = getattr(measurement_box, "setText", None)
-            if callable(set_measurement):
-                set_measurement("*")
-
-            self.run_selection.clear()
-
-            if run_list is not None:
-                clear_selection = getattr(run_list, "clearSelection", None)
-                if callable(clear_selection):
-                    clear_selection()
-                clear = getattr(run_list, "clear", None)
-                if callable(clear):
-                    clear()
-                if hasattr(run_list, "watching"):
-                    run_list.watching = []
-                if hasattr(run_list, "maxRunId"):
-                    run_list.maxRunId = 0
-                scroll_to_top = getattr(run_list, "scrollToTop", None)
-                if callable(scroll_to_top):
-                    scroll_to_top()
-
-            info_box = getattr(self, "infoBox", None)
-            clear_info = getattr(info_box, "clear", None)
-            if callable(clear_info):
-                clear_info()
-            clear_summary_cache = getattr(
-                self,
-                "_clear_snapshot_setpoint_summary_cache",
-                None,
-            )
-            if callable(clear_summary_cache):
-                clear_summary_cache()
-            else:
-                summary_cache = getattr(
-                    self,
-                    "_snapshot_setpoint_summary_cache",
-                    None,
-                )
-                if isinstance(summary_cache, dict):
-                    summary_cache.clear()
-            clear_database_cache = getattr(info_box, "clear_database_cache", None)
-            if callable(clear_database_cache):
-                clear_database_cache()
-            preview = getattr(info_box, "preview", None)
-            clear_preview_source = getattr(preview, "set_database_runs", None)
-            if callable(clear_preview_source):
-                clear_preview_source("", {})
-            scroll_info_to_top = getattr(info_box, "scrollToTop", None)
-            if callable(scroll_info_to_top):
-                scroll_info_to_top()
-        finally:
-            if run_list is not None and run_list_signals_blocked is not None:
-                run_list.blockSignals(run_list_signals_blocked)
-            if run_id_box is not None and run_id_signals_blocked is not None:
-                run_id_box.blockSignals(run_id_signals_blocked)
+        with blocked_signals(self.run_idBox, self.RunList):
+            self._prepare_database_load_ui("", update_path=False)
+            self.infoBox.preview.set_database_runs("", {})
 
         sync_empty_state = getattr(self, "_sync_empty_state", None)
         if callable(sync_empty_state):
@@ -1708,25 +1473,15 @@ class DatabaseActionsMixin:
             load_started_at = perf_counter()
         log_event("Loading database file: %s", abspath, logger_name=__name__)
 
-        transaction_blocks = (
-            DatabaseActionsMixin._database_generation_transaction_blocks_path(
-                self,
-                abspath,
-            )
-        )
-        if transaction_blocks and not generation_recovery:
-            self.database_generation_read_allowed(
-                abspath,
-                operation="reloading that path",
-            )
+        if generation_recovery:
+            if (
+                self._database_publication_active or self._shutdown_started or self._shutdown_ready
+                or not self.database_generation.permits_recovery(abspath)
+            ):
+                return False
+        elif not self.database_generation_read_allowed(abspath, operation="reloading that path"):
             return False
-        if generation_recovery and not transaction_blocks:
-            return False
-
-        if (
-                self._database_load_active
-                or getattr(self, "_database_load_publication_active", False)
-                ):
+        if self._database_load_active:
             self.show_status("Wait for the current database load to finish.", 5000)
             return False
 
@@ -1741,11 +1496,10 @@ class DatabaseActionsMixin:
         )
         current_instance = database_instance(abspath)
         current_identity = current_instance.identity
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        loaded_instance = self._loaded_database_instance
         if current_identity is None and os.path.isfile(abspath):
             if same_loaded_database and loaded_instance is not None:
                 self._prepare_replaced_database_reload(abspath)
-                self._loaded_database_identity = None
                 self._loaded_database_instance = None
             self.show_error(
                 "Database Identity Unavailable",
@@ -1768,51 +1522,37 @@ class DatabaseActionsMixin:
                 )
             )
         if same_loaded_database and not replacement:
-            DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-                self,
-                current_instance,
-            )
+            self._advance_loaded_database_sidecar_baseline(current_instance)
 
         if (
                 same_loaded_database
                 and not replacement
                 and not force
-                and not getattr(
-                    self,
-                    "_database_view_released_for_generation",
-                    False,
-                )
                 and loaded_instance is not None
                 and loaded_instance.identity is not None
                 and current_identity == loaded_instance.identity
                 and (
-                    getattr(self, "_database_access_mode", None)
+                    self._database_access_mode
                     != TRUSTED_LIVE_MODE
-                    or DatabaseActionsMixin._active_trusted_service_for_instance(
-                        self,
-                        current_instance,
-                    )
+                    or self._active_trusted_service_for_instance(current_instance)
                     is not None
                 )
                 ):
-            if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
-                service = DatabaseActionsMixin._active_trusted_service_for_instance(
-                    self,
-                    current_instance,
-                )
+            if self._database_access_mode == TRUSTED_LIVE_MODE:
+                service = self._active_trusted_service_for_instance(current_instance)
                 bridge = getattr(self, "_trusted_derived_bridge", None)
                 refresh = getattr(bridge, "refresh_active_database", None)
                 refreshed = bool(
                     service is not None
                     and callable(refresh)
                     and refresh(
-                        getattr(self, "_loaded_database_instance", current_instance),
+                        self._loaded_database_instance,
                         self.RunList.all_run_metadata(),
                         service,
                     )
                 )
                 if not refreshed and bridge is not None:
-                    generation = getattr(self, "_database_load_generation", 0)
+                    generation = self._database_load_generation
                     QtCore.QTimer.singleShot(
                         0,
                         lambda: self._start_trusted_derived_bridge(
@@ -1835,8 +1575,8 @@ class DatabaseActionsMixin:
 
         cancel_statistics(self)
         cancel_owner_exports(self)
-        DatabaseActionsMixin._cancel_database_refresh(self)
-        DatabaseActionsMixin._cancel_database_info(self)
+        self._cancel_database_refresh()
+        self._cancel_database_info()
         if replacement:
             self._prepare_replaced_database_reload(abspath)
 
@@ -1858,23 +1598,8 @@ class DatabaseActionsMixin:
         return self._database_loader.start(session, load_message)
 
 
-    def _prepare_test_database_replacement(self, abspath):
+    def _prepare_test_database_replacement(self, abspath) -> ReleasedDatabase:
         """Capture and release a loaded source before tentative publication."""
-        monitor = getattr(self, "monitor", None)
-        monitor_is_active = getattr(monitor, "isActive", None)
-        if callable(monitor_is_active):
-            monitor_was_active = bool(monitor_is_active())
-        else:
-            monitor_was_active = self._main_refresh_interval() > 0
-        monitor_interval = getattr(monitor, "interval", None)
-        if callable(monitor_interval):
-            monitor_interval_ms = int(monitor_interval())
-        else:
-            monitor_interval_ms = max(
-                1,
-                round(self._main_refresh_interval() * 1000),
-            )
-
         selected_dataset = self.run_selection.dataset
         selected_guid = self.run_selection.guid
         if selected_guid is None:
@@ -1886,36 +1611,28 @@ class DatabaseActionsMixin:
                 if len(items) == 1:
                     selected_guid = getattr(items[0], "guid", None)
 
-        run_id_box = getattr(self, "run_idBox", None)
-        measurement_box = getattr(self, "measurementBox", None)
-        details_tab = getattr(self, "infoBox", None)
-        current_tab_index = getattr(details_tab, "currentIndex", None)
-        loaded_instance = getattr(self, "_loaded_database_instance", None)
+        current_tab_index = getattr(self.infoBox, "currentIndex", None)
+        loaded_instance = self._loaded_database_instance
         if (
                 not isinstance(loaded_instance, DatabaseInstance)
                 or loaded_instance.logical_path != logical_database_path(abspath)
                 ):
             loaded_instance = database_instance(abspath)
 
-        state = _TestDatabaseReplacementState(
+        state = ReleasedDatabase(
             database_path=str(abspath),
             original_instance=loaded_instance,
             selected_guid=selected_guid,
             selected_run_id=self.run_selection.run_id,
-            run_id_text=run_id_box.text() if run_id_box is not None else "",
-            measurement_text=(
-                measurement_box.text() if measurement_box is not None else "*"
-            ),
+            run_id_text=self.run_idBox.text(),
+            measurement_text=self.measurementBox.text(),
             details_tab_index=(
                 int(current_tab_index()) if callable(current_tab_index) else None
             ),
-            monitor_was_active=monitor_was_active,
-            monitor_interval_ms=monitor_interval_ms,
         )
-        self._test_database_replacement_state = state
-        self._database_view_released_for_generation = True
+        self.database_generation.release(state)
         self._release_database_runtime_state(abspath)
-        DatabaseActionsMixin._sync_database_generation_controls(self)
+        self._sync_database_generation_controls()
         return state
 
 
@@ -1927,46 +1644,27 @@ class DatabaseActionsMixin:
 
     def _release_database_runtime_state(self, abspath):
         """Release database consumers without asserting that publication won."""
-        old_instance = getattr(self, "_loaded_database_instance", None)
+        old_instance = self._loaded_database_instance
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.clear_database()
-        stop_refresh_timer = getattr(self, "_stop_automatic_refresh_timer", None)
-        if callable(stop_refresh_timer):
-            stop_refresh_timer()
-        else:
-            self.monitor.stop()
+        self._stop_automatic_refresh_timer()
         # Once consumers have been released, this is no longer a committed
         # source even though the path remains displayed while replacement
         # loading is in progress.
-        self._loaded_database_identity = None
         self._loaded_database_instance = None
-        DatabaseActionsMixin._cancel_database_refresh(self)
+        self._cancel_database_refresh()
         self._cancel_database_detail_load()
         self.run_selection.invalidate_publication()
-        DatabaseActionsMixin._cancel_database_info(self)
+        self._cancel_database_info()
         self.retire_database_reader(self._detach_database_reader(), force=True)
 
-        cancel_plot_work = getattr(self, "_cancel_plot_work", None)
-        if callable(cancel_plot_work):
-            cancel_plot_work()
+        self._cancel_plot_work()
+        self._invalidate_database_runtime_state(old_instance or abspath)
 
-        invalidate_runtime_state = getattr(
-            self,
-            "_invalidate_database_runtime_state",
-            None,
-        )
-        if callable(invalidate_runtime_state):
-            invalidate_runtime_state(old_instance or abspath)
-
-        run_id_signals_blocked = self.run_idBox.blockSignals(True)
-        run_list_signals_blocked = self.RunList.blockSignals(True)
-        try:
+        with blocked_signals(self.run_idBox, self.RunList):
             self._prepare_database_load_ui(abspath)
             self.infoBox.preview.set_database_runs(abspath, {})
-        finally:
-            self.RunList.blockSignals(run_list_signals_blocked)
-            self.run_idBox.blockSignals(run_id_signals_blocked)
         self._sync_empty_state()
 
 
@@ -1997,13 +1695,7 @@ class DatabaseActionsMixin:
 
         if clear_details:
             self.infoBox.clear()
-            clear_summary_cache = getattr(
-                self,
-                "_clear_snapshot_setpoint_summary_cache",
-                None,
-            )
-            if callable(clear_summary_cache):
-                clear_summary_cache()
+            self._clear_snapshot_setpoint_summary_cache()
             clear_database_cache = getattr(self.infoBox, "clear_database_cache", None)
             if callable(clear_database_cache):
                 clear_database_cache()
@@ -2027,10 +1719,9 @@ class DatabaseActionsMixin:
             local_last_file=getattr(self, "localLastFile", ""),
             preview_path=self.infoBox.preview.database_path,
             trusted_service=self._trusted_read_service,
-            access_mode=getattr(self, "_database_access_mode", None),
+            access_mode=self._database_access_mode,
             fallback_reason=self._database_fallback_reason,
-            database_identity=getattr(self, "_loaded_database_identity", None),
-            database_instance=getattr(self, "_loaded_database_instance", None),
+            database_instance=self._loaded_database_instance,
             qcodes_database=get_DB_location(),
         )
 
@@ -2044,7 +1735,6 @@ class DatabaseActionsMixin:
         self._trusted_read_service = new_service
         self._database_access_mode = access_mode
         self._database_fallback_reason = fallback_reason
-        self._loaded_database_identity = staged_instance.identity
         # A WAL/SHM that appeared while B was staged is compatible,
         # but it is now an accepted identity that later guards must
         # retain in order to detect replacement or ABA.
@@ -2065,13 +1755,7 @@ class DatabaseActionsMixin:
         else:
             self.infoBox.preview.set_database_runs(abspath, runs)
         self.infoBox.clear()
-        clear_summary_cache = getattr(
-            self,
-            "_clear_snapshot_setpoint_summary_cache",
-            None,
-        )
-        if callable(clear_summary_cache):
-            clear_summary_cache()
+        self._clear_snapshot_setpoint_summary_cache()
         clear_database_cache = getattr(
             self.infoBox,
             "clear_database_cache",
@@ -2093,7 +1777,6 @@ class DatabaseActionsMixin:
         self._trusted_read_service = snapshot.trusted_service
         self._database_access_mode = snapshot.access_mode
         self._database_fallback_reason = snapshot.fallback_reason
-        self._loaded_database_identity = snapshot.database_identity
         self._loaded_database_instance = snapshot.database_instance
         self.run_selection.restore(snapshot.selection)
         self.localLastFile = snapshot.local_last_file
@@ -2129,7 +1812,7 @@ class DatabaseActionsMixin:
             widget = getattr(self, attr, None)
             if widget is not None:
                 widget.setEnabled(enabled)
-        DatabaseActionsMixin._sync_database_generation_controls(self)
+        self._sync_database_generation_controls()
 
 
     def _show_database_load_panel(self, message):
@@ -2244,7 +1927,7 @@ class DatabaseActionsMixin:
                 f"Could not publish database {abspath}.",
                 str(publication.error),
             )
-            DatabaseActionsMixin._resume_test_database_generation_recovery(self)
+            self._resume_test_database_generation_recovery(state)
             apply_refresh_interval = getattr(self, "_apply_refresh_interval", None)
             if callable(apply_refresh_interval):
                 apply_refresh_interval(self._current_refresh_interval())
@@ -2275,51 +1958,14 @@ class DatabaseActionsMixin:
                 generation_recovery=bool(state.generation_recovery),
             )
             return
-        DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-            self,
-            final_instance,
-        )
+        self._advance_loaded_database_sidecar_baseline(final_instance)
 
         if state.reload_same_path and not state.replacement_reload:
-            invalidate_runtime_state = getattr(
-                self,
-                "_invalidate_database_runtime_state",
-                None,
-            )
-            if callable(invalidate_runtime_state):
-                invalidate_runtime_state(
-                    publication_snapshot.database_instance or abspath
-                )
-        replacement_state = getattr(
-            self,
-            "_test_database_replacement_state",
-            None,
-        )
-        transaction_matches = bool(
-            replacement_state is not None
-            and logical_database_path(replacement_state.database_path)
-            == logical_database_path(abspath)
-        )
-        recovering_original = bool(
-            transaction_matches
-            and replacement_state.outcome == "recovering-original"
-            and not database_instances_differ(
-                replacement_state.original_instance,
-                accepted_instance,
-            )
-        )
-        detached_terminal_transaction = bool(
-            replacement_state is not None
-            and not transaction_matches
-            and not getattr(self, "_test_database_generation_active", False)
-            and getattr(replacement_state, "outcome", None) is not None
-        )
-        if transaction_matches or detached_terminal_transaction:
-            DatabaseActionsMixin._clear_test_database_generation_transaction(self)
-        else:
-            DatabaseActionsMixin._sync_database_generation_controls(self)
-        if recovering_original:
-            self._restore_test_database_replacement_selection(replacement_state)
+            self._invalidate_database_runtime_state(publication_snapshot.database_instance or abspath)
+        recovered = self.database_generation.committed(abspath, accepted_instance)
+        self._sync_database_generation_controls()
+        if recovered is not None:
+            self._restore_test_database_replacement_selection(recovered)
         else:
             self.select_default_run()
         prioritize_previews = getattr(self, "_prioritize_preview_runs", None)
@@ -2363,8 +2009,7 @@ class DatabaseActionsMixin:
             if derived_bridge is not None:
                 QtCore.QTimer.singleShot(
                     0,
-                    lambda: DatabaseActionsMixin._start_trusted_derived_bridge(
-                        self,
+                    lambda: self._start_trusted_derived_bridge(
                         generation,
                         abspath,
                     ),
@@ -2378,9 +2023,9 @@ class DatabaseActionsMixin:
     def _start_trusted_derived_bridge(self, generation, database_path):
         """Start Stage 5C only after the cheap run-list commit returned to Qt."""
 
-        if generation != getattr(self, "_database_load_generation", 0):
+        if generation != self._database_load_generation:
             return
-        if getattr(self, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
+        if self._database_access_mode != TRUSTED_LIVE_MODE:
             return
         if not _database_paths_equal(database_path, self.fileTextbox.text()):
             return
@@ -2389,11 +2034,8 @@ class DatabaseActionsMixin:
                 or getattr(self, "_shutdown_ready", False)
                 ):
             return
-        instance = getattr(self, "_loaded_database_instance", None)
-        service = DatabaseActionsMixin._active_trusted_service_for_instance(
-            self,
-            instance,
-        )
+        instance = self._loaded_database_instance
+        service = self._active_trusted_service_for_instance(instance)
         bridge = getattr(self, "_trusted_derived_bridge", None)
         if (
                 not isinstance(instance, DatabaseInstance)
@@ -2405,22 +2047,17 @@ class DatabaseActionsMixin:
         if database_observation_invalidated(instance, current):
             self._reload_replaced_database(database_path)
             return
-        DatabaseActionsMixin._advance_loaded_database_sidecar_baseline(
-            self,
-            current,
-        )
+        self._advance_loaded_database_sidecar_baseline(current)
         bridge.bind_database(
-            getattr(self, "_loaded_database_instance", current),
+            self._loaded_database_instance,
             self.RunList.all_run_metadata(),
             service,
         )
 
 
-    def _restore_test_database_replacement_selection(self, state):
+    def _restore_test_database_replacement_selection(self, state: ReleasedDatabase) -> None:
         """Restore the unchanged source's selected run and controller fields."""
-        measurement_box = getattr(self, "measurementBox", None)
-        if measurement_box is not None:
-            measurement_box.setText(state.measurement_text)
+        self.measurementBox.setText(state.measurement_text)
 
         item = None
         item_for_guid = getattr(self.RunList, "_item_for_guid", None)
@@ -2459,12 +2096,9 @@ class DatabaseActionsMixin:
 
 
     def _start_database_detail_load(self, abspath, runs):
-        if DatabaseActionsMixin._database_generation_transaction_blocks_path(
-                self,
-                abspath,
-                ):
+        if self._database_generation_transaction_blocks_path(abspath):
             return
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
+        if self._database_access_mode == TRUSTED_LIVE_MODE:
             bridge = getattr(self, "_trusted_derived_bridge", None)
             if bridge is not None:
                 if bridge.coordinator is not None:
@@ -2475,7 +2109,7 @@ class DatabaseActionsMixin:
         if not run_ids:
             return
 
-        detail_instance = getattr(self, "_loaded_database_instance", None)
+        detail_instance = self._loaded_database_instance
         if not isinstance(detail_instance, DatabaseInstance):
             detail_instance = database_instance(abspath)
 
@@ -2485,21 +2119,17 @@ class DatabaseActionsMixin:
 
     def _start_database_cheap_detail_worker(
             self, abspath, run_ids, detail_instance, worker_kwargs):
-        DatabaseActionsMixin._start_database_detail_worker(
-            self, abspath, run_ids, detail_instance, worker_kwargs, expensive=False,
-        )
+        self._start_database_detail_worker(abspath, run_ids, detail_instance, worker_kwargs, expensive=False)
 
 
     def _start_database_expensive_detail_worker(
             self, abspath, run_ids, detail_instance, worker_kwargs):
-        DatabaseActionsMixin._start_database_detail_worker(
-            self, abspath, run_ids, detail_instance, worker_kwargs, expensive=True,
-        )
+        self._start_database_detail_worker(abspath, run_ids, detail_instance, worker_kwargs, expensive=True)
 
 
     def _start_database_detail_worker(
             self, abspath, run_ids, detail_instance, worker_kwargs, *, expensive):
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
+        if self._database_access_mode == TRUSTED_LIVE_MODE:
             return
         detail_controller(self).start(
             abspath, run_ids, detail_instance, worker_kwargs, expensive=expensive,
@@ -2517,7 +2147,7 @@ class DatabaseActionsMixin:
 
 
     def _prioritize_database_detail_runs(self, run_ids=None):
-        if getattr(self, "_database_access_mode", None) == TRUSTED_LIVE_MODE:
+        if self._database_access_mode == TRUSTED_LIVE_MODE:
             bridge = getattr(self, "_trusted_derived_bridge", None)
             if bridge is not None:
                 bridge.request_priority_update()
@@ -2531,45 +2161,33 @@ class DatabaseActionsMixin:
 
     @QtCore.pyqtSlot(int, str)
     def database_detail_status(self, generation, message):
-        DatabaseActionsMixin._detail_status(self, generation, message, expensive=False)
+        detail_controller(self).status(generation, message, expensive=False)
 
 
     @QtCore.pyqtSlot(int, str)
     def database_expensive_detail_status(self, generation, message):
-        DatabaseActionsMixin._detail_status(self, generation, message, expensive=True)
-
-
-    def _detail_status(self, generation, message, *, expensive):
-        detail_controller(self).status(generation, message, expensive=expensive)
+        detail_controller(self).status(generation, message, expensive=True)
 
 
     @QtCore.pyqtSlot(int, str, object)
     def database_detail_batch_ready(self, generation, abspath, runs):
-        DatabaseActionsMixin._detail_batch_ready(
-            self, generation, abspath, runs, expensive=False,
-        )
+        detail_controller(self).publish(generation, abspath, runs, expensive=False)
 
 
     @QtCore.pyqtSlot(int, str, object)
     def database_expensive_detail_batch_ready(self, generation, abspath, runs):
-        DatabaseActionsMixin._detail_batch_ready(
-            self, generation, abspath, runs, expensive=True,
-        )
-
-
-    def _detail_batch_ready(self, generation, abspath, runs, *, expensive):
-        detail_controller(self).publish(generation, abspath, runs, expensive=expensive)
+        detail_controller(self).publish(generation, abspath, runs, expensive=True)
 
 
     def _apply_database_detail_batch(self, runs):
-        if DatabaseActionsMixin._database_generation_transaction_blocks_path(self):
+        if self._database_generation_transaction_blocks_path():
             return
         updated_runs = self.RunList.updateRuns(runs)
         update_auto_plot(self, updated_runs)
         if not updated_runs:
             return
 
-        if getattr(self, "_database_access_mode", None) != TRUSTED_LIVE_MODE:
+        if self._database_access_mode != TRUSTED_LIVE_MODE:
             self.infoBox.preview.add_runs(updated_runs, queue_previews=False)
             prioritize_previews = getattr(self, "_prioritize_preview_runs", None)
             if callable(prioritize_previews):
@@ -2578,20 +2196,12 @@ class DatabaseActionsMixin:
 
     @QtCore.pyqtSlot(int, str, object)
     def database_detail_finished(self, generation, abspath, error):
-        DatabaseActionsMixin._detail_finished(
-            self, generation, abspath, error, expensive=False,
-        )
+        detail_controller(self).finish(generation, abspath, error, expensive=False)
 
 
     @QtCore.pyqtSlot(int, str, object)
     def database_expensive_detail_finished(self, generation, abspath, error):
-        DatabaseActionsMixin._detail_finished(
-            self, generation, abspath, error, expensive=True,
-        )
-
-
-    def _detail_finished(self, generation, abspath, error, *, expensive):
-        detail_controller(self).finish(generation, abspath, error, expensive=expensive)
+        detail_controller(self).finish(generation, abspath, error, expensive=True)
 
 
     def _refresh_selected_run_details(self, runs, *, live_only=False):
@@ -2781,7 +2391,7 @@ class DatabaseActionsMixin:
         Select the first visible run so the details pane is not left empty.
 
         """
-        if DatabaseActionsMixin._database_generation_transaction_blocks_path(self):
+        if self._database_generation_transaction_blocks_path():
             return
         if self.RunList.topLevelItemCount() == 0:
             return

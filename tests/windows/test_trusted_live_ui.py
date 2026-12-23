@@ -117,8 +117,6 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         seed_refresh(self, staged_new_runs={})
         seed_load(self, active=False)
         seed_load(self, publication_active=False)
-        self._test_database_replacement_state = None
-        self._test_database_generation_active = False
         self._shutdown_started = False
         self._shutdown_ready = False
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
@@ -128,7 +126,6 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
         if accepted_instance is None:
             accepted_instance = database_instance(self.fileTextbox.text())
         seed_refresh(self, instance=accepted_instance)
-        self._loaded_database_identity = accepted_instance.identity
         self._loaded_database_instance = accepted_instance
         self.RunList = treeWidgets.RunList()
         self.RunList.addRuns(
@@ -157,13 +154,6 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin):
 
     def _reload_replaced_database(self, database_path, *, generation_recovery=False):
         self.reloads.append(database_path)
-
-    def _reload_if_worker_database_instance_changed(
-        self,
-        _database_path,
-        _expected_instance,
-    ) -> bool:
-        return False
 
     def _sync_empty_state(self) -> None:
         self.empty_state_syncs += 1
@@ -224,11 +214,6 @@ def test_refresh_publication_replays_selection_changed_during_qt_yield():
     try:
         with (
             patch.object(
-                database_actions.DatabaseActionsMixin,
-                "_reload_if_worker_database_instance_changed",
-                return_value=False,
-            ),
-            patch.object(
                 treeWidgets.QtCore.QCoreApplication,
                 "processEvents",
                 side_effect=change_selection,
@@ -286,11 +271,6 @@ def test_refresh_publication_abort_rolls_back_partial_page_and_cursor():
         harness.RunList.selected.connect(harness.updateSelected)
         with (
             patch.object(database_actions, "log_exception"),
-            patch.object(
-                database_actions.DatabaseActionsMixin,
-                "_reload_if_worker_database_instance_changed",
-                return_value=False,
-            ),
             patch.object(
                 treeWidgets.QtCore.QCoreApplication,
                 "processEvents",
@@ -352,7 +332,6 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
     )
     harness.fileTextbox.setText(path)
     seed_refresh(harness, instance=accepted)
-    harness._loaded_database_identity = accepted.identity
     harness._loaded_database_instance = accepted
     observed = [accepted]
     page = {
@@ -376,11 +355,6 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
                 side_effect=lambda _path: observed[0],
             ),
             patch.object(database_actions, "log_exception"),
-            patch.object(
-                database_actions.DatabaseActionsMixin,
-                "_reload_if_worker_database_instance_changed",
-                return_value=False,
-            ),
             patch.object(harness, "_reload_replaced_database") as reload_replaced,
             patch.object(
                 treeWidgets.QtCore.QCoreApplication,
@@ -494,7 +468,7 @@ def test_trusted_refresh_updates_selected_completed_row_and_reloads_detail(uncha
         def __init__(self) -> None:
             seed_load(self, publication_active=False)
             seed_refresh(self, publication_active=False)
-            self._test_database_replacement_state = None
+            seed_load(self)
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
             seed_run_selection(self, guid="selected-guid")
             self.RunList = treeWidgets.RunList()
@@ -640,8 +614,9 @@ class _RecordingInfoBox:
         self.visible = None
 
 
-class _DiscardableRunList:
+class _DiscardableRunList(_LifecycleRunList):
     def __init__(self) -> None:
+        super().__init__()
         self.visible = {1: {"guid": "committed-guid"}}
         self.signals_blocked = False
 
@@ -968,7 +943,6 @@ class _TrustedActionHarness(RunActionHost, plot_actions.PlotActionsMixin):
         self.fileTextbox = _Field(instance.logical_path)
         self.measurementBox = _Field("*")
         self._loaded_database_instance = instance
-        self._loaded_database_identity = instance.identity
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         self._trusted_read_service = service
         seed_run_selection(self, run_id=7, guid=guid, dataset=None, dataset_key=None)
@@ -1407,11 +1381,14 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
     class Harness(database_actions.DatabaseActionsMixin):
         def __init__(self):
             run_selection(self)
+            seed_load(self)
             self.fileTextbox = _Field(str(database_path))
             self._loaded_database_instance = accepted
-            self._loaded_database_identity = accepted.identity
             self._snapshot_setpoint_summary_cache = {"old": object()}
             self.RunList = _DiscardableRunList()
+            self.run_idBox = _Field("7")
+            self.measurementBox = _Field("old")
+            self.infoBox = _LifecycleInfoBox(str(database_path), {})
             self.applied = []
             self.reloads = []
             channel = detail_channel(self, expensive)
@@ -1448,9 +1425,9 @@ def test_trusted_refresh_callback_rechecks_after_final_view_publication(tmp_path
     class Harness(database_actions.DatabaseActionsMixin):
         def __init__(self):
             run_selection(self)
+            seed_load(self)
             self.fileTextbox = _Field(str(database_path))
             self._loaded_database_instance = accepted
-            self._loaded_database_identity = accepted.identity
             self._snapshot_setpoint_summary_cache = {"old": object()}
             seed_refresh(self, generation=23)
             seed_refresh(self, active=True)
@@ -1459,6 +1436,9 @@ def test_trusted_refresh_callback_rechecks_after_final_view_publication(tmp_path
             seed_refresh(self, instance=accepted)
             seed_refresh(self, staged_new_runs={})
             self.RunList = _DiscardableRunList()
+            self.run_idBox = _Field("7")
+            self.measurementBox = _Field("old")
+            self.infoBox = _LifecycleInfoBox(str(database_path), {})
             self.applied = []
             self.reloads = []
 
@@ -1519,7 +1499,7 @@ def test_lost_trusted_service_cannot_start_snapshot_detail_workers(unusable_stat
 
     class Harness(database_actions.DatabaseActionsMixin):
         def __init__(self) -> None:
-            self._test_database_replacement_state = None
+            seed_load(self)
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
             self._loaded_database_instance = instance
             self._trusted_read_service = service
@@ -2928,7 +2908,6 @@ def test_legacy_preview_callback_cannot_land_on_staged_trusted_rows(
 
     harness._database_access_mode = database_actions.SNAPSHOT_FALLBACK_MODE
     harness._trusted_read_service = None
-    harness._loaded_database_identity = instance_a.identity
     harness._loaded_database_instance = instance_a
     harness.fileTextbox.setText(instance_a.logical_path)
     harness.localLastFile = instance_a.logical_path
@@ -3182,6 +3161,7 @@ def test_trusted_failed_explicit_plot_leaves_selection_with_no_dataset_cleanup(
 
         def __init__(self, instance, service, guid) -> None:
             super().__init__(instance, service, guid)
+            seed_load(self)
             self.RunList = _SelectionRunList(7, guid)
             self.infoBox = _RecordingInfoBox()
             self.run_idBox = _Field("7")

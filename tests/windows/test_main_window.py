@@ -471,7 +471,6 @@ class DatasetHandleTestCase(unittest.TestCase):
                     metadata_for_id=lambda run_id: {"guid": "selected-guid"} if run_id == 7 else {}
                 )
                 self._loaded_database_instance = accepted
-                self._loaded_database_identity = accepted.identity
                 self.dataset_holder = registry_for(self)
                 seed_run_selection(self, dataset=None)
                 self.reload_checks = []
@@ -2993,6 +2992,16 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             self.error_messages = []
             self.remembered_databases = []
             self.detail_loads = []
+            self.invalidated = []
+
+        def _stop_automatic_refresh_timer(self):
+            self.monitor.stop()
+
+        def _invalidate_database_runtime_state(self, source):
+            self.invalidated.append(source)
+
+        def _cancel_plot_work(self):
+            pass
 
         def show_status(self, message, timeout=5000):
             self.status_messages.append((message, timeout))
@@ -3366,10 +3375,12 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 )
                 started_workers = len(harness.databaseLoadThreadPool.started)
 
+                harness.database_generation.begin(database_path)
                 harness._prepare_test_database_replacement(database_path)
                 self.assertEqual(harness.RunList.runs, {})
 
                 self.assertFalse(harness.load_file(database_path))
+                self.assertFalse(harness.load_file(database_path, generation_recovery=True))
 
                 self.assertFalse(harness._database_load_active)
                 self.assertEqual(
@@ -3382,6 +3393,24 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 )
             finally:
                 set_qcodes_database_location(active_database)
+
+    def test_cancelled_generation_recovery_does_not_restart_the_same_load(self):
+        with tempfile.NamedTemporaryFile(suffix=".db") as database:
+            path = os.path.abspath(database.name)
+            harness = self.Harness()
+            harness.fileTextbox.setText(path)
+            job = harness.database_generation
+            job.begin(path)
+            harness._prepare_test_database_replacement(path)
+            job.finish(job.take_result(path), replaced=False, guarded=False)
+            self.assertTrue(harness.load_file(path, force=True, generation_recovery=True))
+
+            harness.cancel_database_load()
+
+            self.assertFalse(harness._database_load_active)
+            self.assertEqual(len(harness.databaseLoadThreadPool.started), 1)
+            self.assertIsNone(job.replacement)
+            self.assertFalse(harness.fileTextbox.text())
 
     def test_generation_release_records_the_accepted_database_instance(self):
         active_database = get_DB_location()
@@ -3403,6 +3432,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 accepted_instance = harness._loaded_database_instance
 
                 os.replace(replacement_path, database_path)
+                harness.database_generation.begin(database_path)
                 state = harness._prepare_test_database_replacement(database_path)
 
                 self.assertEqual(state.original_instance, accepted_instance)
@@ -3432,8 +3462,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 )
                 old_instance = harness._loaded_database_instance
                 started_workers = len(harness.databaseLoadThreadPool.started)
-                invalidated = []
-                harness._invalidate_database_runtime_state = invalidated.append
+                invalidated = harness.invalidated
 
                 os.replace(replacement_path, database_path)
                 self.assertTrue(harness.load_database_path(str(database_path)))
@@ -3625,15 +3654,10 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             def __init__(self):
                 self.preview = Preview()
 
-        class Harness:
-            database_detail_batch_ready = (
-                main_window.MainWindow.database_detail_batch_ready
-            )
-            _apply_database_detail_batch = (
-                main_window.MainWindow._apply_database_detail_batch
-            )
+        class Harness(database_actions.DatabaseActionsMixin):
 
             def __init__(self):
+                seed_load(self)
                 advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
@@ -3662,12 +3686,10 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 self.updated_runs.append(runs)
                 return runs
 
-        class Harness:
-            database_detail_batch_ready = (
-                main_window.MainWindow.database_detail_batch_ready
-            )
+        class Harness(database_actions.DatabaseActionsMixin):
 
             def __init__(self):
+                seed_load(self)
                 advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self._loaded_database_instance = DatabaseInstance(
@@ -3702,18 +3724,15 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
                 self.updated_runs.append(runs)
                 return runs
 
-        class Harness:
-            database_detail_batch_ready = (
-                main_window.MainWindow.database_detail_batch_ready
-            )
+        class Harness(database_actions.DatabaseActionsMixin):
 
             def __init__(self, view_path):
+                seed_load(self)
                 advance_to(detail_channel(self).fence, 4)
                 detail_channel(self).active = True
                 self._loaded_database_instance = database_actions.database_instance(
                     view_path
                 )
-                self._loaded_database_identity = self._loaded_database_instance.identity
                 self.fileTextbox = DatabaseLoadUiTestCase.Field(str(view_path))
                 self.RunList = RunList()
                 self.reloads = []
@@ -3870,7 +3889,7 @@ class RefreshMainEmptyDatabaseTestCase(unittest.TestCase):
         def __init__(self):
             super().__init__()
             run_selection(self)
-            seed_refresh(self)
+            seed_load(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("empty.db")
             self.RunList = RefreshMainEmptyDatabaseTestCase.RunList()
             self.spinBox = DatabaseLoadUiTestCase.SpinBox(1.5)
@@ -3967,7 +3986,6 @@ class RefreshMainEmptyDatabaseTestCase(unittest.TestCase):
             replacement_path.write_bytes(b"replacement")
             harness = self.Harness()
             harness.fileTextbox.setText(str(database_path))
-            harness._loaded_database_identity = database_file_identity(database_path)
             reloads = []
 
             def reload_replacement(path, **_kwargs):
@@ -4052,7 +4070,7 @@ class RefreshMainPreviewUpdateTestCase(unittest.TestCase):
         def __init__(self, updated_runs):
             super().__init__()
             run_selection(self)
-            seed_refresh(self)
+            seed_load(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
             self.RunList = RefreshMainPreviewUpdateTestCase.RunList(updated_runs)
             self.infoBox = RefreshMainPreviewUpdateTestCase.InfoBox()
@@ -4174,6 +4192,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             )
             self.status_messages = []
             self.sync_count = 0
+            seed_load(self)
             seed_refresh(self, generation=4)
             seed_refresh(self, active=True)
 
@@ -4351,6 +4370,9 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
         def addRuns(self, runs):
             self.added_runs = runs
 
+        def all_run_metadata(self):
+            return self.added_runs or {}
+
         def topLevelItemCount(self):
             return 1
 
@@ -4382,9 +4404,10 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
         def __init__(self, auto_plot_checked):
             super().__init__()
             run_selection(self)
-            seed_refresh(self)
+            seed_load(self)
             self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
             self.RunList = RefreshMainAutoPlotTestCase.RunList()
+            self.details = []
             self.infoBox = RefreshMainAutoPlotTestCase.InfoBox()
             self.autoPlotBox = RefreshMainAutoPlotTestCase.AutoPlotBox(
                 auto_plot_checked
@@ -4408,6 +4431,9 @@ class RefreshMainAutoPlotTestCase(unittest.TestCase):
 
         def openPlot(self, guid):
             self.plotted_guids.append(guid)
+
+        def _start_database_detail_load(self, path, runs):
+            self.details.append((path, runs))
 
     def test_refresh_auto_plots_new_runs_when_enabled(self):
         new_runs = {
@@ -5251,10 +5277,9 @@ class DatabaseLoadWorkerTestCase(unittest.TestCase):
 
 class DatabaseLoadRequestTestCase(unittest.TestCase):
     def test_load_database_path_rejects_missing_file_before_starting_worker(self):
-        class Harness(RunActionHost):
-            load_database_path = main_window.MainWindow.load_database_path
-
+        class Harness(database_actions.DatabaseActionsMixin, RunActionHost):
             def __init__(self):
+                seed_load(self)
                 self.errors = []
 
             def show_error(self, title, message, details=None):

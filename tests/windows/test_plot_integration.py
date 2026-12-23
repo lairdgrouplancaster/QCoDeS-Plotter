@@ -1741,7 +1741,7 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
                 and not window._database_refresh_active
                 and not detail_channel(window).active
                 and not detail_channel(window, True).active
-                and window._loaded_database_identity
+                and window._loaded_database_instance.identity
                 == database_file_identity(database_path)
             )
         )
@@ -2274,7 +2274,7 @@ def test_replaced_background_plot_does_not_switch_current_database(
         assert target_plot in window.windows
         np.testing.assert_array_equal(target_plot.line.getData()[1], [10.0, 11.0])
         assert window.fileTextbox.text() == str(database_b)
-        assert window._loaded_database_identity == database_file_identity(database_b)
+        assert window._loaded_database_instance.identity == database_file_identity(database_b)
         assert window.run_selection.dataset is None
         assert window.run_selection.guid == guid_b
         assert (
@@ -2347,7 +2347,7 @@ def test_live_wal_update_keeps_real_qcodes_instance_and_cached_handle(
             dataset_key = plot._dataset_key
             handle = window.dataset_holder[dataset_key]
             assert handle.dataset.number_of_results == 3
-            loaded_identity = window._loaded_database_identity
+            loaded_identity = window._loaded_database_instance.identity
 
             datasaver.add_result((gate, 3.0), (signal, 13.0))
             datasaver.flush_data_to_database(block=True)
@@ -2381,7 +2381,7 @@ def test_live_wal_update_keeps_real_qcodes_instance_and_cached_handle(
             metadata = window.RunList.all_run_metadata()
             run_metadata = next(run for run in metadata.values() if run["guid"] == guid)
             assert run_metadata["result_count"] == 4
-            assert window._loaded_database_identity == loaded_identity
+            assert window._loaded_database_instance.identity == loaded_identity
             assert window._current_dataset_key(guid) == dataset_key
             assert window.dataset_holder[dataset_key] is handle
             assert not handle.closed
@@ -2629,7 +2629,7 @@ def test_preview_export_dialog_replacement_precedes_fresh_run_capture(
                 not window._database_load_active
                 and not detail_channel(window).active
                 and not detail_channel(window, True).active
-                and window._loaded_database_identity
+                and window._loaded_database_instance.identity
                 == database_file_identity(database_path)
             )
         )
@@ -2757,7 +2757,7 @@ def test_preview_export_capture_replacement_preserves_existing_csv(
                 not window._database_load_active
                 and not detail_channel(window).active
                 and not detail_channel(window, True).active
-                and window._loaded_database_identity
+                and window._loaded_database_instance.identity
                 == database_file_identity(database_path)
             )
         )
@@ -3056,9 +3056,9 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
             assert not control.isEnabled()
 
         if outcome == "cancellation":
-            window._test_database_generation_worker.cancel()
+            window.database_generation.worker.cancel()
         release_worker.set()
-        wait_for(lambda: not window._test_database_generation_active)
+        wait_for(lambda: not window.database_generation.active)
         wait_for(
             lambda: (
                 not window._database_load_active
@@ -3067,8 +3067,7 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
             )
         )
 
-        assert not window._database_view_released_for_generation
-        assert window._test_database_replacement_state is None
+        assert window.database_generation.replacement is None
         assert window.generateTestDatabaseAction.isEnabled()
         assert window.spinBox.isEnabled()
         assert window.monitor.isActive()
@@ -3112,7 +3111,7 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         assert materialized_handle.dataset.number_of_results == expected_result_count
         assert (
             materialized_plot._dataset_key.database_identity
-            == window._loaded_database_identity
+            == window._loaded_database_instance.identity
         )
     finally:
         release_worker.set()
@@ -3179,10 +3178,9 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         assert window.load_file(str(unrelated_path))
         assert window._database_load_active
         release_worker.set()
-        wait_for(lambda: not window._test_database_generation_active)
+        wait_for(lambda: not window.database_generation.active)
         assert window.fileTextbox.text() == str(owned_path)
-        assert window._test_database_replacement_state.outcome == "replacement"
-        assert window._database_view_released_for_generation
+        assert window.database_generation.replacement.outcome == "replacement"
         assert window._database_generation_transaction_blocks_path(owned_path)
         assert not window._database_generation_transaction_blocks_path(unrelated_path)
 
@@ -3230,8 +3228,7 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         assert window._loaded_database_instance == unrelated_instance
         assert window.run_selection.dataset is None
         assert window.dataset_holder[unrelated_plot._dataset_key] is unrelated_handle
-        assert window._test_database_replacement_state is None
-        assert not window._database_view_released_for_generation
+        assert window.database_generation.replacement is None
     finally:
         release_worker.set()
         release_load_pool.set()
@@ -3305,7 +3302,7 @@ def test_same_path_generation_prepublication_failure_restores_static_view(
             fail_before_publication,
         )
         assert window.generate_test_database_from_csv()
-        wait_for(lambda: not window._test_database_generation_active)
+        wait_for(lambda: not window.database_generation.active)
         wait_for(
             lambda: (
                 not window._database_load_active
@@ -3444,7 +3441,7 @@ def test_same_path_generation_prepublication_failure_restores_live_wal_view(
             fail_before_publication,
         )
         assert window.generate_test_database_from_csv()
-        wait_for(lambda: not window._test_database_generation_active)
+        wait_for(lambda: not window.database_generation.active)
         wait_for(
             lambda: (
                 not window._database_load_active
@@ -3531,7 +3528,7 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
             database_path,
         )
         assert window.generate_test_database_from_csv()
-        wait_for(lambda: not window._test_database_generation_active)
+        wait_for(lambda: not window.database_generation.active)
         wait_for(
             lambda: (
                 not window._database_load_active
@@ -3558,8 +3555,8 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         metadata = next(iter(window.RunList.all_run_metadata().values()))
         assert metadata["result_count"] == 5
         assert window.generateTestDatabaseAction.isEnabled()
-        assert not window._test_database_generation_active
-        assert window._test_database_generation_worker is None
+        assert not window.database_generation.active
+        assert window.database_generation.worker is None
         assert window.monitor.isActive()
         assert window.monitor.interval() == expected_monitor_interval
 
@@ -3666,6 +3663,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
             overwrite=True,
         )
         generated_artifacts = database_artifact_state(database_path)
+        window.database_generation.begin(str(database_path))
         window.test_database_generation_finished(
             str(database_path),
             [replacement_specification],
@@ -3816,7 +3814,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
             )
         )
         viewer_dataset = window.dataset_holder[plot_a._dataset_key].dataset
-        assert plot_a._dataset_key.database_identity == window._loaded_database_identity
+        assert plot_a._dataset_key.database_identity == window._loaded_database_instance.identity
         assert viewer_dataset.run_id == writer_state["run_id"]
         assert viewer_dataset.running
         # QCoDeS stores one result-table row per dependent parameter tree.
@@ -4228,7 +4226,7 @@ def test_threaded_wal_direct_sql_heatmap_completes_without_source_writes(
         wait_for(lambda: not getattr(heatmap.worker, "running", False))
         viewer_dataset = window.dataset_holder[heatmap._dataset_key].dataset
         assert (
-            heatmap._dataset_key.database_identity == window._loaded_database_identity
+            heatmap._dataset_key.database_identity == window._loaded_database_instance.identity
         )
         assert viewer_dataset.run_id == writer_state["run_id"]
         assert viewer_dataset.running

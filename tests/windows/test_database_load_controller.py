@@ -67,10 +67,10 @@ class Host:
     def show_status(self, message, timeout):
         self.statuses.append((message, timeout))
 
-    def load_failed(self, *failure):
+    def load_failed(self, session, *failure):
         self.errors.append(failure)
 
-    def load_cancelled(self):
+    def load_cancelled(self, session):
         self.cancelled = True
 
     def publish(self, result):

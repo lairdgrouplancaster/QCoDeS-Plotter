@@ -254,23 +254,10 @@ class MainWindow(
             "testDatabaseGenerationThreadPool", parent=self,
         )
         resources.watch_worker("test database generation", cancel=self.shutdown_test_database_generation)
-        self._database_info_generation = 0
-        self._database_info_worker = None
-        self._database_info_instance = None
-        self._database_info_active = False
-        self._loaded_database_identity = None
-        self._loaded_database_instance = None
         self._snapshot_setpoint_summary_cache = {}
-        self._trusted_read_service = None
         reaper_timer = QtCore.QTimer(self)
         reaper_timer.setInterval(_RETIRED_SERVICE_REAPER_INTERVAL_MS)
         self.reader_retirement = ReaderRetirement(self.dataset_holder.retains_service, reaper_timer)
-        self._database_access_mode = None
-        self._database_fallback_reason = None
-        self._test_database_generation_active = False
-        self._test_database_generation_worker: TestDatabaseGenerationWorker | None = None
-        self._test_database_replacement_state = None
-        self._database_view_released_for_generation = False
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setInterval(25)
         self._shutdown_timer.timeout.connect(self._finish_deferred_shutdown)

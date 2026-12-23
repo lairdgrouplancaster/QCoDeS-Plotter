@@ -1116,6 +1116,7 @@ def test_refresh_instance_error_discards_results_invalidates_and_reloads(tmp_pat
 
         def __init__(self):
             self.fileTextbox = Field()
+            seed_load(self)
             seed_refresh(self, generation=100)
             seed_refresh(self, active=True)
             seed_refresh(self, pending=True)
@@ -1177,15 +1178,9 @@ def test_detail_instance_error_invalidates_both_workers_and_reloads(
         def cancel(self):
             self.cancelled = True
 
-    class Harness:
-        database_detail_finished = (
-            database_actions.DatabaseActionsMixin.database_detail_finished
-        )
-        database_expensive_detail_finished = (
-            database_actions.DatabaseActionsMixin.database_expensive_detail_finished
-        )
-
+    class Harness(database_actions.DatabaseActionsMixin):
         def __init__(self):
+            seed_load(self)
             self.fileTextbox = Field()
             advance_to(detail_channel(self).fence, 110)
             detail_channel(self).active = True

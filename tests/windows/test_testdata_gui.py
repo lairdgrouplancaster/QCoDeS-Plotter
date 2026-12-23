@@ -23,6 +23,7 @@ from qplot.datahandling.file_identity import (
 from qplot.testdata import CSV_COLUMNS, INSTRUCTION_FILE_NAMES, GenerationCancelled
 from qplot.windows import _test_database as test_database_module
 from qplot.windows._database_actions import DatabaseActionsMixin
+from qplot.windows._database_generation import ReleasedDatabase
 from qplot.windows._file_manager import reveal_file_in_file_manager
 from qplot.windows._test_database import SyntheticDatabaseActionsMixin
 from tests.support.generation.database_generation import complete_artifact_state
@@ -47,10 +48,25 @@ class GuiHarness(DatabaseActionsMixin, SyntheticDatabaseActionsMixin, qtw.QWidge
         self.reader_retirement = SimpleNamespace(services=())
         self.status_messages = []
         self.errors = []
-        self._test_database_generation_active = False
-        self._test_database_generation_worker = None
+        self._init_database_loader()
+        self._init_database_refresher()
+        self._shutdown_started = False
+        self._shutdown_ready = False
+        self.fileTextbox = qtw.QLineEdit(self)
+        self.releases = []
+        self.reloads = []
         self.testDatabaseGenerationThreadPool = ImmediateThreadPool()
         self.generateTestDatabaseAction = QtGui.QAction(self)
+
+    def _prepare_test_database_replacement(self, path):
+        self.releases.append(path)
+        self.database_generation.release(
+            ReleasedDatabase(str(path), database_instance(path), None, None, "", "*", None),
+        )
+
+    def _reload_replaced_database(self, database_path, *, generation_recovery=False):
+        self.reloads.append((database_path, generation_recovery))
+        return True
 
     def database_open_directory(self):
         return self.directory
@@ -325,8 +341,8 @@ def test_generate_database_from_csv_runs_in_worker_pool(tmp_path):
             assert connection.execute("SELECT name FROM runs").fetchall() == [("run_1",)]
         finally:
             connection.close()
-        assert not harness._test_database_generation_active
-        assert harness._test_database_generation_worker is None
+        assert not harness.database_generation.active
+        assert harness.database_generation.worker is None
         assert harness.generateTestDatabaseAction.isEnabled()
         assert harness._generation_progress.bar.maximum() == 1
         assert any("Generating run 1 of 1" in message for message, _ in harness.status_messages)
@@ -355,13 +371,6 @@ def test_generation_start_failure_recovers_controller_and_preserves_files(
             protected.append((artifact, artifact.read_bytes(), artifact.stat().st_mtime_ns))
         harness.fileTextbox = SimpleNamespace(text=lambda: str(database_path))
 
-        def release_view(path):
-            harness._test_database_replacement_state = SimpleNamespace(
-                database_path=path, original_instance=database_instance(path), outcome=None,
-            )
-            harness._database_view_released_for_generation = True
-
-        harness._prepare_test_database_replacement = Mock(side_effect=release_view)
     harness.load_file = Mock(return_value=True)
     failure = RuntimeError(f"injected {failure_stage} failure")
     worker = Mock()
@@ -383,8 +392,8 @@ def test_generation_start_failure_recovers_controller_and_preserves_files(
 
     try:
         assert not harness.generate_test_database_from_csv()
-        assert not harness._test_database_generation_active
-        assert harness._test_database_generation_worker is None
+        assert not harness.database_generation.active
+        assert harness.database_generation.worker is None
         assert harness.errors == [(
             "Test Database Generation Failed", "Could not generate the test database.", str(failure),
         )]
@@ -393,7 +402,7 @@ def test_generation_start_failure_recovers_controller_and_preserves_files(
             harness.load_file.assert_called_once_with(
                 str(database_path), force=True, generation_recovery=True,
             )
-            assert harness._test_database_replacement_state.outcome == "recovering-original"
+            assert harness.database_generation.replacement.outcome == "recovering-original"
             assert harness._database_generation_transaction_blocks_path(database_path)
         else:
             harness.load_file.assert_not_called()
@@ -406,6 +415,56 @@ def test_generation_start_failure_recovers_controller_and_preserves_files(
         harness.deleteLater()
 
 
+def test_generation_ignores_old_signals_even_for_same_path(tmp_path):
+    harness = GuiHarness(tmp_path)
+    path = str(tmp_path / "selected.db")
+    old = test_database_module.TestDatabaseGenerationWorker([], path)
+    current = test_database_module.TestDatabaseGenerationWorker([], path)
+    try:
+        old.signals.status.connect(harness.test_database_generation_status)
+        old.signals.run_started.connect(harness.test_database_generation_run_started)
+        old.signals.finished.connect(harness.test_database_generation_finished)
+        job = harness.database_generation
+        job.begin(path)
+        job.attach(old)
+        harness.shutdown_test_database_generation()
+        job.begin(path)
+        job.attach(current)
+        old.signals.status.emit("late progress")
+        old.signals.run_started.emit("late run", 1, 3)
+        old.signals.finished.emit(path, [], None, True)
+        assert harness.status_messages == []
+        assert job.worker is current
+        assert job.active
+    finally:
+        harness.shutdown_test_database_generation()
+        harness.deleteLater()
+
+
+def test_generation_feedback_can_supersede_the_job_before_recovery(tmp_path, monkeypatch):
+    harness = GuiHarness(tmp_path)
+    path = str(tmp_path / "selected.db")
+    harness.fileTextbox.setText(path)
+    job = harness.database_generation
+    replacement = test_database_module.TestDatabaseGenerationWorker([], path)
+
+    def supersede(*_args):
+        harness.shutdown_test_database_generation()
+        job.begin(path)
+        job.attach(replacement)
+
+    monkeypatch.setattr(harness, "show_error", supersede)
+    try:
+        job.begin(path)
+        harness._prepare_test_database_replacement(path)
+        harness.test_database_generation_finished(path, [], RuntimeError("failed"))
+        assert job.worker is replacement and job.active
+        assert not harness.reloads
+    finally:
+        harness.shutdown_test_database_generation()
+        harness.deleteLater()
+
+
 def test_generation_completion_force_reloads_replaced_current_database(tmp_path):
     harness = GuiHarness(tmp_path)
     database_path = tmp_path / "runs.db"
@@ -414,8 +473,8 @@ def test_generation_completion_force_reloads_replaced_current_database(tmp_path)
         (),
         {"text": lambda _self: str(database_path)},
     )()
-    harness._reload_replaced_database = Mock(return_value=True)
     specification = Mock(point_count=5)
+    harness.database_generation.begin(str(database_path))
 
     try:
         with patch(
@@ -429,7 +488,7 @@ def test_generation_completion_force_reloads_replaced_current_database(tmp_path)
             )
 
         quarantine.assert_called_once_with(str(database_path))
-        harness._reload_replaced_database.assert_called_once_with(str(database_path))
+        assert harness.reloads == [(str(database_path), False)]
     finally:
         harness.deleteLater()
 
@@ -463,10 +522,12 @@ def test_generation_does_not_replace_data_acquired_since_review(tmp_path, monkey
             acquire()
         return True
 
+    if phase == "reader-release":
+        reader = SimpleNamespace(database_instance=database_instance(target), wait_closed=lambda timeout: acquire() or True)
+        harness.reader_retirement = SimpleNamespace(services=(reader,))
+
     def start(worker):
-        if phase == "reader-release":
-            worker._read_services = (SimpleNamespace(wait_closed=lambda timeout: acquire() or True),)
-        elif phase == "new-file":
+        if phase == "new-file":
             acquire()
         elif phase == "after-download":
             worker.signals.status.connect(lambda message: acquire())
@@ -491,7 +552,7 @@ def test_generation_does_not_replace_data_acquired_since_review(tmp_path, monkey
         replace.assert_not_called()
         assert complete_artifact_state(target) == owner_changes[0]
         assert set(tmp_path.iterdir()) == {csv_path, target}
-        assert not harness._test_database_generation_active
+        assert not harness.database_generation.active
         assert len(harness.errors) == 1
         expected = "already exists" if phase == "new-file" else "changed since"
         assert expected in harness.errors[0][2]
@@ -538,9 +599,7 @@ def test_generation_releases_current_database_before_replacing_it(tmp_path):
         database_instance=database_instance(tmp_path / "other.db"),
         wait_closed=Mock(),
     )
-    harness._prepare_test_database_replacement = Mock()
     harness.reader_retirement = SimpleNamespace(services=(retiring_reader, unrelated_reader))
-    harness._reload_replaced_database = Mock(return_value=True)
 
     try:
         with (
@@ -562,13 +621,11 @@ def test_generation_releases_current_database_before_replacing_it(tmp_path):
         ):
             assert harness.generate_test_database_from_csv()
 
-        harness._prepare_test_database_replacement.assert_called_once_with(
-            str(database_path)
-        )
+        assert harness.releases == [str(database_path)]
         assert retiring_reader.wait_closed.call_count == 2
         unrelated_reader.wait_closed.assert_not_called()
         quarantine.assert_called_once_with(str(database_path))
-        harness._reload_replaced_database.assert_called_once_with(str(database_path))
+        assert harness.reloads == [(str(database_path), True)]
         connection = sqlite3.connect(database_path)
         try:
             assert connection.execute("SELECT name FROM runs").fetchall() == [
@@ -591,18 +648,6 @@ def test_failed_current_database_replacement_reloads_without_quarantine(tmp_path
         (),
         {"text": lambda _self: str(database_path)},
     )()
-    def capture_original_instance(path):
-        harness._test_database_replacement_state = SimpleNamespace(
-            database_path=str(path),
-            original_instance=database_instance(path),
-            outcome=None,
-        )
-        harness._database_view_released_for_generation = True
-
-    harness._prepare_test_database_replacement = Mock(
-        side_effect=capture_original_instance
-    )
-
     def reload_after_error(*args, **kwargs):
         assert harness.errors
         return True
@@ -636,9 +681,7 @@ def test_failed_current_database_replacement_reloads_without_quarantine(tmp_path
         ):
             assert harness.generate_test_database_from_csv()
 
-        harness._prepare_test_database_replacement.assert_called_once_with(
-            str(database_path)
-        )
+        assert harness.releases == [str(database_path)]
         quarantine.assert_not_called()
         harness.load_file.assert_called_once_with(
             str(database_path),
@@ -670,12 +713,8 @@ def test_ambiguous_sidecar_failure_keeps_guarded_database_unloaded(tmp_path):
         (),
         {"text": lambda _self: str(database_path)},
     )()
-    harness._test_database_replacement_state = SimpleNamespace(
-        database_path=str(database_path),
-        original_instance=database_instance(database_path),
-        outcome=None,
-    )
-    harness._database_view_released_for_generation = True
+    harness.database_generation.begin(str(database_path))
+    harness._prepare_test_database_replacement(str(database_path))
     harness.load_file = Mock(return_value=True)
     publication_error = RuntimeError(
         "database active or SQLite sidecars present; safety guard retained"
@@ -694,10 +733,10 @@ def test_ambiguous_sidecar_failure_keeps_guarded_database_unloaded(tmp_path):
         quarantine.assert_not_called()
         harness.load_file.assert_not_called()
         assert harness.errors[-1][2] == str(publication_error)
-        assert harness._test_database_replacement_state.outcome == "ambiguous"
-        assert harness._database_view_released_for_generation
+        assert harness.database_generation.replacement.outcome == "ambiguous"
+        assert harness.database_generation.replacement is not None
         assert not harness.generateTestDatabaseAction.isEnabled()
-        assert not harness._database_generation_read_allowed(
+        assert not harness.database_generation_read_allowed(
             str(database_path),
             notify=False,
         )
@@ -822,8 +861,8 @@ def test_generation_cancelled_before_first_run_removes_temporary_database(tmp_pa
             path.name.startswith(testdata_module._TEMPORARY_DATABASE_PREFIX)
             for path in tmp_path.iterdir()
         )
-        assert not harness._test_database_generation_active
-        assert harness._test_database_generation_worker is None
+        assert not harness.database_generation.active
+        assert harness.database_generation.worker is None
         assert harness.generateTestDatabaseAction.isEnabled()
         assert "cancelled" in harness.status_messages[-1][0].lower()
     finally:
@@ -843,19 +882,6 @@ def test_exception_after_publication_is_reloaded_as_replacement(tmp_path):
         (),
         {"text": lambda _self: str(database_path)},
     )()
-    def capture_original_instance(path):
-        harness._test_database_replacement_state = SimpleNamespace(
-            database_path=str(path),
-            original_instance=database_instance(path),
-            outcome=None,
-        )
-        harness._database_view_released_for_generation = True
-
-    harness._prepare_test_database_replacement = Mock(
-        side_effect=capture_original_instance
-    )
-    harness._reload_replaced_database = Mock(return_value=True)
-
     publication_error = RuntimeError("injected failure after publication")
 
     def publish_then_fail(*_args, **_kwargs):
@@ -887,15 +913,12 @@ def test_exception_after_publication_is_reloaded_as_replacement(tmp_path):
             assert harness.generate_test_database_from_csv()
 
         assert database_path.read_bytes() == b"published replacement instance"
-        assert not harness._test_database_generation_active
-        assert harness._test_database_generation_worker is None
+        assert not harness.database_generation.active
+        assert harness.database_generation.worker is None
         assert not harness.generateTestDatabaseAction.isEnabled()
-        assert harness._database_view_released_for_generation
+        assert harness.database_generation.replacement is not None
         quarantine.assert_called_once_with(str(database_path))
-        harness._reload_replaced_database.assert_called_once_with(
-            str(database_path),
-            generation_recovery=True,
-        )
+        assert harness.reloads == [(str(database_path), True)]
         assert harness.errors == [
             (
                 "Test Database Generation Failed",
@@ -932,7 +955,7 @@ def test_generation_declined_overwrite_leaves_existing_output_unchanged(tmp_path
 
         question.assert_called_once()
         assert database_path.read_bytes() == b"existing owner"
-        assert harness._test_database_generation_worker is None
+        assert harness.database_generation.worker is None
         assert "cancelled" in harness.status_messages[-1][0].lower()
     finally:
         harness.deleteLater()

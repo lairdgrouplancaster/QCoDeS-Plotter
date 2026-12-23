@@ -124,11 +124,9 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_database_actions.py": {
-    "explicit-class-dispatch": 59,
     "foreign-private-access": 1,
-    "manual-signal-blocking": 2,
-    "self-getattr-default": 116,
-    "self-hasattr": 7
+    "self-getattr-default": 32,
+    "self-hasattr": 5
   },
   "src/qplot/windows/_database_detail_state.py": {
     "foreign-private-access": 1
@@ -330,7 +328,7 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_test_database.py": {
-    "self-getattr-default": 23
+    "self-getattr-default": 3
   },
   "src/qplot/windows/_trusted_derived_qt.py": {
     "foreign-private-access": 8
@@ -622,10 +620,6 @@
     "test-private-default-lookup": 1,
     "test-private-write": 1
   },
-  "tests/windows/test_database_detail_state.py": {
-    "test-private-monkeypatch": 1,
-    "test-private-write": 4
-  },
   "tests/windows/test_database_information.py": {
     "test-private-monkeypatch": 2
   },
@@ -676,7 +670,7 @@
   "tests/windows/test_main_window.py": {
     "test-private-default-lookup": 3,
     "test-private-monkeypatch": 2,
-    "test-private-write": 16
+    "test-private-write": 14
   },
   "tests/windows/test_marquee_menu_lifecycle.py": {
     "test-private-default-lookup": 3
@@ -777,7 +771,7 @@
     "test-private-default-lookup": 1
   },
   "tests/windows/test_refresh_lifecycle.py": {
-    "test-private-write": 11
+    "test-private-write": 10
   },
   "tests/windows/test_run_csv_batch.py": {
     "test-private-default-lookup": 2,
@@ -809,7 +803,7 @@
   },
   "tests/windows/test_testdata_gui.py": {
     "test-private-monkeypatch": 2,
-    "test-private-write": 18
+    "test-private-write": 2
   },
   "tests/windows/test_thumbnail_csv_export.py": {
     "test-private-default-lookup": 2,
@@ -827,8 +821,8 @@
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_trusted_live_ui.py": {
-    "test-private-monkeypatch": 11,
-    "test-private-write": 10
+    "test-private-monkeypatch": 8,
+    "test-private-write": 8
   },
   "tests/windows/test_trusted_plot_launch.py": {
     "test-private-monkeypatch": 1

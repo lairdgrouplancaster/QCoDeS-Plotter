@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from qplot.datahandling.file_identity import DatabaseFileIdentity, DatabaseInstance
+from qplot.datahandling.file_identity import DatabaseInstance
 
 from ._export_sources import database_observations
 
@@ -51,6 +51,5 @@ class DatabaseViewSnapshot:
     trusted_service: TrustedLiveReadService | None
     access_mode: str | None
     fallback_reason: str | None
-    database_identity: DatabaseFileIdentity | None
     database_instance: DatabaseInstance | None
     qcodes_database: str

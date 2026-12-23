@@ -74,9 +74,7 @@ class _RefreshHarness(RunActionHost, RunControlsMixin, qtw.QMainWindow):
         self.monitor = QtCore.QTimer(self)
         self._database_load_generation = 0
         self._database_load_active = False
-        self._database_view_released_for_generation = False
         self._loaded_database_instance = None
-        self._loaded_database_identity = None
         self.automatic_refreshes = []
         self.reloads = []
         self.status_messages = []
@@ -195,7 +193,6 @@ class RefreshTimerLifecycleTestCase(unittest.TestCase):
         instance = database_instance(path)
         self.assertIsNotNone(instance.identity)
         self.window._loaded_database_instance = instance
-        self.window._loaded_database_identity = instance.identity
         return instance
 
     def test_positive_spinner_and_preferences_intervals_stay_inactive_without_database(self):

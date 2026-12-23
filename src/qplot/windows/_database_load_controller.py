@@ -59,8 +59,8 @@ class DatabaseLoadHost(Protocol):
     def hide_loading(self) -> None: ...
     def show_progress(self, message: str) -> None: ...
     def show_status(self, message: str, timeout: int) -> None: ...
-    def load_failed(self, title: str, message: str, details: str) -> None: ...
-    def load_cancelled(self) -> None: ...
+    def load_failed(self, session: DatabaseLoadSession, title: str, message: str, details: str) -> None: ...
+    def load_cancelled(self, session: DatabaseLoadSession) -> None: ...
     def publish(self, result: AcceptedDatabaseLoad) -> None: ...
     def can_retry(self) -> bool: ...
     def reload(self, session: DatabaseLoadSession) -> bool: ...
@@ -168,7 +168,7 @@ class DatabaseLoadController:
             self.host.hide_loading()
             log_exception("Database load startup failed", error, __name__)
             self.host.load_failed(
-                "Database Load Failed", f"Could not load database {session.abspath}.", str(error),
+                session, "Database Load Failed", f"Could not load database {session.abspath}.", str(error),
             )
 
         return run_startup(
@@ -200,8 +200,8 @@ class DatabaseLoadController:
             self._cancel_worker(worker)
 
     def cancel(self) -> None:
-        active = self.active
-        if not active and not self.publication_active and self._retry_generation is None:
+        session = self.session
+        if session is None and not self.publication_active and self._retry_generation is None:
             self.host.hide_loading()
             return
         generation = self.generation
@@ -209,8 +209,8 @@ class DatabaseLoadController:
         self.invalidate()
         self._retire_pending(generation)
         self.host.hide_loading()
-        if active:
-            self.host.load_cancelled()
+        if session is not None:
+            self.host.load_cancelled(session)
 
     def progress(self, generation: int, message: str) -> None:
         if self._fence.current(generation) and self.active:
@@ -264,7 +264,7 @@ class DatabaseLoadController:
             self._retire_pending(generation, force=True)
             log_exception("Database load completion failed", publication_error, __name__)
             self.host.load_failed(
-                "Database Load Failed", f"Could not publish database {abspath}.",
+                session, "Database Load Failed", f"Could not publish database {abspath}.",
                 str(publication_error),
             )
         finally:
@@ -318,7 +318,7 @@ class DatabaseLoadController:
         self._retire_pending(generation)
         if error is not None:
             log_exception("Database load failed", error, __name__)
-        self.host.load_failed(*failure)
+        self.host.load_failed(session, *failure)
         return False
 
     def queue_retry(

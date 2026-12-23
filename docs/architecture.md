@@ -123,15 +123,26 @@ during publication waits for the batch to finish; stale callbacks and cleanup
 cannot clear a replacement job's indicators. Export protection and shutdown
 observe the same controller-owned channel state.
 
-`windows/_test_database.py` owns the explicit synthetic-data commands: CSV
-templates, destination selection, overwrite confirmation, background generation
-and its terminal result. `MainWindow` composes `SyntheticDatabaseActionsMixin`
-alongside the database-viewing actions. Worker construction, signal connection
-and submission failures use the same recovery path as failed generation.
-The reader gate, accepted-source capture, reader retirement and view restoration
-remain in `_database_actions.py`, because ordinary viewing and database-load
-publication must also enforce them. The generator implementation stays in
-`qplot/testdata.py`; ordinary reader actions do not import it directly.
+`windows/_test_database.py` owns explicit synthetic-data commands, CSV
+templates, overwrite confirmation and the generation worker. It validates
+the signal sender before reporting progress or accepting a result. The
+generator implementation stays in `qplot/testdata.py`.
+
+`_database_generation.py` owns the active destination, worker and immutable
+snapshot of a released view. It fences startup and terminal feedback with
+`WorkFence`. The view can outlive the worker while an unrelated load runs.
+A confirmed replacement is quarantined before recovery. An ambiguous guard
+prevents recovery, and only an unchanged original may recover its selection.
+Cancelling or failing the recovery itself closes the released view. An
+unrelated load failure instead allows deferred recovery to proceed.
+
+`_database_actions.py` combines this owner's path check with publication
+gates from the load and refresh controllers. These block every path during
+staging, whereas a released source blocks its logical path and resolved
+aliases. Only a terminal recovery of the exact output path can pass its own
+gate. The same generation admission decision controls the command and its
+checks before and after review. The accepted `DatabaseInstance` is the sole
+source of the loaded main file identity.
 
 `windows/_file_manager.py` owns file revelation in Finder or the platform file
 manager. Both generation and diagnostic-log actions use it, so Help no longer

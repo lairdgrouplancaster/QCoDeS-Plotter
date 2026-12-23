@@ -246,11 +246,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         seed_load(self, pending_services={})
         self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
         self._database_fallback_reason = None
-        self._loaded_database_identity = instance.identity
         self._loaded_database_instance = instance
-        self._test_database_replacement_state = None
-        self._database_view_released_for_generation = False
-        self._test_database_generation_active = False
         self._apply_refresh_interval = None
 
         self.fileTextbox = _Field(instance.logical_path)
@@ -279,6 +275,15 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self.default_selections = 0
         self.empty_state_syncs = 0
         self.cancelled_detail_loads = 0
+
+    def _stop_automatic_refresh_timer(self):
+        self.monitor.stop()
+
+    def _invalidate_database_runtime_state(self, source):
+        pass
+
+    def _cancel_plot_work(self):
+        pass
 
     def close_plot_windows(self, *, confirm, status) -> bool:
         assert not confirm and not status
