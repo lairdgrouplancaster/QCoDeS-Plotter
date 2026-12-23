@@ -143,7 +143,9 @@ reader and database observation; it is separate from the pending worker's state.
 Export protection also includes the pending session's source.
 
 `_database_load_publication.py` owns staging, commit, rollback, and widget signal
-gates. It enters the controller's publication scope, which keeps the pending
+gates. It acquires the preview and signal gates before suspending the accepted
+view. Partial entry restores the gates already acquired. It enters the
+controller's publication scope, which keeps the pending
 reader reachable by normal teardown during nested close/shutdown events. A failed stage
 restores the previous view only after revalidating its source; failed restoration
 closes the view. The action mixin handles restoration feedback and restarting

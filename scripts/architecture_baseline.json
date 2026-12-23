@@ -140,8 +140,7 @@
     "foreign-private-access": 6
   },
   "src/qplot/windows/_database_load_publication.py": {
-    "foreign-private-access": 15,
-    "manual-signal-blocking": 2
+    "foreign-private-access": 15
   },
   "src/qplot/windows/_database_load_ui.py": {
     "foreign-private-access": 14
@@ -851,7 +850,7 @@
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_trusted_live_ui.py": {
-    "test-private-default-lookup": 2,
+    "test-private-default-lookup": 1,
     "test-private-monkeypatch": 11,
     "test-private-write": 12
   },

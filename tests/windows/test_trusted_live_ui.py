@@ -2284,7 +2284,8 @@ def test_trusted_same_instance_with_lost_service_starts_a_new_session():
 
 
 @pytest.mark.parametrize("gates_already_held", (False, True))
-def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_held):
+@pytest.mark.parametrize("failure", ["blockSignals", "set_preview_publication_suspended", "addRuns"])
+def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_held, failure, monkeypatch):
     instance_a = _instance("database-a.db", (1, 1))
     instance_b = _instance("database-b.db", (1, 2))
     service_a = _FakeService(instance_a)
@@ -2315,7 +2316,6 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
         instance_a.logical_path: instance_a,
         instance_b.logical_path: instance_b,
     }
-    harness.RunList.addRuns = add_runs
     with (
         patch.object(
             database_actions,
@@ -2342,6 +2342,13 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
         harness.run_idBox.blockSignals(gates_already_held)
         harness.RunList.blockSignals(gates_already_held)
         harness.RunList.set_preview_publication_suspended(gates_already_held)
+        if failure == "addRuns":
+            monkeypatch.setattr(harness.RunList, "addRuns", add_runs)
+        else:
+            def reject_gate(_blocked):
+                raise RuntimeError("injected B run-list publication failure")
+
+            monkeypatch.setattr(harness.RunList, failure, reject_gate)
         harness.database_load_finished(
             generation,
             instance_b.logical_path,
@@ -2351,7 +2358,7 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
         )
 
     assert configured_path[-1] == instance_a.logical_path
-    assert harness._trusted_read_service is service_a
+    assert harness.committed_reader is service_a
     assert harness._database_access_mode == database_actions.TRUSTED_LIVE_MODE
     assert harness._loaded_database_instance == instance_a
     assert harness.fileTextbox.text() == instance_a.logical_path
@@ -2364,7 +2371,7 @@ def test_failed_b_ui_publication_restores_a_and_retires_only_b(gates_already_hel
     assert service_a.close_async_calls == 0
     assert service_b.close_async_calls == 1
     assert service_b in harness.reader_retirement.services
-    assert not getattr(harness, "_database_load_publication_active", False)
+    assert not harness._database_load_publication_active
     assert harness.error_messages[-1] == (
         "Database Load Failed",
         f"Could not publish database {instance_b.logical_path}.",

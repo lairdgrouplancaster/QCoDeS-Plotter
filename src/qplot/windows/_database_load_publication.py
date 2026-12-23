@@ -21,6 +21,7 @@ from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._auto_plot import cancel_auto_plot
 from ._database_load_controller import AcceptedDatabaseLoad
+from ._signal_blocking import blocked_signals
 
 if TYPE_CHECKING:
     from .main import MainWindow
@@ -107,22 +108,19 @@ class DatabaseLoadPublication:
 
     def _run_view_transaction(self) -> None:
         window = self.window
-        # Old metadata jobs must not merge into a staged model during Qt yields.
-        window._cancel_database_detail_load()
-        window.run_selection.invalidate_publication()
-        window._cancel_database_info()
-        if self.derived_bridge is not None:
-            self.derived_bridge.suspend_publications()
-        window._sync_database_generation_controls()
-        run_id_blocked = window.run_idBox.blockSignals(True)
-        run_list_blocked = window.RunList.blockSignals(True)
-        preview_was_suspended = False
-        preview_gate_set = False
-        try:
-            preview_was_suspended = window.RunList.set_preview_publication_suspended(
-                True
-            )
-            preview_gate_set = True
+        # Acquire all gates before suspending readers. On partial entry,
+        # leave the old view usable and restore every acquired gate in reverse.
+        with ExitStack() as restore:
+            previous = window.RunList.set_preview_publication_suspended(True)
+            restore.callback(window.RunList.set_preview_publication_suspended, previous)
+            restore.enter_context(blocked_signals(window.run_idBox, window.RunList))
+            # Old metadata jobs must not merge into a staged model during Qt yields.
+            window._cancel_database_detail_load()
+            window.run_selection.invalidate_publication()
+            window._cancel_database_info()
+            if self.derived_bridge is not None:
+                self.derived_bridge.suspend_publications()
+            window._sync_database_generation_controls()
             try:
                 self._stage_and_commit()
             except _PublicationAborted:
@@ -144,13 +142,6 @@ class DatabaseLoadPublication:
                 window.RunList.clear()
                 window.RunList.watching = []
                 window.RunList.maxRunId = 0
-        finally:
-            try:
-                window.RunList.blockSignals(run_list_blocked)
-                window.run_idBox.blockSignals(run_id_blocked)
-            finally:
-                if preview_gate_set:
-                    window.RunList.set_preview_publication_suspended(preview_was_suspended)
 
     def _stage_and_commit(self) -> None:
         # Stage B's run model while every action remains gated and A is
