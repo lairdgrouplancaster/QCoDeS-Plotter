@@ -347,6 +347,27 @@ def test_recorded_invalid_bands_survive_reversal(tmp_path, monkeypatch, route, e
     ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"),
     ("streamed", "full"), ("buffered", "full"),
 ])
+def test_invalid_only_grid_still_has_coordinates(tmp_path, monkeypatch, route, encoding):
+    path = tmp_path / "empty.db"
+    y, x = np.divmod(np.arange(8), 4)
+    run_id, guid = write_records(path, [(y, x, np.full(y.size, np.nan))], encoding, live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 3)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 8 if route == "buffered" else 3)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=1, max_heatmap_grid_cells=4)
+        run_worker(worker)
+        assert worker.result.heatmap_source_axis_ranges == {"x": (0, 3), "y": (0, 1)}
+        assert worker.result.loaded_point_count == 0
+        assert worker.result.dataGrid.shape == (1, 2)
+        assert np.isnan(worker.result.dataGrid).all()
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"),
+    ("streamed", "full"), ("buffered", "full"),
+])
 @pytest.mark.parametrize("end,step", [(.01, 0), (.173, -1), (10., 1)])
 def test_exact_and_neighbouring_midpoint_samples(tmp_path, monkeypatch, route, encoding, end, step):
     x = np.linspace(0., end, 7)

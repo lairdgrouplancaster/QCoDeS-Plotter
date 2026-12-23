@@ -23,7 +23,9 @@ from ._sqlite_identifiers import quote_identifier_text
 from .heatmap_reduction import (
     GroupedQueryUnavailable,
     can_plan_snapshot_axes,
+    finite_numeric,
     grouped_means,
+    located_rows,
     planned_group,
     snapshot_planned_axes,
     spatial_group,
@@ -131,13 +133,10 @@ def _spatial_plan(
 ) -> _SpatialPlan | None:
     table = quote_identifier_text(table_name)
     x, y, z = map(quote_identifier_text, (x_axis, y_axis, parameter))
-    limit = float(np.finfo(float).max)
     # Rows with finite setpoints define the axes and sweep direction, so a row
     # whose readings are all missing keeps its place; means need a reading.
-    located = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y))
-    if require_signal:
-        located += f" AND {z} IS NOT NULL"
-    valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
+    located = located_rows(x, y, z if require_signal else None)
+    valid = f"{located} AND {finite_numeric(z)}"
     cursor.execute(
         f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
         f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}), COUNT(*) FROM {table} WHERE {located}"

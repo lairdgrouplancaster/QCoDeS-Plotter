@@ -850,8 +850,5 @@
   },
   "tests/workers/test_worker_heatmap_limits.py": {
     "test-private-monkeypatch": 2
-  },
-  "tests/workers/test_worker_shaped_coordinate_validity.py": {
-    "test-private-monkeypatch": 1
   }
 }

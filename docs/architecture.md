@@ -1734,6 +1734,15 @@ not applied to plot windows.
 
 The worker's internal heatmap spatial summary names its matching-row count and
 coordinate bounds/cardinalities, keeping the SQL result contract explicit.
+The spatial summary counts every acquired pair of finite coordinates for the
+selected output. The signal may be missing. `heatmap_reduction.located_rows`
+defines this selection for SQL. Array readers and caches use the same rule
+after broadcasting and excluding unwritten padding. These pairs determine
+the coordinate extent, bin shape, allocation limit and planned grouping.
+Only finite readings enter the pivot means, `heatmap_gridding.mean_grid`,
+streamed accumulators and SQL totals. A complex reading needs both components
+to be finite. The grouped snapshot query retains groups with zero finite
+readings so even an exact companion axis can have a wholly missing band.
 
 `tools/heatmap_geometry.py` defines the common spatial bins for reduced
 numeric grids. A viewport filters observations. The outer remaining
@@ -1795,10 +1804,10 @@ planned count. The rule, with `PLANNED_GROUP_SEPARATION` = 2:
   evidence against the plan if every group has at least three distinct
   readings. A single planned point also rejects separate clusters.
 - A full grid requires exactly the planned number of groups. A partial or
-  cropped grid can have fewer. This test counts finite, paired observations,
-  not the run's completion flag. More observations than the planned product
-  rule out grouping. A missing or invalid reading can leave a completed run
-  with only a partial grid.
+  cropped grid can have fewer. This test counts pairs of finite setpoints
+  regardless of the recorded signal or the run's completion flag. More
+  observations than the planned product rule out grouping. An absent or
+  invalid setpoint can leave a completed run with only a partial grid.
 - Require more than two distinct readings per group on average. Check the
   actual display edges, including both outer edges and the width of a
   singleton. Every reading must lie strictly inside its own cell.

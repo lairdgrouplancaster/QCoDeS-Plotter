@@ -92,6 +92,10 @@ def data2matrix(indep1 : ArrayLike,
     # The source array remains untouched for raw export and later operations.
     if values.dtype.kind == "f":
         values = values.astype(np.result_type(values.dtype, np.float64), copy=False)
+        # Pandas means skip NaNs. Infinities are also missing readings, but
+        # the recorded coordinate pair still belongs in the pivot.
+        if np.isinf(values).any():
+            values = np.where(np.isfinite(values), values, np.nan)
 
     # convert to 3 column dataframe
     df = pd.DataFrame({
@@ -115,15 +119,13 @@ def data2matrix(indep1 : ArrayLike,
         for group_position in np.flatnonzero(~np.isfinite(means.to_numpy()) | mixed):
             check_cancelled()
             samples = grouped.get_group(means.index[group_position]).to_numpy()
-            if np.any(np.isinf(samples)):
-                continue
             samples = samples[np.isfinite(samples)]
             if not samples.size:
                 continue
             means.iloc[group_position] = finite_mean(samples, check_cancelled=check_cancelled)
         check_cancelled()
-        return means.unstack().dropna(how='all', axis=0).dropna(how='all', axis=1)
-    matrix = df.pivot_table(index='indep1', columns='indep2', values='depvar', fill_value=np.nan)
+        return means.unstack()
+    matrix = df.pivot_table(index='indep1', columns='indep2', values='depvar', dropna=False)
     return matrix
 
 

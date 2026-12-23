@@ -46,6 +46,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from qplot.datahandling.complex_data import project_complex
+from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.finite_means import FiniteBinMeans
 from qplot.tools.heatmap_geometry import (
     MAX_AGGREGATED_HEATMAP_CELLS,
@@ -606,6 +607,16 @@ def _reduce_means(shape, indices, values, *, check_cancelled, chunk_size, comple
     return means.means()
 
 
+def finite_samples(
+    first: np.ndarray, second: np.ndarray, values: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Select contributors after locating cells, keeping complex pairs intact."""
+    finite = numeric_isfinite(values)
+    if finite.all():
+        return first, second, values
+    return first[finite], second[finite], values[finite]
+
+
 def mean_grid(
     shape: tuple[int, int],
     rows: np.ndarray,
@@ -630,7 +641,7 @@ def mean_grid(
     reduced in one chunk; it returns a float grid, so it rejects complex and
     object values rather than casting them.
     """
-    values = np.asarray(values)
+    rows, columns, values = finite_samples(rows, columns, np.asarray(values))
     if occupied_only and values.dtype.kind in "cO":
         raise TypeError(f"An occupied-only mean grid needs real numeric values, not {values.dtype}.")
     options = {"check_cancelled": check_cancelled, "chunk_size": chunk_size, "complex_mode": complex_mode}

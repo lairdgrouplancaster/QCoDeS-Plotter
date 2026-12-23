@@ -19,6 +19,8 @@ from qplot.tools.heatmap_gridding import (
 from qplot.tools.operation_registry import OperationExecutionError
 
 from .heatmap_reduction import (
+    finite_numeric,
+    located_rows,
     mean_needs_replay,
     planned_coordinate_pages,
     planned_sql_axes,
@@ -102,12 +104,11 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
 
     table = identifier(dataset.table_name)
     x, y, z = (identifier(name) for name in (plan.x, plan.y, plan.z))
-    finite = float(np.finfo(float).max)
-    valid = ' AND '.join(f'{name} BETWEEN {-finite} AND {finite}' for name in (x, y, z))
+    located = located_rows(x, y, z)
     range_bindings = []
     for name, limits in zip((x, y), plan.ranges, strict=True):
         if limits is not None:
-            valid += f' AND {name} BETWEEN ? AND ?'
+            located += f' AND {name} BETWEEN ? AND ?'
             range_bindings.extend(limits)
     unique: list[set[int | float] | None] = [set(), set()]
     lower: list[int | float | None] = [None, None]
@@ -125,7 +126,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             summary_rows = min(summary_rows, 2 * SUMMARY_ROWS)
         stop = min(start + summary_rows, watermark)
         interval = 'id>? AND id<=?'
-        where = f'{interval} AND {valid}'
+        where = f'{interval} AND {located}'
         bindings = (start, stop, *range_bindings)
         queries = [
             TrustedQuery(f'SELECT COUNT(*), COUNT({z}) FROM {table} WHERE {interval}', (start, stop)),
@@ -179,7 +180,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     groupings, expressions = planned_sql_axes((x, y), groupings)
     check = PlannedGridCheck(groupings, distinct)
     if check.required:
-        for sql, bindings in planned_coordinate_pages(table, (x, y), valid, range_bindings, watermark):
+        for sql, bindings in planned_coordinate_pages(table, (x, y), located, range_bindings, watermark):
             executor.check_cancelled()
             check.add_rows(executor.query(sql, bindings).rows, executor.check_cancelled)
             yield
@@ -233,7 +234,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
 
     def source(start, stop):
         sql = (f'SELECT id, {groups_sql[0]} AS gx, {groups_sql[1]} AS gy, {z} AS v '
-               f'FROM {table} WHERE id>? AND id<=? AND {valid}')
+               f'FROM {table} WHERE id>? AND id<=? AND {located} AND {finite_numeric(z)}')
         return sql, (*group_bindings, start, stop, *range_bindings)
 
     # Split dense pages when necessary, keeping response size independent of
@@ -302,7 +303,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         grid[key] = float(total / int(samples[key]))
     attempted = {axis: grouping.describe() for axis, grouping in zip("xy", groupings, strict=True)
                  if grouping.attempted}
-    return NumericHeatmap(row_count, selected, matching, completed, tuple(axes), grid,
+    return NumericHeatmap(row_count, selected, int(samples.sum()), completed, tuple(axes), grid,
                           counts, exact, tuple(zip(lower, upper, strict=True)),
                           planned_groups=tuple(None if g is None else g.count for g in groups),
                           planned_binning=attempted or None)

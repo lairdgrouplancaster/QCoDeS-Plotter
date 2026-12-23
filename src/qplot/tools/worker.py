@@ -27,11 +27,14 @@ from qplot.datahandling.file_identity import (
 )
 from qplot.datahandling.heatmap_reduction import (
     grouped_means,
+    located_rows,
+    nullable_reading,
     snapshot_planned_axes,
     spatial_group,
 )
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
+    numeric_isfinite,
 )
 from qplot.datahandling.plot_progress import PlotProgress
 from qplot.datahandling.qcodes_cache import (
@@ -57,6 +60,7 @@ from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
     PlannedGridCheck,
     exact_axis_indices,
+    finite_samples,
     spatial_bin_indices,
 )
 from qplot.tools.operation_registry import OperationExecutionError
@@ -93,7 +97,7 @@ MAX_ARRAY_HEATMAP_AXIS_VALUES = MAX_PLANNED_AXIS_VALUES
 
 @dataclass(frozen=True)
 class _HeatmapSpatialSummary:
-    """Finite matching rows and the exact coordinate extent on each axis."""
+    """Located rows and the exact coordinate extent on each axis."""
 
     matching_rows: int
     x_min: int | float | None
@@ -964,7 +968,7 @@ class loader(QtCore.QRunnable):
             }
         self.dataGrid = data_grid
         self.loaded_from_sql_heatmap = True
-        self.loaded_point_count = int(z_data.size)
+        self.loaded_point_count = int(np.count_nonzero(numeric_isfinite(z_data)))
         self.processing.finish_heatmap_read()
 
         # The direct SQL path deliberately does not populate QCoDeS' full
@@ -1024,30 +1028,22 @@ class loader(QtCore.QRunnable):
         x_column = _sqlite_identifier(self.axes_dict["x"])
         y_column = _sqlite_identifier(self.axes_dict["y"])
         z_column = _sqlite_identifier(self.param.name)
-        # Match heatmap_samples: an observation contributes only when
-        # both coordinates and its signal are finite. Apply this before
-        # MIN/MAX, cardinalities and AVG so invalid samples cannot distort
-        # bounds or poison a bin containing valid samples. BETWEEN also
-        # excludes missing values, including SQLite NULLs.
-        max_finite = float(np.finfo(float).max)
-        finite_where_sql = " AND ".join(
-            f"{column} BETWEEN {-max_finite} AND {max_finite}"
-            for column in (x_column, y_column, z_column)
-            )
+        located = located_rows(x_column, y_column, z_column)
         selected_count = self._selected_parameter_row_count(conn)
         # Retain the acquired row count as a conservative loading bound;
-        # summaries and returned arrays count only valid observations.
+        # the buffer limit must also cover located but invalid readings.
         row_count = selected_count
         if row_count is None:
             row_count = rowid_max - rowid_min + 1
-        columns = f"{x_column}, {y_column}, {z_column}, {coordinate_rounding_sql(x_column, y_column)}"
+        columns = (f"{x_column}, {y_column}, {nullable_reading(z_column)}, "
+                   f"{coordinate_rounding_sql(x_column, y_column)}")
         self.total_point_count_estimate = row_count
         axis_where_sql, parameters = self._heatmap_where_clause()
-        where_sql = finite_where_sql
+        where_sql = located
         matching = row_count
         summary = None
         if axis_where_sql:
-            where_sql = f"{finite_where_sql} AND {axis_where_sql}"
+            where_sql = f"{located} AND {axis_where_sql}"
             summary = self._heatmap_spatial_summary(conn, where_sql, parameters)
             matching = summary.matching_rows
             self._heatmap_estimated_range_rows = matching
@@ -1063,7 +1059,7 @@ class loader(QtCore.QRunnable):
         )) as cursor:
             arrays = self._arrays_from_cursor(cursor)
         self.processing.record_heatmap_read(HeatmapRead(
-            int(row_count), int(arrays[2].size) if summary is None else matching,
+            int(row_count), int(np.count_nonzero(numeric_isfinite(arrays[2]))),
             sample_limit=MAX_SQL_HEATMAP_SOURCE_ROWS,
         ))
         return arrays
@@ -1184,7 +1180,7 @@ class loader(QtCore.QRunnable):
         """Keep a bounded sample buffer, or stream two passes into a mean grid."""
         self.processing.reset_complex_chunks()
         buffered: list[tuple[np.ndarray, np.ndarray, np.ndarray]] | None = []
-        source_count = matching_count = 0
+        source_count = matching_count = measured_count = 0
         # Bound coordinate bookkeeping independently of display preferences.
         # Once saturated, retain extrema and a cardinality lower bound, then
         # bin on the second pass. The default display budget fits in this set.
@@ -1199,6 +1195,7 @@ class loader(QtCore.QRunnable):
                 source_count += size
                 arrays = self.processing.visible_heatmap_values(arrays)
                 matching_count += arrays[2].size
+                measured_count += int(np.count_nonzero(numeric_isfinite(arrays[2])))
                 if buffered is not None:
                     if matching_count <= MAX_SQL_HEATMAP_SOURCE_ROWS:
                         if arrays[2].size:
@@ -1231,7 +1228,7 @@ class loader(QtCore.QRunnable):
         self.total_point_count_estimate = source_count
         if buffered is not None:
             self.processing.record_heatmap_read(HeatmapRead(
-                source_count, matching_count, sample_limit=MAX_SQL_HEATMAP_SOURCE_ROWS,
+                source_count, measured_count, sample_limit=MAX_SQL_HEATMAP_SOURCE_ROWS,
             ))
             self._check_cancelled()
             return tuple(
@@ -1287,7 +1284,7 @@ class loader(QtCore.QRunnable):
             with closing(self._array_heatmap_chunks(conn)) as chunks:
                 for _size, arrays in chunks:
                     self._check_cancelled()
-                    x_data, y_data, z_data = self.processing.visible_heatmap_values(arrays)
+                    x_data, y_data, z_data = finite_samples(*self.processing.visible_heatmap_values(arrays))
                     indices = [
                         groups[axis].indices(values) if grouped[axis]  # type: ignore[union-attr]
                         else exact_axis_indices(values, axes[axis]) if exact[axis]
@@ -1310,7 +1307,7 @@ class loader(QtCore.QRunnable):
         y_indices, x_indices = np.nonzero(means.counts)
         z_data = means.means()[y_indices, x_indices]
         self.processing.record_heatmap_read(
-            HeatmapRead(source_count, matching_count, matching_count, MAX_SQL_HEATMAP_SOURCE_ROWS),
+            HeatmapRead(source_count, measured_count, measured_count, MAX_SQL_HEATMAP_SOURCE_ROWS),
             spatial=SpatialHeatmap(
                 (axes[0], axes[1]), (x_indices, y_indices), (counts[0], counts[1]),
                 ((lower[0], upper[0]), (lower[1], upper[1])), cardinality_exact,
@@ -1438,7 +1435,7 @@ class loader(QtCore.QRunnable):
 
         grouped_source_sql = (
             f"SELECT {x_group_sql} AS x_group, {y_group_sql} AS y_group, "
-            f"{z_column} AS z_value FROM {table} WHERE {where_sql}"
+            f"{nullable_reading(z_column)} AS z_value FROM {table} WHERE {where_sql}"
         )
         with closing(conn.cursor()) as cursor:
             x_groups, y_groups, z_values, aggregated_source_rows = grouped_means(
@@ -1467,7 +1464,7 @@ class loader(QtCore.QRunnable):
 
         z_data = z_data[finite]
         self.processing.record_heatmap_read(
-            HeatmapRead(self.total_point_count_estimate, summary.matching_rows, aggregated_source_rows),
+            HeatmapRead(self.total_point_count_estimate, aggregated_source_rows, aggregated_source_rows),
             spatial=SpatialHeatmap(
                 (x_centres, y_centres), (x_index_data, y_index_data), counts,
                 ((float(summary.x_min), float(summary.x_max)), (float(summary.y_min), float(summary.y_max))),
@@ -1514,6 +1511,8 @@ class loader(QtCore.QRunnable):
                 raise ValueError(COORDINATE_PRECISION_ERROR)
             x_values.append(x_value)
             y_values.append(y_value)
+            if z_value is None:
+                z_value = np.nan
             z_values.append(z_value)
             z_types.add(type(z_value))
 

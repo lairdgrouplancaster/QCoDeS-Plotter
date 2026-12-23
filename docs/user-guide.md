@@ -772,6 +772,13 @@ can still span large intervals when acquisition itself was sparse.
 
 ### Heatmaps
 
+qPlot uses the recorded pairs of finite setpoints for the selected measurement.
+A position still counts if every reading there was NaN or infinite. A whole
+failed sweep can therefore appear as a blank band. Only finite readings
+contribute to an average. A cell with none stays empty unless a plot operation
+supplies a value. A derivative can be missing where its calculation needs a
+failed reading. qPlot does not infer the coordinates of unwritten samples.
+
 When a heatmap is displayed at reduced resolution, its warning button opens a
 modeless report showing the source and displayed grid dimensions (columns ×
 rows), where known. The summary distinguishes spatial averaging, aggregation
@@ -788,6 +795,9 @@ kept at its available resolution. Larger grids normally reduce both dimensions
 proportionally. If one dimension reaches one bin, the other can use the
 remaining budget. For example, 2,000 by 100 fits unchanged, while 1,000 by
 1,000 becomes 500 by 500. Window resizing does not change this budget.
+In a reduced plot each cell can combine several positions, so a narrow gap
+can share a cell with valid readings. Zooming in uses the measured extent,
+including the outermost recorded positions.
 
 Some instruments record a slightly different value each time they return to
 a setpoint. A 100 ? 100 scan can then look like sparse stripes. If the run

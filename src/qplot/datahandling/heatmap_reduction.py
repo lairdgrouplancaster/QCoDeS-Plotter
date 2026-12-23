@@ -18,6 +18,23 @@ from qplot.tools.heatmap_gridding import (
 )
 
 
+def finite_numeric(column: str) -> str:
+    """SQLite predicate for finite INTEGER or REAL samples, excluding text NaNs."""
+    limit = float(np.finfo(float).max)
+    return f"{column} BETWEEN {-limit} AND {limit}"
+
+
+def located_rows(x: str, y: str, signal: str | None) -> str:
+    """Both setpoints must be finite and the selected parameter tree present."""
+    located = f"{finite_numeric(x)} AND {finite_numeric(y)}"
+    return located if signal is None else f"{located} AND {signal} IS NOT NULL"
+
+
+def nullable_reading(column: str) -> str:
+    """Keep coordinates for every located row while omitting invalid readings from AVG."""
+    return f"CASE WHEN {finite_numeric(column)} THEN {column} END"
+
+
 def spatial_group(column, lower, upper, count, bins):
     """Return display centres and the corresponding bound SQLite expression."""
     axis = spatial_axis_bins(lower, upper, count, bins)
@@ -177,12 +194,13 @@ def grouped_means(
 ):
     """Reduce one private snapshot. Retain at most one entry per occupied bin.
 
-    The source selects x_group, y_group and z_value. Exact means stay rational
+    The source selects x_group, y_group and z_value. NULL readings keep their
+    coordinate group but add nothing to its mean. Exact means stay rational
     until the caller selects physical plot units or relative preview colours.
     """
     try:
         cursor.execute(
-            "SELECT x_group, y_group, AVG(z_value), COUNT(*), "
+            "SELECT x_group, y_group, AVG(z_value), COUNT(z_value), "
             "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
             "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
             + source + ") GROUP BY x_group, y_group ORDER BY y_group, x_group",
@@ -204,7 +222,9 @@ def grouped_means(
         if number % 1024 == 0:
             check_cancelled()
         # MIN preserves constant samples exactly, even across many repeats.
-        if count == 1 or lo == hi:
+        if not count:
+            value = math.nan
+        elif count == 1 or lo == hi:
             value = lo
         elif mean_needs_replay(value, count, lo, hi, bool(integer), bool(fraction)):
             replay[x, y] = (number, count)
@@ -228,7 +248,7 @@ def grouped_means(
         for number, (x, y, sample) in enumerate(cursor):
             if number % 1024 == 0:
                 check_cancelled()
-            if (x, y) in totals:
+            if sample is not None and (x, y) in totals:
                 totals[x, y] += Fraction(sample)
         for number, (key, total) in enumerate(totals.items()):
             if number % 1024 == 0:

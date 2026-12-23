@@ -150,7 +150,7 @@ def test_sql_finite_predicate_includes_float64_extrema(tmp_path, monkeypatch, co
 @pytest.mark.parametrize("column", ["slow", "fast", "signal"])
 @pytest.mark.parametrize("nonfinite", [np.inf, -np.inf, np.nan], ids=["inf", "negative-inf", "nan"])
 @pytest.mark.parametrize("mode", ["raw", "aggregated-exact", "aggregated-binned"])
-def test_nonfinite_samples_are_excluded_before_sql_means_and_bounds(
+def test_sql_bounds_need_finite_pairs_and_means_need_finite_readings(
     tmp_path, monkeypatch, column, nonfinite, mode,
 ):
     records = []
@@ -161,8 +161,8 @@ def test_nonfinite_samples_are_excluded_before_sql_means_and_bounds(
             if (slow == 0 and fast == 1) or (slow >= 2 and fast >= 2):
                 row[invalid_index] = nonfinite
             records.append(row)
-    # Duplicates contribute individually to bin means. An invalid observation
-    # with an outlying finite coordinate must not affect either axis summary.
+    # Duplicates contribute individually. The outlier supplies a position
+    # only if both coordinates are finite and is outside the cropped view.
     records.append([0., 0., 8.])
     outlier = [-999., -999., 999.]
     outlier[invalid_index] = nonfinite
@@ -176,7 +176,7 @@ def test_nonfinite_samples_are_excluded_before_sql_means_and_bounds(
         workers = [
             make_worker(
                 dataset, max_full_heatmap_points=4,
-                max_heatmap_grid_cells=4 if binned else 16,
+                max_heatmap_grid_cells=4 if binned else 25,
                 heatmap_axis_ranges=ranges,
             )
             for ranges in (None, {"x": (0, 3), "y": (0, 3)})
@@ -189,18 +189,31 @@ def test_nonfinite_samples_are_excluded_before_sql_means_and_bounds(
             expected = np.array([[7.25, 7.5], [25.5, np.nan]])
         for worker in workers:
             run_worker(worker)
+            has_outlier = column == "signal" and worker.heatmap_axis_ranges is None
+            grid = expected
+            axis_values = [0.5, 2.5] if binned else np.arange(4)
+            if has_outlier:
+                if binned:
+                    # The boundary is -498. All twelve finite readings lie
+                    # in the upper-right quadrant and sum to 161.
+                    grid = [[np.nan, np.nan], [np.nan, 161 / 12]]
+                    axis_values = [-811.125, -184.875]
+                else:
+                    grid = np.pad(expected, ((1, 0), (1, 0)), constant_values=np.nan)
+                    axis_values = [-999, 0, 1, 2, 3]
             assert worker.aggregated_heatmap_source == (mode != "raw")
             assert worker.total_point_count_estimate == 18
             assert worker.processing.heatmap_read.rows == 18
             assert worker.processing.heatmap_read.matching == 12
-            np.testing.assert_array_equal(worker.dataGrid, expected)
+            np.testing.assert_array_equal(worker.dataGrid, grid)
             for axis in ("x", "y"):
-                np.testing.assert_array_equal(worker.axis_data[axis], [0.5, 2.5] if binned else np.arange(4))
-            assert worker.loaded_point_count == (3 if binned else 11 if mode != "raw" else 12)
+                np.testing.assert_array_equal(worker.axis_data[axis], axis_values)
+            assert worker.loaded_point_count == (12 if mode == "raw" else np.count_nonzero(np.isfinite(grid)))
             if mode != "raw":
                 assert worker.processing.heatmap_read.aggregated == 12
                 info = worker.heatmap_downsample_info
-                assert (info["unique_x_count"], info["unique_y_count"]) == (4, 4)
+                assert (info["unique_x_count"], info["unique_y_count"]) == ((5, 5) if has_outlier else (4, 4))
                 if binned:
                     assert worker.heatmap_downsample_info["empty_bins_filled"] is False
-        np.testing.assert_array_equal(workers[0].dataGrid, workers[1].dataGrid)
+        if column != "signal":
+            np.testing.assert_array_equal(workers[0].dataGrid, workers[1].dataGrid)
