@@ -102,7 +102,10 @@ def test_first_zoom_after_completion_covers_final_rows(tmp_path, monkeypatch, di
         assert plot.worker.result.loaded_from_sql_heatmap
         updates = []
         plot.trace_updated.connect(lambda: updates.append(plot.dataGrid.copy()))
-        append(raster([12, 13]), finish=True)
+        # The descending scan ends part-way through its last row. All three
+        # requested columns have still been acquired.
+        final = raster([12, 13]) if direction > 0 else raster([12]) + [(x, -13) for x in range(6)]
+        append(final, finish=True)
         area = AxisRanges((2.5, 5.5), (3.5, 16.5) if direction > 0 else (-16.5, -3.5))
         view(plot, area)
         plot.vb.sigRangeChangedManually.emit([True, True])
@@ -217,6 +220,9 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
             plot.refresh_plot_data()
             wait_for(lambda: interrupted and not plot.worker.running)
         assert plot.plot_retry_required is failure
+        if not failure:
+            assert plot.plot_update_failed
+            assert "cancelled" in plot.plot_status.message
         np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], previous)
         assert plot.display_param.unit == "nA"
         assert (axis.labelText, axis.labelUnits) == ("Current", "nA")
@@ -230,6 +236,7 @@ def test_interrupted_axis_labels_restore_accepted_display_and_exports(tmp_path, 
         np.testing.assert_array_equal(np.array(csv_rows(target)[1:], dtype=float)[:, 1], previous)
         plot.refresh_plot_data()
         wait_for(lambda: plot.display_synchronized and not plot.worker.running)
+        assert not plot.plot_update_failed
         assert axis.labelUnits == plot.display_param.unit == "nA/mV"
         np.testing.assert_array_equal(plot.line.getOriginalDataset()[1], np.full(8, 3.))
 

@@ -305,6 +305,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
             # A replacement may already own the visible graphics.
             if worker is controller.worker and clear_display is not None:
                 clear_display()
+            if controller.current_worker(worker):
+                controller.record_display_outcome(worker, committed=False)
+                self.show_plot_state("Plot load cancelled")
             return False
 
         if self._source_database_matches_key():
@@ -340,7 +343,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
         if not self._publication_owner().commit(publication, self._refresh_controller().worker):
             return
-        self._refresh_controller().display_committed(worker)
+        self._refresh_controller().record_display_outcome(worker, committed=True)
         publish_preview = self.__dict__.get("_plot_preview_sink")
         result = getattr(worker, "result", None)
         if (

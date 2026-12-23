@@ -133,10 +133,10 @@ def test_stale_source_warning_requires_a_current_display_commit(job):
     controller.finish(skipped, True)  # Worker finished, display skipped.
     assert controller.update_failed
     assert job.start()
-    controller.display_committed(skipped.worker)
+    controller.record_display_outcome(skipped.worker, committed=True)
     assert controller.update_failed
     current = controller.session
-    job.host.hooks["publish"] = lambda: controller.display_committed(current.worker)
+    job.host.hooks["publish"] = lambda: controller.record_display_outcome(current.worker, committed=True)
     controller.finish(current, True)
     assert not controller.update_failed
 

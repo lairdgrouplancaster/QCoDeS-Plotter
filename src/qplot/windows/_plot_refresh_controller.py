@@ -136,10 +136,10 @@ class PlotRefreshController:
     def update_failed(self) -> bool:
         return self._update is not _UpdateState.CURRENT
 
-    def display_committed(self, worker: Any) -> None:
-        """A worker finishing or a user requesting a retry is insufficient."""
+    def record_display_outcome(self, worker: Any, *, committed: bool) -> None:
+        """Read failures and cancellations permit polling until a fresh commit."""
         if self.current_worker(worker):
-            self._update = _UpdateState.CURRENT
+            self._update = _UpdateState.CURRENT if committed else _UpdateState.STALE
 
     def allows_refresh(self, *, automatic: bool) -> bool:
         """A failed job waits for an explicit retry, including a queued one."""
@@ -337,9 +337,7 @@ class PlotRefreshController:
         try:
             if self.host.can_refresh() and self.accepts(session):
                 if not finished:
-                    # Read failures allow normal polling. Consumers still
-                    # need to know that the previous display may be stale.
-                    self._update = _UpdateState.STALE
+                    self.record_display_outcome(session.worker, committed=False)
                 self.host.publish(session.worker, finished)
         except Exception as error:
             if self.accepts(session):
