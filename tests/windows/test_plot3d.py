@@ -20,6 +20,7 @@ from qplot.windows._export_paths import (
     UnsafeExportDestinationError,
     inspect_export_destination,
 )
+from qplot.windows._plot_export import capture_heatmap_csv_metadata
 from qplot.windows._plot_publication import RefreshSkipped
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from qplot.windows.plot3d import plot3d
@@ -946,7 +947,7 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     assert dict(capture.constants)["field (V)"] == 1.
     overlay = SimpleNamespace(
         axis_data=source.axis_data, data_grid=source.dataGrid, from_win=source,
-        source_axis_order=lambda: ("x", "y"),
+        csv_metadata=capture_heatmap_csv_metadata(source, ("x", "y")),
     )
     overlay_capture = frozen._capture_heatmap_csv(layer=overlay)
     np.testing.assert_array_equal(overlay_capture.grid, source.dataGrid)

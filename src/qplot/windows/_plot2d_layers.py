@@ -49,6 +49,7 @@ from ._plot_drop_axes import (
     heatmap_colour_unit_error,
     heatmap_colour_units,
 )
+from ._plot_export import HeatmapCsvMetadata, capture_heatmap_csv_metadata
 from ._plot_host import PlotHost
 from ._plot_refresh import plot_refresh_required
 from ._refresh_interval import refresh_interval_value
@@ -191,6 +192,7 @@ class HeatmapLayer:
             "y": np.asarray([], dtype=float),
         }
         self.data_grid = np.empty((0, 0), dtype=float)
+        self._csv_metadata: HeatmapCsvMetadata | None = None
         self.compatibility_error: str | None = None
 
         self.image = pg.ImageItem(axisOrder="row-major")
@@ -222,6 +224,12 @@ class HeatmapLayer:
             self.disconnect_source_updates()
             self.remove_renderers()
             raise
+
+    @property
+    def csv_metadata(self) -> HeatmapCsvMetadata:
+        if self._csv_metadata is None:
+            raise ValueError("Heatmap metadata is unavailable.")
+        return self._csv_metadata
 
     def render_items(self) -> list[Any]:
         """Return both renderers controlled by the host colour bar."""
@@ -325,6 +333,9 @@ class HeatmapLayer:
                 self._sync_parent_colorbar()
             return False
 
+        # Capture before publishing samples. The source controls and units can
+        # change again before this layer receives its next trace_updated.
+        self._csv_metadata = capture_heatmap_csv_metadata(self.from_win, axis_order)
         self.axis_data = {
             "x": np.asarray(x_data),
             "y": np.asarray(y_data),
@@ -517,6 +528,7 @@ class HeatmapLayer:
 
     def _clear_data(self) -> None:
         self.geometry = None
+        self._csv_metadata = None
         self.axis_data = {
             "x": np.asarray([], dtype=float),
             "y": np.asarray([], dtype=float),

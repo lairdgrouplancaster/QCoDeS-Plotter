@@ -262,7 +262,7 @@
   },
   "src/qplot/windows/_plot_export.py": {
     "foreign-private-access": 26,
-    "self-dict-get": 12,
+    "self-dict-get": 9,
     "self-getattr-default": 5,
     "self-hasattr": 8
   },

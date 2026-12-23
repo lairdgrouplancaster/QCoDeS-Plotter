@@ -222,32 +222,30 @@ class subplot1d(NativePlotDataItem):
         Updates the subplot line data.
 
         """
-        data = {}
-
         choose_from = self.choose_from
         if choose_from is None:
             self.setData(x=[], y=[])
             self._disconnect_pending_update()
             return
 
-        # Assign data to correct axis
-        for itr, axis in enumerate(["x", "y"]):
-            data[axis] = self.from_win.axis_data[choose_from[itr]]
-                    
-        # Updates display
-        self.setData(
-            x=data["x"], 
-            y=data["y"],
-            )
-
-        # Keep metadata with the samples we actually copied. Axis selections
-        # and operation controls can change before replacement data is ready.
+        x, y = (self.from_win.axis_data[axis] for axis in choose_from)
         source_params = getattr(self.from_win, "axis_param", {})
+        previous_params = self.axis_param
+        previous_x, _ = self.getOriginalDataset()
+        # setData emits sigPlotChanged synchronously after installing the
+        # samples. Its observers must already see the corresponding units.
         self.axis_param = {
             axis: source_params[source_axis]
             for axis, source_axis in zip(("x", "y"), choose_from, strict=True)
             if source_axis in source_params
             }
+        try:
+            self.setData(x=x, y=y)
+        except Exception:
+            # PyQtGraph may fail either before or after replacing its dataset.
+            if self.getOriginalDataset()[0] is previous_x:
+                self.axis_param = previous_params
+            raise
         sync_labels = getattr(self.parent, "_sync_trace_axis_labels", None)
         if callable(sync_labels):
             sync_labels()

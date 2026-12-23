@@ -1016,9 +1016,9 @@ class plot3d(plot2d):
             cut.close()
         return True
 
-    def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
+    def _capture_heatmap_csv(self, layer: Any = None, *, descriptive: bool = False) -> HeatmapCsv:
         if layer is not None and layer is not self:
-            return super()._capture_heatmap_csv(layer)
+            return super()._capture_heatmap_csv(layer, descriptive=descriptive)
         plane = self._planes.accepted
         if plane is None:
             raise ValueError("No slice is ready to export.")

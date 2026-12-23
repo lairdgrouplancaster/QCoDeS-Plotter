@@ -1,7 +1,7 @@
 import os
 import weakref
 from contextlib import nullcontext
-from dataclasses import replace
+from dataclasses import dataclass
 from os import path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -121,18 +121,34 @@ def _trace_header(owner: Any, trace: Any, parameter: Any, fallback: str, number:
     return f"Trace {number} · {label}" if number is not None else label
 
 
-def _describe_heatmap(snapshot: HeatmapCsv, owner: Any, layer: Any) -> HeatmapCsv:
-    if snapshot.constants:
-        # Slice exports already carry run, processing and unit columns.
-        return snapshot
-    source = owner if layer is owner else layer.from_win
-    order = ("x", "y") if layer is owner else layer.source_axis_order()
-    x, y, value = snapshot.headers
-    return replace(snapshot, headers=(
-        _quantity_header(source, source.axis_param[order[0]], x),
-        _quantity_header(source, source.axis_param[order[1]], y),
-        _quantity_header(source, source.display_param, value),
-    ))
+@dataclass(frozen=True, slots=True)
+class HeatmapCsvMetadata:
+    """The two header formats and slice provenance for one oriented grid."""
+
+    names: tuple[str, str, str]
+    descriptions: tuple[str, str, str]
+    constants: tuple[tuple[str, object], ...]
+
+
+def capture_heatmap_csv_metadata(source: Any, order: tuple[str, str]) -> HeatmapCsvMetadata:
+    parameters = getattr(source, "axis_param", None) or {}
+    x, y = (parameters.get(axis) for axis in order)
+    value = getattr(source, "display_param", getattr(source, "param", None))
+
+    def name(parameter: Any, fallback: str) -> str:
+        raw = getattr(parameter, "name", None)
+        return str(raw) if raw is not None and str(raw).strip() else fallback
+
+    names = (name(x, "x"), name(y, "y"), name(value, "value"))
+    metadata = getattr(source, "_heatmap_csv_metadata", None)
+    constants = metadata(order) if callable(metadata) else ()
+    # Slice exports already carry run, processing and unit columns.
+    descriptions = names if constants else (
+        _quantity_header(source, x, names[0]),
+        _quantity_header(source, y, names[1]),
+        _quantity_header(source, value, names[2]),
+    )
+    return HeatmapCsvMetadata(names, descriptions, constants)
 
 
 def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | TransformedCsv,
@@ -1223,7 +1239,7 @@ class PlotExportMixin(_PlotExportBase):
         return _with_cut_csv_metadata(self, items, capture)
 
 
-    def _capture_heatmap_csv(self, layer: Any = None) -> HeatmapCsv:
+    def _capture_heatmap_csv(self, layer: Any = None, *, descriptive: bool = False) -> HeatmapCsv:
         """Freeze a currently plotted grid without another source read."""
         self.require_stable_display()
         target: Any = self if layer is None else layer
@@ -1242,22 +1258,9 @@ class PlotExportMixin(_PlotExportBase):
             )
         if grid.size == 0:
             raise ValueError("The currently plotted heatmap is empty.")
-        names = self._heatmap_csv_column_names()
-        source: Any = self
-        order = ("x", "y")
-        if target is not self:
-            source = target.from_win
-            order = target.source_axis_order()
-            if order is None:
-                raise ValueError("The selected heatmap has no current coordinate mapping.")
-            parameters = source.__dict__.get("axis_param", {})
-            value = source.__dict__.get("display_param", source.__dict__.get("param"))
-            names = (self._export_parameter_name(parameters.get(order[0]), "x"),
-                     self._export_parameter_name(parameters.get(order[1]), "y"),
-                     self._export_parameter_name(value, "value"))
-        metadata = getattr(source, "_heatmap_csv_metadata", None)
-        constants = metadata(order) if callable(metadata) else ()
-        return HeatmapCsv(names, frozen_array(x), frozen_array(y), frozen_array(grid), constants)
+        metadata = capture_heatmap_csv_metadata(self, ("x", "y")) if target is self else target.csv_metadata
+        headers = metadata.descriptions if descriptive else metadata.names
+        return HeatmapCsv(headers, frozen_array(x), frozen_array(y), frozen_array(grid), metadata.constants)
 
 
     def _export_pyqtgraph_exporter(self, exporter: Any) -> bool:
@@ -1314,10 +1317,7 @@ class PlotExportMixin(_PlotExportBase):
                 if csv_exports_heatmap(self, exporter):
                     selection = selected_csv_measurements(self, exporter, validate=True)
                     layer = selection[0].item if selection else self
-                    snapshot = (self._capture_heatmap_csv() if layer is self
-                                else self._capture_heatmap_csv(layer=layer))
-                    if _descriptive_headers(exporter):
-                        snapshot = _describe_heatmap(snapshot, self, layer)
+                    snapshot = self._capture_heatmap_csv(layer, descriptive=_descriptive_headers(exporter))
                 else:
                     mode = exporter.parameters().names.get("values")
                     snapshot = self._capture_line_csv(
@@ -1383,31 +1383,6 @@ class PlotExportMixin(_PlotExportBase):
         chosen_separator = exporter.params["separator"] if separator is None else separator
         snapshot.write(staging_path, separator="\t" if chosen_separator == "tab" else ",")
         return True
-
-
-    def _heatmap_csv_column_names(self) -> tuple[str, str, str]:
-        """Return stable parameter names for heatmap coordinate/value columns."""
-        axis_param = self.__dict__.get("axis_param")
-        if not isinstance(axis_param, dict):
-            axis_param = {}
-        value_param = self.__dict__.get(
-            "display_param",
-            self.__dict__.get("param"),
-        )
-        return (
-            self._export_parameter_name(axis_param.get("x"), "x"),
-            self._export_parameter_name(axis_param.get("y"), "y"),
-            self._export_parameter_name(value_param, "value"),
-        )
-
-
-    @staticmethod
-    def _export_parameter_name(parameter: Any, fallback: str) -> str:
-        """Use a QCoDeS parameter name, with a meaningful safe fallback."""
-        name = getattr(parameter, "name", None)
-        if name is None or not str(name).strip():
-            return fallback
-        return str(name)
 
 
     def _copy_pyqtgraph_exporter(self, exporter: Any) -> bool:

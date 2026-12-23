@@ -424,6 +424,10 @@ metadata, depth navigation and coverage buffers in one record, so the
 coverage dialogue and CSV always use the same selection. During drawing,
 Qt can signal a change to the samples before the matching metadata commits.
 Line and heatmap CSV capture decline that interval and resume on commit.
+Secondary traces install their mapped parameters before signalling a sample
+change. Each secondary heatmap retains the CSV headers and slice provenance
+of its own oriented grid. Export can therefore use a displayed overlay while
+its source is loading or drawing a replacement.
 `windows/_volume_publication.py` associates the displayed
 plane with the refresh generation, worker result, geometry, projection,
 operations and depth parameter. A requested depth belongs to navigation
