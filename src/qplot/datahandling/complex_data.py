@@ -55,14 +55,34 @@ def complex_values(values, *, check=lambda: None):
     return promote_complex_samples(values, complex, check) if values.dtype.kind == "O" else values
 
 
+def _phase_degrees(values: np.ndarray) -> np.ndarray:
+    """Keep small changes near the branch cut and ignore signs of exact zeros."""
+    if contains_complex(values):
+        values = complex_values(values)
+        # Widen before atan2. Widening an already rounded complex64 angle
+        # cannot recover a small phase difference near ±180 degrees.
+        dtype = np.result_type(values.real.dtype, np.float64)
+        phase = np.asarray(np.arctan2(values.imag, values.real, dtype=dtype))
+        np.degrees(phase, out=phase)
+    else:
+        # A wholly real volume plane can contain exact integer or decimal
+        # samples. Their sign can be tested without conversion to float.
+        phase = np.empty(values.shape, dtype=float)
+    finite = numeric_isfinite(values)
+    on_axis = finite & (values.imag == 0)
+    phase[on_axis] = np.where(values.real[on_axis] < 0, 180., 0.)
+    phase[~finite] = np.nan
+    return phase
+
+
 def project_complex(values, mode):
+    if mode == "phase":
+        return _phase_degrees(np.asarray(values))
     values = complex_values(values)
     if mode == "magnitude":
         # The norm of two finite complex64 components can overflow float32.
         # Widen the calculation without changing the acquired cursor samples.
         result = np.abs(values, dtype=np.result_type(values.real.dtype, np.float64))
-    elif mode == "phase":
-        result = np.angle(values, deg=True)
     elif mode == "real":
         result = values.real.copy()
     elif mode == "imag":

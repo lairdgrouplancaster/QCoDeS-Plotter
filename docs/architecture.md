@@ -1879,8 +1879,10 @@ this result while the worker retains cancellation and progress state. Existing
 source fences and publication rollback still govern acceptance.
 
 `datahandling/complex_data.py` defines the explicit magnitude, degree-phase,
-real and imaginary projections. Line workers can instead place Re on X and Im
-on Y. Projection affects private display arrays, leaving QCoDeS cache samples
+real and imaginary projections. It computes phase in at least binary64 before
+rounding the angle and owns the real-axis and zero-amplitude conventions, even
+for wholly real planes of mixed volumes. Line workers can instead place Re on
+X and Im on Y. Projection affects private display arrays, leaving QCoDeS cache samples
 and raw exports intact. `PlotLoadResult.complex_samples` carries acquired source
 values and setpoints through the same fenced publication and rollback as the
 display arrays. Heatmap workers build a cancellable cell-to-source index off

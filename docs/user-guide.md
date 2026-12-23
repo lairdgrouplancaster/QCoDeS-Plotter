@@ -511,16 +511,23 @@ magnitude, phase, Re or Im against the setpoint, or **Im vs Re** (Re horizontal,
 Im vertical). **Higher-dimensional complex plots** select magnitude, phase, Re
 or Im for heatmaps and 3D slices, retaining their usual setpoint axes. The
 1D default is **Im vs Re** and the higher-dimensional default is **Magnitude**.
-Phase is in degrees. Applying a preference
-refreshes open plots, run-table thumbnails and the Preview pane. A small ℂ
+Phase is in degrees, without unwrapping. qPlot calculates it with at least
+double precision, including for `complex64` measurements. Exactly negative
+real values have phase +180° even if the imaginary component is −0.
+At zero amplitude phase is undefined. qPlot uses 0° as a placeholder in
+phase plots and their CSV exports. Check the magnitude before interpreting
+phase or its derivative, particularly near zeros and jumps across ±180°.
+
+Applying a preference refreshes open plots, run-table thumbnails and the
+Preview pane. A small ℂ
 badge identifies complex measurements; its tooltip names the displayed
 component. Frozen snapshots retain their captured display.
 
 For a 2D heatmap, qPlot averages the finite complex readings in each cell
 before calculating the selected component. This applies both to repeated
 coordinates and to spatial bins. For example, two equal-magnitude readings
-at +179° and −179° give a phase of 180° or −180°. When the complex mean is
-exactly zero, the phase has no physical meaning and qPlot displays 0°.
+at +179° and −179° give a phase close to ±180°. The same zero-amplitude
+convention applies when the complex mean is exactly zero.
 
 The lower-left readout retains the original complex value and recorded
 setpoints, including in Im vs Re plots. Complex readouts select a recorded
