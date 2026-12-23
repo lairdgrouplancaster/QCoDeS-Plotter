@@ -144,11 +144,15 @@ def test_cut_keeps_a_break_at_missing_cells(heatmap_cut):
 
 
 @pytest.mark.parametrize("mode", ["subsample", "mean", "peak"])
-def test_downsampling_preserves_a_single_recorded_gap(heatmap_cut, mode):
+@pytest.mark.parametrize("missing", ["x", "y"])
+def test_downsampling_preserves_a_single_recorded_gap(heatmap_cut, mode, missing):
     _, cut = heatmap_cut
     x = np.arange(12.)
     y = x.copy()
-    y[5] = np.nan
+    if missing == "x":
+        x[4] = np.nan
+    else:
+        y[5] = np.nan
     cut.line.setData(x=x, y=y)
     cut.plot.setDownsampling(ds=2, auto=False, mode=mode)
     assert len(cut.line.curve.getPath().toSubpathPolygons()) == 2

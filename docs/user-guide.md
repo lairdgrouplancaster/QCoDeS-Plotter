@@ -788,7 +788,7 @@ failed sweep can therefore appear as a blank band. Only finite readings
 contribute to an average. A cell with none stays empty unless a plot operation
 supplies a value. qPlot does not infer the coordinates of unwritten samples.
 
-When a line contains a gap, qPlot can skip subsampling to avoid drawing
+When a line contains a gap, qPlot can skip downsampling to avoid drawing
 a continuous segment across that gap. This can increase drawing time.
 
 The **Operations** derivatives for traces, grids, slices and cuts leave a
