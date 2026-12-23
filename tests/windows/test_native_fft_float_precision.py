@@ -28,7 +28,7 @@ _CASES = [
     {"x": np.arange(3), "y": np.array([2**60, -1., -2**60], dtype=float)},
     {"x": np.arange(3), "y": np.array([-1e308, 1., 1e308])},
     {"x": np.arange(3), "y": np.full(3, np.finfo(float).max)},
-    {"x": np.array([0., 1., 2., 3., 8.]), "y": np.array([-2**60, 1., 2**60, 1., 1.])},
+    {"x": np.array([0., 1.5, 3., 5.5, 8.]), "y": np.array([-2**60, 1., 2**60, 1., 1.])},
 ]
 
 
@@ -37,7 +37,7 @@ def _spectrum(x, y, subtract_mean=False):
     if x[0] > x[-1]:
         x, y = x[::-1], y[::-1]
     samples = y.astype(np.float64)
-    resample = np.any(np.abs(np.diff(x) - np.diff(x)[0]) > abs(np.diff(x)[0]) / 1000)
+    resample = not np.array_equal(x, np.linspace(x[0], x[-1], len(x)))
     shift = Fraction()
     if subtract_mean:
         exact = [Fraction(float(value)) for value in samples]

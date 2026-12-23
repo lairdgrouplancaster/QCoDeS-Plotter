@@ -531,7 +531,9 @@ convention applies when the complex mean is exactly zero.
 
 The lower-left readout retains the original complex value and recorded
 setpoints, including in Im vs Re plots. Complex readouts select a recorded
-sample even when trace snapping is turned off. Raw measurement CSV exports
+sample even when trace snapping is turned off. In an FFT plot the cursor
+reports frequency and magnitude because a bin has no individual complex
+reading. Raw measurement CSV exports
 preserve both components. Setpoint axes must remain real-valued.
 If a thumbnail is unavailable, double-click its `1D` or `2D` tile to open the
 plot; an unavailable preview does not disable plotting.
@@ -1064,6 +1066,35 @@ and mean-subtraction mappings. Disabling phase map with both FFT and `dy/dx`
 checked clears FFT and keeps `dy/dx`. If only one is checked, that transform is
 retained. These controls update all traces in the window, including traces on
 secondary axes, and the axis labels follow the displayed quantities.
+
+### Interpreting the FFT
+
+FFT uses the full trace after Operations-panel processing. The horizontal
+axis is cycles per X unit, for example Hz for seconds or cycles per volt
+for a gate sweep. For `N` samples, qPlot uses the endpoint span divided by
+`N − 1` as the spacing `h`. Bin `k` is at `k / (N h)`. The magnitude is
+the absolute Fourier coefficient divided by `N`, with no window or
+doubling. A uniformly sampled 1 V cosine exactly on an interior bin gives
+0.5 V there. A single reading gives only the zero-frequency (DC) bin.
+
+qPlot checks finite readings, strict coordinate order, local intervals and
+the displacement of each sample from its expected position. It reverses
+descending sweeps with their readings. Small floating-point rounding errors
+can pass as uniform. If the clock drifts or sample times differ beyond this
+allowance, qPlot uses **linear resampling** at `N` equally spaced positions
+between the endpoints. This appears in the magnitude axis label and the
+transformed CSV heading. On a shared axis the label indicates when only
+some traces use resampling. Mean subtraction uses the acquired mean before
+resampling, so the resampled DC need not vanish.
+
+The resampled spectrum describes the linear interpolant. Interpolation
+can reduce amplitudes and create spurious peaks, especially near the
+Nyquist frequency `1 / (2 h)`. Use well-sampled signals and check the
+original coordinates before using amplitudes quantitatively. qPlot refuses
+FFT if any interval is at most `h / 2` or at least `3 h / 2`. Such an interval
+is no closer to one expected step than to zero or two steps and can indicate
+clustering or missing readings. These checks cannot detect every missing
+sample or alias, or recover readings already omitted from a plotted trace.
 
 ## Export
 

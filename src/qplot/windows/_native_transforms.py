@@ -13,7 +13,7 @@ from qplot.tools.native_transform_math import (
     _center_object_samples,
     _FFTCoordinatesError,
     _safe_secant,
-    native_fourier_transform,
+    native_spectrum,
 )
 from qplot.tools.native_transform_math import _fft_sample_ratio as _fft_sample_ratio
 from qplot.tools.native_transform_math import (
@@ -174,8 +174,11 @@ class NativePlotDataItem(pg.PlotDataItem):
     def _fourierTransform(self, x, y, *, subtract_mean=False):
         """Share the exact native FFT arithmetic with numeric exports."""
         self._qplot_fft_error = None
+        self.opts["fftResampled"] = False
         try:
-            return native_fourier_transform(x, y, subtract_mean=subtract_mean)
+            spectrum = native_spectrum(x, y, subtract_mean=subtract_mean)
+            self.opts["fftResampled"] = spectrum.resampled
+            return spectrum.frequencies, spectrum.magnitudes
         except _FFTCoordinatesError as error:
             self._qplot_fft_error = str(error)
             return np.array([], dtype=float), np.array([], dtype=float)

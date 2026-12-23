@@ -578,7 +578,11 @@ class plotWidget(
     def _init_native_transform_labels(self):
         """Coordinate line transforms before any native curve update runs."""
         control_tips = {
-            "fftCheck": "Display the Fourier spectrum of each trace against frequency.",
+            "fftCheck": (
+                "Display |FFT| divided by the sample count against frequency. "
+                "Uneven spacing uses linear resampling, which can attenuate peaks "
+                "and introduce artefacts, especially near Nyquist. Large gaps or clusters prevent FFT."
+            ),
             "derivativeCheck": "Display the derivative of each trace with respect to its X coordinate.",
             "phasemapCheck": "Plot the derivative of each trace against its Y value.",
             "subtractMeanCheck": "Subtract each trace's mean value before displaying it.",
@@ -684,7 +688,7 @@ class plotWidget(
     def _native_fft_validation_error(self):
         for line in tuple(self.plot.items):
             if is_native_source_curve(line):
-                error = native_fft_coordinate_error(line.getOriginalDataset()[0])
+                error = native_fft_coordinate_error(*line.getOriginalDataset())
                 if error:
                     return error
         return None
@@ -701,6 +705,7 @@ class plotWidget(
             return
         if {"x", "y"}.issubset(self.__dict__.get("axis_param", {})):
             self._set_param_axis_labels()
+            self._update_coordinate_context()
         if (self._qplot_native_fft_error_text
                 and self._native_fft_validation_error()):
             # A worker's load-status message may follow the initial rollback

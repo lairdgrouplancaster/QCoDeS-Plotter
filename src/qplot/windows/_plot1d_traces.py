@@ -36,7 +36,7 @@ from ._plot_appearance import (
 from ._plot_axes import X_SIDES, Y_SIDES, transposed_sides
 from ._plot_host import PlotHost
 from ._plot_refresh import plot_refresh_required
-from ._plot_transform_labels import native_axis_quantities
+from ._plot_transform_labels import displays_spectrum, native_axis_quantities
 from ._refresh_interval import refresh_interval_value
 from ._signal_blocking import blocked_signals
 from ._subplots import subplot1d
@@ -236,12 +236,19 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
     def _average_units(self, trace: Any) -> tuple[str, str]:
         return self._trace_axis_parameter(trace, "x").unit, self._trace_axis_parameter(trace, "y").unit
 
-    def _trace_axis_parameter(self, trace: Any, display_axis: str) -> Any:
+    def _trace_axis_parameter(self, trace: Any, display_axis: str, *, shared: Sequence[Any] = ()) -> Any:
         """Describe this trace's actual native mapping of published samples."""
+        options = getattr(trace, "opts", {})
+        if displays_spectrum(options) and shared:
+            # The first trace names the axis but another spectrum on the
+            # same axis may have needed interpolation.
+            methods = {bool(line.opts.get("fftResampled")) for _, line in shared}
+            if len(methods) > 1:
+                options = {**options, "fftMixedSampling": True}
         return native_axis_quantities(
             self._trace_input_axis_parameter(trace, "x"),
             self._trace_input_axis_parameter(trace, "y"),
-            getattr(trace, "opts", {}),
+            options,
         )[display_axis]
 
     def _trace_input_axis_parameter(self, trace: Any, display_axis: str) -> Any:
@@ -314,7 +321,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             axis.setLabel(text="", units="")
         else:
             trace_key, trace = traces[0]
-            param = self._trace_axis_parameter(trace, "y")
+            param = self._trace_axis_parameter(trace, "y", shared=traces)
             label = getattr(param, "label", None) or self._trace_measurement_name(
                 trace_key,
                 trace,

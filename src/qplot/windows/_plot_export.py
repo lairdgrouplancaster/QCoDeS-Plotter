@@ -1204,11 +1204,7 @@ class PlotExportMixin(_PlotExportBase):
                     continue
                 options = dict(getattr(item, "opts", {}))
                 inputs = _trace_parameters(self, item)
-                label_options = dict(options)
-                if label_options.get("derivativeMode"):
-                    # NativePlotDataItem's secant branch resets to input X.
-                    label_options["fftMode"] = False
-                quantities = native_axis_quantities(inputs.get("x"), inputs.get("y"), label_options)
+                quantities = native_axis_quantities(inputs.get("x"), inputs.get("y"), options)
                 name = item.name() or f"trace{len(traces):04}"
                 labels = [
                     f"{name}: {quantities[axis].label or axis}"

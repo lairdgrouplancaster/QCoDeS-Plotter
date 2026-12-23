@@ -37,6 +37,12 @@ def quantity_text(parameter: object) -> str:
     return f"{label} [{unit or 'no unit recorded'}]" if label else ""
 
 
+def displays_spectrum(options: dict[str, Any]) -> bool:
+    """Phase map and derivative use the recorded samples even if FFT is checked."""
+    return bool(options.get("fftMode") and not options.get("phasemapMode")
+                and not options.get("derivativeMode"))
+
+
 def native_axis_quantities(
         x_parameter: Any, y_parameter: Any, options: dict[str, Any],
         ) -> dict[str, AxisQuantity]:
@@ -52,10 +58,13 @@ def native_axis_quantities(
     x, y = input_x, input_y
     if options.get("subtractMeanMode"):
         y = AxisQuantity(f"{y.label} - mean({y.label})", y.unit)
-    if options.get("fftMode"):
+    if displays_spectrum(options):
         x = AxisQuantity(f"Frequency of {input_x.label}", quotient_unit("", input_x.unit))
         fft_input = f"({y.label})" if options.get("subtractMeanMode") else y.label
-        y = AxisQuantity(f"FFT magnitude of {fft_input}", y.unit)
+        method = " (linear resampling)" if options.get("fftResampled") else ""
+        if options.get("fftMixedSampling"):
+            method = " (includes linear resampling)"
+        y = AxisQuantity(f"FFT magnitude of {fft_input}{method}", y.unit)
     if options.get("derivativeMode") or options.get("phasemapMode"):
         y = AxisQuantity(
             derivative_label(input_y.label, input_x.label),

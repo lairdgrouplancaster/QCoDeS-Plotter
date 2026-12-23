@@ -154,11 +154,10 @@ def test_native_fft_widens_coordinate_span_before_validation(
             if ordered_x[0] > ordered_x[-1]:
                 ordered_x, ordered_y = ordered_x[::-1], ordered_y[::-1]
             spacing = (ordered_x[-1] - ordered_x[0]) / (len(raw_x) - 1)
-            if not np.allclose(np.diff(ordered_x), np.diff(ordered_x)[0], rtol=1e-3):
-                ordered_y = np.interp(
-                    np.linspace(ordered_x[0], ordered_x[-1], len(raw_x)),
-                    ordered_x, ordered_y,
-                )
+            ordered_y = np.interp(
+                np.linspace(ordered_x[0], ordered_x[-1], len(raw_x)),
+                ordered_x, ordered_y,
+            )
             frequencies = np.fft.rfftfreq(len(raw_x), spacing)
             magnitudes = np.abs(np.fft.rfft(ordered_y) / len(raw_y))
             np.testing.assert_allclose(line.getData()[0], frequencies, rtol=1e-14)

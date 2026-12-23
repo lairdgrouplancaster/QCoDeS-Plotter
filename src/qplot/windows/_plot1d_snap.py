@@ -12,6 +12,7 @@ from ._complex_plots import set_cursor_value, show_complex_line_readout
 from ._native_averaging import visible_trace
 from ._native_transforms import NativePlotDataItem
 from ._plot_host import PlotHost
+from ._plot_transform_labels import displays_spectrum, native_axis_quantities
 from ._trace_snap_geometry import TraceSnapGeometry
 
 if TYPE_CHECKING:
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
         snap_to_trace_action: QtGui.QAction | None
         trace_label: qtw.QLabel | None
         lines: dict[Any, Any]
+        axis_param: dict[str, Any]
         pos_labels: dict[str, qtw.QLabel]
         plot: Any
         right_vb: Any
@@ -175,8 +177,7 @@ def _line_snap_data(line: object | None) -> _LineData | None:
             # Native log-X drops DC within the FFT stage. Phase map runs later
             # and replaces both coordinates with full input-derived samples,
             # so that FFT slice must not remove a valid phase-map point here.
-            if (processing["fftMode"] and not processing["phasemapMode"]
-                    and opts.get("logMode", (False, False))[0]):
+            if displays_spectrum(processing) and opts.get("logMode", (False, False))[0]:
                 raw_data = (raw_data[0][1:], raw_data[1][1:])
         view_data = tuple(np.asarray(values, dtype=float) for values in raw_data)
         log_mode = opts.get("logMode", (False, False))
@@ -404,6 +405,11 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
         except (AttributeError, RuntimeError):
             dataset = None
         run_id = getattr(dataset, "run_id", "?")
+        options = getattr(line, "opts", {})
+        if displays_spectrum(options):
+            inputs = getattr(line, "axis_param", None) or source.axis_param
+            axes = native_axis_quantities(inputs["x"], inputs["y"], options)
+            return run_id, axes["y"].label, axes["x"].label, str(getattr(source, "label", ""))
         samples = source.__dict__.get("complex_samples")
         if samples is not None and len(samples.coordinates) == 1:
             return (run_id, source.param.label or source.param.name,

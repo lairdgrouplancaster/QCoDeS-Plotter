@@ -50,10 +50,10 @@ def _spectrum(x, y, *, subtract_mean=False):
 
 
 _OPTIONS = [
-    {"x": 2.**30 + np.array([0., 1., 2., 4.]) * 2.**-22, "y": [0., 2., 4., 8.]},
-    {"x": -2.**30 + np.array([0., 1., 2., 4.]) * 2.**-22, "y": [3., 10., -2., 11.]},
-    {"x": 1e16 + np.array([0., 2., 4., 8.]), "y": [0., 2., 4., 8.]},
-    {"x": np.array([0., 2., 4., 8.]), "y": [0., 2., 4., 8.]},
+    {"x": 2.**30 + np.array([0., 2., 3., 5.]) * 2.**-22, "y": [0., 2., 4., 8.]},
+    {"x": -2.**30 + np.array([0., 2., 3., 5.]) * 2.**-22, "y": [3., 10., -2., 11.]},
+    {"x": 1e16 + np.array([0., 4., 6., 10.]), "y": [0., 2., 4., 8.]},
+    {"x": np.array([0., 4., 6., 10.]), "y": [0., 2., 4., 8.]},
     {"x": 2.**30 + np.arange(4) * 2.**-22, "y": [3., 10., -2., 11.]},
 ]
 
@@ -68,7 +68,10 @@ def test_offset_fft_primary_secondary_refresh_and_raw_csv(
     _key, secondary = merge(window, plot, other, x_axis="Top", y_axis="Right")
     assert plot.plot.ctrl.fftCheck.isChecked()
     assert_axis(plot, "bottom", "Frequency of Coordinate", "1/V")
-    assert_axis(plot, "left", "FFT magnitude of Signal", "A")
+    label = "FFT magnitude of Signal"
+    if np.ptp(np.diff(originals[0][0])) != 0:
+        label += " (linear resampling)"
+    assert_axis(plot, "left", label, "A")
     for refresh in (False, True):
         if refresh:
             plot.refreshWindow(force=True)
@@ -117,10 +120,10 @@ def test_offset_fft_center_log_phase_and_restore(fft_plots, no_callback_errors):
 
 
 @pytest.mark.parametrize("x", [
-    np.array([-1e16, 0., 1.]),
+    np.array([-1e16, 0., 8e15]),
     np.array([-1e308, 0., 1e308]),
-    np.array([0., 2., 4., 8.], dtype=np.float32),
-    np.array([2**60, 2**60 + 2, 2**60 + 4, 2**60 + 8], dtype=np.int64),
+    np.array([0., 4., 6., 10.], dtype=np.float32),
+    np.array([2**60, 2**60 + 4, 2**60 + 6, 2**60 + 10], dtype=np.int64),
 ])
 def test_fft_origin_retains_wide_and_narrow_coordinate_controls(x):
     y = np.arange(len(x), dtype=float)

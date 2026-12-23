@@ -145,7 +145,7 @@ def test_extended_interpolation_finite_opposite_extremes():
     np.testing.assert_array_equal(actual, [-extreme, -extreme / 2, 0, extreme / 2, extreme])
 
 
-@pytest.mark.parametrize("middle", [0., -5e307])
+@pytest.mark.parametrize("middle", [0., -4e307])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_extended_coordinate_rebase_keeps_wide_span_scaling(middle, reverse):
     x = np.array([-1e308, middle, 1e308], dtype=np.longdouble)
@@ -154,6 +154,6 @@ def test_extended_coordinate_rebase_keeps_wide_span_scaling(middle, reverse):
         x, y = x[::-1], y[::-1]
     item = NativePlotDataItem(x, y)
     item.setFftMode(True)
-    expected = [1., 2., 4.] if middle == 0. else [1., 8. / 3., 4.]
+    expected = [1., 2., 4.] if middle == 0. else [1., 2. + 4./7., 4.]
     np.testing.assert_allclose(item.getData()[0], [0., (1. / 1e308) / 3.], rtol=1e-14, atol=0)
     np.testing.assert_allclose(item.getData()[1], np.abs(np.fft.rfft(expected) / 3), rtol=1e-14)

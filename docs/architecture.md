@@ -660,9 +660,18 @@ sides and tooltips. The drop planner, side selectors, renderers, cursor and
 range editor share these definitions. Swapping axes transposes the assignments
 of both renderer types and the settings owned by the edit session.
 
-`tools/native_transform_math.py` owns sample differences, secants, interpolation,
-and FFT coordinate arithmetic. `windows/_native_transforms.py`
-retains the PyQtGraph item, display checks, and existing helper entry points.
+`tools/native_transform_math.py` owns sample differences, secants, interpolation
+and FFT sampling policy. Preflight, rendering, snapping and transformed CSV
+use the same finite, ordered input and interval checks. A supported interval
+must be closer to one mean step than to zero or two. This also means every
+interior reading has a non-zero interpolation weight at some uniform target.
+Local and accumulated timing errors are checked in sample units. The
+round-off allowance for constructing the endpoint grid is capped at
+`sqrt(eps) / pi` samples, limiting phase error at Nyquist to `sqrt(eps)`
+radians for binary64 epsilon `eps`. Larger deviations on supported grids
+use linear interpolation. `NativeSpectrum` records that decision alongside
+the coefficients. `windows/_native_transforms.py` keeps it with the mapped
+trace for axis and CSV labels and owns PyQtGraph display checks.
 
 `src/qplot/windows/_range_entry.py` shares the Min / Max and Centre / Span
 input selector between axis and colour-scale dialogs. It retains canonical

@@ -259,6 +259,7 @@ def test_merged_controls_secondary_axes_and_source_operations(merged_plots, cont
 
 
 @pytest.mark.parametrize("control", ["derivativeCheck", "fftCheck", "phasemapCheck"])
+@pytest.mark.parametrize("merged_plots", [[0., 1., 2., 3.], [2., 3., 4., 5.]], indirect=True)
 def test_operations_precede_native_controls_and_axis_swap(merged_plots, control):
     _window, (plot, _source, _other), x, y = merged_plots
     operation_option(plot, "dy/dx").input.setChecked(True)
@@ -278,6 +279,14 @@ def test_operations_precede_native_controls_and_axis_swap(merged_plots, control)
     raw_x, raw_y = plot.line.getOriginalDataset()
     x_param, y_param = plot.axis_param["x"], plot.axis_param["y"]
     set_controls(plot, (control,))
+    if control == "fftCheck" and x[0] == 0:
+        # The swapped [0, 1, 4, 9] sweep has a one-unit interval and a
+        # five-unit gap against a three-unit mean. Neither supports an FFT.
+        assert not plot.plot.ctrl.fftCheck.isChecked()
+        assert "gaps or clusters" in plot.plot_status.message
+        assert_display(plot.line, raw_x, raw_y)
+        assert_axis(plot, "bottom", x_param.label, x_param.unit)
+        return
     assert_display(plot.line, *expected_mapping(raw_x, raw_y, (control,)))
     if control == "phasemapCheck":
         assert_axis(plot, "bottom", y_param.label, y_param.unit)
