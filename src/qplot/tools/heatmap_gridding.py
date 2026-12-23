@@ -50,6 +50,7 @@ from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.finite_means import FiniteBinMeans
 from qplot.tools.heatmap_geometry import (
     MAX_AGGREGATED_HEATMAP_CELLS,
+    MAX_PLANNED_AXIS_VALUES,
     NO_SPATIAL_EDGES,
     AxisGeometry,
     SpatialBins,
@@ -82,7 +83,6 @@ class HeatmapGrid:
 
 
 # Crossing a reader threshold must not change which setpoints are merged.
-MAX_PLANNED_AXIS_VALUES = 262_144
 MAX_PLANNED_GROUPS = 1_024
 PLANNED_GROUP_SQL_LIMIT_REASON = "too many planned setpoints for a bounded grouping query"
 

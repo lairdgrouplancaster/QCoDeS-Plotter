@@ -184,7 +184,11 @@ def test_rejected_grouping_keeps_spatial_means(tmp_path, monkeypatch, reason):
     distinct = [sql for sql in queries if sql.startswith("SELECT DISTINCT")]
     assert len(distinct) == (0 if reason == "distinct" else 2)
     assert all(sql.endswith("LIMIT 262145") for sql in distinct)
-    assert not any("CASE WHEN" in sql and "x_group" in sql for sql in queries)
+    # Spatial splits use the same SQL tree but own a boundary on its
+    # right (>=), unlike planned groups (>). Larger trees stream instead.
+    splits = [sql for sql in queries if "CASE WHEN" in sql and "x_group" in sql]
+    assert bool(splits) == (reason != "case")
+    assert all(" >= " in sql and " > " not in sql for sql in splits)
 
 
 def test_oversized_axis_reduces_whole_groups_to_pixels(tmp_path, monkeypatch):

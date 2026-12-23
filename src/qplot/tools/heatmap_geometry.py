@@ -20,6 +20,7 @@ _DEFAULT_SINGLETON_SPAN = 1.0
 DEFAULT_SINGLETON_SPANS = (_DEFAULT_SINGLETON_SPAN, _DEFAULT_SINGLETON_SPAN)
 _DEFAULT_UNIFORM_REL_TOL = 1e-9
 MAX_AGGREGATED_HEATMAP_CELLS = 2_000_000
+MAX_PLANNED_AXIS_VALUES = 262_144
 
 
 class HeatmapPrecisionError(ValueError):
@@ -135,6 +136,16 @@ def _upper_midpoint(left: float, right: float) -> float:
     return middle
 
 
+def _pitch_count(source_count: int) -> int:
+    """Use the same nominal pitch when only a lower bound fits in a reader.
+
+    Beyond the common distinct-coordinate budget, all routes know at
+    least one more coordinate exists. This bounds the exterior padding
+    without changing recorded counts or claiming an exact source pitch.
+    """
+    return min(source_count, MAX_PLANNED_AXIS_VALUES + 1)
+
+
 def spatial_axis_bins(
     lower: float, upper: float, source_count: int, bin_count: int, *,
     check_cancelled: Callable[[], None] | None = None,
@@ -150,7 +161,7 @@ def spatial_axis_bins(
         return SpatialBins(np.empty(0), np.empty(0))
     if source_count <= 1 or lower == upper:
         return SpatialBins(np.array([lower], dtype=float), np.empty(0))
-    n, k = int(source_count), max(1, int(bin_count))
+    n, k = _pitch_count(int(source_count)), max(1, int(bin_count))
     lo, d1 = float(lower).as_integer_ratio()
     hi, d2 = float(upper).as_integer_ratio()
     # Binary64 denominators are powers of two. Use a shared unit, then
@@ -179,7 +190,7 @@ def spatial_axis_bins(
 def spatial_singleton_width(lower, upper, count):
     """Extend the interval by half a nominal source step at each end."""
     span = float(upper) - float(lower)
-    return span + span / (count - 1)
+    return span + span / (_pitch_count(count) - 1)
 
 
 def spatial_singleton_spans(axes, source_counts, bounds) -> tuple[float, float]:

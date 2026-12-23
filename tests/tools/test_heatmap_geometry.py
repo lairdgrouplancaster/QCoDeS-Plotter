@@ -239,3 +239,14 @@ def test_subnormal_midpoint_has_a_single_right_owner():
     axis = AxisGeometry([3 * unit, 11 * unit])
     assert axis.edges[1] == 7 * unit
     assert axis.index_at(7 * unit) == 1
+
+
+def test_same_spatial_pitch_above_the_distinct_coordinate_budget():
+    # The bounded reader knows only that this axis exceeds its capacity.
+    # An exact SQL count must give the same grid at the same resolution.
+    full = spatial_axis_bins(0., 262156., 262157, 4)
+    saturated = spatial_axis_bins(0., 262156., 262145, 4)
+    near = math.nextafter(65538.75, -math.inf)
+    assert full.index(near) == saturated.index(near) == 1
+    np.testing.assert_array_equal(full.edges, saturated.edges)
+    np.testing.assert_array_equal(full.centres, saturated.centres)

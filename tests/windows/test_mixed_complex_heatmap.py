@@ -13,10 +13,9 @@ from tests.support.windows.plot_csv_precision import (
 from tests.support.windows.plot_integration import wait_for
 
 
-def test_hover_preserves_both_adjacent_interior_setpoints(tmp_path, monkeypatch):
-    # The two middle setpoints differ by one binary64 step. Their midpoint
-    # rounds down to the first, but both cells have clearly distinct interiors.
-    first, second = 0.7, 7 * 0.1
+def test_hover_preserves_both_separable_interior_setpoints(tmp_path, monkeypatch):
+    # Four steps leave a representable midpoint separate from both centres.
+    first, second = 0.7, 0.7 + 4 * np.spacing(0.7)
     x, y = np.meshgrid([0.2, first, second, 1.3], [-1., 3.])
     signal = np.array([[3+4j, 5-12j, 8+15j, 7-24j], [5j, -13j, -17j, 25j]])
     records = [{"x": x, "slow": y, "signal": signal}]
@@ -73,3 +72,12 @@ def test_variable_arrays_keep_magnitude_readouts_statistics_and_exports(tmp_path
         with target.open(newline="", encoding="utf-8") as source:
             raw = [(float(r["x"]), float(r["slow"]), complex(r["signal"])) for r in csv.DictReader(source)]
         assert raw == list(zip(x.ravel(), y.ravel(), signal.ravel(), strict=True))
+
+
+def test_unseparable_complex_centres_cannot_select_a_neighbour(tmp_path, monkeypatch):
+    x, y = np.meshgrid([0.2, 0.7, 7 * 0.1, 1.3], [-1., 3.])
+    values = np.array([[3+4j, 5-12j, 8+15j, 7-24j], [5j, -13j, -17j, 25j]])
+    with array_plot(tmp_path, monkeypatch, [{"x": x, "slow": y, "signal": values}], heatmap=True) as (_, plot):
+        assert "display precision" in plot.plot_state_overlay.detail_label.text()
+        assert plot.heatmap_sample_at(0.7, -1.) is None
+        assert not plot.image.isVisible() and not plot.heatmap_mesh.isVisible()

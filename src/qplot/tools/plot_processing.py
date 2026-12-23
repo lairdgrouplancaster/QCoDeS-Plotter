@@ -468,7 +468,15 @@ class PlotProcessor:
             # its width from. Use the requested footprint in the same units.
             def detail_width(axis, values, original):
                 limits = axis_bounds(self.heatmap_axis_ranges, axis)
-                return limits[1] - limits[0] if limits and values.size == 1 else original
+                if not limits or values.size != 1:
+                    return original
+                span = limits[1] - limits[0]
+                # Isolated detail cells have no measured pitch. A crop
+                # can narrow their nominal footprint but cannot justify
+                # inflating it. Never install an unrepresentable inverse.
+                if not np.isfinite(1. / span):
+                    return original
+                return min(original, span)
 
             self.heatmap_singleton_spans = (
                 detail_width("x", x_data, self.heatmap_singleton_spans[0]),
