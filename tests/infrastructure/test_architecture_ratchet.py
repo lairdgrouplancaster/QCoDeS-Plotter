@@ -56,6 +56,8 @@ def run(root, *args):
     "source,owner",
     [
         ("self._plot_item_order = ()", "_mixed_plots"),
+        ("class OtherMixin: _plot_item_order = ()", "_mixed_plots"),
+        ("class Host: _plot_refresh_controller: object = None", "_plot_refresh"),
         ("self._trace_controls.clear()", "_plot1d_traces"),
         ("state.get('_heatmap_renderer_viewboxes')", "_plot2d_layers"),
         ("self.__dict__['_plot_publication_owner']", "_plot_refresh"),
@@ -1073,6 +1075,10 @@ def test_production_access_cannot_spend_an_existing_allowance_on_another_target(
     before = "other._old; getattr(self, '_x', 0); OneMixin.display(self); self.__dict__.get('_x')"
     errors = new_private_accesses(WINDOW, before, replacement)
     assert len(errors) == 1 and f"{WINDOW}:1" in errors[0]
+
+
+def test_private_import_cannot_be_exchanged_for_another():
+    assert new_private_accesses(WINDOW, "from qplot.tools import _old", "from qplot.tools import _new")
 
 
 def test_private_access_comparison_ignores_line_moves_and_own_or_library_members():

@@ -343,7 +343,8 @@ so clear counted patterns before renaming a file. The check also rejects any imp
 The same check reserves the small set of fields in `PLOT_STATE_OWNERS` for
 their defining modules. This catches a mixin using the same `self` to read or
 write another mixin's plot order, renderer registries or refresh owners. It
-checks attribute names and exact string literals, including dictionary keys.
+checks attribute names, assignment targets (including class defaults) and
+exact string literals, including dictionary keys.
 It does not resolve computed names or aliases of the underlying objects.
 
 The import rule covers literal `__import__` and `importlib.import_module` calls,
@@ -364,7 +365,7 @@ An argument with the same name shadows the enclosing alias.
 Use the same command locally before review.
 
 For application code the same comparison also checks the receiver and member
-of each counted private access, the target of explicit class dispatch and
+of each counted private access, private imports across packages, explicit class dispatch and
 the key of defensive lookups on `self`. Moving these operations within their
 file preserves their count. Replacing a private read with another, including
 a call to `getattr`, fails even when the file total falls. Test observations

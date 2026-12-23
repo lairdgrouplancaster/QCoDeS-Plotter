@@ -316,13 +316,19 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
     }
 
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute | ast.Constant):
-            name = node.attr if isinstance(node, ast.Attribute) else node.value
-            owner = PLOT_STATE_OWNERS.get(name)
-            if owner is not None and current != owner:
-                report.layering.append(
-                    f"{relative_path}:{node.lineno}: {name} belongs to {owner}"
-                )
+        name = None
+        if isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, ast.Constant):
+            name = node.value
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            # Includes annotated and unannotated class defaults in a mixin.
+            name = node.id
+        owner = PLOT_STATE_OWNERS.get(name)
+        if owner is not None and current != owner:
+            report.layering.append(
+                f"{relative_path}:{node.lineno}: {name} belongs to {owner}"
+            )
         if isinstance(node, ast.Attribute):
             if id(node) in dispatched:
                 report.record_access("explicit-class-dispatch", node, ast.unparse(node))
@@ -391,7 +397,7 @@ def _count_import(target, node, source_package, report, relative_path) -> None:
             f"{target}"
         )
     if target_package != source_package and any(map(_is_private, parts[1:])):
-        report.counts["cross-package-private-import"] += 1
+        report.record_access("cross-package-private-import", node, target)
 
 
 # Test metrics. A test, or a double's own class, may use its own private state
