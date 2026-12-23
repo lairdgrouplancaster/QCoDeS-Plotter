@@ -1,6 +1,7 @@
 """FFT timing semantics in Qt, cursor snapping and exported spectra."""
 
 import csv
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -77,6 +78,11 @@ def test_mixed_clock_axis_discloses_resampling_until_trace_is_removed(fft_plots,
     assert_axis(plot, "left", "FFT magnitude of Signal", "A")
     key, _ = merge(window, plot, other, y_axis="Left")
     assert "linear resampling" in plot.plot.getAxis("left").labelText
+    original = plot.trace_style(key)
+    plot.set_trace_style(key, replace(original, opacity=0.))
+    assert_axis(plot, "left", "FFT magnitude of Signal", "A")
+    plot.set_trace_style(key, original)
+    assert "linear resampling" in plot.plot.getAxis("left").labelText
     plot.remove_line(other.label, trace_key=key)
     assert_axis(plot, "left", "FFT magnitude of Signal", "A")
 
@@ -94,3 +100,55 @@ def test_complex_fft_readout_identifies_the_bin_instead_of_a_source_sample(compl
     set_sample_range(owner, x, y, 0, 2)
     assert_snap(plot, owner, next(iter(plot.lines)), x, y, x, y, 1)
     assert "FFT magnitude of Re(S11) vs Frequency of frequency" in plot.trace_label.text()
+
+
+@pytest.mark.parametrize("fft_plots", [dict(x=np.arange(16.), y=np.arange(16.),
+                                           other_x_unit="ms", other_unit="nA")], indirect=True)
+@pytest.mark.parametrize("hidden", [dict(visible=False), dict(opacity=0.)])
+def test_visible_spectrum_identifies_both_its_own_units(fft_plots, no_callback_errors, hidden):
+    window, (plot, other), _, _ = fft_plots
+    click_control(plot, "fftCheck")
+    merge(window, plot, other, x_axis="Bottom", y_axis="Left")
+    for side, units in (("left", ("(A)", "(nA)")), ("bottom", ("(1/V)", "(1/ms)"))):
+        assert all(unit in plot.plot.getAxis(side).labelText for unit in units)
+    plot.set_trace_style(plot.label, replace(plot.trace_style(plot.label), **hidden))
+    assert_axis(plot, "bottom", "Frequency of Coordinate", "1/ms")
+    assert_axis(plot, "left", "FFT magnitude of Signal", "nA")
+
+
+@pytest.mark.parametrize("fft_plots", [
+    dict(x=np.arange(16.), y=np.arange(16.), other_x=np.arange(16.), other_x_unit="ms"),
+], indirect=True)
+@pytest.mark.parametrize("transformed", [False, True])
+def test_shared_csv_requires_matching_axis_units(fft_plots, tmp_path, transformed, no_callback_errors):
+    window, (plot, other), _, _ = fft_plots
+    merge(window, plot, other, x_axis="Top", y_axis="Left")
+    click_control(plot, "fftCheck")
+    exporter = CSVExporter(plot.plot)
+    exporter.params["columnMode"] = "(x,y,y,y) for all plots"
+    path = tmp_path / "units.csv"
+    with pytest.raises(ValueError, match="units.*per plot"):
+        plot._capture_line_csv(exporter, transformed=transformed).write(path)
+    assert not path.exists()
+    exporter.params["columnMode"] = "(x,y) per plot"
+    plot._capture_line_csv(exporter, transformed=transformed).write(path)
+    with path.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.reader(stream))
+    assert len(rows[0]) == 4
+    assert len(rows) == (10 if transformed else 17)
+
+
+@pytest.mark.parametrize("fft_plots", [dict(x=np.arange(64.), y=np.arange(64.)**2)], indirect=True)
+def test_transform_change_retires_the_previous_cursor_sample(fft_plots, no_callback_errors):
+    _, (plot, _), x, y = fft_plots
+    plot.snap_to_trace_action.setChecked(True)
+    owner = plot.line.getViewBox()
+    set_sample_range(owner, x, y, 20, 28)
+    assert_snap(plot, owner, plot.label, x, y, x, y, 24)
+    click_control(plot, "fftCheck")
+    assert "FFT magnitude of Signal" in plot.trace_label.text()
+    for role in ("index", "x", "y"):
+        assert not plot.pos_labels[role].text().strip()
+    assert plot.snap_marker.scene() is None
+    click_control(plot, "derivativeCheck")
+    assert "d(Signal)/d(Coordinate) vs Coordinate" in plot.trace_label.text()

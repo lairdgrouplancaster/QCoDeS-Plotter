@@ -3,8 +3,9 @@
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pyqtgraph as pg
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from qplot.tools.plot_csv import TransformedTrace
 from qplot.tools.trace_average import physical_average
@@ -13,13 +14,33 @@ from ._native_transforms import NativePlotDataItem
 from ._plot_transform_labels import displays_spectrum
 
 
+def draws_pen(value: Any) -> bool:
+    if value is None:
+        return False
+    pen = value if isinstance(value, QtGui.QPen) else pg.mkPen(value)
+    return pen.style() != QtCore.Qt.PenStyle.NoPen and pen.color().alpha() > 0
+
+
 def visible_trace(curve: pg.PlotDataItem) -> bool:
     """Use the same drawn contributors for figures, annotation and means."""
+    if not isinstance(curve, pg.PlotDataItem):
+        # Standalone plugin curves need not implement Qt graphics effects.
+        visible = getattr(curve, "isVisible", None)
+        return bool(visible()) if callable(visible) else True
+    if not curve.isVisible() or curve.effectiveOpacity() <= 0:
+        return False
     effect = curve.graphicsEffect()
-    return bool(curve.isVisible() and curve.effectiveOpacity() > 0
-                and (curve.opts["pen"] is not None or curve.opts["symbol"] is not None)
-                and not (isinstance(effect, QtWidgets.QGraphicsOpacityEffect)
-                         and effect.isEnabled() and effect.opacity() == 0))
+    if isinstance(effect, QtWidgets.QGraphicsOpacityEffect) and effect.isEnabled() and effect.opacity() == 0:
+        return False
+    options = curve.opts
+    # PyQtGraph represents a disabled line by a QPen with style NoPen.
+    if draws_pen(options["pen"]):
+        return True
+    if options["symbol"] is None or not np.any(np.asarray(options["symbolSize"]) > 0):
+        return False
+    brush = pg.mkBrush(options["symbolBrush"])
+    return (draws_pen(options["symbolPen"]) or
+            (brush.style() != QtCore.Qt.BrushStyle.NoBrush and brush.color().alpha() > 0))
 
 
 class _AveragePlotDataItem(NativePlotDataItem):
@@ -35,6 +56,7 @@ class NativePlotItem(pg.PlotItem):
     """Group measured traces, then publish each physical mean as one result."""
 
     averageChanged = QtCore.pyqtSignal()
+    sourceVisibilityChanged = QtCore.pyqtSignal()
     average_units: Callable[[Any], tuple[str, str]] = staticmethod(lambda _: ("", ""))
     average_error: str = ""
     _qplot_recomputing_averages = False
@@ -58,8 +80,8 @@ class NativePlotItem(pg.PlotItem):
                 self._skipped.add(item)
             super().addItem(item, *args, **kwargs)
             item.sigPlotChanged.connect(self.recomputeAverages)
-            item.visibleChanged.connect(self.refresh_contributors)
-            item.opacityChanged.connect(self.refresh_contributors)
+            item.visibleChanged.connect(self._visibility_changed)
+            item.opacityChanged.connect(self._visibility_changed)
             display_changed = getattr(item, "sigDisplayChanged", None)
             if display_changed is not None:
                 display_changed.connect(self._queue_view_averages)
@@ -71,8 +93,8 @@ class NativePlotItem(pg.PlotItem):
         if source:
             self._skipped.discard(item)
             item.sigPlotChanged.disconnect(self.recomputeAverages)
-            item.visibleChanged.disconnect(self.refresh_contributors)
-            item.opacityChanged.disconnect(self.refresh_contributors)
+            item.visibleChanged.disconnect(self._visibility_changed)
+            item.opacityChanged.disconnect(self._visibility_changed)
             display_changed = getattr(item, "sigDisplayChanged", None)
             if display_changed is not None:
                 display_changed.disconnect(self._queue_view_averages)
@@ -92,6 +114,10 @@ class NativePlotItem(pg.PlotItem):
             self._qplot_recomputing_averages = recomputing
         self._qplot_average_display_sources = ()
         self._qplot_average_refresh_timer.stop()
+
+    def _visibility_changed(self) -> None:
+        self.sourceVisibilityChanged.emit()
+        self.refresh_contributors()
 
     def refresh_contributors(self) -> None:
         """Refresh contributors after changing visibility, style or axis assignments."""

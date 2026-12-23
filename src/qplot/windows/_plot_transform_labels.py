@@ -4,6 +4,7 @@ Input parameters describe samples after qPlot operations. These immutable
 descriptions never replace measurement or operation metadata.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +15,19 @@ from qplot.tools.operation_registry import derivative_label, quotient_unit
 class AxisQuantity:
     label: str
     unit: str
+
+    @classmethod
+    def shared(cls, quantities: Sequence["AxisQuantity"], *, combine_labels: bool = False) -> "AxisQuantity":
+        """Never attach a single unit to a shared scale with unlike units."""
+        if not quantities:
+            return cls("", "")
+        if len({item.unit for item in quantities}) > 1:
+            return cls(", ".join(dict.fromkeys(
+                f"{item.label} ({item.unit or 'unitless'})" for item in quantities
+            )), "")
+        if combine_labels:
+            return cls(", ".join(dict.fromkeys(item.label for item in quantities)), quantities[0].unit)
+        return quantities[0]
 
     @classmethod
     def from_parameter(cls, parameter: Any) -> "AxisQuantity":

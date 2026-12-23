@@ -855,16 +855,19 @@ def test_appearance_warns_for_forced_axes_and_updates_after_reorder(mixed_plot, 
     item = _axis_warning_item(dialog, "trace", key)
     assert not item.icon().isNull()
     assert "t (m)" in item.toolTip() and "x (V)" in item.toolTip()
-    # Trace-primary labels follow the first trace assigned to each side.
+    # Warning priority follows the first trace. A shared axis names both units.
     if target.operation_kind == "plot1d":
         dialog._move_rows_to_position([0], 0)
         assert _axis_warning_item(dialog, "trace", key).icon().isNull()
         assert not _axis_warning_item(dialog, "trace", target.label).icon().isNull()
-        assert target.plot.getAxis("bottom").labelUnits == "m"
+        axis = target.plot.getAxis("bottom")
+        assert not axis.labelUnits
+        assert axis.labelText.index("(m)") < axis.labelText.index("(V)")
         dialog._move_rows_to_position([0], dialog.table.rowCount())
         assert not _axis_warning_item(dialog, "trace", key).icon().isNull()
         assert _axis_warning_item(dialog, "trace", target.label).icon().isNull()
-        assert target.plot.getAxis("bottom").labelUnits == "V"
+        assert not axis.labelUnits
+        assert axis.labelText.index("(V)") < axis.labelText.index("(m)")
 
 
 def test_appearance_warns_for_colorscale_even_on_spare_axes(mixed_plot, monkeypatch):

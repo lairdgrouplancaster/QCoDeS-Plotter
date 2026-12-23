@@ -654,6 +654,13 @@ class plotWidget(
             self.plot.recomputeAverages()
         finally:
             self._qplot_native_transform_update = False
+        # Readout fields intentionally persist when the mouse leaves. They
+        # cease to describe the data once a different mapping is selected.
+        if "pos_labels" in self.__dict__:
+            self._clear_cursor_hover()
+            for label in self.pos_labels.values():
+                label.clear()
+            self.__dict__.pop("_cursor_values", None)
         self._native_transform_labels_changed()
         if error:
             self._qplot_native_fft_error_text = error

@@ -428,12 +428,12 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self._sync_unused_plot_axes()
             self._refresh_appearance_axis_warnings()
             return
-        parameters: dict[str, Any] = {}
-        for side, _identity, parameter in plot_axis_entries(self):
-            parameters.setdefault(side, parameter)
+        parameters: dict[str, list[AxisQuantity]] = {}
+        for side, _identity, parameter in plot_axis_entries(self, visible_only=True):
+            parameters.setdefault(side, []).append(AxisQuantity.from_parameter(parameter))
         for spec in AXIS_SPECS:
             side = spec.assignment_side
-            parameter = parameters.get(side)
+            parameter = AxisQuantity.shared(parameters.get(side, []))
             axis = plot.getAxis(side.lower())
             axis.setStyle(showValues=side in parameters)
             label = getattr(parameter, "label", None) or getattr(parameter, "name", "")
@@ -546,16 +546,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
                 quantities.append(AxisQuantity.from_parameter(primary))
             else:
                 quantities.append(layer.csv_metadata.quantity)
-        if not quantities:
-            return AxisQuantity("", "")
-        if len({item.unit for item in quantities}) > 1:
-            # The user approved a mixed-unit overlay. Never present one
-            # layer's unit as applying to the other layers.
-            return AxisQuantity(", ".join(dict.fromkeys(
-                f"{item.label} ({item.unit or 'unitless'})" for item in quantities
-            )), "")
-        labels = dict.fromkeys(quantity.label for quantity in quantities)
-        return AxisQuantity(", ".join(labels), quantities[0].unit)
+        return AxisQuantity.shared(quantities, combine_labels=True)
 
     def _sync_heatmap_colorbar_items(self, *, rescale=False):
         line_host = self.operation_kind == "plot1d"

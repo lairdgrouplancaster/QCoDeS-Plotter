@@ -225,7 +225,9 @@ def test_phase_average_is_excluded_from_fft_coordinate_validation(fft_plots, no_
 
 @pytest.mark.parametrize("fft_plots", [dict(x=X, y=Y, other_x=X[::-1], other_y=3 * Y[::-1])],
                          indirect=True)
-@pytest.mark.parametrize("hidden", [dict(visible=False), dict(opacity=0.)])
+@pytest.mark.parametrize("hidden", [
+    dict(visible=False), dict(opacity=0.), dict(line_enabled=False, markers_enabled=False),
+])
 def test_average_uses_visible_physical_samples_before_log(fft_plots, no_callback_errors, hidden):
     window, (host, source), x, y = fft_plots
     key, _ = merge(window, host, source, x_axis="Bottom", y_axis="Left")

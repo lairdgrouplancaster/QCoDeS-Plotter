@@ -41,7 +41,9 @@ def fft_plots(tmp_path, monkeypatch, request):
         for index, (x, y) in enumerate(traces):
             measurement = Measurement(exp=experiment)
             paramtype = "numeric" if scalar else "array"
-            measurement.register_custom_parameter("x", paramtype=paramtype, label="Coordinate", unit="V")
+            measurement.register_custom_parameter(
+                "x", paramtype=paramtype, label="Coordinate", unit=options.get("other_x_unit", "V") if index else "V",
+            )
             if heatmap:
                 measurement.register_custom_parameter("slow", paramtype="array")
             measurement.register_custom_parameter(
