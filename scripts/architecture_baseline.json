@@ -106,9 +106,6 @@
   "src/qplot/windows/_auto_plot.py": {
     "foreign-private-access": 2
   },
-  "src/qplot/windows/_axis_edit_session.py": {
-    "foreign-private-access": 4
-  },
   "src/qplot/windows/_axis_ticks.py": {
     "foreign-private-access": 7
   },
@@ -167,13 +164,11 @@
     "self-hasattr": 1
   },
   "src/qplot/windows/_mixed_appearance.py": {
-    "foreign-private-access": 17,
+    "foreign-private-access": 14,
     "self-dict-get": 3
   },
   "src/qplot/windows/_mixed_plots.py": {
-    "explicit-class-dispatch": 7,
-    "foreign-private-access": 2,
-    "self-dict-get": 25,
+    "self-dict-get": 22,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_native_averaging.py": {
@@ -191,10 +186,9 @@
     "self-getattr-default": 1
   },
   "src/qplot/windows/_plot1d_traces.py": {
-    "foreign-private-access": 18,
-    "manual-signal-blocking": 5,
-    "self-dict-get": 54,
-    "self-getattr-default": 24
+    "foreign-private-access": 17,
+    "self-dict-get": 42,
+    "self-getattr-default": 19
   },
   "src/qplot/windows/_plot2d_colorbar.py": {
     "foreign-private-access": 36,
@@ -207,10 +201,9 @@
     "self-getattr-default": 7
   },
   "src/qplot/windows/_plot2d_layers.py": {
-    "foreign-private-access": 32,
-    "manual-signal-blocking": 4,
-    "self-dict-get": 86,
-    "self-getattr-default": 16
+    "foreign-private-access": 30,
+    "self-dict-get": 67,
+    "self-getattr-default": 14
   },
   "src/qplot/windows/_plot2d_sweeps.py": {
     "foreign-private-access": 4,
@@ -220,9 +213,8 @@
   "src/qplot/windows/_plotWin.py": {
     "cross-package-private-import": 3,
     "foreign-private-access": 4,
-    "manual-signal-blocking": 1,
-    "self-dict-get": 25,
-    "self-getattr-default": 32,
+    "self-dict-get": 20,
+    "self-getattr-default": 26,
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
@@ -237,9 +229,9 @@
     "foreign-private-access": 8
   },
   "src/qplot/windows/_plot_axis_scaling.py": {
-    "foreign-private-access": 32,
-    "manual-signal-blocking": 2,
-    "self-dict-get": 70,
+    "foreign-private-access": 15,
+    "manual-signal-blocking": 1,
+    "self-dict-get": 20,
     "self-getattr-default": 4
   },
   "src/qplot/windows/_plot_chrome.py": {
@@ -282,7 +274,7 @@
     "foreign-private-access": 13
   },
   "src/qplot/windows/_plot_source_promotion.py": {
-    "foreign-private-access": 11
+    "foreign-private-access": 10
   },
   "src/qplot/windows/_plot_tiling.py": {
     "foreign-private-access": 6
@@ -319,7 +311,6 @@
     "foreign-private-access": 7
   },
   "src/qplot/windows/_subplots/subplot2d.py": {
-    "explicit-class-dispatch": 1,
     "foreign-private-access": 2,
     "self-dict-get": 17,
     "self-getattr-default": 3
@@ -368,11 +359,9 @@
     "self-hasattr": 3
   },
   "src/qplot/windows/plot1d.py": {
-    "explicit-class-dispatch": 1,
     "self-dict-get": 7
   },
   "src/qplot/windows/plot2d.py": {
-    "explicit-class-dispatch": 2,
     "foreign-private-access": 3,
     "self-dict-get": 30,
     "self-getattr-default": 6,
@@ -633,9 +622,6 @@
   "tests/windows/test_export_paths.py": {
     "test-private-monkeypatch": 1
   },
-  "tests/windows/test_filtered_axis_autoscale.py": {
-    "test-private-write": 5
-  },
   "tests/windows/test_generation_startup.py": {
     "test-private-monkeypatch": 1
   },
@@ -707,13 +693,13 @@
   },
   "tests/windows/test_plot1d.py": {
     "test-private-monkeypatch": 2,
-    "test-private-write": 52
+    "test-private-write": 39
   },
   "tests/windows/test_plot2d.py": {
     "test-private-write": 62
   },
   "tests/windows/test_plot2d_layers.py": {
-    "test-private-write": 6
+    "test-private-write": 5
   },
   "tests/windows/test_plot3d.py": {
     "test-private-monkeypatch": 2,

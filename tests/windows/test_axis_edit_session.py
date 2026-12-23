@@ -38,10 +38,10 @@ class _Plot:
         self.axes = settings
         self.restored = []
 
-    def _capture_axis_settings(self, side):
+    def capture_axis_settings(self, side):
         return self.axes[side]
 
-    def _restore_axis_settings(self, side, settings, *, clear_draft=True):
+    def restore_axis_settings(self, side, settings, *, clear_draft=True):
         self.axes[side] = settings
         self.restored.append((side, clear_draft))
 
@@ -144,13 +144,13 @@ def test_cancel_after_peer_edit_and_move_to_unused_axis(merged_plots, qapplicati
     editor = first._plot_appearance_dialog
     editor.show_page("Datasets")
     editor.x_axis.setCurrentText("Top")
-    assert first._axis_scale_axis_is_used("x2")
+    assert first.uses_axis("x2")
     first.open_axis_scale_dialog("x2")
     first._axis_scale_controls["x2"].invertCheck.click()
     editor.reject()
     qapplication.processEvents()
-    assert not first._axis_scale_axis_is_used("x2")
-    assert not first._capture_axis_settings("x2").inverted
+    assert not first.uses_axis("x2")
+    assert not first.capture_axis_settings("x2").inverted
     for plot in plots:
         assert plot.vb.viewRange()[0] == pytest.approx([1, 23])
 

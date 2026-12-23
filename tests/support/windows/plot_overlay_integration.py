@@ -89,8 +89,8 @@ def _drag_in_view(window, start, end, modifiers, viewbox=None, *, button=QtCore.
 
 
 def _assign_trace_axes(window, key, x_axis, y_axis):
-    style = window._trace_styles[key]
+    style = window.trace_style(key)
     style.x_axis, style.y_axis = x_axis, y_axis
-    window._apply_trace_style(key, window.lines[key])
+    window.set_trace_style(key, style)
     qtw.QApplication.processEvents()
-    return window._trace_axis_viewbox(style)
+    return window.axis_pair_viewbox(x_axis, y_axis)

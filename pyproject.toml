@@ -269,6 +269,8 @@ files = [
     "src/qplot/windows/_plot_data_viewbox.py",
     "src/qplot/windows/_native_averaging.py",
     "src/qplot/windows/_native_transforms.py",
+    "src/qplot/windows/_display_precision.py",
+    "src/qplot/windows/_plotWin.py",
     "src/qplot/windows/_plot1d_snap.py",
     "src/qplot/windows/_plot1d_traces.py",
     "src/qplot/windows/_plot2d_colorbar.py",
@@ -276,6 +278,7 @@ files = [
     "src/qplot/windows/_plot2d_layers.py",
     "src/qplot/windows/_plot2d_sweeps.py",
     "src/qplot/windows/_axis_edit_session.py",
+    "src/qplot/windows/_plot_axes.py",
     "src/qplot/windows/_plot_axis_scaling.py",
     "src/qplot/windows/_axis_ticks.py",
     "src/qplot/windows/_range_controls.py",
@@ -400,10 +403,8 @@ disable_error_code = ["method-assign"]
 "src/qplot/windows/_csv_filenames.py" = "CSV naming consumes loosely typed dataset metadata; define its metadata input contract."
 "src/qplot/windows/_database_export.py" = "Export UI needs a typed host coordinated with database export worker contracts."
 "src/qplot/windows/_dataset_statistics.py" = "Statistics UI consumes heterogeneous worker results; type the statistics payload and host together."
-"src/qplot/windows/_display_precision.py" = "Precision mixin requires typed plot-axis and settings attributes on its host."
 "src/qplot/windows/_drawing_controls.py" = "Drawing controls need a typed host for dynamically composed Qt controls."
 "src/qplot/windows/_file_manager.py" = "File-manager integration needs typed platform callbacks and window host attributes."
-"src/qplot/windows/_plotWin.py" = "Shared plot window composes numerous mixins; extend PlotHost coverage before checking the full class."
 "src/qplot/windows/_plot_annotation.py" = "Annotation mixin needs explicit Qt item and plot host types."
 "src/qplot/windows/_plot_cursor_hover.py" = "Cursor handling needs typed pyqtgraph events and plot host attributes."
 "src/qplot/windows/_plot_hover.py" = "Hover handling needs typed pyqtgraph events and dimensional plot variants."

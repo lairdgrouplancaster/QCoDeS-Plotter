@@ -43,6 +43,15 @@ from ._plot_appearance import (
     reordered_rows,
     visibility_opacity_row,
 )
+from ._plot_axes import (
+    AXIS_SPECS,
+    X_SIDES,
+    Y_SIDES,
+    AxisName,
+    axis_pair,
+    normalised_sides,
+    transposed_sides,
+)
 from ._plot_drop_axes import (
     DroppedAxisMapping,
     displayed_axis_parameter,
@@ -57,6 +66,7 @@ from ._plot_refresh import (
     plot_refresh_required,
 )
 from ._refresh_interval import refresh_interval_value
+from ._signal_blocking import blocked_signals
 from ._source_consumer import SourceConsumerRegistration
 
 DEFAULT_OVERLAY_OPACITY = 0.65
@@ -549,9 +559,7 @@ class HeatmapLayer:
         sync = getattr(self.parent, "_sync_heatmap_colorbar_items", None)
         if callable(sync):
             sync(rescale=self._parent_refresh_colorbar_enabled())
-        refresh_axes = getattr(self.parent, "_refresh_trace_axis_auto_ranges", None)
-        if callable(refresh_axes):
-            refresh_axes()
+        self.parent.refresh_auto_ranges()
 
     def _parent_refresh_colorbar_enabled(self) -> bool:
         return self.parent.__dict__.get("_colorbar_manual_levels") is None
@@ -582,6 +590,11 @@ class Plot2DLayerMixin(PlotHost):
     """Registry, controls, colour-bar sync, and cleanup for heatmap layers."""
 
     heatmaps: dict[Any, Any]
+
+    @property
+    def heatmap_keys(self) -> tuple[Any, ...]:
+        """In colour reference order, including before a line plot's first overlay."""
+        return tuple(self.heatmaps) if "heatmaps" in self.__dict__ else ()
 
     def _watch_heatmap_view_transform(self, viewbox):
         watched = self.__dict__.setdefault("_heatmap_transform_viewboxes", set())
@@ -743,9 +756,8 @@ class Plot2DLayerMixin(PlotHost):
                 for item in (self.__dict__.get("image"), self.__dict__.get("heatmap_mesh")):
                     if item is not None:
                         item.hide()
-        refresh_axes = getattr(self, "_refresh_trace_axis_auto_ranges", None)
-        if changed and callable(refresh_axes):
-            refresh_axes()
+        if changed:
+            self.refresh_auto_ranges()
         if (changed and self.__dict__.get("bar") is not None
                 and self.__dict__.get("_colorbar_manual_levels") is None):
             self.scaleColorbar()
@@ -840,11 +852,8 @@ class Plot2DLayerMixin(PlotHost):
             return True
         for axis, name in target.items():
             dropdown = self.axis_dropdown[axis]
-            blocked = dropdown.blockSignals(True)
-            try:
+            with blocked_signals(dropdown):
                 dropdown.setCurrentIndex(dropdown.findText(name))
-            finally:
-                dropdown.blockSignals(blocked)
         self._axis_selection = dict(target)
         if previous == {"x": target["y"], "y": target["x"]}:
             # Blocked dropdown signals bypass the ordinary axis-change handler.
@@ -863,10 +872,7 @@ class Plot2DLayerMixin(PlotHost):
 
         assignments = self.__dict__.get("_heatmap_axis_assignments", {})
         for assignment in assignments.values():
-            previous_x = assignment.get("x", "Bottom")
-            previous_y = assignment.get("y", "Left")
-            assignment["x"] = "Bottom" if previous_y == "Left" else "Top"
-            assignment["y"] = "Left" if previous_x == "Bottom" else "Right"
+            assignment["x"], assignment["y"] = transposed_sides(assignment["x"], assignment["y"])
         for layer in self.__dict__.get("heatmaps", {}).values():
             self._apply_heatmap_axis_assignment(layer, auto_range=False)
 
@@ -1367,9 +1373,7 @@ class Plot2DLayerMixin(PlotHost):
             key,
             {},
         )
-        x_axis = "Top" if assignment.get("x") == "Top" else "Bottom"
-        y_axis = "Right" if assignment.get("y") == "Right" else "Left"
-        return x_axis, y_axis
+        return normalised_sides(assignment.get("x", ""), assignment.get("y", ""))
 
     def _primary_heatmap_axis_items(self) -> list[Any]:
         """Return graphics whose coordinates belong to the primary heatmap."""
@@ -1407,113 +1411,16 @@ class Plot2DLayerMixin(PlotHost):
         render_items = getattr(layer, "render_items", None)
         return list(render_items()) if callable(render_items) else []
 
-    def _ensure_heatmap_axis_viewboxes(
-        self,
-        *,
-        top: bool = False,
-        right: bool = False,
-    ) -> None:
-        """Create the linked ViewBoxes required by a heatmap's axis pair."""
-
-        plot = self.__dict__.get("plot")
-        primary = self.__dict__.get("vb")
-        if plot is None or primary is None:
-            return
-
-        if right and self.__dict__.get("right_vb") is None:
-            right_viewbox = pg.ViewBox()
-            right_viewbox.setDefaultPadding(0)
-            plot.scene().addItem(right_viewbox)
-            plot.getAxis("right").linkToView(right_viewbox)
-            right_viewbox.setXLink(primary)
-            right_viewbox.sigRangeChanged.connect(
-                self._heatmap_overlay_range_changed
-            )
-            self.__dict__["right_vb"] = right_viewbox
-
-        if top and self.__dict__.get("top_vb") is None:
-            top_viewbox = pg.ViewBox()
-            top_viewbox.setDefaultPadding(0)
-            plot.scene().addItem(top_viewbox)
-            plot.getAxis("top").linkToView(top_viewbox)
-            top_viewbox.setYLink(primary)
-            top_viewbox.sigRangeChanged.connect(
-                self._heatmap_overlay_range_changed
-            )
-            self.__dict__["top_vb"] = top_viewbox
-
-        if top and right and self.__dict__.get("top_right_vb") is None:
-            top_right_viewbox = pg.ViewBox()
-            top_right_viewbox.setDefaultPadding(0)
-            plot.scene().addItem(top_right_viewbox)
-            top_right_viewbox.setXLink(self.top_vb)
-            top_right_viewbox.setYLink(self.right_vb)
-            top_right_viewbox.sigRangeChanged.connect(
-                self._heatmap_overlay_range_changed
-            )
-            self.__dict__["top_right_vb"] = top_right_viewbox
-
-        if not self.__dict__.get("_heatmap_axis_viewboxes_connected", False):
-            moved = getattr(primary, "main_moved", None)
-            if moved is not None:
-                moved.connect(self._update_heatmap_axis_viewboxes)
-            primary.sigResized.connect(self._update_heatmap_axis_viewboxes)
-            auto_button = getattr(plot, "autoBtn", None)
-            if auto_button is not None:
-                auto_button.clicked.connect(
-                    self._heatmap_axis_auto_button_clicked
-                )
-            auto_requested = getattr(primary, "autoRange_triggered", None)
-            if auto_requested is not None:
-                auto_requested.connect(self._heatmap_axis_auto_range_requested)
-            self.__dict__["_heatmap_axis_viewboxes_connected"] = True
-
-        install_range_handlers = getattr(
-            self,
-            "_install_axis_scale_viewbox_range_handlers",
-            None,
-        )
-        if callable(install_range_handlers):
-            if self.__dict__.get("right_vb") is not None:
-                install_range_handlers(self.right_vb, y_axis="y2")
-            if self.__dict__.get("top_vb") is not None:
-                install_range_handlers(self.top_vb, x_axis="x2")
-        self._update_heatmap_axis_viewboxes(None)
-
-    def _heatmap_axis_viewbox(self, layer: Any) -> Any:
-        """Return the ViewBox representing a heatmap's selected axis pair."""
-
-        primary = self.__dict__.get("vb")
-        if primary is None:
-            plot = self.__dict__.get("plot")
-            primary = getattr(plot, "vb", None)
-        x_axis, y_axis = self._heatmap_axis_sides(layer)
-        uses_top = x_axis == "Top"
-        uses_right = y_axis == "Right"
-        if uses_top or uses_right:
-            self._ensure_heatmap_axis_viewboxes(
-                top=uses_top,
-                right=uses_right,
-            )
-        if uses_top and uses_right:
-            return self.__dict__.get("top_right_vb") or primary
-        if uses_top:
-            return self.__dict__.get("top_vb") or primary
-        if uses_right:
-            return self.__dict__.get("right_vb") or primary
-        return primary
+    def _heatmap_axis_viewbox(self, layer: Any) -> pg.ViewBox:
+        return self.axis_pair_viewbox(*self._heatmap_axis_sides(layer))
 
     def _primary_heatmap_viewbox(self) -> Any:
         """Return the coordinate owner used by primary heatmap interactions."""
 
         return self._heatmap_axis_viewbox(self)
 
-    def _primary_heatmap_semantic_axes(self) -> tuple[str, str]:
-        x_axis, y_axis = self._heatmap_axis_sides(self)
-        return (
-            "x2" if x_axis == "Top" else "x",
-            "y2" if y_axis == "Right" else "y",
-        )
+    def _primary_heatmap_semantic_axes(self) -> tuple[AxisName, AxisName]:
+        return axis_pair(*self._heatmap_axis_sides(self))
 
     def _move_heatmap_item_to_viewbox(self, item: Any, target: Any) -> None:
         """Move one heatmap-related graphics item without recreating it."""
@@ -1574,12 +1481,11 @@ class Plot2DLayerMixin(PlotHost):
         auto_range: bool = True,
     ) -> None:
         target = self._heatmap_axis_viewbox(layer)
-        if target is not None:
-            self._watch_heatmap_view_transform(target)
+        self._watch_heatmap_view_transform(target)
         for item in self._heatmap_axis_items(layer):
             self._move_heatmap_item_to_viewbox(item, target)
         self._sync_heatmap_axis_visibility()
-        if auto_range and target is not None:
+        if auto_range:
             target.autoRange()
         self._sync_secondary_heatmap_view_ranges(layer=None if layer is self else layer)
         self._schedule_heatmap_view_validation()
@@ -1594,10 +1500,8 @@ class Plot2DLayerMixin(PlotHost):
         key = self._heatmap_key_for_layer(layer)
         if key is None:
             return
-        assignment = {
-            "x": "Top" if x_axis == "Top" else "Bottom",
-            "y": "Right" if y_axis == "Right" else "Left",
-        }
+        x, y = normalised_sides(x_axis, y_axis)
+        assignment = {"x": x, "y": y}
         assignments = self.__dict__.setdefault("_heatmap_axis_assignments", {})
         if assignments.get(key) == assignment:
             return
@@ -1624,12 +1528,8 @@ class Plot2DLayerMixin(PlotHost):
         if plot is None:
             return
         layers = list(self.__dict__.get("heatmaps", {}).values())
-        for side, display_axis, selected_side in (
-            ("bottom", "x", "Bottom"),
-            ("left", "y", "Left"),
-            ("top", "x", "Top"),
-            ("right", "y", "Right"),
-        ):
+        for spec in AXIS_SPECS:
+            side, display_axis, selected_side = spec.side, spec.dimension, spec.assignment_side
             assigned = [layer for layer in layers
                         if selected_side in self._heatmap_axis_sides(layer)]
             used = bool(assigned)
@@ -1641,7 +1541,7 @@ class Plot2DLayerMixin(PlotHost):
             layer = assigned[0]
             source = self if layer is self else layer.from_win
             order = ("x", "y") if layer is self else layer.source_axis_order()
-            source_axis = display_axis if order is None else order[0 if display_axis == "x" else 1]
+            source_axis = display_axis if order is None else order[spec.number]
             parameter = (
                 self._heatmap_axis_parameter(display_axis) if layer is self
                 else displayed_axis_parameter(source, source_axis)
@@ -1663,49 +1563,9 @@ class Plot2DLayerMixin(PlotHost):
         super()._set_param_axis_labels()
         self._sync_heatmap_axis_visibility()
 
-    def _update_heatmap_axis_viewboxes(self, event: Any = None) -> None:
-        """Keep secondary ViewBoxes aligned and mirror primary navigation."""
-
-        primary = self.__dict__.get("vb")
-        if primary is None:
-            return
-        geometry = primary.sceneBoundingRect()
-        for name in ("right_vb", "top_vb", "top_right_vb"):
-            viewbox = self.__dict__.get(name)
-            if viewbox is not None:
-                viewbox.setGeometry(geometry)
-
-        right_viewbox = self.__dict__.get("right_vb")
-        top_viewbox = self.__dict__.get("top_vb")
-        constrained_axis = getattr(primary, "_main_moved_axis", None)
-        if event is not None:
-            if event.__class__.__name__ == "QGraphicsSceneWheelEvent":
-                if right_viewbox is not None:
-                    right_viewbox.wheelEvent(event, axis=1)
-                if top_viewbox is not None:
-                    top_viewbox.wheelEvent(event, axis=0)
-            elif event.__class__.__name__ == "MouseDragEvent":
-                if right_viewbox is not None and constrained_axis in (None, 1):
-                    right_viewbox.mouseDragEvent(event, axis=1)
-                if top_viewbox is not None and constrained_axis in (None, 0):
-                    top_viewbox.mouseDragEvent(event, axis=0)
-
-    def _heatmap_axis_auto_button_clicked(self, *_args: Any) -> None:
-        auto_button = getattr(self.plot, "autoBtn", None)
-        enabled = auto_button is None or auto_button.mode == "auto"
-        for name in ("right_vb", "top_vb", "top_right_vb"):
-            viewbox = self.__dict__.get(name)
-            if viewbox is not None:
-                viewbox.enableAutoRange(enable=enabled)
-
-    def _heatmap_axis_auto_range_requested(self, *_args: Any) -> None:
-        for name in ("right_vb", "top_vb", "top_right_vb"):
-            viewbox = self.__dict__.get(name)
-            if viewbox is not None:
-                viewbox.autoRange()
-        self._sync_secondary_heatmap_view_ranges()
-
     def _heatmap_overlay_range_changed(self, *_args: Any) -> None:
+        if not self.heatmap_keys:
+            return
         self._sync_secondary_heatmap_view_ranges()
         primary_viewbox = self._primary_heatmap_viewbox()
         if primary_viewbox is not self.__dict__.get("vb"):
@@ -1852,10 +1712,10 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         panel_layout.addWidget(visibility_opacity_row(self.visible, self.opacity_slider, self.opacity))
 
         self.x_axis = qtw.QComboBox()
-        self.x_axis.addItems(["Bottom", "Top"])
+        self.x_axis.addItems(X_SIDES)
         self.x_axis.setToolTip("Choose the horizontal axis for this heatmap.")
         self.y_axis = qtw.QComboBox()
-        self.y_axis.addItems(["Left", "Right"])
+        self.y_axis.addItems(Y_SIDES)
         self.y_axis.setToolTip("Choose the vertical axis for this heatmap.")
         panel_layout.addWidget(dataset_axes_group("Heatmap axes", self.x_axis, self.y_axis))
 
@@ -1919,12 +1779,9 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         is_swapped = getattr(self.owner, "plot_axes_swapped", None)
         enabled = bool(callable(can_swap) and can_swap())
         checked = bool(enabled and callable(is_swapped) and is_swapped())
-        blocked = self.swap_axes.blockSignals(True)
-        try:
+        with blocked_signals(self.swap_axes):
             self.swap_axes.setEnabled(enabled)
             self.swap_axes.setChecked(checked)
-        finally:
-            self.swap_axes.blockSignals(blocked)
 
     def _swap_axes_toggled(self, checked: bool) -> None:
         setter = getattr(self.owner, "set_plot_axes_swapped", None)
@@ -1939,8 +1796,7 @@ class _HeatmapAppearanceControls(qtw.QWidget):
             for label, key in self.owner.available_heatmap_candidates()
             if key not in plotted_keys
         ]
-        blocked = self.add_heatmap_combo.blockSignals(True)
-        try:
+        with blocked_signals(self.add_heatmap_combo):
             self.add_heatmap_combo.clear()
             self.add_heatmap_combo.addItem(
                 "Select a heatmap to add…",
@@ -1950,8 +1806,6 @@ class _HeatmapAppearanceControls(qtw.QWidget):
                 self.add_heatmap_combo.addItem(label, userData=key)
             index = self.add_heatmap_combo.findData(previous_key)
             self.add_heatmap_combo.setCurrentIndex(max(index, 0))
-        finally:
-            self.add_heatmap_combo.blockSignals(blocked)
         self._add_heatmap_selection_changed(
             self.add_heatmap_combo.currentIndex()
         )
@@ -1998,9 +1852,8 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         self.sync_swap_axes_control()
         select_first = self.table.rowCount() == 0
         selected = set(self._selected_keys())
-        self.table.blockSignals(True)
-        self.table.setRowCount(0)
-        try:
+        with blocked_signals(self.table):
+            self.table.setRowCount(0)
             for row, (key, layer) in enumerate(self.owner.heatmaps.items()):
                 self.table.insertRow(row)
                 label = self.owner._heatmap_display_label(key, layer)
@@ -2048,8 +1901,6 @@ class _HeatmapAppearanceControls(qtw.QWidget):
                 self.table.setRowHeight(row, 28)
                 if key in selected:
                     self.table.selectRow(row)
-        finally:
-            self.table.blockSignals(False)
 
         self.owner._sync_heatmap_layer_order()
         if select_first and self.table.rowCount() and not self._selected_keys():

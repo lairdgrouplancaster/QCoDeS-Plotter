@@ -462,16 +462,8 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
 
     def accept(self):
         if self.axes_page.widget() is not None:
-            tabs = self.owner._axis_scale_tabs
-            for index in range(tabs.count()):
-                entry = self.owner._axis_scale_controls[tabs.tabData(index)].rangeEntry
-                if not tabs.isTabEnabled(index):
-                    entry.restore()
-                elif not entry.commit_pending():
-                    self.show_page("Axis scales")
-                    tabs.setCurrentIndex(index)
-                    entry.focus_invalid()
-                    return
+            if not self.owner.commit_axis_edits(lambda: self.show_page("Axis scales")):
+                return
         if self.colour_page.widget() is not None:
             entry = self.owner.colorbar_range_entry
             if not self.pages.isTabEnabled(2):
@@ -516,7 +508,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         self._preview_removed.clear()
         for window in session.retiring(keep=True):
             window.finish_preview(restore=False)
-            with window._pause_following_range_links(replacement=committed):
+            with window.pause_following_range_links(replacement=committed):
                 close_superseded_plot(window)
         self.axis_edits = None
         super().accept()

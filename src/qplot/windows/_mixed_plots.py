@@ -15,6 +15,7 @@ from ._plot1d_traces import Plot1DTraceMixin, TraceStyle
 from ._plot2d_colorbar import Plot2DColorbarMixin
 from ._plot2d_layers import HeatmapStyle, Plot2DLayerMixin
 from ._plot_appearance import PlotAppearance, PlotEntry, install_registry_order
+from ._plot_axes import AXIS_SPECS, axis_pair
 from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
 from ._plot_drop_axes import (
     heatmap_colour_source,
@@ -25,6 +26,7 @@ from ._plot_host import PlotHost
 from ._plot_source_promotion import plan_removal
 
 if TYPE_CHECKING:
+    from ._axis_edit_session import AxisEditSession
     from ._plot_axis_scaling import PlotAxisScalingMixin
 
     class _MixedPlotBase(PlotAxisScalingMixin):
@@ -54,6 +56,11 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self.appearance_action = QtGui.QAction("Plot settings…", self)
         self.appearance_action.triggered.connect(lambda _checked: self.open_plot_appearance_dialog())
         super().initMenu()
+
+    @property
+    def appearance_session(self) -> "AxisEditSession | None":
+        dialog = self._plot_appearance_dialog
+        return dialog.axis_edits if dialog is not None else None
 
     @property
     def appearance_available(self) -> bool:
@@ -187,11 +194,6 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def plot_item_removal_error(self, selected: Collection[PlotEntry]) -> str | None:
         return plan_removal(self, selected).error
-
-    @property
-    def heatmap_keys(self) -> tuple[Any, ...]:
-        """In colour reference order, including before a line plot's first overlay."""
-        return tuple(self.heatmaps) if "heatmaps" in self.__dict__ else ()
 
     def capture_appearance(self) -> PlotAppearance:
         return replace(
@@ -403,9 +405,9 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         with self._transposing_axis_scales():
             result = mixin.set_plot_axes_swapped(self, swapped)
             if self.operation_kind == "plot1d":
-                Plot2DLayerMixin._transpose_heatmap_axis_assignments(self)
+                self._transpose_heatmap_axis_assignments()
             else:
-                Plot1DTraceMixin._transpose_trace_axis_assignments(self)
+                self._transpose_trace_axis_assignments()
             self.refresh_secondary_lines()
             self.refresh_secondary_heatmaps()
         return result
@@ -416,14 +418,15 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         if plot is None:
             return
         if self.operation_kind == "plot1d" and not self.__dict__.get("heatmaps"):
-            Plot1DTraceMixin._sync_trace_axis_labels(self)
+            super()._sync_trace_axis_labels()
             self._sync_unused_plot_axes()
             self._refresh_appearance_axis_warnings()
             return
         parameters: dict[str, Any] = {}
         for side, _identity, parameter in plot_axis_entries(self):
             parameters.setdefault(side, parameter)
-        for side in ("Bottom", "Left", "Top", "Right"):
+        for spec in AXIS_SPECS:
+            side = spec.assignment_side
             parameter = parameters.get(side)
             axis = plot.getAxis(side.lower())
             axis.setStyle(showValues=side in parameters)
@@ -442,16 +445,10 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         if plot is None or primary is None:
             return
         occupied = {side for side, _identity, _parameter in plot_axis_entries(self)}
-        owners = {
-            "Bottom": primary,
-            "Left": primary,
-            "Top": self.__dict__.get("top_vb") or primary,
-            "Right": self.__dict__.get("right_vb") or primary,
-        }
-        for side, opposite in (("Bottom", "Top"), ("Top", "Bottom"),
-                               ("Left", "Right"), ("Right", "Left")):
-            axis = plot.getAxis(side.lower())
-            owner = owners[side] if side in occupied else owners[opposite]
+        for spec in AXIS_SPECS:
+            side = spec.assignment_side
+            axis = plot.getAxis(spec.side)
+            owner = self._axis_scale_viewbox(spec.name if side in occupied else spec.opposite)
             if axis.linkedView() is not owner:
                 axis.linkToView(owner)
                 axis.linkedViewChanged(owner)
@@ -472,14 +469,14 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _sync_vertical_axis_visibility(self, side):
         if self.operation_kind == "plot1d" and not self.__dict__.get("heatmaps"):
-            Plot1DTraceMixin._sync_vertical_axis_visibility(self, side)
+            super()._sync_vertical_axis_visibility(side)
             self._sync_unused_plot_axes()
         else:
             self._sync_mixed_axis_labels()
 
     def _sync_top_axis_visibility(self):
         if self.operation_kind == "plot1d" and not self.__dict__.get("heatmaps"):
-            Plot1DTraceMixin._sync_top_axis_visibility(self)
+            super()._sync_top_axis_visibility()
             self._sync_unused_plot_axes()
         else:
             self._sync_mixed_axis_labels()
@@ -490,23 +487,8 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         visible = line.isVisible() if displayed else False
         super()._apply_trace_style(label, line)
         if displayed and (current_view is not line.getViewBox() or visible != line.isVisible()):
-            self._refresh_trace_axis_auto_ranges()
+            self.refresh_auto_ranges()
         self.sync_plot_item_order()
-
-    def _ensure_trace_axis_viewboxes(self, *, top=False, right=False):
-        if self.operation_kind == "plot2d":
-            Plot2DLayerMixin._ensure_heatmap_axis_viewboxes(self, top=top, right=right)
-        else:
-            Plot1DTraceMixin._ensure_trace_axis_viewboxes(self, top=top, right=right)
-
-    def _ensure_heatmap_axis_viewboxes(self, *, top=False, right=False):
-        self._ensure_trace_axis_viewboxes(top=top, right=right)
-        if self.operation_kind == "plot1d":
-            for name in ("right_vb", "top_vb", "top_right_vb"):
-                viewbox = self.__dict__.get(name)
-                if viewbox is not None and not getattr(viewbox, "_qplot_heatmap_range_connected", False):
-                    viewbox.sigRangeChanged.connect(self._heatmap_overlay_range_changed)
-                    viewbox._qplot_heatmap_range_connected = True
 
     def _set_layer_axes(self, layer, x_axis, y_axis, *, auto_range=True):
         previous = self._heatmap_axis_sides(layer)
@@ -515,7 +497,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             # side changed. A native fit also propagates to linked plots.
             for side in {*previous, x_axis, y_axis}:
                 axis = self._axis_scale_normalise_axis(side)
-                if self._axis_scale_axis_is_used(axis):
+                if self.uses_axis(axis):
                     self._remember_axis_edit(axis)
             x = self._axis_scale_normalise_axis(x_axis)
             y = self._axis_scale_normalise_axis(y_axis)
@@ -526,8 +508,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _apply_heatmap_axis_assignment(self, layer, *, auto_range=True):
         super()._apply_heatmap_axis_assignment(layer, auto_range=auto_range)
-        x_side, y_side = self._heatmap_axis_sides(layer)
-        for axis in ("x2" if x_side == "Top" else "x", "y2" if y_side == "Right" else "y"):
+        for axis in axis_pair(*self._heatmap_axis_sides(layer)):
             # Heatmap geometry uses physical coordinates. A shared axis must
             # stay linear, including when a heatmap is added to a log plot.
             if self._axis_scale_log_mode(axis):

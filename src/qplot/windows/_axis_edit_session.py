@@ -8,18 +8,18 @@ from weakref import ReferenceType, ref
 
 if TYPE_CHECKING:
     from ._mixed_plots import MixedPlotMixin
+    from ._plot_axes import AxisName
     from ._plot_axis_scaling import (
+        AxisSettings,
         PlotAxisScalingMixin,
-        _AxisName,
-        _AxisSettings,
-        _RangeLink,
+        RangeLink,
     )
 
 
 @dataclass(frozen=True, slots=True)
 class _LinkedPreview:
-    opening: _AxisSettings
-    latest: _AxisSettings
+    opening: AxisSettings
+    latest: AxisSettings
     revision: int
 
 
@@ -33,9 +33,9 @@ class AxisEditSession:
 
     def __init__(self, owner: MixedPlotMixin) -> None:
         self._owners: list[ReferenceType[MixedPlotMixin]] = [ref(owner)]
-        self._opening: dict[_AxisName, _AxisSettings] = {}
-        self._edited: set[_AxisName] = set()
-        self._linked: dict[_RangeLink, _LinkedPreview] = {}
+        self._opening: dict[AxisName, AxisSettings] = {}
+        self._edited: set[AxisName] = set()
+        self._linked: dict[RangeLink, _LinkedPreview] = {}
         self._keep: bool | None = None
 
     @property
@@ -80,26 +80,26 @@ class AxisEditSession:
     def adopt(self, replacement: MixedPlotMixin) -> None:
         self._owners.append(ref(replacement))
 
-    def remember(self, owner: PlotAxisScalingMixin, axis: _AxisName, *, edited: bool = False) -> None:
+    def remember(self, owner: PlotAxisScalingMixin, axis: AxisName, *, edited: bool = False) -> None:
         if self.finishing or owner is not self.root:
             return
         if axis not in self._opening:
-            self._opening[axis] = owner._capture_axis_settings(axis)
+            self._opening[axis] = owner.capture_axis_settings(axis)
         if edited:
             self._edited.add(axis)
 
-    def transpose(self, owner: PlotAxisScalingMixin, sides: dict[_AxisName, _AxisName]) -> None:
+    def transpose(self, owner: PlotAxisScalingMixin, sides: dict[AxisName, AxisName]) -> None:
         # Also follow the inverse swap performed while reverting appearance.
         if owner is self.root:
             self._opening = {sides[axis]: saved for axis, saved in self._opening.items()}
             self._edited = {sides[axis] for axis in self._edited}
 
-    def tracks_preview(self, owner: PlotAxisScalingMixin, axis: _AxisName) -> bool:
+    def tracks_preview(self, owner: PlotAxisScalingMixin, axis: AxisName) -> bool:
         return (not self.finishing and owner is self._owners[-1]()
                 and (owner is not self.root or axis in self._edited))
 
     def record_preview(
-        self, link: _RangeLink, before: _AxisSettings, after: _AxisSettings, *, prior_revision: int,
+        self, link: RangeLink, before: AxisSettings, after: AxisSettings, *, prior_revision: int,
     ) -> None:
         if self.finishing or before == after:
             return
@@ -111,9 +111,9 @@ class AxisEditSession:
             opening = previous.opening
         self._linked[link] = _LinkedPreview(opening, after, link.revision)
 
-    def retarget(self, destinations: dict[_RangeLink, _RangeLink | None]) -> None:
+    def retarget(self, destinations: dict[RangeLink, RangeLink | None]) -> None:
         """Follow promoted plot sources, including temporarily detached links."""
-        def updated(settings: _AxisSettings) -> _AxisSettings:
+        def updated(settings: AxisSettings) -> AxisSettings:
             # A weak reference cannot be hashed for the first time after collection.
             if settings.linked is None or settings.linked.owner() is None:
                 return settings
@@ -134,10 +134,10 @@ class AxisEditSession:
             target = link.owner()
             if endpoint is not None and target is not None and link.revision == preview.revision:
                 _, axis = endpoint
-                if target._capture_axis_settings(axis) == preview.latest:
-                    target._restore_axis_settings(axis, preview.opening, clear_draft=False)
+                if target.capture_axis_settings(axis) == preview.latest:
+                    target.restore_axis_settings(axis, preview.opening, clear_draft=False)
         root = self.root
         if include_root and root is not None:
             for axis, saved in self._opening.items():
                 if axis in self._edited:
-                    root._restore_axis_settings(axis, saved)
+                    root.restore_axis_settings(axis, saved)

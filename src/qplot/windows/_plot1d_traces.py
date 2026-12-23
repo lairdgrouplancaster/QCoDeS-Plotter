@@ -32,6 +32,7 @@ from ._plot_appearance import (
     reordered_rows,
     visibility_opacity_row,
 )
+from ._plot_axes import X_SIDES, Y_SIDES, transposed_sides
 from ._plot_host import PlotHost
 from ._plot_refresh import plot_refresh_required
 from ._plot_transform_labels import native_axis_quantities
@@ -210,79 +211,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             if line is not None and line is not main_line
             ]
 
-    def _ensure_trace_axis_viewboxes(
-            self,
-            *,
-            top: bool = False,
-            right: bool = False,
-            ) -> None:
-        """Create the overlay viewboxes needed by a trace's axis pair."""
-
-        if "vb" not in self.__dict__ or "plot" not in self.__dict__:
-            return
-
-        if top and right:
-            top = right = True
-
-        if right and self.__dict__.get("right_vb") is None:
-            self.right_vb = pg.ViewBox()
-            self.right_vb.setDefaultPadding(0)
-            self.plot.scene().addItem(self.right_vb)
-            self.plot.getAxis("right").linkToView(self.right_vb)
-            self.right_vb.setXLink(self.vb)
-
-        if top and self.__dict__.get("top_vb") is None:
-            self.top_vb = pg.ViewBox()
-            self.top_vb.setDefaultPadding(0)
-            self.plot.scene().addItem(self.top_vb)
-            self.plot.getAxis("top").linkToView(self.top_vb)
-            self.top_vb.setYLink(self.vb)
-
-        if (
-                top
-                and right
-                and self.__dict__.get("top_right_vb") is None
-                ):
-            self.top_right_vb = pg.ViewBox()
-            self.top_right_vb.setDefaultPadding(0)
-            self.plot.scene().addItem(self.top_right_vb)
-            self.top_right_vb.setXLink(self.top_vb)
-            self.top_right_vb.setYLink(self.right_vb)
-
-        if not self.__dict__.get("_trace_axis_viewboxes_connected", False):
-            self.vb.main_moved.connect(self.updateViews)
-            # Moving the only trace to Right can shift the plot by an axis
-            # width without resizing it. Overlays live in scene coordinates.
-            self.vb.geometryChanged.connect(self.updateViews)
-            self._trace_axis_viewboxes_connected = True
-
-        install_range_handlers = getattr(
-            self,
-            "_install_axis_scale_viewbox_range_handlers",
-            None,
-        )
-        if callable(install_range_handlers):
-            if self.__dict__.get("right_vb") is not None:
-                install_range_handlers(self.right_vb, y_axis="y2")
-            if self.__dict__.get("top_vb") is not None:
-                install_range_handlers(self.top_vb, x_axis="x2")
-
-        self.updateViews(None)
-
-    def _trace_axis_viewbox(self, style: TraceStyle) -> Any:
-        """Return the viewbox representing one horizontal/vertical axis pair."""
-
-        uses_top = style.x_axis == "Top"
-        uses_right = style.y_axis == "Right"
-        if uses_top or uses_right:
-            self._ensure_trace_axis_viewboxes(top=uses_top, right=uses_right)
-        if uses_top and uses_right:
-            return self.top_right_vb
-        if uses_top:
-            return self.top_vb
-        if uses_right:
-            return self.right_vb
-        return self.vb
+    def _trace_axis_viewbox(self, style: TraceStyle) -> pg.ViewBox:
+        return self.axis_pair_viewbox(style.x_axis, style.y_axis)
 
     def _move_trace_to_axis_viewbox(self, line: Any, target: Any) -> None:
         """Move a trace to its axis-pair viewbox without changing its data."""
@@ -301,57 +231,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         target.addItem(line)
         if line is self.__dict__.get("line"):
             self._marquee_axis_assignment_changed()
-
-    @QtCore.pyqtSlot()
-    def _trace_axis_auto_button_clicked(self) -> None:
-        """Mirror the plot auto button to every trace-axis viewbox."""
-
-        self._axis_scale_full_view_button_clicked()
-
-    @QtCore.pyqtSlot()
-    def _trace_axis_auto_range_requested(self) -> None:
-        """Auto-range overlay viewboxes, then merge per-axis trace bounds."""
-
-        force_autoscale = getattr(self, "force_all_axes_autoscale", None)
-        if callable(force_autoscale):
-            force_autoscale()
-        else:
-            for name in ("right_vb", "top_vb", "top_right_vb"):
-                viewbox = self.__dict__.get(name)
-                if viewbox is not None:
-                    viewbox.autoRange()
-            self._refresh_trace_axis_auto_ranges()
-
-    def _refresh_trace_axis_auto_ranges(self) -> None:
-        """Merge automatic bounds across every viewbox contributing to an axis."""
-
-        if "vb" not in self.__dict__:
-            return
-        axis_is_used = getattr(self, "_axis_scale_axis_is_used", None)
-        axis_viewbox = getattr(self, "_axis_scale_viewbox", None)
-        apply_filtered = getattr(self, "_apply_axis_scale_filtered_auto", None)
-        if not all(callable(method) for method in (
-                axis_is_used,
-                axis_viewbox,
-                apply_filtered,
-                )):
-            return
-
-        custom_axes = self.__dict__.get("_axis_scale_custom_auto_axes", set())
-        for axis in ("x", "y", "x2", "y2"):
-            if not axis_is_used(axis):
-                custom_axes.discard(axis)
-                continue
-            viewbox = axis_viewbox(axis)
-            axis_number = 0 if axis in ("x", "x2") else 1
-            auto_range = viewbox.getState(copy=False)["autoRange"][axis_number]
-            if axis in custom_axes or auto_range is not False:
-                apply_filtered(axis)
-
-    def _refresh_top_axis_auto_range(self) -> None:
-        """Compatibility wrapper for refreshing all linked trace axes."""
-
-        self._refresh_trace_axis_auto_ranges()
 
     def _trace_axis_parameter(self, trace: Any, display_axis: str) -> Any:
         """Describe this trace's actual native mapping of published samples."""
@@ -474,7 +353,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             sync_choices = getattr(self, "_sync_axis_scale_choices", None)
             if callable(sync_choices):
                 sync_choices()
-            self._refresh_top_axis_auto_range()
+            self.refresh_auto_ranges()
             return
 
         trace_key, trace = top_traces[0]
@@ -487,7 +366,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         sync_choices = getattr(self, "_sync_axis_scale_choices", None)
         if callable(sync_choices):
             sync_choices()
-        self._refresh_top_axis_auto_range()
+        self.refresh_auto_ranges()
 
     def _set_param_axis_labels(self) -> None:
         """Update primary labels, then restore any selected top trace axis."""
@@ -825,15 +704,12 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             self.add_option_box()
             selected_box = self.option_boxes[-1]
 
-        blocked = selected_box.option_box.blockSignals(True)
-        try:
+        with blocked_signals(selected_box.option_box):
             selected_box.option_box.clear()
             selected_box.option_box.addItem(label, userData=trace_key)
             selected_box.option_box.setCurrentIndex(0)
             selected_box.option_box.setEnabled(False)
             selected_box.del_box.setEnabled(True)
-        finally:
-            selected_box.option_box.blockSignals(blocked)
 
     def available_trace_candidates(self) -> list[tuple[str, Any]]:
         """Offer database traces and compatible open cuts on line plots."""
@@ -913,7 +789,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         assert win is not None
         
         # Secondary traces may be assigned to the right axis immediately.
-        self._ensure_trace_axis_viewboxes(right=True)
+        self.ensure_axis_views(right=True)
             
         # Create and track new line
         self.make_ds.emit(win._dataset_key)
@@ -1161,11 +1037,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         for axis, name in target.items():
             dropdown = self.axis_dropdown[axis]
-            was_blocked = dropdown.blockSignals(True)
-            try:
+            with blocked_signals(dropdown):
                 dropdown.setCurrentIndex(dropdown.findText(name))
-            finally:
-                dropdown.blockSignals(was_blocked)
         self._axis_selection = dict(target)
 
         if previous == {"x": target["y"], "y": target["x"]}:
@@ -1183,10 +1056,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
     def _transpose_trace_axis_style(style: TraceStyle) -> None:
         """Transpose a trace's physical axis sides in place."""
 
-        previous_x = style.x_axis
-        previous_y = style.y_axis
-        style.x_axis = "Bottom" if previous_y == "Left" else "Top"
-        style.y_axis = "Left" if previous_x == "Bottom" else "Right"
+        style.x_axis, style.y_axis = transposed_sides(style.x_axis, style.y_axis)
 
     def _transpose_trace_axis_assignments(self) -> None:
         """Keep every trace attached to the equivalent axis after X/Y swap."""
@@ -1239,36 +1109,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
     
     
     @QtCore.pyqtSlot()
-    @QtCore.pyqtSlot(object)
-    def updateViews(self, ev: object | None = None) -> None:
-        """Align overlays with the plot and relay any navigation gesture."""
-        geometry = self.vb.sceneBoundingRect()
-        for name in ("right_vb", "top_vb", "top_right_vb"):
-            viewbox = self.__dict__.get(name)
-            if viewbox is not None:
-                viewbox.setGeometry(geometry)
-        if ev is None:
-            return
-        right_vb = self.__dict__.get("right_vb")
-        top_vb = self.__dict__.get("top_vb")
-        constrained_axis = getattr(self.vb, "_main_moved_axis", None)
-        if ev.__class__.__name__ == "QGraphicsSceneWheelEvent":
-            if right_vb is not None:
-                right_vb.wheelEvent(ev, axis=1)
-            if top_vb is not None:
-                top_vb.wheelEvent(ev, axis=0)
-        elif ev.__class__.__name__ == "MouseDragEvent":
-            if right_vb is not None and constrained_axis in (None, 1):
-                right_vb.mouseDragEvent(ev, axis=1)
-            if top_vb is not None and constrained_axis in (None, 0):
-                top_vb.mouseDragEvent(ev, axis=0)
-
-        # Prevent lines in overlay viewboxes from escaping the plot rectangle.
-        for name in ("right_vb", "top_vb", "top_right_vb"):
-            viewbox = self.__dict__.get(name)
-            if viewbox is not None:
-                viewbox.setGeometry(geometry)
-
     def open_trace_appearance_dialog(self, trace_key: Any = None) -> None:
         if self.__dict__.get("_trace_appearance_dialog") is None:
             self._trace_appearance_dialog = _TraceAppearanceDialog(self)
@@ -1479,9 +1319,9 @@ class _TraceAppearanceDialog(qtw.QDialog):
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(100)
         self.opacity_slider.setToolTip("Set opacity for selected traces.")
-        self.x_axis = qtw.QComboBox(); self.x_axis.addItems(["Bottom", "Top"])
+        self.x_axis = qtw.QComboBox(); self.x_axis.addItems(X_SIDES)
         self.x_axis.setToolTip("Choose the horizontal axis for the selected traces.")
-        self.y_axis = qtw.QComboBox(); self.y_axis.addItems(["Left", "Right"])
+        self.y_axis = qtw.QComboBox(); self.y_axis.addItems(Y_SIDES)
         self.y_axis.setToolTip("Choose the vertical axis for the selected traces.")
         self.swap_axes = qtw.QCheckBox("Swap X/Y")
         self.swap_axes.setToolTip(
@@ -1607,12 +1447,9 @@ class _TraceAppearanceDialog(qtw.QDialog):
         is_swapped = getattr(self.owner, "plot_axes_swapped", None)
         enabled = bool(callable(can_swap) and can_swap())
         checked = bool(enabled and callable(is_swapped) and is_swapped())
-        was_blocked = self.swap_axes.blockSignals(True)
-        try:
+        with blocked_signals(self.swap_axes):
             self.swap_axes.setEnabled(enabled)
             self.swap_axes.setChecked(checked)
-        finally:
-            self.swap_axes.blockSignals(was_blocked)
 
     def _swap_axes_toggled(self, checked: bool) -> None:
         """Apply a requested plot-axis orientation immediately."""
@@ -1632,8 +1469,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
             if trace_key not in plotted_keys
         ]
 
-        self.add_trace_combo.blockSignals(True)
-        try:
+        with blocked_signals(self.add_trace_combo):
             self.add_trace_combo.clear()
             self.add_trace_combo.addItem("Select a trace to add…", userData=None)
             for label, trace_key in available:
@@ -1643,8 +1479,6 @@ class _TraceAppearanceDialog(qtw.QDialog):
                 )
             index = self.add_trace_combo.findData(previous_key)
             self.add_trace_combo.setCurrentIndex(max(index, 0))
-        finally:
-            self.add_trace_combo.blockSignals(False)
         self._add_trace_selection_changed(self.add_trace_combo.currentIndex())
 
     def _add_trace_selection_changed(self, _index: int) -> None:
@@ -1745,38 +1579,37 @@ class _TraceAppearanceDialog(qtw.QDialog):
         return str(data)
 
     def _set_combo_value(self, combo: qtw.QComboBox, value: str) -> None:
-        previous_blocked = combo.blockSignals(True)
         try:
-            normalized_value = (
-                QtGui.QColor(value).name()
-                if isinstance(value, str) and (value.startswith("#")
-                   or isinstance(combo, ColourSwatchCombo) and QtGui.QColor(value).isValid())
-                else value
-                )
-            for index in range(combo.count()):
-                data = combo.itemData(index, QtCore.Qt.ItemDataRole.UserRole)
-                if isinstance(data, str) and data.startswith("#"):
-                    data = QtGui.QColor(data).name()
-                if combo.itemText(index) == value or data == normalized_value:
-                    combo.setCurrentIndex(index)
+            with blocked_signals(combo):
+                normalized_value = (
+                    QtGui.QColor(value).name()
+                    if isinstance(value, str) and (value.startswith("#")
+                       or isinstance(combo, ColourSwatchCombo) and QtGui.QColor(value).isValid())
+                    else value
+                    )
+                for index in range(combo.count()):
+                    data = combo.itemData(index, QtCore.Qt.ItemDataRole.UserRole)
+                    if isinstance(data, str) and data.startswith("#"):
+                        data = QtGui.QColor(data).name()
+                    if combo.itemText(index) == value or data == normalized_value:
+                        combo.setCurrentIndex(index)
+                        return
+
+                if isinstance(normalized_value, str) and normalized_value.startswith("#"):
+                    custom_index = self._custom_color_index(combo)
+                    insert_index = custom_index if custom_index >= 0 else combo.count()
+                    combo.insertItem(
+                        insert_index,
+                        self._color_icon(normalized_value),
+                        normalized_value,
+                        normalized_value,
+                        )
+                    combo.setCurrentIndex(insert_index)
+                    combo.setItemData(insert_index, normalized_value, QtCore.Qt.ItemDataRole.ToolTipRole)
                     return
 
-            if isinstance(normalized_value, str) and normalized_value.startswith("#"):
-                custom_index = self._custom_color_index(combo)
-                insert_index = custom_index if custom_index >= 0 else combo.count()
-                combo.insertItem(
-                    insert_index,
-                    self._color_icon(normalized_value),
-                    normalized_value,
-                    normalized_value,
-                    )
-                combo.setCurrentIndex(insert_index)
-                combo.setItemData(insert_index, normalized_value, QtCore.Qt.ItemDataRole.ToolTipRole)
-                return
-
-            combo.setCurrentText(value)
+                combo.setCurrentText(value)
         finally:
-            combo.blockSignals(previous_blocked)
             if isinstance(combo, IconPreviewCombo):
                 combo.refresh_tooltip()
 

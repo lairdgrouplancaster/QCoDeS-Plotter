@@ -278,8 +278,8 @@ file protection, cleanup and writer checkpoint progress after termination.
 
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 209 of the 235 application
-modules. The other 26 have individual reasons in `[tool.qplot.typing.deferred]`.
+The explicit mypy targets in `pyproject.toml` cover 212 of the 236 application
+modules. The other 24 have individual reasons in `[tool.qplot.typing.deferred]`.
 `follow_imports = "silent"` allows mypy to use imported types while suppressing
 diagnostics from modules outside the explicit targets; this is partial coverage,
 not a claim that every function is fully annotated.
@@ -342,8 +342,8 @@ so clear counted patterns before renaming a file. The check also rejects any imp
 
 The same check reserves the small set of fields in `STATE_OWNERS` for
 their defining modules. This catches a mixin using the same `self` to read or
-write another owner's plot order, renderer registries, refresh state or
-selected-run publication records. Read accepted derived metadata through
+write another owner's plot order, renderer registries, axis ranges and link
+revisions, refresh state or selected-run publication records. Read accepted derived metadata through
 `TrustedDerivedQtBridge.derived_metadata`. It
 checks attribute names, assignment targets (including class defaults) and
 exact string literals, including dictionary keys.

@@ -138,7 +138,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
     @QtCore.pyqtSlot(object)
     def mouseMoved(self, pos):
         """Use snap-to-trace readout before the base plot's free cursor."""
-        Plot1DSnapMixin.mouseMoved(self, pos)
+        super().mouseMoved(pos)
 
 
     def initAxes(self):

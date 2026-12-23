@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import count
@@ -15,12 +15,20 @@ from PyQt6 import QtWidgets as qtw
 from qplot.datahandling.numeric_samples import numeric_isfinite
 
 from ._axis_edit_session import AxisEditSession
+from ._plot_axes import (
+    AXIS_ALIASES,
+    AXIS_BY_NAME,
+    AXIS_SPECS,
+    TRANSPOSED_AXIS,
+    AxisName,
+    AxisSpec,
+    axis_pair,
+)
 from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
 from ._plot_host import PlotHost
 from ._range_controls import RangeControls, RangeFitError, RangeState
+from ._signal_blocking import blocked_signals
 
-_AxisName = Literal["x", "y", "x2", "y2"]
-_TRANSPOSED_AXIS: dict[_AxisName, _AxisName] = {"x": "y", "y": "x", "x2": "y2", "y2": "x2"}
 _LINK_TOOLTIP = "Link ranges with an axis in another plot. Choose None for an independent range."
 # A cancelled edit can return to an earlier revision. New changes, including
 # those on promoted plots, must never reuse an abandoned revision.
@@ -28,52 +36,32 @@ _RANGE_REVISIONS = count(1)
 
 
 @dataclass(frozen=True)
-class _AxisSpec:
-    name: _AxisName
-    label: str
-    side: str
-    dimension: Literal["x", "y"]
-    tooltip: str
-
-    @property
-    def assignment_side(self) -> str:
-        return self.side.capitalize()
-
-    @property
-    def trace_attribute(self) -> str:
-        return f"{self.dimension}_axis"
-
-
-@dataclass(frozen=True)
-class _RangeLink:
+class RangeLink:
     """Identify the target quantity even while its plot is transposed."""
 
-    owner: ReferenceType
-    axis: _AxisName
+    owner: "ReferenceType[PlotAxisScalingMixin | pg.ViewBox]"
+    axis: AxisName
 
     @property
     def revision(self) -> int:
         owner = self.owner()
         if isinstance(owner, PlotAxisScalingMixin):
-            return owner.__dict__.get("_axis_range_revisions", {}).get(self.axis, 0)
+            return owner.axis_revision(self.axis)
         return 0
 
-    def endpoint(self) -> tuple[Any, _AxisName] | None:
+    def endpoint(self) -> tuple[pg.ViewBox, AxisName] | None:
         owner = self.owner()
         if owner is None or sip.isdeleted(owner):
             return None
         if isinstance(owner, PlotAxisScalingMixin):
-            if owner.__dict__.get("_closed", False):
-                return None
-            side = owner._axis_in_original_orientation(self.axis)
-            return owner._axis_scale_viewbox(side), side
+            return owner.link_endpoint(self.axis)
         if owner.getViewWidget() is None:
             return None
         return owner, self.axis
 
 
 @dataclass(frozen=True)
-class _AxisSettings:
+class AxisSettings:
     limits: tuple[float, float]
     auto: bool | float
     filtered_auto: bool
@@ -82,34 +70,28 @@ class _AxisSettings:
     inverted: bool
     mouse: bool
     log: bool
-    linked: _RangeLink | None
+    linked: RangeLink | None
     revision: int = field(compare=False)
 
 
-_AXIS_SPECS = (
-    _AxisSpec("x", "X", "bottom", "x", "Bottom horizontal axis"),
-    _AxisSpec("y", "Y", "left", "y", "Left vertical axis"),
-    _AxisSpec("x2", "X2", "top", "x", "Top horizontal axis"),
-    _AxisSpec("y2", "Y2", "right", "y", "Right vertical axis"),
-)
-_AXIS_BY_NAME = {spec.name: spec for spec in _AXIS_SPECS}
-_AXIS_ALIASES = {
-    alias: spec.name for spec in _AXIS_SPECS for alias in (spec.name, spec.side)
-}
 _AXIS_MENU_ITEMS = tuple(
     (spec.name, f"{spec.label} axis")
-    for spec in _AXIS_SPECS if spec.name in ("x", "y")
+    for spec in AXIS_SPECS if spec.name in ("x", "y")
 )
 
 _NumericValue = float | npt.ArrayLike
 
 
-def _axis_quantity_text(plot: Any, axis: _AxisName) -> str:
+def _trace_axes(style: "TraceStyle | None") -> tuple[AxisName, AxisName]:
+    return axis_pair(style.x_axis, style.y_axis) if style is not None else ("x", "y")
+
+
+def _axis_quantity_text(plot: Any, axis: AxisName) -> str:
     """Describe the plotted quantity in the data units used by the range fields."""
-    item = plot.getAxis(_AXIS_BY_NAME[axis].side)
+    item = plot.getAxis(AXIS_BY_NAME[axis].side)
     document = QtGui.QTextDocument()
     document.setHtml(item.labelText)
-    label = document.toPlainText().strip() or _AXIS_BY_NAME[axis].tooltip
+    label = document.toPlainText().strip() or AXIS_BY_NAME[axis].tooltip
     units = item.labelUnits
     return f"{label} ({units})" if units else label
 
@@ -141,7 +123,7 @@ class _AxisQuantityLabel(qtw.QLabel):
 class _AxisScaleControls(qtw.QWidget):
     """Range and behaviour controls for one semantic axis."""
 
-    def __init__(self, axis: _AxisSpec):
+    def __init__(self, axis: AxisSpec):
         super().__init__()
         layout = qtw.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -190,16 +172,15 @@ class _AxisScaleControls(qtw.QWidget):
 if TYPE_CHECKING:
     from qplot.tools.heatmap_geometry import HeatmapGeometry
 
+    from ._plot1d_traces import TraceStyle
+
     class _PlotAxisScalingBase(PlotHost, qtw.QMainWindow):
+        operation_kind: str
         _axis_selection: dict[str, str]
-        _axis_scale_controls: dict[_AxisName, Any]
-        _axis_scale_dialog: qtw.QDialog | None
-        _axis_scale_editor: qtw.QWidget | None
         _axis_scale_tabs: qtw.QTabBar
         _axis_scale_stack: qtw.QStackedWidget
         _axis_scale_quantity: qtw.QLabel
         plot: Any
-        right_vb: Any
         vb: Any
         vbMenu: Any
         dataGrid: Any
@@ -211,7 +192,8 @@ if TYPE_CHECKING:
         def _heatmap_axis_viewbox(self, layer: Any) -> Any: ...
         def _context_menu_action(self, text: str) -> Any | None: ...
         def _view_range_changed_programmatically(self) -> None: ...
-        def _ensure_trace_axis_viewboxes(self, *, top: bool = False, right: bool = False) -> None: ...
+        def _heatmap_overlay_range_changed(self) -> None: ...
+        def _sync_secondary_heatmap_view_ranges(self) -> None: ...
 else:
     class _PlotAxisScalingBase(PlotHost):
         pass
@@ -378,22 +360,34 @@ class _PowerScaledAxisItem(pg.AxisItem):
 class PlotAxisScalingMixin(_PlotAxisScalingBase):
     """Edit the range and behaviour of individual ViewBox axes in plot windows."""
 
+    _closed = False
+    vbMenu: Any = None
+    right_vb: pg.ViewBox | None = None
+    top_vb: pg.ViewBox | None = None
+    top_right_vb: pg.ViewBox | None = None
+    _axis_scale_editor: qtw.QWidget | None = None
+    _axis_scale_dialog: qtw.QDialog | None = None
+
+    def __init__(self) -> None:
+        super().__init__()
+        # Hidden sources have ranges and may gain overlays without a menu.
+        self._axis_range_revisions: dict[AxisName, int] = {}
+        self._axis_scale_changed_axes: set[AxisName] = set()
+        self._axis_scale_visible_refresh_active = False
+        self._axis_scale_visible_refresh_timer: QtCore.QTimer | None = None
+        self._axis_scale_controls: dict[AxisName, _AxisScaleControls] = {}
+        self._axis_range_states: dict[AxisName, RangeState] = {}
+        self._axis_scale_custom_auto_axes: set[AxisName] = set()
+        self._paused_axis_links: dict[AxisName, RangeLink] = {}
+        self._axis_scale_transposed = False
+        self._swapping_axis_scales = False
+        self._axis_scale_programmatic_change_depth = 0
+
     def _init_axis_scale_dialogs(self) -> None:
         """
         Install per-axis scaling actions and initialise the shared editor.
 
         """
-        self._axis_scale_controls = {}
-        self._axis_scale_dialog = None
-        self._axis_scale_editor = None
-        self._axis_range_states: dict[_AxisName, RangeState] = {}
-        self._axis_scale_custom_auto_axes: set[_AxisName] = set()
-        self._paused_axis_links: dict[_AxisName, _RangeLink] = {}
-        self._axis_scale_transposed = False
-        self._swapping_axis_scales = False
-        self._axis_scale_programmatic_change_depth = 0
-        self._axis_scale_range_connections: list[tuple[Any, Any]] = []
-
         for _axis, menu_text in _AXIS_MENU_ITEMS:
             action = self._context_menu_action(menu_text)
             if action is None or action.menu() is None:
@@ -428,6 +422,9 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self.plot.autoBtn.clicked.disconnect(self.plot.autoBtnClicked)
             self.plot.autoBtn.clicked.connect(self._axis_scale_full_view_button_clicked)
             self.vb.set_auto_range_handler(lambda: self.force_all_axes_autoscale())
+        else:
+            # Native Auto on heatmaps also needs to restore automatic axes.
+            self.vbMenu.viewAll.triggered.connect(lambda _checked=False: self.force_all_axes_autoscale())
 
     def _axis_scale_full_view_button_clicked(self) -> None:
         """Apply full-view Auto with the same range guard as axis controls."""
@@ -436,63 +433,138 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self.plot.autoBtn.hide()
             self.plot.sigRangeChangedManually.emit(self.vb.mouseEnabled()[:])
             return
-        self.__dict__.get("_axis_scale_custom_auto_axes", set()).clear()
+        self.disable_axes_autoscale()
+
+    def disable_axes_autoscale(self) -> None:
+        """Freeze the current viewport on every displayed coordinate pair."""
+        self._axis_scale_custom_auto_axes.clear()
         self.plot.disableAutoRange()
-        for name in ("right_vb", "top_vb", "top_right_vb"):
-            viewbox = self.__dict__.get(name)
-            if viewbox is not None:
-                viewbox.disableAutoRange()
-        for axis in self.__dict__.get("_axis_scale_controls", {}):
+        for viewbox in self._secondary_views():
+            viewbox.disableAutoRange()
+        for axis in self._axis_scale_controls:
             self._sync_axis_scale_controls(axis)
+
+    def _secondary_views(self) -> tuple[pg.ViewBox, ...]:
+        return tuple(view for view in (self.right_vb, self.top_vb, self.top_right_vb) if view is not None)
+
+    def _new_axis_view(self) -> pg.ViewBox:
+        view = pg.ViewBox()
+        view.setDefaultPadding(0)
+        self.plot.scene().addItem(view)
+        return view
+
+    def ensure_axis_views(self, *, top: bool = False, right: bool = False) -> None:
+        """Install each secondary coordinate view and its signal handlers once."""
+        first = self.right_vb is None and self.top_vb is None
+        created = []
+        if right and self.right_vb is None:
+            self.right_vb = self._new_axis_view()
+            self.plot.getAxis("right").linkToView(self.right_vb)
+            self.right_vb.setXLink(self.vb)
+            created.append(self.right_vb)
+        if top and self.top_vb is None:
+            self.top_vb = self._new_axis_view()
+            self.plot.getAxis("top").linkToView(self.top_vb)
+            self.top_vb.setYLink(self.vb)
+            created.append(self.top_vb)
+        if top and right and self.top_right_vb is None:
+            self.top_right_vb = self._new_axis_view()
+            self.top_right_vb.setXLink(self.top_vb)
+            self.top_right_vb.setYLink(self.right_vb)
+            created.append(self.top_right_vb)
+
+        for view in created:
+            view.sigRangeChanged.connect(self._heatmap_overlay_range_changed)
+        if first and created:
+            self.vb.main_moved.connect(self.updateViews)
+            if self.operation_kind == "plot1d":
+                # Moving the only trace to Right can move the scene origin
+                # by an axis width without resizing the primary view.
+                self.vb.geometryChanged.connect(self.updateViews)
+            else:
+                self.vb.sigResized.connect(self.updateViews)
+                self.plot.autoBtn.clicked.connect(self._overlay_auto_button_clicked)
+                self.vb.autoRange_triggered.connect(self._overlay_auto_range_requested)
+        for view in created:
+            if view is self.right_vb:
+                self._install_axis_scale_viewbox_range_handlers(view, y_axis="y2")
+            elif view is self.top_vb:
+                self._install_axis_scale_viewbox_range_handlers(view, x_axis="x2")
+        self.updateViews()
+
+    def _overlay_auto_button_clicked(self) -> None:
+        for view in self._secondary_views():
+            view.enableAutoRange(enable=self.plot.autoBtn.mode == "auto")
+
+    def _overlay_auto_range_requested(self) -> None:
+        for view in self._secondary_views():
+            view.autoRange()
+        self._sync_secondary_heatmap_view_ranges()
+
+    def axis_pair_viewbox(self, x_side: str, y_side: str) -> pg.ViewBox:
+        """Resolve a renderer's axes independently of its drawing order."""
+        x_axis, y_axis = axis_pair(x_side, y_side)
+        top, right = x_axis == "x2", y_axis == "y2"
+        if not top and not right:
+            return self.vb
+        self.ensure_axis_views(top=top, right=right)
+        return self._pair_view(top, right)
+
+    def _pair_view(self, top: bool, right: bool) -> pg.ViewBox:
+        """Bounds can be queried before the destination has been created."""
+        if top and right:
+            return self.top_right_vb or self.vb
+        if top:
+            return self.top_vb or self.vb
+        if right:
+            return self.right_vb or self.vb
+        return self.vb
+
+    def updateViews(self, ev: object | None = None) -> None:
+        """Align every overlay and relay each gesture once per independent axis."""
+        geometry = self.vb.sceneBoundingRect()
+        for view in self._secondary_views():
+            view.setGeometry(geometry)
+        if ev is None:
+            return
+        for view, number in ((self.right_vb, 1), (self.top_vb, 0)):
+            if view is None:
+                continue
+            if ev.__class__.__name__ == "QGraphicsSceneWheelEvent":
+                view.wheelEvent(ev, axis=number)
+            elif ev.__class__.__name__ == "MouseDragEvent" and self.vb.drag_axis in (None, number):
+                view.mouseDragEvent(ev, axis=number)
+        if self.operation_kind == "plot1d":
+            # Keep lines within the original plot rectangle after navigation.
+            for view in self._secondary_views():
+                view.setGeometry(geometry)
 
     def _install_axis_scale_viewbox_range_handlers(
             self,
             viewbox: Any,
             *,
-            x_axis: _AxisName | None = None,
-            y_axis: _AxisName | None = None,
+            x_axis: AxisName | None = None,
+            y_axis: AxisName | None = None,
             ) -> None:
         """Keep dialog fields synchronized with semantic ViewBox dimensions."""
 
-        if "_axis_range_revisions" not in self.__dict__:
-            self._axis_range_revisions: dict[_AxisName, int] = {}
-        installed = self.__dict__.setdefault(
-            "_axis_scale_range_handler_keys",
-            set(),
-        )
-        connections = self.__dict__.setdefault(
-            "_axis_scale_range_connections",
-            [],
-        )
-        for signal_name, axis in (
-                ("sigXRangeChanged", x_axis),
-                ("sigYRangeChanged", y_axis),
-                ):
-            if axis is None:
-                continue
-            key = (id(viewbox), axis)
-            if key in installed:
-                continue
-            signal = getattr(viewbox, signal_name, None)
-            if signal is None or not callable(getattr(signal, "connect", None)):
-                continue
-            slot = lambda *_args, axis=axis: self._axis_scale_range_changed(axis)
-            signal.connect(slot)
-            connections.append((signal, slot))
-            installed.add(key)
+        if x_axis is not None:
+            viewbox.sigXRangeChanged.connect(lambda *_: self._axis_scale_range_changed(x_axis))
+        if y_axis is not None:
+            viewbox.sigYRangeChanged.connect(lambda *_: self._axis_scale_range_changed(y_axis))
 
-    def _axis_scale_range_changed(self, axis: _AxisName) -> None:
+    def _axis_scale_range_changed(self, axis: AxisName) -> None:
         """Synchronize controls and refresh Auto axes using this visible range."""
 
-        if self.__dict__.get("_swapping_axis_scales", False):
+        if self._swapping_axis_scales:
             return
         # Navigation away and back to the same numbers is still a later edit.
         # Track the quantity so swapping X/Y carries its history with it.
         quantity = self._axis_in_original_orientation(axis)
         self._axis_range_revisions[quantity] = next(_RANGE_REVISIONS)
-        if self.__dict__.get("_axis_scale_programmatic_change_depth", 0) == 0:
-            self.__dict__.get("_axis_scale_custom_auto_axes", set()).discard(axis)
-            previous = self.__dict__.get("_axis_range_states", {}).get(axis)
+        if self._axis_scale_programmatic_change_depth == 0:
+            self._axis_scale_custom_auto_axes.discard(axis)
+            previous = self._axis_range_states.get(axis)
             if previous is not None and previous.lock is not None:
                 current = self._axis_range_state(axis)
                 if current.limits != previous.limits:
@@ -500,14 +572,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                     # forward at the displayed value for subsequent edits.
                     updated = replace(current, held=None)
                     self._axis_range_states[axis] = replace(updated, held=updated.value(previous.lock))
-        if axis in self.__dict__.get("_axis_scale_controls", {}):
+        if axis in self._axis_scale_controls:
             self._sync_axis_scale_controls(axis)
         if (
-                self.__dict__.get("_axis_scale_custom_auto_axes")
-                and not self.__dict__.get("_axis_scale_visible_refresh_active", False)
+                self._axis_scale_custom_auto_axes
+                and not self._axis_scale_visible_refresh_active
                 ):
-            self.__dict__.setdefault("_axis_scale_changed_axes", set()).add(axis)
-            timer = self.__dict__.get("_axis_scale_visible_refresh_timer")
+            self._axis_scale_changed_axes.add(axis)
+            timer = self._axis_scale_visible_refresh_timer
             if timer is None:
                 timer = QtCore.QTimer(self)
                 timer.setSingleShot(True)
@@ -520,11 +592,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _refresh_axis_scale_visible_auto(self) -> None:
         """Apply one bounded refresh of dependent semantic axes after a change."""
 
-        changed_axes = self.__dict__.pop("_axis_scale_changed_axes", set())
-        limits_by_axis: dict[_AxisName, tuple[float, float] | None] = {}
-        for spec in _AXIS_SPECS:
+        changed_axes, self._axis_scale_changed_axes = self._axis_scale_changed_axes, set()
+        limits_by_axis: dict[AxisName, tuple[float, float] | None] = {}
+        for spec in AXIS_SPECS:
             axis = spec.name
-            if axis not in self.__dict__.get("_axis_scale_custom_auto_axes", set()):
+            if axis not in self._axis_scale_custom_auto_axes:
                 continue
             number = self._axis_scale_axis_number(axis)
             state = self._axis_scale_viewbox(axis).getState(copy=False)
@@ -535,17 +607,17 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 # The containing ViewBox identifies the perpendicular axis of
                 # these assigned items, independently of the currently selected axis.
                 if number == 0:
-                    perpendicular: _AxisName = (
+                    perpendicular: AxisName = (
                         "y2" if bounds_viewbox in (
-                            self.__dict__.get("right_vb"),
-                            self.__dict__.get("top_right_vb"),
+                            self.right_vb,
+                            self.top_right_vb,
                         ) else "y"
                     )
                 else:
                     perpendicular = (
                         "x2" if bounds_viewbox in (
-                            self.__dict__.get("top_vb"),
-                            self.__dict__.get("top_right_vb"),
+                            self.top_vb,
+                            self.top_right_vb,
                         ) else "x"
                     )
                 if perpendicular in changed_axes:
@@ -562,14 +634,24 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         finally:
             self._axis_scale_visible_refresh_active = False
 
+    def refresh_auto_ranges(self) -> None:
+        """Recompute only automatic axes after a renderer changes its assignment."""
+        for spec in AXIS_SPECS:
+            axis = spec.name
+            if not self.uses_axis(axis):
+                self._axis_scale_custom_auto_axes.discard(axis)
+                continue
+            if self._axis_automatic(axis):
+                self._apply_axis_scale_filtered_auto(axis)
+
     def force_all_axes_autoscale(self) -> None:
         """Return every active plot axis to automatic scaling mode."""
 
-        for spec in _AXIS_SPECS:
+        for spec in AXIS_SPECS:
             axis = spec.name
-            if not self._axis_scale_axis_is_used(axis):
+            if not self.uses_axis(axis):
                 continue
-            saved = self.__dict__.get("_axis_range_states", {}).get(axis)
+            saved = self._axis_range_states.get(axis)
             if self._axis_scale_uses_filtered_auto(axis) or (saved is not None and saved.lock is not None):
                 self._apply_axis_scale_filtered_auto(axis)
             else:
@@ -577,7 +659,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                     self._axis_scale_axis_constant(axis),
                     True,
                 )
-            if axis in self.__dict__.get("_axis_scale_controls", {}):
+            if axis in self._axis_scale_controls:
                 self._sync_axis_scale_controls(axis)
 
     def _menu_control_widget(self, menu: qtw.QMenu) -> qtw.QWidget | None:
@@ -595,7 +677,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         Open the relevant axis scale dialog when an axis is double-clicked.
 
         """
-        for spec in _AXIS_SPECS:
+        for spec in AXIS_SPECS:
             axis = spec.name
             axis_item = self.plot.getAxis(spec.side)
             if axis_item is None:
@@ -605,7 +687,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
             def mouse_double_click(
                     event: Any,
-                    axis: _AxisName = axis,
+                    axis: AxisName = axis,
                     previous_handler: Any = previous_handler,
                     ) -> None:
                 if event.button() == QtCore.Qt.MouseButton.LeftButton:
@@ -621,14 +703,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _axis_scale_dialog_title(self) -> str:
         return "Axis scaling"
 
-    def _axis_scale_dimension(self, axis: _AxisName) -> Literal["x", "y"]:
-        return _AXIS_BY_NAME[axis].dimension
+    def _axis_scale_dimension(self, axis: AxisName) -> Literal["x", "y"]:
+        return AXIS_BY_NAME[axis].dimension
 
     @staticmethod
-    def _axis_scale_normalise_axis(axis: str) -> _AxisName:
+    def _axis_scale_normalise_axis(axis: str) -> AxisName:
         """Return the semantic axis represented by a name or physical side."""
 
-        semantic_axis = _AXIS_ALIASES.get(axis.lower())
+        semantic_axis = AXIS_ALIASES.get(axis.lower())
         if semantic_axis is None:
             raise ValueError(f"Unknown plot axis: {axis!r}")
         return semantic_axis
@@ -693,7 +775,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self,
             line: Any,
             dimension: Literal["x", "y"],
-            ) -> _AxisName:
+            ) -> AxisName:
         """Return the semantic axis assigned to one plotted line dimension."""
 
         styles = self.__dict__.get("_trace_styles")
@@ -707,35 +789,25 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             if trace_key is not None:
                 style = styles.get(trace_key)
 
-        if dimension == "x":
-            return "x2" if getattr(style, "x_axis", "Bottom") == "Top" else "x"
-        return "y2" if getattr(style, "y_axis", "Left") == "Right" else "y"
+        return _trace_axes(style)[AXIS_BY_NAME[dimension].number]
 
-    def _axis_scale_viewbox(self, axis: _AxisName) -> Any:
-        if axis == "x2":
-            top_vb = self.__dict__.get("top_vb")
-            if top_vb is not None:
-                return top_vb
-        if axis == "y2":
-            right_vb = self.__dict__.get("right_vb")
-            if right_vb is not None:
-                return right_vb
-        return self.vb
+    def _axis_scale_viewbox(self, axis: AxisName) -> Any:
+        return self._pair_view(axis == "x2", axis == "y2")
 
-    def _axis_scale_axis_number(self, axis: _AxisName) -> int:
-        return 0 if self._axis_scale_dimension(axis) == "x" else 1
+    def _axis_scale_axis_number(self, axis: AxisName) -> int:
+        return AXIS_BY_NAME[axis].number
 
-    def _axis_scale_axis_constant(self, axis: _AxisName) -> int:
+    def _axis_scale_axis_constant(self, axis: AxisName) -> int:
         if self._axis_scale_dimension(axis) == "x":
             return pg.ViewBox.XAxis
         return pg.ViewBox.YAxis
 
-    def _new_axis_scale_controls(self, axis: _AxisName) -> qtw.QWidget:
+    def _new_axis_scale_controls(self, axis: AxisName) -> qtw.QWidget:
         """
         Connect the axis editor to its semantic ViewBox.
 
         """
-        ui = _AxisScaleControls(_AXIS_BY_NAME[axis])
+        ui = _AxisScaleControls(AXIS_BY_NAME[axis])
         self._axis_scale_controls[axis] = ui
         ui.rangeEntry.bind(
             lambda: self._axis_scale_data_limits(axis, samples=True),
@@ -756,32 +828,33 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     @property
     def appearance_session(self) -> AxisEditSession | None:
-        dialog = self.__dict__.get("_plot_appearance_dialog")
-        return dialog.axis_edits if dialog is not None else None
+        """Standalone editors apply changes directly, without a preview."""
+        return None
 
-    def _remember_axis_edit(self, axis: _AxisName) -> None:
+    def _remember_axis_edit(self, axis: AxisName) -> None:
         session = self.appearance_session
         if session is not None:
             session.remember(self, axis, edited=True)
 
-    def _physical_axis_limits(self, axis: _AxisName, limits: tuple[float, float] | list[float]) -> tuple[float, float]:
+    def _physical_axis_limits(self, axis: AxisName, limits: tuple[float, float] | list[float]) -> tuple[float, float]:
         lower, upper = np.asarray(self.view_to_data(axis, limits))
         return float(lower), float(upper)
 
-    def _axis_range_state(self, axis: _AxisName) -> RangeState:
+    def _axis_automatic(self, axis: AxisName) -> bool:
+        return (axis in self._axis_scale_custom_auto_axes
+                or self._axis_scale_viewbox(axis).autoRangeEnabled()[AXIS_BY_NAME[axis].number] is not False)
+
+    def _axis_range_state(self, axis: AxisName) -> RangeState:
         number = self._axis_scale_axis_number(axis)
         view = self._axis_scale_viewbox(axis).getState(copy=False)
-        automatic = (
-            axis in self.__dict__.get("_axis_scale_custom_auto_axes", set())
-            or view["autoRange"][number] is not False
-        )
+        automatic = self._axis_automatic(axis)
         limits = self._physical_axis_limits(axis, view["targetRange"][number])
-        previous = self.__dict__.get("_axis_range_states", {}).get(axis)
+        previous = self._axis_range_states.get(axis)
         if previous is None:
             return RangeState(limits=limits, automatic=automatic)
         return replace(previous, limits=limits, automatic=automatic)
 
-    def _accept_axis_range(self, axis: _AxisName, proposed: RangeState) -> None:
+    def _accept_axis_range(self, axis: AxisName, proposed: RangeState) -> None:
         """Validate a physical edit before changing the semantic axis or its edit history."""
         viewbox = self._axis_scale_viewbox(axis)
         number = self._axis_scale_axis_number(axis)
@@ -797,7 +870,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if not _manual_axis_view_limits_are_usable(viewbox, number, limits):
             raise ValueError("These axis limits exceed the supported plot range.")
         self._remember_axis_edit(axis)
-        self.__dict__.setdefault("_axis_range_states", {})[axis] = proposed
+        self._axis_range_states[axis] = proposed
         if proposed.automatic:
             if not self._axis_scale_uses_filtered_auto(axis):
                 for box, assigned in self._axis_scale_bound_item_groups(axis):
@@ -808,21 +881,21 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         elif unchanged:
             # A first keystroke freezes automatic tracking at its current
             # limits. Only committing a changed value needs a viewport update.
-            self.__dict__.get("_axis_scale_custom_auto_axes", set()).discard(axis)
+            self._axis_scale_custom_auto_axes.discard(axis)
             _disable_native_axis_auto(viewbox, self._axis_scale_axis_constant(axis))
         else:
             self._apply_axis_scale_manual_limits(axis, limits)
         self._sync_axis_scale_controls(axis)
 
-    def _sync_axis_scale_controls(self, axis: _AxisName) -> None:
+    def _sync_axis_scale_controls(self, axis: AxisName) -> None:
         """Synchronise controls from the current semantic axis and view."""
-        ui = self.__dict__.get("_axis_scale_controls", {}).get(axis)
-        if ui is None or self.__dict__.get("_swapping_axis_scales"):
+        ui = self._axis_scale_controls.get(axis)
+        if ui is None or self._swapping_axis_scales:
             return
-        spec = _AXIS_BY_NAME[axis]
+        spec = AXIS_BY_NAME[axis]
         quantity = _axis_quantity_text(self.plot, axis)
         tabs = self._axis_scale_tabs
-        index = _AXIS_SPECS.index(spec)
+        index = AXIS_SPECS.index(spec)
         tooltip = spec.tooltip if quantity == spec.tooltip else f"{spec.tooltip} · {quantity}"
         if tabs.tabToolTip(index) != tooltip:
             tabs.setTabToolTip(index, tooltip)
@@ -839,7 +912,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             (ui.invertCheck, state.get(spec.dimension + "Inverted", False)),
             (ui.logCheck, self._axis_scale_log_mode(axis)),
         ):
-            with QtCore.QSignalBlocker(widget):
+            with blocked_signals(widget):
                 widget.setChecked(bool(value))
         log_supported = self._axis_scale_log_is_supported(axis)
         ui.logCheck.setEnabled(log_supported)
@@ -847,30 +920,44 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             "Display this axis on a base-10 logarithmic scale. Values at or below zero are not shown."
             if log_supported else "Log scaling is available for line-plot axes."
         )
-        with QtCore.QSignalBlocker(ui.linkCombo):
+        with blocked_signals(ui.linkCombo):
             self._sync_axis_scale_link_combo(axis)
 
-    def _axis_in_original_orientation(self, axis: _AxisName) -> _AxisName:
+    def _axis_in_original_orientation(self, axis: AxisName) -> AxisName:
         """Convert a side in either direction between original and displayed axes."""
-        return _TRANSPOSED_AXIS[axis] if self.__dict__.get("_axis_scale_transposed") else axis
+        return TRANSPOSED_AXIS[axis] if self._axis_scale_transposed else axis
 
-    def _range_link(self, axis: _AxisName) -> _RangeLink | None:
+    def axis_revision(self, quantity: AxisName) -> int:
+        """Observe the navigation revision of an original, unswapped quantity."""
+        return self._axis_range_revisions.get(quantity, 0)
+
+    def link_endpoint(self, quantity: AxisName) -> tuple[pg.ViewBox, AxisName] | None:
+        if self._closed:
+            return None
+        side = self._axis_in_original_orientation(quantity)
+        return self._axis_scale_viewbox(side), side
+
+    def axis_link(self, side: AxisName) -> RangeLink:
+        """Identify a quantity across changes in its displayed orientation."""
+        return RangeLink(ref(self), self._axis_in_original_orientation(side))
+
+    def _range_link(self, axis: AxisName) -> RangeLink | None:
         number = self._axis_scale_axis_number(axis)
         target = self._axis_scale_viewbox(axis).linkedView(number)
         if target is None:
-            return self.__dict__.get("_paused_axis_links", {}).get(axis)
+            return self._paused_axis_links.get(axis)
         widget = target.getViewWidget()
         owner = widget.window() if widget is not None else None
         if isinstance(owner, PlotAxisScalingMixin):
-            for spec in _AXIS_SPECS:
-                if spec.dimension == _AXIS_BY_NAME[axis].dimension and owner._axis_scale_viewbox(spec.name) is target:
-                    return _RangeLink(ref(owner), owner._axis_in_original_orientation(spec.name))
-        return _RangeLink(ref(target), axis)
+            for spec in AXIS_SPECS:
+                if spec.dimension == AXIS_BY_NAME[axis].dimension and owner._axis_scale_viewbox(spec.name) is target:
+                    return owner.axis_link(spec.name)
+        return RangeLink(ref(target), axis)
 
-    def _apply_range_link(self, axis: _AxisName, link: _RangeLink | None) -> None:
+    def _apply_range_link(self, axis: AxisName, link: RangeLink | None) -> None:
         view = self._axis_scale_viewbox(axis)
         number = self._axis_scale_axis_number(axis)
-        paused = self.__dict__.setdefault("_paused_axis_links", {})
+        paused = self._paused_axis_links
         paused.pop(axis, None)
         target = None
         endpoint = link.endpoint() if link is not None else None
@@ -882,69 +969,87 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if view.linkedView(number) is not target:
             view.linkView(number, target)
 
+    def _axis_peers(self) -> Iterator["PlotAxisScalingMixin"]:
+        for window in qtw.QApplication.topLevelWidgets():
+            if window is not self and isinstance(window, PlotAxisScalingMixin) and "vb" in window.__dict__:
+                yield window
+
+    @property
+    def axis_links_available(self) -> bool:
+        return not sip.isdeleted(self) and not self._closed
+
+    def links_to(self, source: "PlotAxisScalingMixin") -> Iterator[tuple[AxisName, RangeLink]]:
+        for axis in AXIS_BY_NAME:
+            if self.uses_axis(axis):
+                link = self._range_link(axis)
+                if link is not None and link.owner() is source:
+                    yield axis, link
+
+    def pause_axis_link(self, axis: AxisName) -> None:
+        """Detach the native link without changing the editor's choices."""
+        self._apply_range_link(axis, None)
+
+    def resume_axis_link(self, axis: AxisName, link: RangeLink | None) -> None:
+        self._apply_range_link(axis, link)
+        controls = self._axis_scale_controls.get(axis)
+        if controls is not None:
+            with blocked_signals(controls.linkCombo):
+                self._sync_axis_scale_link_combo(axis)
+
     @contextmanager
-    def _pause_following_range_links(
+    def pause_following_range_links(
         self, *, replacement: "PlotAxisScalingMixin | None" = None,
     ) -> Iterator[None]:
         """Hold other windows at their current range until their target has moved."""
         followers = []
         sessions = []
-        for window in qtw.QApplication.topLevelWidgets():
-            if (window is self or not isinstance(window, PlotAxisScalingMixin)
-                    or "vb" not in window.__dict__ or window.__dict__.get("_closed")):
+        for window in self._axis_peers():
+            if not window.axis_links_available:
                 continue
             # A modeless editor can have temporarily detached its link.
             # Cancel must still find the plot after a source promotion.
             session = window.appearance_session
             if replacement is not None and session is not None:
                 sessions.append(session)
-            for axis in _TRANSPOSED_AXIS:
-                if not window._axis_scale_axis_is_used(axis):
-                    continue
-                link = window._range_link(axis)
-                if link is not None and link.owner() is self:
-                    followers.append((window, axis, link))
+            for axis, link in window.links_to(self):
+                followers.append((window, axis, link))
         try:
             for window, axis, _link in followers:
-                window._apply_range_link(axis, None)
+                window.pause_axis_link(axis)
             yield
         finally:
-            destinations: dict[_RangeLink, _RangeLink | None] = {}
-            if replacement is not None and self.__dict__.get("_closed"):
+            destinations: dict[RangeLink, RangeLink | None] = {}
+            if replacement is not None and self._closed:
                 # Match displayed sides across windows with different original
                 # orientations. Do not restore links to a removed axis.
-                for side in _TRANSPOSED_AXIS:
-                    old = _RangeLink(ref(self), self._axis_in_original_orientation(side))
+                for side in TRANSPOSED_AXIS:
+                    old = self.axis_link(side)
                     destinations[old] = (
-                        _RangeLink(ref(replacement), replacement._axis_in_original_orientation(side))
-                        if replacement._axis_scale_axis_is_used(side) else None
+                        replacement.axis_link(side)
+                        if replacement.uses_axis(side) else None
                     )
                 for session in sessions:
                     session.retarget(destinations)
             for window, axis, link in followers:
-                if sip.isdeleted(window) or window.__dict__.get("_closed"):
+                if not window.axis_links_available:
                     continue
                 destination = None if destinations and window is replacement else destinations.get(link, link)
-                window._apply_range_link(axis, destination)
-                controls = window.__dict__.get("_axis_scale_controls", {}).get(axis)
-                if controls is not None:
-                    with QtCore.QSignalBlocker(controls.linkCombo):
-                        window._sync_axis_scale_link_combo(axis)
+                window.resume_axis_link(axis, destination)
 
     @contextmanager
     def _transposing_axis_scales(self) -> Iterator[None]:
         """Move the view with the data, detaching links before either axis changes."""
-        if "_axis_scale_controls" not in self.__dict__:
+        if self.vbMenu is None:
             yield
             return
-        used = {axis for axis in _TRANSPOSED_AXIS if self._axis_scale_axis_is_used(axis)}
+        used = {axis for axis in TRANSPOSED_AXIS if self.uses_axis(axis)}
         # A Top-only overlay needs the new Right view (and vice versa). Capture
         # that view's defaults as well, so the vacated side can be reused.
-        need_top = "y2" in used and self.__dict__.get("top_vb") is None
-        need_right = "x2" in used and self.__dict__.get("right_vb") is None
+        need_top = "y2" in used and self.top_vb is None
+        need_right = "x2" in used and self.right_vb is None
         if need_top or need_right:
-            self._ensure_trace_axis_viewboxes(top=need_top, right=need_right)
-        saved = {axis: self._capture_axis_settings(axis) for axis, other in _TRANSPOSED_AXIS.items()
+            self.ensure_axis_views(top=need_top, right=need_right)
+        saved = {axis: self.capture_axis_settings(axis) for axis, other in TRANSPOSED_AXIS.items()
                  if axis in used or other in used}
         invalid = {axis: ui.rangeEntry.invalid_edits() for axis, ui in self._axis_scale_controls.items()
                    if axis in saved}
@@ -954,11 +1059,11 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 session.remember(self, axis, edited=True)
         original = self._axis_selection
         reversed_selection = {"x": original["y"], "y": original["x"]}
-        with self._pause_following_range_links():
+        with self.pause_following_range_links():
             self._swapping_axis_scales = True
             try:
                 for axis, settings in saved.items():
-                    self._apply_range_link(axis, None)
+                    self.pause_axis_link(axis)
                     self._axis_scale_custom_auto_axes.discard(axis)
                     _disable_native_axis_auto(self._axis_scale_viewbox(axis), self._axis_scale_axis_number(axis))
                     if settings.log:
@@ -971,10 +1076,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                     if transposed:
                         self._axis_scale_transposed = not self._axis_scale_transposed
                         if session is not None:
-                            session.transpose(self, _TRANSPOSED_AXIS)
+                            session.transpose(self, TRANSPOSED_AXIS)
                     for axis, settings in saved.items():
-                        destination = _TRANSPOSED_AXIS[axis] if transposed else axis
-                        self._restore_axis_settings(destination, settings)
+                        destination = TRANSPOSED_AXIS[axis] if transposed else axis
+                        self.restore_axis_settings(destination, settings)
                         if invalid.get(axis):
                             self._axis_scale_controls[destination].rangeEntry.restore_invalid_edits(invalid[axis])
                 finally:
@@ -982,20 +1087,20 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                     for axis in self._axis_scale_controls:
                         self._sync_axis_scale_controls(axis)
 
-    def promotion_axes(self) -> dict[_AxisName, _AxisSettings]:
+    def promotion_axes(self) -> dict[AxisName, AxisSettings]:
         """Transfer displayed ranges, leaving draft edits and unused links behind."""
         result = {}
-        for axis in _AXIS_BY_NAME:
-            saved = self._capture_axis_settings(axis)
+        for axis in AXIS_BY_NAME:
+            saved = self.capture_axis_settings(axis)
             limits = self._axis_scale_viewbox(axis).viewRange()[self._axis_scale_axis_number(axis)]
             result[axis] = replace(saved, limits=tuple(limits),
-                                   linked=saved.linked if self._axis_scale_axis_is_used(axis) else None)
+                                   linked=saved.linked if self.uses_axis(axis) else None)
         return result
 
     def inherit_plot_axes(self, source: "PlotAxisScalingMixin") -> None:
         axes = source.promotion_axes()
         for axis, saved in axes.items():
-            if not self._axis_scale_axis_is_used(axis):
+            if not self.uses_axis(axis):
                 continue
             view = self._axis_scale_viewbox(axis)
             number = self._axis_scale_axis_number(axis)
@@ -1014,28 +1119,28 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self._axis_scale_custom_auto_axes = {axis for axis, saved in axes.items() if saved.filtered_auto}
         self._axis_range_states = {axis: saved.editor for axis, saved in axes.items() if saved.editor is not None}
 
-    def _capture_axis_settings(self, axis: _AxisName) -> _AxisSettings:
+    def capture_axis_settings(self, axis: AxisName) -> AxisSettings:
         number = self._axis_scale_axis_number(axis)
         view = self._axis_scale_viewbox(axis)
         state = view.getState(copy=False)
         auto = state["autoRange"][number]
-        return _AxisSettings(
+        return AxisSettings(
             tuple(state["targetRange"][number]), auto,
             axis in self._axis_scale_custom_auto_axes,
             self._axis_range_states.get(axis), state["autoVisibleOnly"][number],
             state[self._axis_scale_dimension(axis) + "Inverted"], state["mouseEnabled"][number],
             self._axis_scale_log_mode(axis), self._range_link(axis),
-            self._axis_range_revisions.get(self._axis_in_original_orientation(axis), 0),
+            self.axis_revision(self._axis_in_original_orientation(axis)),
         )
 
-    def _restore_axis_settings(self, axis: _AxisName, saved: _AxisSettings, *, clear_draft: bool = True) -> None:
+    def restore_axis_settings(self, axis: AxisName, saved: AxisSettings, *, clear_draft: bool = True) -> None:
         """Restore the edited side independently of live updates on the other axes."""
         # Cancel restores assignments first. A now-unused side retains its
         # view for future assignments, so it must lose the preview edits too.
-        used = self._axis_scale_axis_is_used(axis)
+        used = self.uses_axis(axis)
         view = self._axis_scale_viewbox(axis)
         number = self._axis_scale_axis_number(axis)
-        self._apply_range_link(axis, None)
+        self.pause_axis_link(axis)
         log = saved.log and (not used or self._axis_scale_log_is_supported(axis))
         limits = saved.limits
         if saved.log and not log:
@@ -1061,7 +1166,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self._apply_axis_scale_manual_limits(axis, limits)
         if saved.filtered_auto:
             self._axis_scale_custom_auto_axes.add(axis)
-            if used and not self.__dict__.get("_swapping_axis_scales"):
+            if used and not self._swapping_axis_scales:
                 self._apply_axis_scale_filtered_auto(axis)
         elif saved.auto is not False:
             view.enableAutoRange(number, saved.auto)
@@ -1070,10 +1175,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         # If a peer cancelled a nested edit, the outer preview owns this
         # exact range again. Reconnecting to a changed target can instead
         # establish a different range, which must keep its own revision.
-        if not self.__dict__.get("_swapping_axis_scales") and self._capture_axis_settings(axis) == saved:
+        if not self._swapping_axis_scales and self.capture_axis_settings(axis) == saved:
             self._axis_range_revisions[self._axis_in_original_orientation(axis)] = saved.revision
 
-    def _sync_axis_scale_link_combo(self, axis: _AxisName) -> None:
+    def _sync_axis_scale_link_combo(self, axis: AxisName) -> None:
         """
         List plot quantities while retaining the underlying ViewBox link target.
 
@@ -1091,21 +1196,13 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         targets = set()
         application = qtw.QApplication.instance()
         if isinstance(application, qtw.QApplication):
-            windows = sorted(application.topLevelWidgets(), key=lambda w: w.windowTitle())
-            for window in windows:
-                if (
-                    window is self
-                    or not isinstance(window, PlotAxisScalingMixin)
-                    or "vb" not in window.__dict__
-                    or "plot" not in window.__dict__
-                    or window.__dict__.get("_closed", False)
-                    or not window.isVisible()
-                ):
+            for window in sorted(self._axis_peers(), key=lambda w: w.windowTitle()):
+                if not window.axis_links_available or not window.isVisible() or "plot" not in window.__dict__:
                     continue
-                for spec in _AXIS_SPECS:
+                for spec in AXIS_SPECS:
                     if (
-                        window._axis_scale_axis_number(spec.name) != axis_number
-                        or not window._axis_scale_axis_is_used(spec.name)
+                        spec.number != axis_number
+                        or not window.uses_axis(spec.name)
                     ):
                         continue
                     target = window._axis_scale_viewbox(spec.name)
@@ -1124,12 +1221,12 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         index = ui.linkCombo.findData(current or linked_target)
         if index < 0:
             index = ui.linkCombo.findData(linked_target)
-        paused = self.__dict__.get("_paused_axis_links", {}).get(axis)
+        paused = self._paused_axis_links.get(axis)
         tooltip = _LINK_TOOLTIP
         if paused is not None and (endpoint := paused.endpoint()) is not None:
             target_view, target_axis = endpoint
             window = target_view.getViewWidget().window()
-            label = f"Paused — {window.windowTitle()} · {_AXIS_BY_NAME[target_axis].assignment_side}"
+            label = f"Paused — {window.windowTitle()} · {AXIS_BY_NAME[target_axis].assignment_side}"
             if isinstance(window, PlotAxisScalingMixin):
                 label += f" · {_axis_quantity_text(window.plot, target_axis)}"
             ui.linkCombo.addItem(label, paused)
@@ -1141,42 +1238,44 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     def _release_axis_scale_links(self) -> None:
         """Detach other plots from this window before its axes are hidden or deleted."""
-        targets = {self._axis_scale_viewbox(spec.name) for spec in _AXIS_SPECS}
+        targets = frozenset(self._axis_scale_viewbox(spec.name) for spec in AXIS_SPECS)
+        for window in self._axis_peers():
+            window.remove_axis_target(self, targets)
+
+    def remove_axis_target(self, source: "PlotAxisScalingMixin", targets: frozenset[pg.ViewBox]) -> None:
+        """Detach both active and paused links, preserving any pending range edits."""
         target_choices = tuple(view.name or ref(view) for view in targets)
-        for window in qtw.QApplication.topLevelWidgets():
-            if window is self or not isinstance(window, PlotAxisScalingMixin) or "vb" not in window.__dict__:
+        for axis in TRANSPOSED_AXIS:
+            view = self._axis_scale_viewbox(axis)
+            dimension = self._axis_scale_axis_number(axis)
+            if view.linkedView(dimension) in targets:
+                view.linkView(dimension, None)
+            # Touch only the chooser. A full range sync discards pending
+            # edits, and removing the selected row could link its neighbour.
+            paused = self._paused_axis_links.get(axis)
+            paused_target_closed = paused is not None and paused.owner() is source
+            if paused_target_closed:
+                self._paused_axis_links.pop(axis)
+            controls = self._axis_scale_controls.get(axis)
+            if controls is None:
                 continue
-            for axis in _TRANSPOSED_AXIS:
-                view = window._axis_scale_viewbox(axis)
-                dimension = window._axis_scale_axis_number(axis)
-                if view.linkedView(dimension) in targets:
-                    view.linkView(dimension, None)
-                # Touch only the chooser. A full range sync discards pending
-                # edits, and removing the selected row could link its neighbour.
-                paused = window.__dict__.get("_paused_axis_links", {}).get(axis)
-                paused_target_closed = paused is not None and paused.owner() is self
-                if paused_target_closed:
-                    window._paused_axis_links.pop(axis)
-                controls = window.__dict__.get("_axis_scale_controls", {}).get(axis)
-                if controls is None:
-                    continue
-                combo = controls.linkCombo
-                with QtCore.QSignalBlocker(combo):
-                    if combo.currentData() in target_choices or paused_target_closed:
-                        combo.setCurrentIndex(0)
-                        combo.setToolTip(_LINK_TOOLTIP)
-                    for row in range(combo.count() - 1, 0, -1):
-                        choice = combo.itemData(row)
-                        if choice in target_choices or (isinstance(choice, _RangeLink) and choice.owner() is self):
-                            combo.removeItem(row)
+            combo = controls.linkCombo
+            with blocked_signals(combo):
+                if combo.currentData() in target_choices or paused_target_closed:
+                    combo.setCurrentIndex(0)
+                    combo.setToolTip(_LINK_TOOLTIP)
+                for row in range(combo.count() - 1, 0, -1):
+                    choice = combo.itemData(row)
+                    if choice in target_choices or (isinstance(choice, RangeLink) and choice.owner() is source):
+                        combo.removeItem(row)
 
     def _axis_scale_bound_item_groups(
         self,
-        axis: _AxisName,
+        axis: AxisName,
     ) -> list[tuple[Any, list[Any] | None]]:
         """Group plot items assigned to an axis by their containing ViewBox."""
 
-        spec = _AXIS_BY_NAME[axis]
+        spec = AXIS_BY_NAME[axis]
         styles = self.__dict__.get("_trace_styles")
         lines = self.__dict__.get("lines")
         heatmaps = self.__dict__.get("heatmaps")
@@ -1184,28 +1283,20 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if isinstance(styles, dict) and isinstance(lines, dict):
             for key, line in lines.items():
                 style = styles.get(key)
-                if line is None or getattr(style, spec.trace_attribute, None) != spec.assignment_side:
+                if line is None or style is None or axis not in _trace_axes(style):
                     continue
                 get_viewbox = getattr(line, "getViewBox", None)
                 viewbox = get_viewbox() if callable(get_viewbox) else None
                 if viewbox is None:
-                    top = getattr(style, "x_axis", "Bottom") == "Top"
-                    right = getattr(style, "y_axis", "Left") == "Right"
-                    if top and right:
-                        viewbox = self.__dict__.get("top_right_vb")
-                    elif top:
-                        viewbox = self.__dict__.get("top_vb")
-                    elif right:
-                        viewbox = self.__dict__.get("right_vb")
-                    viewbox = viewbox or self.vb
+                    x_axis, y_axis = _trace_axes(style)
+                    viewbox = self._pair_view(x_axis == "x2", y_axis == "y2")
                 grouped.setdefault(viewbox, []).append(line)
         elif not isinstance(heatmaps, dict):
             return [(self._axis_scale_viewbox(axis), None)]
 
         if isinstance(heatmaps, dict):
-            dimension = 0 if spec.dimension == "x" else 1
             for layer in heatmaps.values():
-                if self._heatmap_axis_sides(layer)[dimension] != spec.assignment_side:
+                if self._heatmap_axis_sides(layer)[spec.number] != spec.assignment_side:
                     continue
                 for item in self._heatmap_render_items(layer):
                     viewbox = item.getViewBox() or self._heatmap_axis_viewbox(layer)
@@ -1217,12 +1308,12 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         return list(grouped.items())
 
     def _axis_scale_full_heatmap_bounds(
-        self, axis: _AxisName, *, cell_edges: bool,
+        self, axis: AxisName, *, cell_edges: bool,
     ) -> Iterator[tuple[float, float]]:
         """Use the full measurement extents cached by viewport-limited readers."""
         number = self._axis_scale_axis_number(axis)
         for layer in self.__dict__.get("heatmaps", {}).values():
-            if self._heatmap_axis_sides(layer)[number] != _AXIS_BY_NAME[axis].assignment_side:
+            if self._heatmap_axis_sides(layer)[number] != AXIS_BY_NAME[axis].assignment_side:
                 continue
             if not self._heatmap_is_visible(layer):
                 continue
@@ -1237,7 +1328,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 yield bounds[order[number]]
 
     def _axis_scale_sample_limits(
-        self, axis: _AxisName, *, cell_edges: bool = False,
+        self, axis: AxisName, *, cell_edges: bool = False,
     ) -> tuple[float, float] | None:
         """Measure assigned, finite samples in view coordinates before any plot padding."""
         number = self._axis_scale_axis_number(axis)
@@ -1262,7 +1353,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 if eligible.any():
                     samples = values[eligible]
                     bounds.append((float(samples.min()), float(samples.max())))
-        side = _AXIS_BY_NAME[axis].assignment_side
+        side = AXIS_BY_NAME[axis].assignment_side
         for layer in self.__dict__.get("heatmaps", {}).values():
             if self._heatmap_axis_sides(layer)[number] != side or not self._heatmap_is_visible(layer):
                 continue
@@ -1285,7 +1376,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             return None
         return min(low for low, _ in bounds), max(high for _, high in bounds)
 
-    def _axis_scale_auto_limits(self, axis: _AxisName) -> tuple[float, float] | None:
+    def _axis_scale_auto_limits(self, axis: AxisName) -> tuple[float, float] | None:
         """Calculate this tab's auto range without changing the viewbox."""
 
         viewbox = self._axis_scale_viewbox(axis)
@@ -1373,7 +1464,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         # None means no bounds, and would bypass rejection and mode recovery.
         return lower, upper
 
-    def _axis_scale_data_limits(self, axis: _AxisName, *, samples: bool = False) -> tuple[float, float] | None:
+    def _axis_scale_data_limits(self, axis: AxisName, *, samples: bool = False) -> tuple[float, float] | None:
         limits = self._axis_scale_sample_limits(axis) if samples else self._axis_scale_auto_limits(axis)
         if limits is not None and not samples and self._axis_range_state(axis).lock is None:
             if not _manual_axis_view_limits_are_usable(
@@ -1382,7 +1473,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 raise RangeFitError("Automatic axis limits exceed the supported plot range.")
         return None if limits is None else self._physical_axis_limits(axis, limits)
 
-    def _axis_scale_mouse_toggled(self, axis: _AxisName, checked: bool) -> None:
+    def _axis_scale_mouse_toggled(self, axis: AxisName, checked: bool) -> None:
         viewbox = self._axis_scale_viewbox(axis)
         if self._axis_scale_dimension(axis) == "x":
             viewbox.setMouseEnabled(x=checked)
@@ -1390,7 +1481,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             viewbox.setMouseEnabled(y=checked)
 
     @contextmanager
-    def _preview_linked_axis(self, axis: _AxisName) -> Iterator[None]:
+    def _preview_linked_axis(self, axis: AxisName) -> Iterator[None]:
         """Track only synchronous peer changes caused by an active axis edit."""
         session = self.appearance_session
         if session is None or not session.tracks_preview(self, axis) or axis in self._paused_axis_links:
@@ -1410,7 +1501,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             if (id(target), side) in seen:
                 break
             seen.add((id(target), side))
-            before = target._capture_axis_settings(side)
+            before = target.capture_axis_settings(side)
             peers.append((link, target, side, before, link.revision))
             link = None if side in target._paused_axis_links else before.linked
         try:
@@ -1419,12 +1510,12 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             for peer_link, target, side, before, revision in peers:
                 if peer_link.endpoint() is not None:
                     session.record_preview(
-                        peer_link, before, target._capture_axis_settings(side), prior_revision=revision,
+                        peer_link, before, target.capture_axis_settings(side), prior_revision=revision,
                     )
 
     def _apply_axis_scale_manual_limits(
             self,
-            axis: _AxisName,
+            axis: AxisName,
             view_values: tuple[float, float] | list[float],
             ) -> None:
         """Apply validated numeric ViewBox limits without parsing UI text."""
@@ -1438,19 +1529,28 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             if callable(show_status):
                 show_status("These axis limits exceed the supported plot range.", 5000)
             return
-        self.__dict__.get("_axis_scale_custom_auto_axes", set()).discard(axis)
-        self._axis_scale_programmatic_change_depth = self.__dict__.get("_axis_scale_programmatic_change_depth", 0) + 1
-        try:
-            with self._preview_linked_axis(axis):
-                if self._axis_scale_dimension(axis) == "x":
-                    viewbox.setXRange(*view_values, padding=0)
-                else:
-                    viewbox.setYRange(*view_values, padding=0)
-        finally:
-            self._axis_scale_programmatic_change_depth -= 1
+        self._axis_scale_custom_auto_axes.discard(axis)
+        self._install_axis_limits(axis, viewbox, view_values)
         self._view_range_changed_programmatically()
 
-    def _axis_scale_uses_filtered_auto(self, axis: _AxisName) -> bool:
+    def _install_axis_limits(
+        self, axis: AxisName, viewbox: pg.ViewBox, limits: tuple[float, float] | list[float],
+        *, automatic_views: tuple[pg.ViewBox, ...] = (),
+    ) -> None:
+        """Fence synchronous range signals, including those from disabling native Auto."""
+        self._axis_scale_programmatic_change_depth += 1
+        try:
+            for view in automatic_views:
+                _disable_native_axis_auto(view, self._axis_scale_axis_constant(axis))
+            with self._preview_linked_axis(axis):
+                if self._axis_scale_dimension(axis) == "x":
+                    viewbox.setXRange(*limits, padding=0)
+                else:
+                    viewbox.setYRange(*limits, padding=0)
+        finally:
+            self._axis_scale_programmatic_change_depth -= 1
+
+    def _axis_scale_uses_filtered_auto(self, axis: AxisName) -> bool:
         """Return whether auto-ranging must respect per-item axis assignment."""
 
         return (
@@ -1470,19 +1570,19 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     def _apply_axis_scale_filtered_auto(
             self,
-            axis: _AxisName,
+            axis: AxisName,
             *,
             limits: tuple[float, float] | None = None,
             already_fitted: bool = False,
             ) -> None:
         """Apply an item-filtered auto range while retaining Auto mode in the UI."""
 
-        if self.__dict__.get("_swapping_axis_scales"):
+        if self._swapping_axis_scales:
             return
         if limits is None:
             limits = self._axis_scale_auto_limits(axis)
         if limits is None:
-            ui = self.__dict__.get("_axis_scale_controls", {}).get(axis)
+            ui = self._axis_scale_controls.get(axis)
             if ui is not None:
                 ui.rangeEntry.show_error("There are no eligible samples to fit.")
             return
@@ -1490,7 +1590,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         axis_constant = self._axis_scale_axis_constant(axis)
         axis_number = self._axis_scale_axis_number(axis)
         bound_groups = self._axis_scale_bound_item_groups(axis)
-        saved = self.__dict__.get("_axis_range_states", {}).get(axis)
+        saved = self._axis_range_states.get(axis)
         if not already_fitted and saved is not None and saved.lock is not None:
             try:
                 fitted = saved.fit(self._physical_axis_limits(axis, limits))
@@ -1499,24 +1599,22 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 lower, upper = np.asarray(self.data_to_view(axis, fitted.limits))
                 limits = (float(lower), float(upper))
             except ValueError as error:
-                ui = self.__dict__.get("_axis_scale_controls", {}).get(axis)
+                ui = self._axis_scale_controls.get(axis)
                 if ui is not None:
                     ui.rangeEntry.show_error(str(error))
                 return
+        automatic_views = tuple(view for view, _items in bound_groups)
+        if all(view is not viewbox for view in automatic_views):
+            automatic_views += (viewbox,)
         if not _manual_axis_view_limits_are_usable(viewbox, axis_number, limits):
-            if viewbox.autoRangeEnabled()[axis_number] is not False or any(
-                coordinate_viewbox(bounds_viewbox).autoRangeEnabled()[axis_number] is not False
-                for bounds_viewbox, _items in bound_groups
-            ):
+            if any(coordinate_viewbox(view).autoRangeEnabled()[axis_number] is not False for view in automatic_views):
                 # Initial/native Auto must not retry the rejected geometry on
                 # paint. Retain qPlot's Auto mode so a later supported source
                 # update can recover automatically with the previous view intact.
-                for bounds_viewbox, _items in bound_groups:
-                    _disable_native_axis_auto(bounds_viewbox, axis_constant)
-                if all(bounds_viewbox is not viewbox for bounds_viewbox, _items in bound_groups):
-                    _disable_native_axis_auto(viewbox, axis_constant)
-                self.__dict__.setdefault("_axis_scale_custom_auto_axes", set()).add(axis)
-            if axis in self.__dict__.get("_axis_scale_controls", {}):
+                for view in automatic_views:
+                    _disable_native_axis_auto(view, axis_constant)
+                self._axis_scale_custom_auto_axes.add(axis)
+            if axis in self._axis_scale_controls:
                 self._sync_axis_scale_controls(axis)
             show_status = getattr(self, "show_status", None)
             if callable(show_status):
@@ -1526,22 +1624,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                     0 if fft_error else 5000,
                 )
             return
-        self.__dict__.setdefault("_axis_scale_custom_auto_axes", set()).add(axis)
-        self._axis_scale_programmatic_change_depth = (
-            self.__dict__.get("_axis_scale_programmatic_change_depth", 0) + 1
-        )
-        try:
-            for bounds_viewbox, _items in bound_groups:
-                _disable_native_axis_auto(bounds_viewbox, axis_constant)
-            if all(bounds_viewbox is not viewbox for bounds_viewbox, _items in bound_groups):
-                _disable_native_axis_auto(viewbox, axis_constant)
-            with self._preview_linked_axis(axis):
-                if self._axis_scale_dimension(axis) == "x":
-                    viewbox.setXRange(*limits, padding=0)
-                else:
-                    viewbox.setYRange(*limits, padding=0)
-        finally:
-            self._axis_scale_programmatic_change_depth -= 1
+        self._axis_scale_custom_auto_axes.add(axis)
+        self._install_axis_limits(axis, viewbox, limits, automatic_views=automatic_views)
         self._sync_axis_scale_controls(axis)
         self._view_range_changed_programmatically()
 
@@ -1559,25 +1643,24 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _axis_scale_trace_data_changed(self, _line: Any = None) -> None:
         """Reapply active trace-filtered auto ranges after a data update."""
 
-        axes = set(self.__dict__.get("_axis_scale_custom_auto_axes", set()))
-        for spec in _AXIS_SPECS:
+        axes = set(self._axis_scale_custom_auto_axes)
+        for spec in AXIS_SPECS:
             axis = spec.name
-            if (self._axis_scale_axis_is_used(axis)
+            if (self.uses_axis(axis)
                     and self._axis_scale_uses_filtered_auto(axis)
-                    and self._axis_scale_viewbox(axis).autoRangeEnabled()[
-                        self._axis_scale_axis_number(axis)] is not False):
+                    and self._axis_automatic(axis)):
                 axes.add(axis)
         for axis in tuple(axes):
-            if self._axis_scale_axis_is_used(axis):
+            if self.uses_axis(axis):
                 self._apply_axis_scale_filtered_auto(axis)
 
-    def _axis_scale_link_changed(self, axis: _AxisName) -> None:
+    def _axis_scale_link_changed(self, axis: AxisName) -> None:
         ui = self._axis_scale_controls[axis]
         viewbox = self._axis_scale_viewbox(axis)
         target = ui.linkCombo.currentData() or None
-        if isinstance(target, _RangeLink):
+        if isinstance(target, RangeLink):
             return
-        self.__dict__.get("_paused_axis_links", {}).pop(axis, None)
+        self._paused_axis_links.pop(axis, None)
         if isinstance(target, ReferenceType):
             target = target()
             if target is None or sip.isdeleted(target):
@@ -1588,7 +1671,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         else:
             viewbox.setYLink(target)
 
-    def _axis_scale_visible_only_toggled(self, axis: _AxisName, checked: bool) -> None:
+    def _axis_scale_visible_only_toggled(self, axis: AxisName, checked: bool) -> None:
         viewbox = self._axis_scale_viewbox(axis)
         # Native setAutoVisible clears the perpendicular option. qPlot fits
         # both axes together from the same visible region in one bounded pass.
@@ -1596,14 +1679,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if self._axis_range_state(axis).automatic:
             self._apply_axis_scale_filtered_auto(axis)
 
-    def _axis_scale_invert_toggled(self, axis: _AxisName, checked: bool) -> None:
+    def _axis_scale_invert_toggled(self, axis: AxisName, checked: bool) -> None:
         viewbox = self._axis_scale_viewbox(axis)
         if self._axis_scale_dimension(axis) == "x":
             viewbox.invertX(checked)
         else:
             viewbox.invertY(checked)
 
-    def _axis_scale_log_is_supported(self, axis: _AxisName) -> bool:
+    def _axis_scale_log_is_supported(self, axis: AxisName) -> bool:
         """Return whether this axis contains data items that support log mode."""
 
         supports_log = False
@@ -1617,14 +1700,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 supports_log = True
         return supports_log
 
-    def _axis_scale_log_mode(self, axis: _AxisName) -> bool:
+    def _axis_scale_log_mode(self, axis: AxisName) -> bool:
         """Return the current log state from the displayed axis item."""
 
         plot = self.__dict__.get("plot")
         get_axis = getattr(plot, "getAxis", None)
         if not callable(get_axis):
             return False
-        axis_item = get_axis(_AXIS_BY_NAME[axis].side)
+        axis_item = get_axis(AXIS_BY_NAME[axis].side)
         return bool(getattr(axis_item, "logMode", False))
 
     def _sync_axis_scale_line_log_mode(self, trace_key: Any, line: Any) -> None:
@@ -1634,18 +1717,13 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if not callable(set_log_mode):
             return
         style = self.__dict__.get("_trace_styles", {}).get(trace_key)
-        x_axis: _AxisName = (
-            "x2" if getattr(style, "x_axis", "Bottom") == "Top" else "x"
-        )
-        y_axis: _AxisName = (
-            "y2" if getattr(style, "y_axis", "Left") == "Right" else "y"
-        )
+        x_axis, y_axis = _trace_axes(style)
         set_log_mode(
             self._axis_scale_log_mode(x_axis),
             self._axis_scale_log_mode(y_axis),
         )
 
-    def _axis_scale_log_toggled(self, axis: _AxisName, checked: bool, *, from_editor: bool = False) -> None:
+    def _axis_scale_log_toggled(self, axis: AxisName, checked: bool, *, from_editor: bool = False) -> None:
         """Apply a tab's log state to its ticks and assigned line traces."""
 
         if checked and not self._axis_scale_log_is_supported(axis):
@@ -1654,7 +1732,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
         previous_log = self._axis_scale_log_mode(axis)
         self._set_axis_log_mode(axis, checked)
-        saved = self.__dict__.get("_axis_range_states", {}).get(axis)
+        saved = self._axis_range_states.get(axis)
         if from_editor and previous_log != checked and saved is not None and saved.lock is not None:
             # Measure the newly mapped trace, but keep the old viewport and
             # mapping together if its held physical value prevents a fit.
@@ -1675,8 +1753,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self._sync_axis_scale_controls(axis)
         self._view_range_changed_programmatically()
 
-    def _set_axis_log_mode(self, axis: _AxisName, checked: bool) -> None:
-        self.plot.getAxis(_AXIS_BY_NAME[axis].side).setLogMode(checked)
+    def _set_axis_log_mode(self, axis: AxisName, checked: bool) -> None:
+        self.plot.getAxis(AXIS_BY_NAME[axis].side).setLogMode(checked)
         if axis in ("x", "y"):
             control_name = "logXCheck" if axis == "x" else "logYCheck"
             plot_control = getattr(
@@ -1685,29 +1763,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 None,
             )
             if plot_control is not None:
-                plot_control.blockSignals(True)
-                try:
+                with blocked_signals(plot_control):
                     plot_control.setChecked(checked)
-                finally:
-                    plot_control.blockSignals(False)
         styles = self.__dict__.get("_trace_styles")
         lines = self.__dict__.get("lines")
         if isinstance(styles, dict) and isinstance(lines, dict):
             for trace_key, line in lines.items():
                 style = styles.get(trace_key)
-                if self._axis_scale_dimension(axis) == "x":
-                    assigned_axis = (
-                        "x2"
-                        if getattr(style, "x_axis", "Bottom") == "Top"
-                        else "x"
-                    )
-                else:
-                    assigned_axis = (
-                        "y2"
-                        if getattr(style, "y_axis", "Left") == "Right"
-                        else "y"
-                    )
-                if assigned_axis == axis:
+                if axis in _trace_axes(style):
                     self._sync_axis_scale_line_log_mode(trace_key, line)
         else:
             axis_number = self._axis_scale_axis_number(axis)
@@ -1719,10 +1782,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 current[axis_number] = checked
                 set_log_mode(bool(current[0]), bool(current[1]))
 
-    def _axis_scale_axis_is_used(self, axis: _AxisName) -> bool:
+    def uses_axis(self, axis: AxisName) -> bool:
         """Return whether the plot currently has an item on this axis."""
 
-        spec = _AXIS_BY_NAME[axis]
+        spec = AXIS_BY_NAME[axis]
         assignments = self.__dict__.get("_heatmap_axis_assignments")
         if isinstance(assignments, dict) and any(
             assignment.get(spec.dimension) == spec.assignment_side
@@ -1734,7 +1797,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if not isinstance(styles, dict) or not isinstance(lines, dict):
             return not isinstance(assignments, dict) and axis in ("x", "y")
         return any(
-            line is not None and getattr(styles.get(key), spec.trace_attribute, None) == spec.assignment_side
+            line is not None and (style := styles.get(key)) is not None and axis in _trace_axes(style)
             for key, line in lines.items()
         )
 
@@ -1775,7 +1838,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         details.addWidget(quantity)
 
         stack = qtw.QStackedWidget(panel)
-        for spec in _AXIS_SPECS:
+        for spec in AXIS_SPECS:
             index = tabs.addTab(spec.assignment_side)
             tabs.setTabData(index, spec.name)
             stack.addWidget(self._new_axis_scale_controls(spec.name))
@@ -1788,7 +1851,21 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         tabs.currentChanged.connect(self._axis_scale_choice_changed)
         return editor
 
-    def attach_axis_editor(self, dialog: qtw.QDialog, page: qtw.QScrollArea) -> tuple[_AxisName, ...]:
+    def commit_axis_edits(self, reveal: Callable[[], None]) -> bool:
+        """Commit enabled ranges, revealing the first invalid edit in its page."""
+        tabs = self._axis_scale_tabs
+        for index, spec in enumerate(AXIS_SPECS):
+            entry = self._axis_scale_controls[spec.name].rangeEntry
+            if not tabs.isTabEnabled(index):
+                entry.restore()
+            elif not entry.commit_pending():
+                reveal()
+                tabs.setCurrentIndex(index)
+                entry.focus_invalid()
+                return False
+        return True
+
+    def attach_axis_editor(self, dialog: qtw.QDialog, page: qtw.QScrollArea) -> tuple[AxisName, ...]:
         """Host the plot's axis controls and report the axes participating in the edit."""
         editor = self._axis_scale_editor
         if editor is None:
@@ -1797,7 +1874,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             page.setWidget(editor)
         self._axis_scale_dialog = dialog
         self._sync_axis_scale_choices()
-        return tuple(axis for axis in self._axis_scale_controls if self._axis_scale_axis_is_used(axis))
+        return tuple(axis for axis in self._axis_scale_controls if self.uses_axis(axis))
 
     def _create_axis_scale_dialog(self) -> qtw.QDialog:
         """Standalone axis editor for windows without dataset controls."""
@@ -1824,22 +1901,22 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _axis_scale_choice_changed(self, index: int) -> None:
         """Refresh an axis when it is selected."""
 
-        if not 0 <= index < len(_AXIS_SPECS):
+        if not 0 <= index < len(AXIS_SPECS):
             return
-        axis = _AXIS_SPECS[index].name
-        if self._axis_scale_axis_is_used(axis):
+        axis = AXIS_SPECS[index].name
+        if self.uses_axis(axis):
             self._sync_axis_scale_controls(axis)
 
     def _sync_axis_scale_choices(self) -> None:
         """Keep the tabs on an assigned axis when plot contents change."""
-        if self.__dict__.get("_axis_scale_editor") is None:
+        if self._axis_scale_editor is None:
             return
         tabs = self._axis_scale_tabs
         current = tabs.currentIndex()
         first_used = -1
-        for index, spec in enumerate(_AXIS_SPECS):
+        for index, spec in enumerate(AXIS_SPECS):
             axis = spec.name
-            enabled = self._axis_scale_axis_is_used(axis)
+            enabled = self.uses_axis(axis)
             tabs.setTabEnabled(index, enabled)
             if enabled:
                 if first_used < 0:
@@ -1865,7 +1942,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if hasattr(self.vbMenu, "updateState"):
             self.vbMenu.updateState()
 
-        axis_name = _AXIS_ALIASES.get(axis.lower())
+        axis_name = AXIS_ALIASES.get(axis.lower())
         if axis_name is None:
             return
 
@@ -1873,13 +1950,13 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if open_settings is not None:
             dialog = open_settings(page="Axes")
         else:
-            dialog = self.__dict__.get("_axis_scale_dialog")
+            dialog = self._axis_scale_dialog
             if dialog is None:
                 dialog = self._create_axis_scale_dialog()
 
         self._sync_axis_scale_choices()
-        if self._axis_scale_axis_is_used(axis_name):
-            self._axis_scale_tabs.setCurrentIndex(_AXIS_SPECS.index(_AXIS_BY_NAME[axis_name]))
+        if self.uses_axis(axis_name):
+            self._axis_scale_tabs.setCurrentIndex(AXIS_SPECS.index(AXIS_BY_NAME[axis_name]))
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()

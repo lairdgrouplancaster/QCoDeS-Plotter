@@ -619,8 +619,19 @@ feedback there instead of adding more status or message-box methods to
 `src/qplot/windows/_plot_axis_scaling.py` contains the shared plot-axis scaling
 mixin and the custom axis item used for power-of-ten unit labels. It owns the
 axis editor opened by double-clicking a plot axis.
-Its immutable axis specifications define names, aliases, dimensions, sides,
-assignment attributes, and tooltips for the four axis tabs.
+It also owns the coordinate views, their geometry and the propagation of
+gestures and range changes. Traces and heatmaps ask `axis_pair_viewbox` for
+their coordinate owner independently of their drawing order. Each secondary
+view and its signal handlers are installed once. The combined view follows
+the independent horizontal and vertical views. Line plots track geometry
+changes because an axis label can shift the origin without resizing the view.
+Heatmaps retain their native Auto handling. Manual and automatic range writes
+share the same guard against interpreting a preview as independent navigation.
+
+`_plot_axes.py` defines the four axis identities, their aliases, dimensions,
+sides and tooltips. The drop planner, side selectors, renderers, cursor and
+range editor share these definitions. Swapping axes transposes the assignments
+of both renderer types and the settings owned by the edit session.
 
 `tools/native_transform_math.py` owns sample differences, secants, interpolation,
 and FFT coordinate arithmetic. `windows/_native_transforms.py`
@@ -648,8 +659,8 @@ It owns the snap shortcut/menu action, nearest-point lookup, snap status
 readout, and snap marker display.
 
 `src/qplot/windows/_plot1d_traces.py` contains the line-plot trace mixin. It
-owns secondary trace controls, added-trace refresh handling, right-axis viewbox
-synchronisation and cleanup of hidden trace windows.
+owns secondary trace controls, added-trace refresh handling, trace styles
+and cleanup of hidden trace windows.
 
 `_mixed_plots.py` owns primary identification, source lookup and the immutable
 front-to-back `plot_item_order`. New datasets appear at the front. Reordering,

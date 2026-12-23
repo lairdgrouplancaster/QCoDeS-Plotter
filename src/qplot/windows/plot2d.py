@@ -94,13 +94,13 @@ class plot2d(
     @QtCore.pyqtSlot(object)
     def mouseMoved(self, pos):
         """Use snap-to-trace readout before the base plot's free cursor."""
-        Plot1DSnapMixin.mouseMoved(self, pos)
+        super().mouseMoved(pos)
 
 
     @QtCore.pyqtSlot()
     def change_axis(self, key: str) -> None:
         """Keep heatmap cut rotation coupled to the axis change."""
-        Plot2DSweepMixin.change_axis(self, key)
+        super().change_axis(key)
 
 
     def initAxes(self) -> None:
@@ -538,7 +538,7 @@ class plot2d(
 
                 # A trace dropped before this first image can already have put
                 # the shared axes into qPlot-managed Auto with empty image bounds.
-                self._refresh_trace_axis_auto_ranges()
+                self.refresh_auto_ranges()
 
                 # Produce color bar on first run
                 if not hasattr(self, "bar"):

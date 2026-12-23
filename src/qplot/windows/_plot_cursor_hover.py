@@ -5,11 +5,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from ._plot_axes import AXIS_BY_NAME, AxisName
 from ._plot_drop_axes import dataset_axis_warning_details
 from ._plot_host import PlotHost
 from ._plot_hover import PlotHoverHighlight
-
-_AXIS_SIDES = {"x": "bottom", "y": "left", "x2": "top", "y2": "right"}
 
 
 class _CursorHoverEvents(QtCore.QObject):
@@ -44,7 +43,7 @@ if TYPE_CHECKING:
 
         def _axis_scale_axis_for_line(
             self, line: Any, dimension: Literal["x", "y"],
-        ) -> Literal["x", "y", "x2", "y2"]: ...
+        ) -> AxisName: ...
         def _heatmap_axis_sides(self, layer: Any) -> tuple[str, str]: ...
         def mouseMoved(self, pos: Any) -> None: ...
 else:
@@ -104,8 +103,8 @@ class PlotCursorHoverMixin(_PlotCursorHoverBase):
                 self._clear_cursor_highlight()
                 return
             axes = (
-                _AXIS_SIDES[self._axis_scale_axis_for_line(line, "x")],
-                _AXIS_SIDES[self._axis_scale_axis_for_line(line, "y")],
+                AXIS_BY_NAME[self._axis_scale_axis_for_line(line, "x")].side,
+                AXIS_BY_NAME[self._axis_scale_axis_for_line(line, "y")].side,
             )
             highlight.set_trace(line, axes, warning_axes=self._cursor_axis_warnings("trace", line))
             self._watch_cursor_trace(line)

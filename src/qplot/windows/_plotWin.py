@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from math import gcd, isfinite
 from os import path
 from typing import TYPE_CHECKING, cast, final
@@ -72,6 +72,7 @@ from ._refresh_interval import (
     remember_refresh_interval,
     set_refresh_interval,
 )
+from ._signal_blocking import blocked_signals
 from ._small_dialogs import confirm_action
 from ._subplots import custom_viewbox
 from ._widgets import (
@@ -91,6 +92,7 @@ if TYPE_CHECKING:
     import qcodes
 
     import qplot
+    from qplot.tools.operation_registry import OperationKind
 
 
 _A4_LANDSCAPE_PLOT_AREA_SIZE = QtCore.QSize(1123, 794)
@@ -317,6 +319,11 @@ class plotWidget(
       then inherits, handles data, and renders as needed.  
     """
     
+    operation_kind: "OperationKind"
+    cursor_has_depth = False
+    _qplot_native_fft_error_text: str | None = None
+    _qplot_native_precision_error_text: str | None = None
+    z_index: list[int] | None = None
     closed = QtCore.pyqtSignal([object])
     database_replaced = QtCore.pyqtSignal(str)
     end_wait = QtCore.pyqtSignal()
@@ -337,7 +344,7 @@ class plotWidget(
                  config : "qplot.configuration.config.config",
                  threadPool : "QtCore.QThreadPool",
                  dataset_holder: Mapping[DatasetKey, DatasetView],
-                 refrate : float=None,
+                 refrate: float | None = None,
                  show : bool=True
                  ):
         """
@@ -383,7 +390,7 @@ class plotWidget(
         self.visible = show
         self._closed = False
         self._merged_trace_users = 0
-        self.operations = {}
+        self.operations: dict[str, Callable[..., object] | None] = {}
         self._last_error_text = None
         
         self._initial_refresh_rate = refrate
@@ -477,7 +484,9 @@ class plotWidget(
             self.plot.getAxis('top').setStyle(showValues=False)
             self.plot.getAxis('right').setStyle(showValues=False)
             
-            screenrect = qtw.QApplication.primaryScreen().availableGeometry()
+            screen = qtw.QApplication.primaryScreen()
+            assert screen is not None
+            screenrect = screen.availableGeometry()
             initial_width, initial_height = plot_tile_size(self.config, screenrect)
             self.resize(initial_width, initial_height)
             
@@ -645,7 +654,7 @@ class plotWidget(
         if error:
             self._qplot_native_fft_error_text = error
             self.show_status(error, 0)
-        elif self.__dict__.get("_qplot_native_fft_error_text"):
+        elif self._qplot_native_fft_error_text:
             self._qplot_native_fft_error_text = None
             self.show_status("", 0)
         self._update_native_precision_status()
@@ -659,9 +668,9 @@ class plotWidget(
             title = ("Unsupported line coordinate range" if error == LINE_DISPLAY_RANGE_MESSAGE
                      else "Cannot display recorded distinctions")
             self.show_plot_state(title, error, kind="error")
-            if self.__dict__.get("_qplot_native_fft_error_text"):
+            if self._qplot_native_fft_error_text:
                 self.show_status(self._qplot_native_fft_error_text, 0)
-        elif self.__dict__.get("_qplot_native_precision_error_text"):
+        elif self._qplot_native_precision_error_text:
             previous = self._qplot_native_precision_error_text
             self._qplot_native_precision_error_text = None
             overlay = self.plot_state_overlay
@@ -669,7 +678,7 @@ class plotWidget(
                                               "Unsupported line coordinate range"}
                     and overlay.detail_label.text() == previous):
                 overlay.hide()
-                if not self.__dict__.get("_qplot_native_fft_error_text"):
+                if not self._qplot_native_fft_error_text:
                     self.show_status("", 0)
 
     def _native_fft_validation_error(self):
@@ -692,7 +701,7 @@ class plotWidget(
             return
         if {"x", "y"}.issubset(self.__dict__.get("axis_param", {})):
             self._set_param_axis_labels()
-        if (self.__dict__.get("_qplot_native_fft_error_text")
+        if (self._qplot_native_fft_error_text
                 and self._native_fft_validation_error()):
             # A worker's load-status message may follow the initial rollback
             # during an axis change. Keep its FFT explanation after publication.
@@ -795,7 +804,7 @@ class plotWidget(
 
 
     def accepts_preview_trace_drop(self, payload):
-        operation_kind = getattr(self, "operation_kind", None)
+        operation_kind = self.operation_kind
         if operation_kind not in {"plot1d", "plot2d"}:
             return False
 
@@ -809,14 +818,10 @@ class plotWidget(
         """Explain why a preview cannot be added to this plot."""
 
         parameter_name = str(payload.get("parameter") or "this measurement")
-        operation_kind = getattr(self, "operation_kind", None)
+        operation_kind = self.operation_kind
         if getattr(self, "cursor_has_depth", False) and len(payload.get("axes") or ()) == 3:
             return "Each plot window can contain only one 3D measurement."
-        if operation_kind == "plot1d":
-            return (
-                f"Cannot add {parameter_name}; plots support 1D, 2D or 3D measurements."
-            )
-        if operation_kind == "plot2d":
+        if operation_kind in {"plot1d", "plot2d"}:
             return (
                 f"Cannot add {parameter_name}; plots support 1D, 2D or 3D measurements."
             )
@@ -850,7 +855,7 @@ class plotWidget(
         """Create concrete renderers; setup submits their initial read afterward."""
         raise NotImplementedError("A concrete plot must implement initFrame().")
 
-    def initRefresh(self, refrate : float):
+    def initRefresh(self, refrate: float | None) -> None:
         """
         Set up internal interval storage and permanent plot status.
 
@@ -893,7 +898,7 @@ class plotWidget(
         container = _CursorReadout()
         container.content.setFont(font)
         self.cursor_readout = container
-        has_depth = getattr(self, "cursor_has_depth", False)
+        has_depth = self.cursor_has_depth
         values = "X, Y, depth, value" if has_depth else (
             "X, Y, value" if getattr(self, "operation_kind", None) == "plot2d" else "X, Y")
         self._cursor_readout_default_tooltip = (
@@ -1002,10 +1007,6 @@ class plotWidget(
         spec = command_spec("plot.autoscale")
         self.register_shortcut(autoscale, spec)
         autoscale.setText(spec.text)
-        # Line owners already apply their validated full-view handler through
-        # native autoRange. Heatmaps also need to restore automatic axes.
-        if getattr(self, "operation_kind", None) not in ("plot1d", "sweeper"):
-            autoscale.triggered.connect(lambda _checked=False: self.force_all_axes_autoscale())
 
         x_action = self.vbMenu.actions()[1]
         
@@ -1297,7 +1298,7 @@ class plotWidget(
         
         self.axes_dock.addWidget(sep)
         
-        if getattr(self, "operation_kind", None) == "plot2d":
+        if self.operation_kind == "plot2d":
             self.axes_dock.content_layout.addStretch()
         
     
@@ -1321,15 +1322,17 @@ class plotWidget(
         self.oper_dock.addWidget(self.oper_widget)
         
     
-    def initMenu(self):
+    def initMenu(self) -> None:
         """
         Produces top menu bar.
         Allows toggle of toolbars and force refresh.
 
         """
         menu = self.menuBar()
+        assert menu is not None
 
         file_menu = menu.addMenu("&File")
+        assert file_menu is not None
 
         export_plot_action = getattr(self, "exportPlotAction", None)
         if export_plot_action is not None:
@@ -1356,6 +1359,7 @@ class plotWidget(
         copy_plot_image_action = getattr(self, "copyPlotImageAction", None)
         if copy_plot_image_action is not None:
             edit_menu = menu.addMenu("&Edit")
+            assert edit_menu is not None
             edit_menu.addAction(copy_plot_image_action)
             edit_menu.addAction(self.copyCoordinatesAction)
 
@@ -1384,11 +1388,13 @@ class plotWidget(
             )
 
         main_menu = menu.addMenu("&View")
+        assert main_menu is not None
 
         plot_settings = getattr(self, "appearance_action", None)
         if plot_settings is not None:
             main_menu.addAction(plot_settings)
         axis_scales = main_menu.addAction("Axis scales…")
+        assert axis_scales is not None
         axis_scales.triggered.connect(lambda: self.open_axis_scale_dialog("x"))
         self.vbMenu.addAction(axis_scales)
         colour_scale = getattr(self, "colorbar_scale_action", None)
@@ -1416,6 +1422,7 @@ class plotWidget(
             self.vbMenu.removeAction(mouse_mode_action)
 
         settings_menu = menu.addMenu("&Settings")
+        assert settings_menu is not None
         settings_menu.addAction(
             create_preferences_action(self, self.show_preferences_dialog)
             )
@@ -1451,7 +1458,9 @@ class plotWidget(
         text = f"({', '.join(coordinates)})"
         if index:
             text = f"{index} {text}"
-        qtw.QApplication.clipboard().setText(text)
+        clipboard = qtw.QApplication.clipboard()
+        assert clipboard is not None
+        clipboard.setText(text)
         return True
 
     def apply_cursor_label_widths(self) -> None:
@@ -1659,7 +1668,7 @@ class plotWidget(
 
         """
         app = qtw.QApplication.instance()
-        if app is None:
+        if not isinstance(app, qtw.QApplication):
             return
 
         for window in app.topLevelWidgets():
@@ -1681,7 +1690,7 @@ class plotWidget(
 
         """
         app = qtw.QApplication.instance()
-        if app is None:
+        if not isinstance(app, qtw.QApplication):
             return
 
         for window in app.topLevelWidgets():
@@ -1709,6 +1718,7 @@ class plotWidget(
     
         # Set actions
         for widget in widgets:
+            assert isinstance(widget, (qtw.QToolBar, qtw.QDockWidget))
             action = widget.toggleViewAction()
             if isinstance(action, QtGui.QAction):
                 menu.addAction(action)
@@ -1716,7 +1726,7 @@ class plotWidget(
         return menu
         
     @property
-    def axis_options(self) -> dict:
+    def axis_options(self) -> dict[str, str]:
         """
         Returns the currently selected axis in the axis dropdown boxes
 
@@ -1919,7 +1929,7 @@ class plotWidget(
             self.monitor.start(max(1, round(interval * 1000)))
             
             
-    def add_or_remove_operations(self, key : str, func : callable = None):
+    def add_or_remove_operations(self, key: str, func: Callable[..., object] | None = None) -> None:
         """
         Adds a callable function to be passed to the operations for the worker
 
@@ -1960,7 +1970,7 @@ class plotWidget(
             update.
 
         """
-        previous = getattr(self, "_axis_selection", self.axis_options)
+        previous = self._axis_selection
         duplicates = [k for k, v in self.axis_dropdown.items()
                           if self.axis_dropdown[key].currentText() == v.currentText()
                           and k != key
@@ -1968,13 +1978,9 @@ class plotWidget(
         
         # If both boxes show the same value, switch second box to original value
         if len(duplicates) == 1:
-            self.axis_dropdown[duplicates[0]].blockSignals(True)
-            
-            self.axis_dropdown[duplicates[0]].setCurrentIndex(
-                self.axis_dropdown[duplicates[0]].findText(previous[key])
-                )
-            
-            self.axis_dropdown[duplicates[0]].blockSignals(False)
-            
+            dropdown = self.axis_dropdown[duplicates[0]]
+            with blocked_signals(dropdown):
+                dropdown.setCurrentIndex(dropdown.findText(previous[key]))
+
         self._axis_selection = self.axis_options
         self.refreshWindow(force=True)

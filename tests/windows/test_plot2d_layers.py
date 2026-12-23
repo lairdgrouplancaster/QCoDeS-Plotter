@@ -1,4 +1,5 @@
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -20,6 +21,7 @@ from qplot.windows._plot_axis_scaling import PlotAxisScalingMixin
 from qplot.windows._plot_refresh import PlotRefreshMixin
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._refresh_interval import set_refresh_interval
+from qplot.windows._subplots import custom_viewbox
 from tests.support.heatmap_viewport import set_viewport
 from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 
@@ -87,7 +89,9 @@ class _SourceWindow(PlotRefreshMixin, QtCore.QObject):
         set_refresh_interval(self.spinBox, 0.5)
 
 
-class _LayerHost(Plot2DLayerMixin, Plot2DColorbarMixin, PlotAxisScalingMixin):
+class _LayerHost(Plot2DLayerMixin, Plot2DColorbarMixin, PlotAxisScalingMixin, QtCore.QObject):
+    operation_kind = "plot2d"
+
     def __init__(
             self,
             trace_key,
@@ -97,6 +101,7 @@ class _LayerHost(Plot2DLayerMixin, Plot2DColorbarMixin, PlotAxisScalingMixin):
             value_unit="A",
             axis_units=None,
             ):
+        super().__init__()
         self._trace_key = trace_key
         self._dataset_key = trace_key.dataset_key
         self.label = f"ID:1 {trace_key.parameter_name}"
@@ -113,8 +118,9 @@ class _LayerHost(Plot2DLayerMixin, Plot2DColorbarMixin, PlotAxisScalingMixin):
             for name in self._axis_options.values()
         }
         self.widget = pg.GraphicsLayoutWidget()
-        self.plot = self.widget.addPlot()
-        self.vb = self.plot.vb
+        self.vb = custom_viewbox()
+        self.plot = self.widget.addPlot(viewBox=self.vb)
+        self.vb.setParent(self.plot)
         self.image = pg.ImageItem(axisOrder="row-major")
         self.heatmap_mesh = pg.PColorMeshItem()
         self.plot.addItem(self.image)
@@ -249,7 +255,8 @@ def test_layer_host_paints_and_releases_its_owned_layer(tmp_path, monkeypatch, q
     host, source, layer = _new_layer(tmp_path)
     try:
         host._init_heatmap_layers()
-        host._set_layer_axes(host, "Top", "Right")
+        key = next(key for key in host.heatmap_keys if host.heatmaps[key] is host)
+        host.set_heatmap_style(key, replace(host.heatmap_style(key), x_axis="Top", y_axis="Right"))
         # The application colorscale supplies levels before painting floats.
         layer.image.setLevels((1.0, 4.0))
         host.widget.show()
@@ -682,12 +689,12 @@ def test_heatmap_renderers_move_together_between_all_axis_viewboxes(tmp_path):
     try:
         host._init_heatmap_layers()
         host.heatmaps[layer.trace_key] = layer
-        host._heatmap_axis_assignments[layer.trace_key] = {
-            "x": "Bottom",
-            "y": "Left",
-        }
+        key = layer.trace_key
 
-        host._set_layer_axes(layer, "Top", "Right")
+        def set_sides(x, y):
+            host.set_heatmap_style(key, replace(host.heatmap_style(key), x_axis=x, y_axis=y))
+
+        set_sides("Top", "Right")
 
         assert host._heatmap_axis_sides(layer) == ("Top", "Right")
         assert layer.image.getViewBox() is host.top_right_vb
@@ -695,15 +702,15 @@ def test_heatmap_renderers_move_together_between_all_axis_viewboxes(tmp_path):
         assert host.plot.getAxis("top").style["showValues"]
         assert host.plot.getAxis("right").style["showValues"]
 
-        host._set_layer_axes(layer, "Bottom", "Right")
+        set_sides("Bottom", "Right")
         assert layer.image.getViewBox() is host.right_vb
         assert layer.heatmap_mesh.getViewBox() is host.right_vb
 
-        host._set_layer_axes(layer, "Top", "Left")
+        set_sides("Top", "Left")
         assert layer.image.getViewBox() is host.top_vb
         assert layer.heatmap_mesh.getViewBox() is host.top_vb
 
-        host._set_layer_axes(layer, "Bottom", "Left")
+        set_sides("Bottom", "Left")
         assert layer.image.getViewBox() is host.vb
         assert layer.heatmap_mesh.getViewBox() is host.vb
         assert not host.plot.getAxis("top").style["showValues"]
@@ -723,7 +730,8 @@ def test_primary_heatmap_interactions_follow_its_selected_viewbox(tmp_path):
 
     try:
         host._init_heatmap_layers()
-        host._set_layer_axes(host, "Top", "Right")
+        key = next(key for key in host.heatmap_keys if host.heatmaps[key] is host)
+        host.set_heatmap_style(key, replace(host.heatmap_style(key), x_axis="Top", y_axis="Right"))
 
         assert host.image.getViewBox() is host.top_right_vb
         assert host.heatmap_mesh.getViewBox() is host.top_right_vb
@@ -746,7 +754,8 @@ def test_autoscale_includes_heatmap_on_combined_secondary_axes(tmp_path):
         host._init_heatmap_layers()
         host.image.setImage(np.ones((2, 3)), autoLevels=False)
         host.image.setRect(QtCore.QRectF(10.0, 20.0, 30.0, 40.0))
-        host._set_layer_axes(host, "Top", "Right")
+        key = next(key for key in host.heatmap_keys if host.heatmaps[key] is host)
+        host.set_heatmap_style(key, replace(host.heatmap_style(key), x_axis="Top", y_axis="Right"))
         host.top_vb.setXRange(-100.0, -90.0, padding=0)
         host.right_vb.setYRange(-200.0, -190.0, padding=0)
 

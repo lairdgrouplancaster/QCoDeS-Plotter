@@ -342,6 +342,11 @@ class custom_viewbox(pg.ViewBox):
         self.setAcceptHoverEvents(True)
 
 
+    @property
+    def drag_axis(self) -> int | None:
+        """Axis constraint while relaying a gesture to secondary views."""
+        return self._main_moved_axis
+
     def set_marquee_owner(self, owner):
         self._marquee_owner = owner
         widget = getattr(owner, "widget", None)

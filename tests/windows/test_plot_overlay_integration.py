@@ -53,7 +53,7 @@ def _assert_overlays(window, viewbox):
 @pytest.mark.parametrize("log_modes", [(False, False), (True, False), (False, True), (True, True)])
 def test_qt_marquee_drag_uses_main_trace_axes(loaded_plot, axes, log_modes):
     window = loaded_plot
-    window._ensure_trace_axis_viewboxes(top=True, right=True)
+    window.ensure_axis_views(top=True, right=True)
     owner = _assign_trace_axes(window, window.label, *axes)
     x_axis = "x2" if axes[0] == "Top" else "x"
     y_axis = "y2" if axes[1] == "Right" else "y"
