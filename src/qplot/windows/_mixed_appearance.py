@@ -433,9 +433,10 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         self._set_plot_title(owner.windowTitle())
         owner.bind_appearance_dialog(self)
 
-    def can_adopt_preview(self) -> bool:
-        return (self.axis_edits is not None and not self.axis_edits.finishing
-                and self._pending_added_entry is not None)
+    def pending_preview(self) -> AxisEditSession | None:
+        if self.axis_edits is None or self.axis_edits.finishing or self._pending_added_entry is None:
+            return None
+        return self.axis_edits
 
     def adopt_preview(self, replacement):
         """Retain the original source while a volume previews new controls."""

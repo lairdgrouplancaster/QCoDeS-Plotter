@@ -10,7 +10,7 @@ from PyQt6 import QtWidgets as qtw
 from ._plot1d_traces import TraceStyle
 from ._plot2d_layers import DEFAULT_OVERLAY_OPACITY, HeatmapStyle
 from ._plot_appearance import PlotEntry
-from ._plot_drop_axes import DropAxisPlan, heatmap_colour_source, plan_drop_axes
+from ._plot_drop_axes import DropAxisPlan, approved_drop_axes, heatmap_colour_source
 from ._plot_title import inherit_plot_title
 from ._refresh_interval import refresh_interval_value
 from ._signal_blocking import blocked_signals
@@ -209,6 +209,7 @@ def promote_plot_source(
         primary = next(item for item in datasets if (item.kind, item.key) == removal.replacement)
     source = primary.source if primary is not None else None
     dialog = owner.__dict__.get("_plot_appearance_dialog")
+    preview = dialog.pending_preview() if volume is not None and dialog is not None else None
     show_dialog = dialog is not None and dialog.isVisible()
     dialog_geometry = dialog.saveGeometry() if show_dialog else None
     replacement = None
@@ -216,7 +217,7 @@ def promote_plot_source(
     def still_open(window: "MixedPlotMixin") -> bool:
         if window not in main.windows:
             return False
-        if owner not in main.windows:
+        if owner not in main.windows or (preview is not None and not preview.accepts_addition(owner)):
             window.close()
             return False
         return True
@@ -246,11 +247,10 @@ def promote_plot_source(
             return None
         replacement.snap_to_trace_action.setChecked(owner.snap_to_trace_action.isChecked())
         if volume is not None:
-            plan = plan_drop_axes(owner, replacement)
-            approved = plan.approve(owner, replacement)
+            plan = approved_drop_axes(owner, replacement)
             if not still_open(replacement):
                 return None
-            if not approved:
+            if plan is None:
                 replacement.close()
                 return None
             primary = _DatasetAppearance(
@@ -271,7 +271,7 @@ def promote_plot_source(
         if replacement is not None and replacement in main.windows:
             replacement.close()
         raise
-    if volume is not None and dialog is not None and dialog.can_adopt_preview():
+    if preview is not None and not preview.finishing:
         owner._preview_drop_replacement = ref(replacement)
         dialog.adopt_preview(replacement)
         replacement.show()

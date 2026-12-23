@@ -624,6 +624,56 @@ def test_volume_preview_keeps_distinct_cuts_of_one_measurement(volume_main, tmp_
     assert not errors
 
 
+@pytest.mark.parametrize(("name", "kind"), [("other_line", "trace"), ("other_heatmap", "heatmap")])
+def test_cancel_during_axis_approval_abandons_overlay(mixed_plot, monkeypatch, name, kind):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    _window, original, runs = mixed_plot
+    before = original.plot_item_order
+    dialog = original.open_plot_appearance_dialog()
+    approvals = []
+
+    def approve(_plan, _target, source):
+        approvals.append(source)
+        dialog.reject()
+        return True
+
+    monkeypatch.setattr(DropAxisPlan, "approve", approve)
+    add(dialog, runs[name], kind)
+    _wait_for(lambda: bool(approvals))
+    assert original.plot_item_order == before
+    assert not dialog.isVisible()
+
+
+def test_cancel_during_axis_approval_abandons_volume_preview(volume_main, tmp_path, monkeypatch):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    runs = build_mixed_volume(tmp_path / "approval.db")
+    window.load_file(str(tmp_path / "approval.db"))
+    _wait_for(lambda: not window._database_load_active)
+    window.openPlot(runs[1][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    original = window.windows[-1]
+    original_order = original.plot_item_order
+    dialog = original.open_plot_appearance_dialog()
+    approvals = []
+
+    def approve(_plan, _owner, replacement):
+        approvals.append(replacement)
+        dialog.reject()
+        return True
+
+    monkeypatch.setattr(DropAxisPlan, "approve", approve)
+    add(dialog, type("Volume", (), {"name": runs[3][1]})(), "heatmap")
+    _wait_for(lambda: bool(approvals))
+    assert window.windows == [original]
+    assert original.isVisible()
+    assert original.plot_item_order == original_order
+    assert not dialog.isVisible()
+    assert not errors
+
+
 @pytest.mark.parametrize("commit", [False, True])
 def test_volume_addition_is_a_cancellable_preview(volume_main, tmp_path, monkeypatch, commit):
     from qplot.windows._plot_drop_axes import DropAxisPlan

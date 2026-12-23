@@ -49,7 +49,7 @@ from ._dataset_registry import (
 from ._export_names import suggested_export_filename
 from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
-from ._plot_drop_axes import plan_drop_axes, window_display_unit
+from ._plot_drop_axes import approved_drop_axes, window_display_unit
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
 from ._plot_tiling import place_plot_window
@@ -84,7 +84,7 @@ def _trusted_plot_action(method):
         appearance_session = getattr(target_window, "appearance_session", None)
 
         def resume():
-            if appearance_session is None or not appearance_session.cancelled:
+            if appearance_session is None or appearance_session.accepts_addition(target_window):
                 invoke(self, *args, **kwargs)
 
         if self._defer_trusted_plot_action(
@@ -1599,8 +1599,8 @@ class PlotActionsMixin:
                 if target_win._has_trace_window(from_win):
                     self.show_status(f"Skipped {parameter_name}; that trace is already shown.", 5000)
                     return False
-                plan = plan_drop_axes(target_win, from_win)
-                return plan.approve(target_win, from_win) and target_win.add_preview_trace(from_win, plan)
+                plan = approved_drop_axes(target_win, from_win)
+                return plan is not None and target_win.add_preview_trace(from_win, plan)
             finally:
                 if not getattr(from_win, "visible", False):
                     from_win.close()
@@ -1834,8 +1834,8 @@ class PlotActionsMixin:
 
         try:
             if axes_from_drop:
-                plan = plan_drop_axes(target_win, from_win)
-                if not plan.approve(target_win, from_win):
+                plan = approved_drop_axes(target_win, from_win)
+                if plan is None:
                     return False
                 added = bool(add_heatmap(from_win, axis_plan=plan))
             else:

@@ -595,8 +595,11 @@ using the same side definitions that control which axes can be edited.
 standalone editors. The trace and heatmap owners provide detached style
 values and apply edits to their own renderers. The dialogue retains an opening
 `PlotAppearance` and previews removals by changing visibility. Cancel removes
-additions and restores styles and order before linked axis settings. Deferred
-additions check the original edit session's cancellation decision.
+additions and restores styles and order before linked axis settings. The
+original edit session decides whether a deferred addition still belongs to
+its target. Trace, heatmap and volume additions recheck that decision after
+the axis warning closes. A volume preview also checks after construction and
+refresh, before replacing its owner.
 A preview identifies each source by its full trace key, including the cut
 number. Database replacement asks each plot to release matching overlays
 and the dialogue drops any pending removals for sources that disappeared.

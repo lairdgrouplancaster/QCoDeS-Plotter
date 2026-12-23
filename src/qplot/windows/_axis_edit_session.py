@@ -46,6 +46,10 @@ class AxisEditSession:
     def cancelled(self) -> bool:
         return self._keep is False
 
+    def accepts_addition(self, owner: MixedPlotMixin) -> bool:
+        """A nested dialogue may cancel the edit or move it to a new plot."""
+        return not self.cancelled and self._owners[-1]() is owner
+
     @staticmethod
     def _live_owner(pointer: ReferenceType[MixedPlotMixin]) -> MixedPlotMixin | None:
         owner = pointer()

@@ -225,6 +225,17 @@ class _DropAxisCandidate:
         return self.compatible_count, self.unused_count
 
 
+def approved_drop_axes(target: Any, source: Any) -> DropAxisPlan | None:
+    """Confirm the plan and recheck the initiating edit after the modal warning."""
+    session = getattr(target, "appearance_session", None)
+    plan = plan_drop_axes(target, source)
+    if not plan.approve(target, source):
+        return None
+    if session is not None and not session.accepts_addition(target):
+        return None
+    return plan
+
+
 def plan_drop_axes(target: Any, source: Any) -> DropAxisPlan:
     occupied = _occupied_axes(target)
     candidates = []
