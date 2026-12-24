@@ -3,18 +3,10 @@
 This repository builds two distributions: the pure-Python application
 `qplotter` at the root and `qplotter-native` in `native/`.
 Application imports remain `qplot`, and native imports use `qplot_native`.
-These are the final distribution names. On 2026-10-10 both canonical project JSON
-endpoints returned HTTP 404: [application](https://pypi.org/pypi/qplotter/json)
-and [native](https://pypi.org/pypi/qplotter-native/json). No existing PyPI
-project conflict was found. A 404 does not prove name eligibility or ownership:
-pending publishers and account/project permissions are private. Confirm them in
-the release owner's authenticated PyPI account before release. No PyPI account
-connector is available in this workspace. On 2026-10-10 the release owner
-confirmed both pending publishers were configured; acceptance of those private
-settings and names must still be demonstrated by the publishing workflow.
-On 2026-10-10 the public
-GitHub API verified both publishing environments with a required reviewer and
-the selected tag rules described below.
+Both [qplotter](https://pypi.org/project/qplotter/) and
+[qplotter-native](https://pypi.org/project/qplotter-native/) have existing
+PyPI projects. Check the exact version and platform files before installing
+a particular release. A source tag alone does not establish publication.
 
 The authoritative package version is `project.version` in `pyproject.toml`.
 At runtime, `qplot.__version__` reads the installed `qplotter` metadata through
@@ -89,8 +81,7 @@ tests from the same application artifacts as the rest of the suite.
 
 ## Ordinary installation
 
-After a stable split release is published, install inside a supported Python
-virtual environment with:
+Install the latest stable PyPI release in a supported virtual environment.
 
 ```console
 python -m pip install --only-binary=:all: qplotter
@@ -106,12 +97,11 @@ Once published, install that release explicitly with
 python -m pip install --only-binary=:all: qplotter==1.7.0
 ```
 
-The earlier `native-and-app/v1.6.0b2` candidate did not pass its complete hosted
-validation, so neither package was uploaded. Its tag remains unchanged. The
-next candidate replaces unnecessary CPU workloads in snapshot and POSIX lock
-tests with explicit commit/probe barriers and snapshot/lock assertions. Both
-tests preserve their four-second reader deadlines. Every platform must validate
-the new candidate before publication.
+To upgrade an existing `qplotter` environment after publication, close qPlot
+and use the same command with `--upgrade`. Check `python -m pip check` and
+**Help → About qPlot**. When changing Python versions, create a fresh virtual
+environment first. Incompatible preferences may reset on first start.
+See [configuration](configuration.md) for backup and recovery.
 
 The application installs its native dependency and all runtime dependencies
 automatically as wheels. Native PyPI releases contain **only wheels**. Without
@@ -120,15 +110,14 @@ compiling native source. `--only-binary=:all:` also prevents source builds of
 runtime dependencies. Application sdists remain on PyPI; native source builds
 are an explicit developer workflow from this repository or its CI native sdist.
 
-Before PyPI publication, install the exact application and matching native
-wheel paths from this revision's validated artifacts together. For example,
-on Windows x64 (replace the application version when appropriate):
+Before publication, install both validated wheels from the same revision.
+For a local Windows x64 build of 1.7.0, use
 
 ```console
 python -m pip install --only-binary=:all: dist/qplotter_native-1.0.2-cp311-abi3-win_amd64.whl dist/qplotter-1.7.0-py3-none-any.whl
 ```
 
-Use your platform's native filename on macOS/Linux. Never mix artifacts from
+Use the native filename for your platform on macOS or Linux. Never mix artefacts from
 different revisions when validating a paired release.
 
 Application installs expose the `qplot`, `qplot-cfg`, and `qplot-generate-db` entry
@@ -152,8 +141,9 @@ or rebuilding native code. All runtime and development dependencies are wheels.
 
 Historical tags installed a distribution named `qplot`. That distribution and
 `qplotter` own the same Python package and commands, so they must never
-coexist. Prefer a fresh venv. When reusing a venv, close qPlot and uninstall both
-application names before installing the replacement:
+coexist. Prefer a fresh venv. Before reusing an environment, confirm that
+the desired release is available for your Python and platform. Close qPlot
+and uninstall the overlapping packages before installing the replacement.
 
 ```console
 python -m pip uninstall -y qplot qcodes-plotter qcodes-plotter-native qplotter qplotter-native
@@ -366,9 +356,10 @@ view share one broker-owned supervisor. Snapshot fallback remains a narrow
 initial-open outcome; ordinary fallback selection is basic-only and starts no
 selected-detail worker or additional selected-detail snapshot. Fallback
 metadata and retained preview paths can still create private snapshots.
-Trusted plots use broker-owned prefix capture or numeric aggregation; CSV and
-fallback plot actions remain snapshot-backed DataSet consumers. Existing
-fallback previews remain separately permitted. The Stage 5A scheduler and
+Trusted plots use broker capture or numeric aggregation. Trusted raw CSV
+exports capture the selected run through the same broker. Fallback plots
+and CSV exports use protected snapshots, as can fallback previews.
+The Stage 5A scheduler and
 Stage 5B coordinator, derived-query, rendering, and cache modules are normal
 installed Python package files and are covered by the same wheel/sdist inventory
 comparison and explicit mypy list. The packaged Stage 5C
@@ -642,17 +633,12 @@ part of the release record.
 
 ### One-time account configuration
 
-These settings must be created in the account/repository UIs before a release;
-they have not been created by this change. The connected GitHub app confirmed
-the repository is `lairdgrouplancaster/QCoDeS-Plotter` (public, default branch
-`main`). Its available tools do not configure PyPI publishers or GitHub
-environments. Follow the
-[official publishing guide](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/)
-and [pending-publisher instructions](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
+Verify the settings in the release owner's accounts before tagging.
+See the [official publishing guide](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/).
 
-1. Sign into your release-owner PyPI account with verified email and 2FA. At
-   [PyPI account publishing](https://pypi.org/manage/account/publishing/), add
-   **two pending GitHub publishers**, with these exact fields:
+1. Check the active trusted publisher in each PyPI project's **Publishing**
+   settings. Sign in with the release owner's verified account and 2FA.
+   Both entries must match the repository, workflow and environment below.
 
    | Field | Native publisher | Application publisher |
    | --- | --- | --- |
@@ -662,17 +648,14 @@ and [pending-publisher instructions](https://docs.pypi.org/trusted-publishers/cr
    | Workflow filename | `release.yml` | `release.yml` |
    | Environment | `pypi-native` | `pypi-application` |
 
-   Enter just `release.yml`, not its directory path or display name. Pending
-   publishers create each project on first successful upload. Once a project
-   exists, its Publishing settings should show the corresponding active
-   publisher. If the name has meanwhile been taken, stop and resolve ownership
-   or rename/coordinately update the packages before release.
+   Use the workflow filename alone. Resolve any discrepancy in project
+   ownership or publisher configuration before proceeding.
 
 2. In [repository environments](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/settings/environments),
-   create `pypi-native` and `pypi-application`. Add a release maintainer as a
-   **required reviewer** for both. Restrict deployment branches/tags using
-   selected **tag** rules: `native-and-app/v*` for native, and both
-   `native-and-app/v*` and `v*` for application. Do not add branch rules.
+   check `pypi-native` and `pypi-application`. Each needs a release maintainer
+   as a **required reviewer**. Restrict deployment using selected **tag**
+   rules. Allow `native-and-app/v*` for the native package and both
+   `native-and-app/v*` and `v*` for the application. Do not add branch rules.
    Restrict admin bypass; prevent self-review if a second maintainer will
    approve. No environment or repository PyPI token secrets are needed.
 
@@ -779,15 +762,12 @@ use a new package version and the normal release workflow.
 
 ### Local and hosted results
 
-Local tests and actionlint validate release configuration and failure gates.
-Local macOS acceptance establishes that machine/Python's reader and startup
-behavior. The `native-and-app/v1.6.0b2` validation attempt failed and uploaded
-nothing. Its 16 compiler-free ordinary/editable installation jobs passed;
-macOS snapshot tests exposed a CPU-dependent workload and a QCoDeS
-fixture lock. The new `1.6.0b3` candidate requires a fresh complete validation
-run. Public PyPI publication and installation acceptance remain pending.
-Report actual successful hosted jobs with their tagged revision and matrix
-separately from these configured checks.
+A local build checks the platform and Python version used for that build.
+The tagged workflow must validate the complete matrix and verify the files
+on PyPI. Record the revision and successful jobs for each release. For
+example, the [v1.6.3 workflow](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/40855248338)
+failed before publication, so its source tag cannot be used as evidence of
+a PyPI release.
 
 ## Release checklist
 

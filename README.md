@@ -148,13 +148,14 @@ python -m pip install -U pip
 ```
 ### Installing your chosen version
 
-For ordinary installation after a stable PyPI release is available:
+To install the latest stable release on PyPI, run
 
 ```console
 python -m pip install --only-binary=:all: qplotter
 ```
 
-To select version 1.7.0 explicitly after publication:
+After publication, you can install 1.7.0 explicitly.
+
 ```console
 python -m pip install --only-binary=:all: qplotter==1.7.0
 ```
@@ -171,10 +172,13 @@ python -m pip install git+https://github.com/lairdgrouplancaster/QCoDeS-Plotter.
 
 ### Replacing an older installation
 
-Older releases used the distribution name `qplot`. A fresh virtual environment
-is the simplest replacement. To reuse an environment, close qPlot, uninstall
-the old distribution and any overlapping split installation **before**
-installing the new packages:
+If you already use `qplotter`, you can upgrade after 1.7.0 is published
+with `python -m pip install --upgrade --only-binary=:all: qplotter==1.7.0`.
+Use a new virtual environment if you need a newer Python.
+
+Older distributions such as `qplot` share the same imports and commands.
+Prefer a fresh environment. To reuse one, first check that 1.7.0 is available
+for your platform. Close qPlot before replacing overlapping installations.
 
 ```console
 python -m pip uninstall -y qplot qcodes-plotter qcodes-plotter-native qplotter qplotter-native
@@ -270,19 +274,25 @@ qplot.run()
 2. Drag a QCoDeS `.db` file onto the database path field, or use
    `File -> Load Database...`.
 3. Select a run in the run table.
-4. Plot a measurement using the run-table context menu, or enter a run ID and
-   measurement number at the top of the window. Snapshot fallback sessions may
-   also offer a preview that can be double-clicked.
+4. Double-click a measurement preview, choose a plot from the run table,
+   or enter the run ID and measurement number at the top of the window.
 
-Plot windows may appear before their data has finished loading. Check the
-status bar at the bottom of the plot window before assuming a load has failed.
+Check the status bar while data loads. For a live scan, wait for the final
+refresh and resolve any source warning before exporting. Use **Export CSV…**
+in the database window for the recorded samples. A plot export can contain
+processed values or the selected heatmap’s currently loaded grid, including
+bin centres. This grid can extend beyond the visible axes.
 
-For the installed `1.5.0` release, see its
-[versioned user guide](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/blob/v1.5.0/docs/user-guide.md).
+### Upgrading to 1.7.0
 
-Likewise, use the
-[1.5.0 troubleshooting guide](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/blob/v1.5.0/docs/troubleshooting.md)
-for this release.
+Check the [user guide](docs/user-guide.md) for the changes to FFT sampling,
+trace averaging, heatmap coordinates and export headings. If you use a
+script to process plot CSVs, check its column names before analysing new files.
+
+qPlot backs up incompatible settings in `~/.qplot/config.invalid.json`
+(or a numbered copy) before restoring defaults. If recovery fails, qPlot
+starts with defaults in memory. See [configuration](docs/configuration.md)
+and [troubleshooting](docs/troubleshooting.md).
 
 For release history, see [CHANGELOG.md](CHANGELOG.md).
 

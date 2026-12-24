@@ -482,17 +482,14 @@ Common actions:
   or you can open it manually. Disabling Auto-plot, changing databases, or
   quitting cancels pending automatic requests.
 
-Where a legacy preview is available, its double-click and context-menu actions
-can still request a plot or export. Trusted live sessions do not generate those
-previews automatically in Stage 4; use the run-table plot action or the run and
-measurement controls instead.
+Trusted live sessions load previews progressively. You can open a plot
+from the run table while a preview is pending.
 
 ## Plotting a Measurement
 
-There are several ways to open plots:
+There are several ways to open plots.
 
-* Double-click a preview image when one is available in a snapshot fallback
-  session.
+* Double-click an available measurement preview.
 * Right-click a run in the run table and choose a plot action.
 * Enter a run ID and measurement number at the top of the main window, then
   press the plot button.
@@ -540,11 +537,15 @@ preserve both components. Setpoint axes must remain real-valued.
 If a thumbnail is unavailable, double-click its `1D` or `2D` tile to open the
 plot; an unavailable preview does not disable plotting.
 
-Heatmap thumbnails and previews never fill gaps. Missing, infinite and
-not-yet-measured cells appear grey, so an interrupted run shows its unmeasured
-rows as grey at the end its sweep had not reached. In a snapshot fallback
-session, before a sweep's direction is known (for example, during its first
-two rows), the thumbnail shows only the measured extent of that axis.
+Heatmap thumbnails and previews leave pixels grey if they contain no finite
+values. Where a pixel combines several grid cells, each finite cell has
+equal weight. A single cell can already represent several readings.
+Sampling and reduction can hide a narrow peak or gap. Check the full plot
+and recorded values before interpreting a feature.
+
+In a snapshot fallback session, the thumbnail shows only the measured
+extent of an axis until the sweep direction is known. This can happen
+during the first two rows.
 Non-uniform axes, such as log-spaced sweeps, are drawn at their physical
 widths, as in the plot, wherever their coordinates are known; an axis that is
 still being swept is drawn in index order. All thumbnails use the same viridis
@@ -739,10 +740,10 @@ Common plot controls:
 
 ### Line Plots
 
-Line plots support multiple compatible traces in one window. When a snapshot
-fallback session supplies a preview thumbnail, drag it from the run table onto
-an existing line plot to add a trace. In **View → Plot settings… → Datasets**,
-you can also choose a measurement from the dropdown and select **Add**.
+Line plots support multiple compatible traces in one window.
+Drag a measurement thumbnail from the run table onto an existing line plot
+to add a trace. You can also choose a measurement from the dropdown in
+**View → Plot settings… → Datasets** and select **Add**.
 
 Compatible plots are matched by independent variable name. The source plot
 window for an added trace can be closed after the trace is added. Live updates
@@ -834,7 +835,7 @@ For a single isolated sample, a narrower viewport can limit its drawn
 width. Do not interpret this width as a measured interval.
 
 Some instruments record a slightly different value each time they return to
-a setpoint. A 100 ? 100 scan can then look like sparse stripes. If the run
+a setpoint. A 100 × 100 scan can then look like sparse stripes. If the run
 has a planned shape, qPlot looks for separate clusters of these read-back
 coordinates, including on log-spaced sweeps. It checks that each proposed cell
 contains at most one observation before applying the usual display limits.
@@ -862,12 +863,11 @@ cell budget. With 16 gate settings and 250,000 cells, for example, qPlot
 keeps all 16 gates and uses up to 15,625 frequency bins per gate.
 The cell budget is limited to two million cells.
 
-Heatmaps support multiple compatible maps in one window. When a snapshot
-fallback session supplies a heatmap preview thumbnail, drag it from the run
-table onto an existing heatmap to add it as a layer. Layers must use the same
-two independent variables with matching axis units and the same currently
-displayed dependent-value unit; their coordinate ranges and grid sizes may
-differ. If the two axes are in the opposite order, qPlot transposes the added
+Heatmaps support multiple compatible maps in one window. Drag a heatmap
+thumbnail from the run table onto an existing heatmap to add it as a layer.
+Layers must use the same two independent variables with matching axis units.
+The displayed values must also have the same unit. Coordinate ranges and
+grid sizes can differ. If the two axes are in the opposite order, qPlot transposes the added
 layer automatically. An operation that temporarily makes units incompatible
 hides that layer until its units match again.
 
@@ -1330,12 +1330,22 @@ page layout.
 
 qPlot can display running QCoDeS experiments. **Refresh every** in the main
 window sets one interval for checking the run table and updating all live plots.
-New plots and cuts inherit this interval; frozen snapshots remain unchanged.
+New plots and cuts inherit this interval. Frozen snapshots remain unchanged.
+
+The interval controls how often qPlot checks for changes. A busy viewer can
+take several seconds to catch up with acquisition. In extended tests with
+repeated plotting and exports, memory use continued to grow in some sessions.
+For unattended runs, keep acquisition independent of the viewer and check
+refresh delays and memory use on your workstation.
 
 A zoom into a growing heatmap can cross the previous edge of the scan.
 When acquisition finishes, qPlot checks the final extent and updates the
 visible region, including newly acquired rows or columns inside the view.
-Wait for this update before exporting the final grid.
+Wait for this update before exporting the final grid. Check the resolution
+report if you need individual readings. On a large scan qPlot can group many
+readings into a single cell. When positive and negative readings nearly
+cancel, it may need a second pass over the acquisition to calculate the mean.
+The first display can take tens of seconds even for a completed run.
 
 In the database window, the refresh button and **File → Refresh runs and live plots**
 refresh the run table and all live plots once. In a plot window, **View → Refresh plot**
@@ -1351,9 +1361,10 @@ it. Changing the refresh interval alone leaves it stopped.
 If a source fails to update, plots using it can retain its last accepted
 samples. A warning names the affected source, including when its own window
 is closed. The warning remains until that source publishes a new display.
-Refresh the plot and check the warning has cleared before using the data as
-current. Snapshot reads can be declined while a writer creates a temporary
-rollback journal. Retry after the writer finishes.
+A plot CSV can contain those last accepted samples without the on-screen
+warning. Refresh the plot and check the warning has cleared before using
+the data as current. A temporary rollback journal can prevent a snapshot
+read. Retry after the writer finishes.
 
 ## Keyboard and Mouse Controls
 

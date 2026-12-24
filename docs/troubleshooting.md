@@ -166,10 +166,10 @@ or result-limit failure, helper or protocol failure, forced termination, and
 uncertain cleanup never become fallback and are never silently replayed.
 
 If qPlot reports that a WAL cannot be verified, trusted access was unavailable
-or a CSV, fallback plot, or Database Information action reached the retained
-snapshot path. Trusted plot actions do not use whole-database snapshots. SQLite's WAL
-salts and checksums validate the WAL's own frames; they do not identify the main
-database to which those frames belong. A matching filename or successful SQLite
+or a fallback plot, fallback CSV export or Database Information action
+needed a protected snapshot. Trusted plots and raw CSV exports read the
+selected run through the broker. The salts and checksums in a SQLite WAL
+validate its frames but cannot identify the associated main database. A matching filename or successful SQLite
 open is not enough, so qPlot refuses the snapshot rather than showing unrelated
 data or an older main-file-only view.
 
@@ -320,12 +320,10 @@ Trusted live sessions do not use the legacy snapshot-backed detail, thumbnail,
 or preview workers. The selected Raw key-value, Metadata, and Snapshot tabs come
 from one bounded ephemeral trusted detail read and are discarded or rejected
 when the selection changes. A trusted detail failure never triggers an
-automatic fallback copy. Explicit plot and CSV actions still open their own
-deferred action-owned dataset, and snapshot fallback retains its documented
-narrower behaviour. If the accepted database or helper incarnation changes,
-obsolete derived results are discarded and current work is regenerated. The
-current renderer and derived-cache formats are version 3, so older-format cache
-entries are misses and are regenerated normally.
+automatic fallback copy. In a snapshot fallback session, plotting or
+exporting a run opens its dataset on demand. qPlot discards obsolete
+results when the database or reader changes. It regenerates cache entries
+when the format changes.
 
 Long metadata no longer makes the whole tab look incomplete merely because a
 cell is compact. A `[display]` row means the marked keys or values are present;
