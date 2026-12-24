@@ -769,6 +769,9 @@ outstanding previews in surviving windows.
 
 `src/qplot/windows/plot2d.py` extends the shared plot window for heatmaps. It
 owns heatmap rendering, hover pixel display, and marquee colour scaling.
+When a toolbar or dock changes size, the heatmap keeps its viewport across
+two layout passes. A new range edit, pan, linked navigation or reset to Auto
+retires the pending restoration so it cannot undo the change on either plot.
 
 `src/qplot/windows/_plot2d_layers.py` owns secondary heatmap layers added by
 preview drag-and-drop, including per-layer renderers and opacity controls,

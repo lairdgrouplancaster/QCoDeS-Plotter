@@ -475,7 +475,36 @@ def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
     preferences.close()
 
 
-@pytest.mark.parametrize("action", ["inherited", "new-link", "navigate-peer", "close-preview", "keep"])
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+@pytest.mark.parametrize("navigation", ["pan", "link", "auto"])
+def test_heatmap_navigation_between_layout_passes(mixed_plot, navigation):
+    main, plot, runs = mixed_plot
+    plot.vb.setXRange(10, 15, padding=0)
+    if navigation == "link":
+        main.openPlot(guid=runs["line"].guid)
+        _wait_for(lambda: len(main.windows) == 2 and loaded(main.windows[-1]))
+        peer = main.windows[-1]
+        peer.move(plot.x() + plot.width() + 100, plot.y())
+        peer.vb.setXRange(10, 15, padding=0)
+        plot.vb.setXLink(peer.vb)
+    qtw.QApplication.processEvents()
+    plot.toolbarCo_ord.toggleViewAction().trigger()
+    qtw.QApplication.processEvents()
+    assert plot.vb.viewRange()[0] == [10, 15]
+    if navigation == "auto":
+        plot.vb.autoRange()
+    elif navigation == "link":
+        peer.vb.setXRange(1, 3, padding=0)
+    else:
+        plot.vb.setXRange(1, 3, padding=0)
+        plot.vb.sigRangeChangedManually.emit([True, False])
+    changed = plot.vb.viewRange()[0]
+    assert changed != [10, 15]
+    qtw.QApplication.processEvents()
+    assert plot.vb.viewRange()[0] == changed
+
+
+@pytest.mark.parametrize("action", ["inherited", "layout", "new-link", "navigate-peer", "close-preview", "keep"])
 def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeypatch, action):
     from qplot.windows._plot_drop_axes import DropAxisPlan
 
@@ -505,7 +534,14 @@ def test_volume_preview_tracks_linked_range_edits(volume_main, tmp_path, monkeyp
     preview.open_axis_scale_dialog("x")
     assert preview.vb.linkedView(0) is peer.vb
     assert peer.vb.viewRange()[0] == [1, 5]
+    if action == "layout":
+        # A toolbar can disappear when the volume colour scan completes.
+        # Commit before the first deferred layout pass gets its turn.
+        _wait_for(lambda: not preview.range_status.text())
+        qtw.QApplication.processEvents()
+        preview.toolbarCo_ord.setVisible(not preview.toolbarCo_ord.isVisible())
     _enter_limit(preview._axis_scale_controls["x"].maxText, 22)
+    assert preview.vb.viewRange()[0][1] == 22
     qtw.QApplication.processEvents()
     # PyQtGraph aligns positions on screen, so unequal plot widths need
     # not produce identical limits on the two linked axes.
