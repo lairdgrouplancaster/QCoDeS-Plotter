@@ -2523,7 +2523,8 @@ def test_dual_replacement_does_not_republish_a_when_b_rollback_is_needed(cancel_
 
 @pytest.mark.parametrize("fallback", [False, True])
 @pytest.mark.parametrize("failure", ["auto-plot", "derived", "previous reader"])
-def test_switch_finishes_reader_transfers_when_post_commit_cleanup_raises(monkeypatch, fallback, failure):
+def test_switch_finishes_reader_transfers_when_post_commit_cleanup_raises(
+        monkeypatch, qapplication, fallback, failure):
     previous = _instance("database-a.db", (1, 1))
     target = _instance("database-b.db", (1, 2))
     instances = {source.logical_path: source for source in (previous, target)}
@@ -2539,7 +2540,12 @@ def test_switch_finishes_reader_transfers_when_post_commit_cleanup_raises(monkey
         if name == failure:
             raise RuntimeError(f"failed {name}")
 
-    bridge = SimpleNamespace(suspend_publications=lambda: None, clear_database=lambda: step("derived"))
+    bindings = []
+    bridge = SimpleNamespace(
+        suspend_publications=lambda: None,
+        clear_database=lambda: step("derived"),
+        bind_database=lambda *args: bindings.append(args),
+    )
     window = _LifecycleHarness(previous, old_reader, derived_bridge=bridge)
     monkeypatch.setattr(database_actions, "database_instance", lambda path: instances[logical_database_path(path)])
     monkeypatch.setattr(database_actions, "get_DB_location", lambda: previous.logical_path)
@@ -2558,6 +2564,10 @@ def test_switch_finishes_reader_transfers_when_post_commit_cleanup_raises(monkey
     assert not window._pending_trusted_read_services
     assert ShutdownResources(window).read_services() == {old_reader, pending}
     assert set(window.protected_view_instances()) == {previous, target}
+
+    # Run the deferred binding while this test still owns the fake database.
+    qapplication.processEvents()
+    assert bindings == ([] if fallback else [(target, {}, pending)])
 
 
 def test_post_commit_selection_failure_still_retires_old_service():
