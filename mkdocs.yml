@@ -7,19 +7,45 @@ theme:
   name: readthedocs
 hooks:
   - scripts/docs_hooks.py
+extra_css:
+  - css/tables.css
+markdown_extensions:
+  - admonition
 nav:
   - Home: index.md
-  - User guide: user-guide.md
-  - Configuration: configuration.md
-  - Demo data and screenshots: demo-data.md
-  - Troubleshooting: troubleshooting.md
+  - Getting started:
+      - Installation: installation.md
+      - Your first plot: first-plot.md
+      - Desktop launcher: desktop-launcher.md
+  - Using qPlot:
+      - Opening databases: opening-databases.md
+      - Browsing runs: browsing-runs.md
+      - Working with plots: plot-windows.md
+      - Line plots: line-plots.md
+      - Heatmaps and cuts: heatmaps.md
+      - 3D measurements: 3d-measurements.md
+      - Complex data: complex-data.md
+      - Processing data: data-operations.md
+      - Live measurements: live-measurements.md
+      - Exporting: exporting.md
+      - Generating test data: test-data.md
+  - Reference:
+      - Keyboard and mouse controls: controls.md
+      - Settings: configuration.md
+      - How qPlot protects your data: data-safety.md
+  - Help:
+      - Troubleshooting: troubleshooting.md
   - Development:
       - Architecture: architecture.md
       - Testing: testing.md
+      - Demo data and screenshots: demo-data.md
       - Performance measurements: performance-assessment.md
       - Trusted live reader: trusted-live-reader.md
       - Distribution and releases: distribution.md
       - Documentation releases: documentation-releases.md
+# Kept so that existing links to the old single-page guide still work.
+not_in_nav: |
+  /user-guide.md
 # Keep internal review reports, build requirements, provenance and unused
 # branding proposals out of the published website, rather than merely the nav.
 exclude_docs: |
