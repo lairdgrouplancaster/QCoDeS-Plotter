@@ -30,7 +30,7 @@ tools; Windows uses Windows Script Host and the Unicode IShellLinkW COM
 interface. No extra package, compiler, standalone Python bundle, or separate
 release artifact is required. File registration is opt-in and never sets a
 default handler. Windows uses the documented [OpenWithProgIds registration](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-include-an-application-on-the-open-with-dialog-box).
-See the [user guide](user-guide.md#opening-databases-from-the-file-manager).
+See [Desktop launcher](desktop-launcher.md) for the user instructions.
 
 Setup adds a desktop shortcut by default: a symbolic link to the macOS app or
 a copy of the Windows shell link. Windows resolves the current user's Desktop
