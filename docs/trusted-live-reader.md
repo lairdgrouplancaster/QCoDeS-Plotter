@@ -102,9 +102,9 @@ Large numeric heatmaps instead reduce the captured prefix directly through
 bounded SQL queries. A paged preflight counts only until the full-resolution
 limit is crossed; it is skipped when the indexed watermark already proves the
 run small enough. Summary queries cover at most 65,536 row IDs while both axes
-still need exact distinct-coordinate sets. Once either set exceeds its existing
-131,072-value cardinality limit, summaries cover at most 262,144 row IDs, with
-at most one remaining distinct-coordinate reply capped at 131,073 values.
+still need exact distinct-coordinate sets. Once one set exceeds its
+262,144-value cardinality limit, summaries cover at most 131,072 row IDs
+while collecting the other set, then up to 262,144 when both have saturated.
 The counts and bounds still cover every row in the interval, even after both
 axes saturate. Numeric aggregation queries cover at most 262,144 row IDs.
 Both yield between intervals and retain the five-second transaction deadline.
@@ -117,7 +117,12 @@ These heatmaps use the existing spatial bin geometry and configured display
 limits. Page sums and counts produce weighted means over every valid sample,
 never means of page means or sampled preview images. Mixed-sign, large-integer,
 and near-overflow bins replay original values with exact rational sums.
-Distinct-axis sets hold at most 131,072 values each; saturated cardinalities
+Precision replay visits at most 32,768 row IDs per transaction. When both
+grouping expressions return cell indices and a byte per cell fits in 256 KiB,
+a bound mask restricts the original samples returned to cells that need
+refinement. Larger grids and raw coordinate keys retain the unfiltered scan.
+Both routes use the original grouping expressions and exact sums.
+Distinct-axis sets hold at most 262,144 values each. Saturated cardinalities
 are reported as unknown, as for bounded array heatmaps. A saturated axis uses
 the observed full bounds and a bounded cardinality estimate to place bins.
 Full-resolution transforms above their configured limit are still rejected.
