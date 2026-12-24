@@ -210,6 +210,54 @@ def test_preview_weights_each_finite_cell_once_in_either_orientation():
         np.testing.assert_array_equal(display_grid(values, 1), [[30.]])
 
 
+@pytest.mark.parametrize("shape", [(7, 13), (2, 17), (11, 1)])
+def test_non_divisible_pixels_match_sums_of_recorded_cells(shape):
+    size = 5
+    cells = np.arange(np.prod(shape), dtype=float).reshape(shape)
+    cells[::2, ::3] = np.nan
+    cells[1::3, 1::4] = np.inf
+    expected = np.full(tuple(min(n, size) for n in shape), np.nan)
+    # Assign every original centre directly, then take the ratio of small
+    # integer totals. A pixel can cover very different finite counts per row.
+    totals = np.zeros(expected.shape, dtype=int)
+    counts = np.zeros_like(totals)
+    for (row, column), value in np.ndenumerate(cells):
+        if np.isfinite(value):
+            i = int((row + .5) * expected.shape[0] / shape[0])
+            j = int((column + .5) * expected.shape[1] / shape[1])
+            totals[i, j] += int(value)
+            counts[i, j] += 1
+    np.divide(totals, counts, out=expected, where=counts != 0)
+    np.testing.assert_array_equal(display_grid(cells, size), expected)
+    np.testing.assert_array_equal(display_grid(cells.T, size), expected.T)
+
+
+def test_irregular_footprints_keep_wide_cells_and_cancel_only_within_one_pixel():
+    x = [0., 1., 2., 8.]
+    y = [0., .5, 1., 1.5, 2., 16.]
+    small = 2.**-56
+    cells = np.array([
+        [1e308, 1e308, 0., 1.],
+        [-1e308, np.nan, np.nan, 3.],
+        [-1e308, small, 90., 5.],
+        [small, -1., np.nan, 7.],
+        [1., np.nan, 0., 9.],
+        [np.nan, -np.inf, np.nan, -0.],
+    ])
+    # The horizontal span [-.5, 11] gives centre groups [0, 1], [2], [8]
+    # with the last cell repeated. Vertically [-.25, 23] puts the first five
+    # centres together. The next pixel centre is 6.725, still in the 2 cell.
+    # Eight finite observations in the first rectangle sum to 2 * small.
+    expected = np.array([
+        [small / 4, 30., 5., 5., 5.],
+        [1., 0., 9., 9., 9.],
+        *[[np.nan, np.nan, -0., -0., -0.]] * 3,
+    ])
+    for actual in (display_grid(cells, 5, x=x, y=y), display_grid(cells.T, 5, x=y, y=x).T):
+        np.testing.assert_array_equal(actual, expected)
+        assert np.signbit(actual[2:, 2:]).all()
+
+
 @pytest.mark.parametrize("grid,expected", [
     ([[1e18, 1.], [-1e18, 1.]], .5),
     ([[1e308, 0.], [1e308, 1e308]], 7.5e307),

@@ -62,6 +62,27 @@ def test_shared_csv_coordinates_match_exact_values_and_nan_holes(value, missing)
     assert not plot_export_module._csv_shared_coordinates_match(reference, candidate)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.int64, np.uint64])
+def test_shared_coordinates_preserve_prefix_missing_cells_and_cancellation(dtype):
+    reference = np.arange(2050, dtype=float)
+    candidate = np.arange(2049, dtype=dtype)
+    if dtype is np.float32:
+        reference[1024] = candidate[1024] = np.nan
+    assert plot_csv_module.shared_coordinates_match(reference, candidate)
+    candidate[-1] += 1
+    assert not plot_csv_module.shared_coordinates_match(reference, candidate)
+
+    checks = 0
+
+    def cancel():
+        nonlocal checks
+        checks += 1
+        return checks == 3
+
+    with pytest.raises(InterruptedError):
+        plot_csv_module.shared_coordinates_match(reference, candidate, cancelled=cancel)
+
+
 @pytest.mark.parametrize("suffix,delimiter", [("csv", ","), ("tsv", "\t")])
 @pytest.mark.parametrize(
     "precision_plot", [[values] for values in _CASES.values()],

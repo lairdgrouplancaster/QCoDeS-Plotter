@@ -27,7 +27,7 @@ import numpy as np
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import AxisGeometry, HeatmapPrecisionError
-from qplot.tools.sample_statistics import finite_mean
+from qplot.tools.sample_statistics import packed_float_mean
 
 MISSING_CELL_RGB = (230, 230, 230)
 # Matplotlib's 256-entry viridis table, as packed RGB bytes.
@@ -131,26 +131,44 @@ def display_grid(grid, size, *, x=None, y=None) -> np.ndarray:
     except HeatmapPrecisionError:
         # An unresolved coordinate mapping cannot be replaced by index space.
         return np.full((1, 1), np.nan)
-    if rows is None and columns is None:
-        return grid
     if rows is None:
-        rows = [slice(i, i + 1) for i in range(grid.shape[0])]
+        if columns is None:
+            return grid
+        # Only one axis changes. Keep that sweep contiguous within a strip.
+        return _reduce_strips(grid.T, columns, None).T
+    return _reduce_strips(grid, rows, columns)
+
+
+def _reduce_strips(grid: np.ndarray, rows: list[slice], columns: list[slice] | None) -> np.ndarray:
+    """Pack finite samples once per output column, preserving source order."""
     if columns is None:
         columns = [slice(i, i + 1) for i in range(grid.shape[1])]
-    # Read each rectangular footprint directly. Combining partial means
-    # distorts sparse cells and partial sums can overflow or lose residuals
-    # before encountering the opposite sign on the second axis.
-    result = np.full((len(rows), len(columns)), np.nan)
-    finite = np.isfinite(grid)
-    for j, row in enumerate(rows):
-        for i, column in enumerate(columns):
-            cells = grid[row, column]
-            if cells.size == 1:
-                result[j, i] = cells.item()
+    starts = np.array([row.start for row in rows])
+    stops = np.array([row.stop for row in rows])
+    multiple = np.flatnonzero(stops > starts + 1)
+    result = np.empty((len(rows), len(columns)))
+    offsets = np.empty(grid.shape[0] + 1, dtype=np.intp)
+    offsets[0] = 0
+    for i, column in enumerate(columns):
+        strip = grid[:, column]
+        target: np.ndarray | slice = slice(None)
+        if strip.shape[1] == 1:
+            # Preserve singleton cells verbatim, including signed zero.
+            result[:, i] = strip[starts, 0]
+            if not multiple.size:
                 continue
-            readings = cells[finite[row, column]]
-            if readings.size:
-                result[j, i] = finite_mean(readings)
+            target = multiple
+        # Each prefix counts finite cells only. Its endpoints locate the
+        # original readings for a pixel, even when a wide cell repeats or
+        # some rows are empty. No partial sums or means are rounded.
+        finite = np.isfinite(strip)
+        np.cumsum(np.count_nonzero(finite, axis=1), out=offsets[1:])
+        samples = memoryview(strip[finite])
+        first, last = offsets[starts[target]].tolist(), offsets[stops[target]].tolist()
+        result[target, i] = [
+            packed_float_mean(samples[a:b]) if a < b else math.nan
+            for a, b in zip(first, last, strict=True)
+        ]
     return result
 
 

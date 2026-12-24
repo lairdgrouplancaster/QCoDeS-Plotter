@@ -120,20 +120,31 @@ class _FFTCoordinatesError(ValueError):
 
 def _interpolate_fft_samples(targets, coordinates, samples, *, cancelled_callback=None):
     """Retain extended samples and repair overflowing interpolation segments."""
-    segments = np.searchsorted(coordinates, targets, side="right") - 1
-    segments = np.clip(segments, 0, len(coordinates) - 2)
     extended = any(values.dtype.kind == "f" and values.dtype.itemsize > 8
                    for values in (targets, coordinates, samples))
-    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+    if extended:
+        # np.interp accepts only binary64 arrays. Retain extended recorded
+        # residuals through resampling, including cancellation in FFT DC.
+        dtype = np.result_type(targets, coordinates, samples, np.float64)
+        targets = targets.astype(dtype, copy=False)
+        coordinates = coordinates.astype(dtype, copy=False)
+        samples = samples.astype(dtype, copy=False)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
         differences = np.diff(samples)
+        if not extended:
+            result = np.interp(targets, coordinates, samples)
+            # np.interp divides the sample difference by the coordinate
+            # distance first. Only locate target segments again if any
+            # slope can overflow or lose precision to underflow.
+            slopes = differences / np.diff(coordinates)
+            unsafe = (~np.isfinite(slopes)
+                      | ((np.abs(slopes) < np.finfo(float).tiny) & (differences != 0)))
+            if not np.any(unsafe):
+                _check_cancelled(cancelled_callback)
+                return result
+        segments = np.searchsorted(coordinates, targets, side="right") - 1
+        segments = np.clip(segments, 0, len(coordinates) - 2)
         if extended:
-            # np.interp accepts only binary64 arrays. Retain extended recorded
-            # residuals through resampling, including cancellation in FFT DC.
-            dtype = np.result_type(targets, coordinates, samples, np.float64)
-            targets = targets.astype(dtype, copy=False)
-            coordinates = coordinates.astype(dtype, copy=False)
-            samples = samples.astype(dtype, copy=False)
-            differences = np.diff(samples)
             left, right = coordinates[segments], coordinates[segments + 1]
             before, after = samples[segments], samples[segments + 1]
             weights = (targets - left) / (right - left)
@@ -145,18 +156,9 @@ def _interpolate_fft_samples(targets, coordinates, samples, *, cancelled_callbac
             result = np.where(before == after, before, result)
             result = np.where(targets == left, before, result)
             result = np.where(targets == right, after, result)
-        else:
-            result = np.interp(targets, coordinates, samples)
     finite_endpoints = np.isfinite(samples[segments]) & np.isfinite(samples[segments + 1])
     repair = ~np.isfinite(differences[segments])
     if not extended:
-        # np.interp divides the sample difference by the coordinate distance
-        # first. That slope can overflow or lose precision to underflow even
-        # when the interpolated sample is finite and far from either limit.
-        with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
-            slopes = differences / np.diff(coordinates)
-        unsafe = (~np.isfinite(slopes)
-                  | ((np.abs(slopes) < np.finfo(float).tiny) & (differences != 0)))
         positions = np.flatnonzero(unsafe[segments] & ~repair & finite_endpoints)
         if positions.size:
             # A whole large sweep can have unrepresentable slopes. Bounded
@@ -251,11 +253,14 @@ def _resample_fft_samples(coordinates, samples, recorded_coordinates, *, cancell
             projection_exact = bool(np.all(np.equal(exact, coordinates)))
         elif recorded_coordinates.dtype.kind == "f" and recorded_coordinates.dtype.itemsize <= 8:
             numeric = recorded_coordinates.astype(float, copy=False)
-            with np.errstate(over="ignore", invalid="ignore"):
-                relative = numeric - numeric[0]
-                virtual_anchor = numeric - relative
-                residual = (numeric - (relative + virtual_anchor)) + (virtual_anchor - numeric[0])
-            projection_exact = bool(np.array_equal(relative, coordinates) and np.all(residual == 0))
+            if numeric[0] == 0:
+                projection_exact = np.array_equal(numeric, coordinates)
+            else:
+                with np.errstate(over="ignore", invalid="ignore"):
+                    relative = numeric - numeric[0]
+                    virtual_anchor = numeric - relative
+                    residual = (numeric - (relative + virtual_anchor)) + (virtual_anchor - numeric[0])
+                projection_exact = bool(np.array_equal(relative, coordinates) and np.all(residual == 0))
     if projection_exact:
         # The bit bound proves every binary grid-index product is exact.
         if (step.denominator & (step.denominator - 1) == 0
@@ -468,7 +473,7 @@ def _prepare_fft_coordinates(
                 dtype=np.float64, count=len(exact),
             )
             dx = np.diff(x)
-    elif x.dtype.kind == "f":
+    elif x.dtype.kind == "f" and x[0] != 0:
         # Uniform targets near a large recorded offset can round to an
         # acquired coordinate before interpolation. Remove the offset while
         # retaining the recorded spacing and the original stored samples.

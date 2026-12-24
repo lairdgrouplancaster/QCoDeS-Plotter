@@ -213,7 +213,7 @@
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
-    "foreign-private-access": 33,
+    "foreign-private-access": 32,
     "self-getattr-default": 20
   },
   "src/qplot/windows/_plot_annotation.py": {
@@ -535,7 +535,7 @@
     "test-private-write": 9
   },
   "tests/widgets/test_plot_preview_reuse.py": {
-    "test-private-write": 7
+    "test-private-write": 5
   },
   "tests/widgets/test_preview_database_instance.py": {
     "test-private-monkeypatch": 5,

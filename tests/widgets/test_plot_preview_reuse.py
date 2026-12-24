@@ -7,6 +7,7 @@ import pytest
 from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._plot_refresh import PlotRefreshMixin
+from qplot.windows._widgets import preview as preview_module
 from qplot.windows._widgets.preview import (
     PreviewTab,
     render_displayed_plot_preview,
@@ -15,6 +16,8 @@ from qplot.windows._widgets.preview import (
 )
 from tests._plot_results import capture_fake_plot_result
 from tests.support.plot_refresh import set_plot_worker
+from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.sql_heatmap import idle, sql_heatmap
 
 
 def _preview(parameter):
@@ -185,6 +188,34 @@ def test_stale_plot_cannot_fill_a_different_result_prefix(qapplication):
         tab.deleteLater()
 
 
+def test_refresh_skips_rendering_when_background_preview_is_available(tmp_path, monkeypatch):
+    with sql_heatmap(tmp_path, monkeypatch, grid_cells=4) as (window, plot):
+        guid = window.run_selection.guid
+        tab = window.infoBox.preview
+        wait_for(lambda: guid in tab.cache)
+        previews = tab.cache[guid]
+        assert any(p["parameter"] == plot.param.name and "image" in p for p in previews)
+        renders = []
+
+        def observe_render(result, parameter, size):
+            renders.append(parameter.name)
+            return render_displayed_plot_preview(result, parameter, size)
+
+        monkeypatch.setattr(preview_module, "render_displayed_plot_preview", observe_render)
+        assert plot.load_data(force_sql_heatmap=True)
+        idle(plot)
+        assert renders == []
+        assert tab.cache[guid] is previews
+
+        # Once the cache is unavailable, the next committed plot supplies a
+        # provisional image again.
+        tab.discard_trusted_previews()
+        assert guid not in tab.cache
+        assert plot.load_data(force_sql_heatmap=True)
+        idle(plot)
+        assert renders == [plot.param.name]
+
+
 def test_completed_plot_publishes_only_unmodified_committed_data():
     published = []
     plot = PlotRefreshMixin()
@@ -223,7 +254,8 @@ def test_complex_plot_preview_reuse_requires_current_display_preference(plot_mod
         database_instance=SimpleNamespace(logical_path=key.database_path,
                                          resolved_path=key.resolved_database_path,
                                          identity=key.database_identity),
-        _trusted_derived_mode=False, _shutting_down=False,
+        _trusted_derived_mode=False,
+        accepts_plot_preview=lambda guid, parameter: True,
         publish_plot_preview=lambda guid, image: published.append((guid, image)),
     )
     window = SimpleNamespace(infoBox=SimpleNamespace(preview=preview),
@@ -254,7 +286,7 @@ def test_plot_preview_rechecks_source_before_publishing():
             identity=key.database_identity,
         ),
         _trusted_derived_mode=False,
-        _shutting_down=False,
+        accepts_plot_preview=lambda guid, parameter: True,
         publish_plot_preview=lambda guid, image: published.append((guid, image)),
     )
     window = SimpleNamespace(infoBox=SimpleNamespace(preview=preview))

@@ -2,8 +2,15 @@
 
 import math
 from fractions import Fraction
+from itertools import chain
+from sys import float_info
 
 import numpy as np
+
+# A binary64 significand has fewer than 2**53 integer units. Even if
+# every sample has the same sign and exponent, one block fits in int64.
+_FLOAT_BLOCK = 1 << (63 - float_info.mant_dig)
+_MIN_FREXP = float_info.min_exp - (float_info.mant_dig - 1)
 
 
 def _scalar(value):
@@ -19,8 +26,39 @@ def sample_fraction(value):
     return Fraction(_scalar(value))
 
 
+def _float_blocks(values, check_cancelled):
+    for start in range(0, values.size, _FLOAT_BLOCK):
+        check_cancelled()
+        yield values[start:start + _FLOAT_BLOCK]
+
+
+def _float_total(values, check_cancelled):
+    """Sum finite binary64 samples exactly, including subnormals."""
+    # frexp gives x = fraction * 2**exponent, with exponent in
+    # [-1073, 1024] and fraction * 2**53 an exact signed integer.
+    # Sum like exponents in int64, then combine them as Python integers.
+    bins = np.empty(float_info.max_exp - _MIN_FREXP + 1, dtype=np.int64)
+    total = 0
+    for block in _float_blocks(values, check_cancelled):
+        fractions, exponents = np.frexp(block.astype(float, copy=False))
+        if not np.isfinite(fractions).all():
+            raise ValueError("An exact sum requires finite samples.")
+        units = (fractions * 2**float_info.mant_dig).astype(np.int64)
+        bins.fill(0)
+        np.add.at(bins, exponents - _MIN_FREXP, units)
+        total += sum(int(bins[i]) << int(i) for i in np.flatnonzero(bins))
+    return total, 1 << (float_info.mant_dig - _MIN_FREXP)
+
+
+def _large_float_trace(values):
+    return (values.ndim == 1 and values.size >= _FLOAT_BLOCK
+            and values.dtype.kind == "f" and values.dtype.itemsize <= 8)
+
+
 def _binary_total(values, check_cancelled):
     """Accumulate recorded integers/binary floats without per-cell Fractions."""
+    if _large_float_trace(values):
+        return _float_total(values, check_cancelled)
     total, denominator = 0, 1
     if values.dtype.kind in "iu":
         flat = values.ravel()
@@ -80,6 +118,18 @@ def exact_finite_mean(values, *, check_cancelled=lambda: None) -> Fraction:
     return sum((sample_fraction(v) for v in _checked_samples(values, check_cancelled)), Fraction()) / values.size
 
 
+def packed_float_mean(values: memoryview) -> float:
+    """Mean one bounded interval of finite binary64 samples in a packed strip.
+
+    Iterating the one-dimensional buffer yields Python floats directly.
+    General arrays and cancellable jobs use finite_mean instead.
+    """
+    try:
+        return math.fsum(values) / len(values)
+    except OverflowError:
+        return float(exact_finite_mean(values))
+
+
 def finite_mean(values, *, check_cancelled=lambda: None):
     """Mean finite recorded samples, retaining integer and decimal precision."""
     values = np.asarray(values)
@@ -94,10 +144,15 @@ def finite_mean(values, *, check_cancelled=lambda: None):
             # Retain the ordinary float path's signed infinity result.
             return math.inf if mean > 0 else -math.inf
     try:
+        if _large_float_trace(values):
+            # Keep one compensated sum across all blocks, with the same
+            # cancellation cadence but no Python loop over individual cells.
+            blocks = _float_blocks(values, check_cancelled)
+            return math.fsum(chain.from_iterable(block.tolist() for block in blocks)) / values.size
         return math.fsum(_checked_samples(values, check_cancelled)) / values.size
     except OverflowError:
         # The sum can exceed float's range even though its mean cannot.
-        return float(sum((Fraction(float(v)) for v in _checked_samples(values, check_cancelled)), Fraction()) / values.size)
+        return float(exact_finite_mean(values, check_cancelled=check_cancelled))
 
 
 def finite_standard_deviation(values, *, check_cancelled=lambda: None):

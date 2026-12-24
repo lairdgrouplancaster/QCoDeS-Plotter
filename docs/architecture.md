@@ -706,6 +706,14 @@ use linear interpolation. `NativeSpectrum` records that decision alongside
 the coefficients. `windows/_native_transforms.py` keeps it with the mapped
 trace for axis and CSV labels and owns PyQtGraph display checks.
 
+`tools/sample_statistics.py` computes finite means for the FFT and other
+measurement summaries. Large binary64 traces feed one compensated sum in
+cancellable blocks. Where an exact mean is needed, for example to restore
+an offset after interpolation, each block groups integer significands by
+exponent. A block of 1,024 significands of up to 53 bits fits in signed
+64-bit bins. Python integers combine the bins and blocks before division.
+Extended precision and mixed recorded types retain their scalar arithmetic.
+
 `src/qplot/windows/_range_entry.py` shares the Min / Max and Centre / Span
 input selector between axis and colour-scale dialogs. It retains canonical
 endpoints when changing the display format; each dialog continues to validate
@@ -858,6 +866,10 @@ thumbnails. It also handles preview selection and drag payloads. Trusted
 sessions receive decoded Stage 5C images from the bridge; retained compatibility
 paths may still use the bounded legacy preview queue. The widget checks its
 source binding before and after the read and assembles each QImage.
+`PreviewTab.accepts_plot_preview` checks whether a provisional image could
+fill a pending or unavailable measurement. The plot asks before rendering
+on the GUI thread and the tab checks again before accepting the image.
+Neither check changes cache order.
 `datahandling/snapshot_preview.py` opens a protected snapshot, resolves each
 measurement's axes and column types, and delivers one bounded result at a time.
 Its cancellation signal and deadline cover snapshot acquisition and queries.
@@ -2038,10 +2050,13 @@ They share these rules:
   pixels averages finite cells only. Snapshot and plot-derived rasters
   assign centres to equal pixel widths, rebase tightly spaced coordinates
   and compute a single finite mean for each rectangular footprint. This
-  avoids weighting rows equally when their valid counts differ. The shared
-  finite mean recovers overflow and cancellation. Line previews retain gaps
-  at known invalid samples,
-  including breaks skipped by bounded drawing of an acquired array.
+  avoids weighting rows equally when their valid counts differ.
+  `preview_raster` packs one strip of finite readings at a time. Cumulative
+  counts locate each footprint in the strip without rounding partial sums.
+  `sample_statistics.packed_float_mean` sums those binary64 readings with
+  `math.fsum` and recovers overflowing totals with `exact_finite_mean`.
+  Line previews retain gaps at known invalid samples, including breaks
+  skipped by bounded drawing of an acquired array.
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.
