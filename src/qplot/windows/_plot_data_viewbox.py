@@ -1,9 +1,21 @@
-"""Drawing layers that share stacking order across independent axis pairs."""
+"""Linked coordinate views and the drawing layers that mirror them."""
 
 from typing import Any
 
 import pyqtgraph as pg
 from PyQt6 import QtCore
+
+
+class LinkedViewBox(pg.ViewBox):
+    """Report a new range received from either end of a plot link."""
+
+    linked_range_changed = QtCore.pyqtSignal()
+
+    def linkedViewChanged(self, view, axis):
+        before = self.viewRange()[axis]
+        super().linkedViewChanged(view, axis)
+        if self.viewRange()[axis] != before:
+            self.linked_range_changed.emit()
 
 
 class PlotDataViewBox(pg.ViewBox):

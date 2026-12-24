@@ -476,25 +476,16 @@ def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
 
 
 @pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
-@pytest.mark.parametrize("navigation", ["pan", "link", "auto"])
+@pytest.mark.parametrize("navigation", ["pan", "auto"])
 def test_heatmap_navigation_between_layout_passes(mixed_plot, navigation):
-    main, plot, runs = mixed_plot
+    _main, plot, _runs = mixed_plot
     plot.vb.setXRange(10, 15, padding=0)
-    if navigation == "link":
-        main.openPlot(guid=runs["line"].guid)
-        _wait_for(lambda: len(main.windows) == 2 and loaded(main.windows[-1]))
-        peer = main.windows[-1]
-        peer.move(plot.x() + plot.width() + 100, plot.y())
-        peer.vb.setXRange(10, 15, padding=0)
-        plot.vb.setXLink(peer.vb)
     qtw.QApplication.processEvents()
     plot.toolbarCo_ord.toggleViewAction().trigger()
     qtw.QApplication.processEvents()
     assert plot.vb.viewRange()[0] == [10, 15]
     if navigation == "auto":
         plot.vb.autoRange()
-    elif navigation == "link":
-        peer.vb.setXRange(1, 3, padding=0)
     else:
         plot.vb.setXRange(1, 3, padding=0)
         plot.vb.sigRangeChangedManually.emit([True, False])
@@ -502,6 +493,40 @@ def test_heatmap_navigation_between_layout_passes(mixed_plot, navigation):
     assert changed != [10, 15]
     qtw.QApplication.processEvents()
     assert plot.vb.viewRange()[0] == changed
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("x_side", "y_side", "axis"), [
+    ("Bottom", "Left", 0), ("Top", "Left", 0), ("Bottom", "Right", 1),
+    ("Top", "Right", 0), ("Top", "Right", 1),
+])
+def test_heatmap_link_between_layout_passes(mixed_plot, x_side, y_side, axis, reverse):
+    main, plot, runs = mixed_plot
+    main.openPlot(guid=runs["line"].guid)
+    _wait_for(lambda: len(main.windows) == 2 and loaded(main.windows[-1]))
+    peer = main.windows[-1]
+    # Non-overlapping views replicate the range without a screen offset.
+    peer.move(plot.x() + plot.width() + 100, plot.y() + plot.height() + 100)
+    dialog = plot.open_plot_appearance_dialog()
+    dialog.table.selectRow(0)
+    dialog.heatmap_controls.x_axis.setCurrentText(x_side)
+    dialog.heatmap_controls.y_axis.setCurrentText(y_side)
+    dialog.accept()
+    target = plot.axis_pair_viewbox(x_side, y_side)
+    owner = plot.axis_pair_viewbox(x_side, "Left") if axis == 0 else plot.axis_pair_viewbox("Bottom", y_side)
+    source, follower = (owner, peer.vb) if reverse else (peer.vb, owner)
+    source.setRange(xRange=(10, 15), yRange=(10, 15), padding=0)
+    follower.linkView(axis, source)
+    qtw.QApplication.processEvents()
+    plot.toolbarCo_ord.toggleViewAction().trigger()
+    qtw.QApplication.processEvents()
+    assert target.viewRange()[axis] == [10, 15]
+    peer.vb.setRange(xRange=(1, 3), yRange=(1, 3), padding=0)
+    assert target.viewRange()[axis] == [1, 3]
+    qtw.QApplication.processEvents()
+    assert target.viewRange()[axis] == [1, 3]
+    assert peer.vb.viewRange()[axis] == [1, 3]
 
 
 @pytest.mark.parametrize("action", ["inherited", "layout", "new-link", "navigate-peer", "close-preview", "keep"])

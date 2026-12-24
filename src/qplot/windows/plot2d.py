@@ -46,6 +46,7 @@ from ._mixed_plots import MixedPlotMixin
 from ._plot1d_snap import Plot1DSnapMixin
 from ._plot2d_sweeps import Plot2DSweepMixin
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
+from ._plot_data_viewbox import LinkedViewBox
 from ._plot_marquee import _snapped_span
 from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
@@ -209,6 +210,14 @@ class plot2d(
             lambda _button: self._zoom_large_heatmap_to_all()
             )
 
+    def _new_axis_view(self) -> LinkedViewBox:
+        view = super()._new_axis_view()
+        # Overlay range changes already schedule their own reload. Only a
+        # navigation, not the resize itself, supersedes the layout restore.
+        view.sigRangeChangedManually.connect(self._discard_layout_restore)
+        view.linked_range_changed.connect(self._discard_layout_restore)
+        return view
+
 
     def _plot_layout_controls(self) -> tuple[Any, ...]:
         """Return controls whose visibility changes resize the plot canvas."""
@@ -339,9 +348,12 @@ class plot2d(
         self._heatmap_view_navigated()
 
     def _heatmap_view_navigated(self, *_args: Any) -> None:
-        # An edit, gesture or linked navigation supersedes both layout passes.
-        self._plot_control_layout_restore = None
+        self._discard_layout_restore()
         self._schedule_visible_heatmap_reload()
+
+    def _discard_layout_restore(self, *_args: Any) -> None:
+        """A newer viewport takes precedence over both queued layout passes."""
+        self._plot_control_layout_restore = None
 
 
     def _emit_heatmap_trace_updated(self) -> None:
@@ -783,7 +795,7 @@ class plot2d(
 
 
     def _zoom_large_heatmap_to_all(self) -> None:
-        self._plot_control_layout_restore = None
+        self._discard_layout_restore()
         if not self._large_heatmap_sql_mode:
             self._sync_secondary_heatmap_view_ranges()
             return

@@ -772,6 +772,9 @@ owns heatmap rendering, hover pixel display, and marquee colour scaling.
 When a toolbar or dock changes size, the heatmap keeps its viewport across
 two layout passes. A new range edit, pan, linked navigation or reset to Auto
 retires the pending restoration so it cannot undo the change on either plot.
+`LinkedViewBox` in `_plot_data_viewbox.py` reports changes received from
+either end of a link on primary and secondary axes. Secondary views already
+schedule their own heatmap reloads when their ranges change.
 
 `src/qplot/windows/_plot2d_layers.py` owns secondary heatmap layers added by
 preview drag-and-drop, including per-layer renderers and opacity controls,
