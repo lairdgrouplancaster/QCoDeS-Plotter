@@ -2253,7 +2253,7 @@
    "summary": "str:Source grid: 60 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 30 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 90 cells.\n\nSource rows were combined using spatial means.",
    "x": {
     "array": "<f8",
-    "bytes": "524154a4f14dd4bf40f92318c6158c3fe880d6054e0fd63f03f175edf69ee53fc850006c231bf03f10a94561cb66f53f58018b5673b2fa3f9e59d04b1bfeff3ff3d88aa0e1a4024017852d9bb54a05403b31d09589f007405edd72905d960a408189158b313c0d40a535b88505e20f40e4702dc0ec431140f5c67ebdd6961240071dd0bac0e91340197321b8aa3c15402bc972b5948f16403d1fc4b27ee217404f7515b06835194061cb66ad52881a407321b8aa3cdb1b40857709a8262e1d4096cd5aa510811e40a823aca2fad31f40ddbcfe4f72932040e667a74ee73c2140ef12504d5ce62140f8bdf84bd18f2240",
+    "bytes": "534154a4f14dd4bf4bf92318c6158c3fe780d6054e0fd63f02f175edf69ee53fc850006c231bf03f10a94561cb66f53f57018b5673b2fa3f9e59d04b1bfeff3ff3d88aa0e1a4024016852d9bb54a05403a31d09589f007405edd72905d960a408189158b313c0d40a535b88505e20f40e4702dc0ec431140f6c67ebdd6961240081dd0bac0e913401a7321b8aa3c15402cc972b5948f16403d1fc4b27ee217404f7515b06835194061cb66ad52881a407321b8aa3cdb1b40857709a8262e1d4096cd5aa510811e40a823aca2fad31f40ddbcfe4f72932040e667a74ee73c2140ef12504d5ce62140f8bdf84bd18f2240",
     "shape": [
      30
     ]
@@ -2464,7 +2464,7 @@
    "summary": "str:Source grid: 64 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 32 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 128 cells.\n\nSource rows were combined using spatial means.",
    "x": {
     "array": "<f8",
-    "bytes": "23f9df612e3e7c3ff81717e013c1a13fcd30f2f361faaf3fd1a4e603d819b73f3b31d40d7f36be3fd2dee00b93a9c23f08a5d790e637c63f3d6bce153ac6c93f7231c59a8d54cd3fd4fbdd8f7071d03fee5e59529a38d23f09c2d414c4ffd33f232550d7edc6d53f3d88cb99178ed73f58eb465c4155d93f724ec21e6b1cdb3f8eb13de194e3dc3fa814b9a3beaade3fe13b1a33f438e03f6eed5714891ce13ffc9e95f51d00e23f8950d3d6b2e3e23f160211b847c7e33fa3b34e99dcaae43f31658c7a718ee53fbe16ca5b0672e63f4bc8073d9b55e73fd879451e3039e83f662b83ffc41ce93ff4dcc0e05900ea3f818efec1eee3ea3f0e403ca383c7eb3f",
+    "bytes": "22f9df612e3e7c3ff91717e013c1a13fcd30f2f361faaf3fd1a4e603d819b73f3b31d40d7f36be3fd3dee00b93a9c23f08a5d790e637c63f3d6bce153ac6c93f7231c59a8d54cd3fd3fbdd8f7071d03fee5e59529a38d23f09c2d414c4ffd33f232550d7edc6d53f3e88cb99178ed73f58eb465c4155d93f734ec21e6b1cdb3f8db13de194e3dc3fa814b9a3beaade3fe13b1a33f438e03f6eed5714891ce13ffc9e95f51d00e23f8950d3d6b2e3e23f160211b847c7e33fa4b34e99dcaae43f31658c7a718ee53fbe16ca5b0672e63f4bc8073d9b55e73fd979451e3039e83f662b83ffc41ce93ff3dcc0e05900ea3f808efec1eee3ea3f0e403ca383c7eb3f",
     "shape": [
      32
     ]
@@ -2673,14 +2673,14 @@
    "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 15 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints and 5 y setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
-    "bytes": "3f715b43562da73fd1691db7e212cd3fa9fbb1ee372dda3f35a1ea407fe8e23f95447c8a62bae83ff6e70dd4458cee3f",
+    "bytes": "3e715b43562da73fd1691db7e212cd3fa9fbb1ee372dda3f35a1ea407fe8e23f96447c8a62bae83ff6e70dd4458cee3f",
     "shape": [
      6
     ]
    },
    "y": {
     "array": "<f8",
-    "bytes": "799ca223b9fcd73feee564cf8b00fa3f",
+    "bytes": "789ca223b9fcd73fede564cf8b00fa3f",
     "shape": [
      2
     ]
@@ -2995,14 +2995,14 @@
    "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 17 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints and 7 y setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
-    "bytes": "64790c6394195540be8d240f7ca6764092fec2824903844046b6f3fd54b38c40",
+    "bytes": "64790c6394195540bf8d240f7ca6764092fec2824903844045b6f3fd54b38c40",
     "shape": [
      4
     ]
    },
    "y": {
     "array": "<f8",
-    "bytes": "66e9f58aa84ee53f4df0609ea8ff07402033028dd3551540",
+    "bytes": "65e9f58aa84ee53f4cf0609ea8ff07402033028dd3551540",
     "shape": [
      3
     ]
@@ -3310,7 +3310,7 @@
    "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 27 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
-    "bytes": "3166f4eae02da73f009c9c089013cd3f3b0f3eebd32dda3f3ae816e9efe8e23fd7c88edcf5bae83f74a906d0fb8cee3f",
+    "bytes": "3166f4eae02da73f019c9c089013cd3f3b0f3eebd32dda3f3ae816e9efe8e23fd8c88edcf5bae83f75a906d0fb8cee3f",
     "shape": [
      6
     ]
@@ -3598,7 +3598,7 @@
    "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 54 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 243 cells.\n\nSource rows were combined using spatial means.",
    "x": {
     "array": "<f8",
-    "bytes": "42b4e9230b54723f6c033d04c5ba973fe3ccbf9f4370a53f101861bd2403af3f9f3181ed024bb43f35d7517c7314b93fcd7c220be4ddbd3f3291f94caa53c13ffde3619462b8c33fc836cadb1a1dc63f93893223d381c83f5fdc9a6a8be6ca3f2a2f03b2434bcd3ff6816bf9fbafcf3f61ea69205a0ad13fc7131e44b63cd23f2c3dd267126fd33f9266868b6ea1d43ff88f3aafcad3d53f5eb9eed22606d73fc3e2a2f68238d83f290c571adf6ad93f8f350b3e3b9dda3ff55ebf6197cfdb3f59887385f301dd3fbfb127a94f34de3f25dbdbccab66df3f460248f8834ce03ff916220ab2e5e03fab2bfc1be07ee13f5e40d62d0e18e23f1155b03f3cb1e23fc4698a516a4ae33f767e646398e3e33f29933e75c67ce43fdca71887f415e53f8fbcf29822afe53f42d1ccaa5048e63ff4e5a6bc7ee1e63fa8fa80ceac7ae73f5a0f5be0da13e83f0d2435f208ade83fc0380f043746e93f734de91565dfe93f2662c3279378ea3fd9769d39c111eb3f8b8b774befaaeb3f3fa0515d1d44ec3ff1b42b6f4bddec3fa3c905817976ed3f57dedf92a70fee3f09f3b9a4d5a8ee3fbd0794b60342ef3f6f1c6ec831dbef3f",
+    "bytes": "42b4e9230b54723f6b033d04c5ba973fe3ccbf9f4370a53f111861bd2403af3f9f3181ed024bb43f36d7517c7314b93fcd7c220be4ddbd3f3291f94caa53c13ffde3619462b8c33fc836cadb1a1dc63f94893223d381c83f5fdc9a6a8be6ca3f2b2f03b2434bcd3ff6816bf9fbafcf3f61ea69205a0ad13fc6131e44b63cd23f2c3dd267126fd33f9266868b6ea1d43ff78f3aafcad3d53f5db9eed22606d73fc3e2a2f68238d83f290c571adf6ad93f8e350b3e3b9dda3ff45ebf6197cfdb3f5a887385f301dd3fbfb127a94f34de3f25dbdbccab66df3f450248f8834ce03ff816220ab2e5e03fab2bfc1be07ee13f5e40d62d0e18e23f1155b03f3cb1e23fc4698a516a4ae33f767e646398e3e33f29933e75c67ce43fdca71887f415e53f8fbcf29822afe53f42d1ccaa5048e63ff5e5a6bc7ee1e63fa7fa80ceac7ae73f5a0f5be0da13e83f0d2435f208ade83fc0380f043746e93f734de91565dfe93f2662c3279378ea3fd9769d39c111eb3f8b8b774befaaeb3f3ea0515d1d44ec3ff1b42b6f4bddec3fa4c905817976ed3f57dedf92a70fee3f0af3b9a4d5a8ee3fbc0794b60342ef3f6f1c6ec831dbef3f",
     "shape": [
      54
     ]
@@ -3800,7 +3800,7 @@
    "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 20 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
-    "bytes": "377d9df5f97bb93fd9bfaa0ebdfbdf3f3210f7cf3dccec3f3c604c8c4ecdf43f5f389d307e34fb3f",
+    "bytes": "387d9df5f97bb93fdabfaa0ebdfbdf3f3310f7cf3dccec3f3c604c8c4ecdf43f5f389d307e34fb3f",
     "shape": [
      5
     ]
@@ -5245,14 +5245,14 @@
    "summary": "str:Source grid: 40 \u00d7 40 (columns \u00d7 rows)\nDisplayed grid: 20 \u00d7 20 (columns \u00d7 rows)\nThe display grid is limited to 400 cells.\n\nSource rows were combined using spatial means.",
    "x": {
     "array": "<f8",
-    "bytes": "9a9999999999893f000000000000b03fcdccccccccccbc3fcdccccccccccc43f333333333333cb3fcdccccccccccd03f000000000000d43f333333333333d73f666666666666da3f9a9999999999dd3f666666666666e03f000000000000e23f9a9999999999e33f333333333333e53fcdcccccccccce63f666666666666e83f000000000000ea3f9a9999999999eb3f333333333333ed3fcdccccccccccee3f",
+    "bytes": "999999999999893f000000000000b03fcdccccccccccbc3fcdccccccccccc43f333333333333cb3fcdccccccccccd03f000000000000d43f333333333333d73f666666666666da3f999999999999dd3f666666666666e03f000000000000e23f999999999999e33f333333333333e53fcdcccccccccce63f666666666666e83f000000000000ea3f999999999999eb3f333333333333ed3fcdccccccccccee3f",
     "shape": [
      20
     ]
    },
    "y": {
     "array": "<f8",
-    "bytes": "f0ac177c207e893f2d981d9ba8ddaf3f8fa29a8be4adbc3f833cd3647ab6c43fc027d9830216cb3f7e896f51c5bad03f1c7ff26089ead33fba7475704d1ad73f586af87f114ada3ff55f7b8fd579dd3fca2a7fcfcc54e03f99a540d7aeece13f682002df9084e33f379bc3e6721ce53f071685ee54b4e63fd59046f6364ce83fa40b08fe18e4e93f7486c905fb7beb3f42018b0ddd13ed3f117c4c15bfabee3f",
+    "bytes": "f0ac177c207e893f2d981d9ba8ddaf3f8ea29a8be4adbc3f833cd3647ab6c43fbf27d9830216cb3f7e896f51c5bad03f1c7ff26089ead33fba7475704d1ad73f586af87f114ada3ff65f7b8fd579dd3fca2a7fcfcc54e03f99a540d7aeece13f682002df9084e33f379bc3e6721ce53f061685ee54b4e63fd59046f6364ce83fa40b08fe18e4e93f7386c905fb7beb3f42018b0ddd13ed3f117c4c15bfabee3f",
     "shape": [
      20
     ]

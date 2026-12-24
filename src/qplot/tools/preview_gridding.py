@@ -137,15 +137,6 @@ def _covered_preview_bin_count(observed_count, planned_count, target_count):
     return min(target_count, max(1, covered))
 
 
-def _measured_mean_grid(shape, rows, columns, z, check_cancelled):
-    """Average the finite readings per cell; cells with none stay NaN."""
-    measured = np.isfinite(z)
-    return mean_grid(
-        shape, rows[measured], columns[measured], z[measured],
-        check_cancelled=check_cancelled, occupied_only=True,
-    )
-
-
 def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=lambda: None):
     shape = normalise_grid_shape(grid_shape)
     if shape is None or (max_cells is not None and shape[0] * shape[1] > max_cells):
@@ -172,11 +163,11 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     # reached yet; with an unknown direction, only the acquired extent shows.
     rows = planned_axis_frame(y_centres.size, shape[0], sweep_direction(row_index))
     columns = planned_axis_frame(x_centres.size, shape[1], sweep_direction(column_index))
-    grid = _measured_mean_grid(
+    grid = mean_grid(
         (rows.length, columns.length),
         row_index + rows.offset,
         column_index + columns.offset,
-        z, check_cancelled,
+        z, check_cancelled=check_cancelled, occupied_only=True,
     )
     # Unmeasured planned cells have no coordinates yet; such an axis is
     # drawn in index order.
@@ -192,9 +183,8 @@ def _unique_axis_heatmap_grid(x, y, z, max_cells, *, check_cancelled=lambda: Non
     if not xs.size or not ys.size or xs.size * ys.size > max_cells:
         return None
     # The axes include located rows without a reading; their cells stay NaN.
-    measured = np.isfinite(z)
     grid = unique_coordinate_grid(
-        x[measured], y[measured], z[measured], unique=(xs, ys),
+        x, y, z, unique=(xs, ys),
         check_cancelled=check_cancelled, occupied_only=True,
     )
     return grid.x, grid.y, grid.values
@@ -211,10 +201,11 @@ def _binned_preview_grid(x, y, z, size, grid_shape=None, *, check_cancelled=lamb
     rows, columns = _preview_bin_shape(
         grid_shape, size, max_cells=max(1, measured // PREVIEW_SAMPLES_PER_CELL),
     )
-    x_centres, column_index = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
-    y_centres, row_index = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
-    grid = _measured_mean_grid(
-        (y_centres.size, x_centres.size), row_index, column_index, z, check_cancelled,
+    x_centres, column_index, _ = axis_cell_indices(x, np.unique(x), columns, check_cancelled=check_cancelled)
+    y_centres, row_index, _ = axis_cell_indices(y, np.unique(y), rows, check_cancelled=check_cancelled)
+    grid = mean_grid(
+        (y_centres.size, x_centres.size), row_index, column_index, z,
+        check_cancelled=check_cancelled, occupied_only=True,
     )
     return x_centres, y_centres, grid
 

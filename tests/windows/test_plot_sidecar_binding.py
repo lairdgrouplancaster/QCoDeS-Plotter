@@ -386,6 +386,8 @@ def test_attribute_error_after_swap_rolls_back_before_soft_error(tmp_path, plot_
     ) == _normalized_paths([database_path])
     assert not any("Refresh skipped" in message for message, *_rest in plot.statuses)
     assert plot._refresh_publication_for(worker) is None
+    with pytest.raises(ValueError, match="finish drawing"):
+        plot.require_stable_display()
 
 
 def test_older_callback_rollback_cannot_clobber_reentrant_newer_publication(plot_stub):

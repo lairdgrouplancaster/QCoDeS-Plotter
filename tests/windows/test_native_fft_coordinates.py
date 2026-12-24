@@ -120,7 +120,7 @@ def test_descending_derived_plot_fft(fft_plots, no_callback_errors):
         click_control(plot, "fftCheck")
         assert_spectrum(plot.line, [0., 1 / 12, 1 / 6], expected)
         assert_samples(plot.line, raw_x, raw_y)
-        assert_axis(plot, "left", "FFT magnitude of d(Signal)/d(Coordinate)", "A/V")
+        assert_axis(plot, "left", "FFT magnitude of d(Signal)/d(Coordinate) (linear resampling)", "A/V")
 
 
 @pytest.mark.parametrize("fft_plots", [
@@ -146,6 +146,9 @@ def test_real_heatmap_cut_fft(fft_plots, no_callback_errors):
     [0., 3., 1., 4.],  # reversing, nonzero span
     [0., 2., 1., 0.],  # return to start
     [0., 1., 1., 4.],  # repeated coordinate
+    [0., 1., 2., 4.],  # missing sample, upper half-step tie
+    [0., 1., 3.5, 6.],  # lower half-step tie
+    [0., 1., 2., 6.],  # a gap that would erase a sample
     [0., 1., np.inf, 4.],
 ], indirect=True)
 def test_unsupported_fft_inputs_and_recovery(fft_plots, no_callback_errors):

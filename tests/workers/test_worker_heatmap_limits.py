@@ -71,8 +71,8 @@ def test_diagonal_scan_never_allocates_cartesian_grid(worker, shaped, operations
 
 
 @pytest.mark.parametrize("shaped", [False, True])
-def test_cartesian_count_ignores_duplicates_and_missing_samples(worker, shaped):
-    worker.max_full_heatmap_points = 4
+def test_cartesian_count_keeps_located_samples_and_excludes_unwritten_ones(worker, shaped):
+    worker.max_full_heatmap_points = 9
     worker.operations = [lambda data: data]
     x = np.array([0, 1, 1, 0, 1, 2, 3, np.nan, 100, np.nan], dtype=float)
     y = np.array([0, 0, 0, 1, 1, 2, np.nan, 4, 100, np.nan], dtype=float)
@@ -81,32 +81,35 @@ def test_cartesian_count_ignores_duplicates_and_missing_samples(worker, shaped):
     valid = np.ones(z.size, dtype=bool)
     valid[8] = False
     if shaped:
-        z[8] = np.nan
-        x, y, z = (values.reshape(2, 5) for values in (x, y, z))
+        x, y, z, valid = (values.reshape(2, 5) for values in (x, y, z, valid))
 
     with patch.object(processing_module, "data2matrix", wraps=processing_module.data2matrix) as pivot:
         if shaped:
-            axes, _params, grid = worker.processing.for_shaped_2d({"x": x, "y": y}, z)
+            axes, _params, grid = worker.processing.for_shaped_2d({"x": x, "y": y}, z, acquired=valid)
         else:
             axes, _params, grid = worker.processing.for_unshaped_2d({"x": x, "y": y}, valid, z)
         pivot.assert_called_once()
 
-    np.testing.assert_array_equal(axes["x"], [0, 1])
-    np.testing.assert_array_equal(axes["y"], [0, 1])
-    np.testing.assert_array_equal(grid, [[1, 4], [3, 4]])
+    np.testing.assert_array_equal(axes["x"], [0, 1, 2])
+    np.testing.assert_array_equal(axes["y"], [0, 1, 2])
+    np.testing.assert_array_equal(grid, [[1, 4, np.nan], [3, 4, np.nan], [np.nan] * 3])
 
 
 @pytest.mark.parametrize("size", [0, 5])
-def test_empty_or_missing_heatmap_has_no_cartesian_cells(worker, size):
-    worker.max_full_heatmap_points = 1
+def test_invalid_readings_still_count_towards_cartesian_limit(worker, size):
+    worker.max_full_heatmap_points = max(1, size**2)
     worker.operations = [lambda data: data]
     x = np.arange(size, dtype=float)
     z = np.full(size, np.nan)
     axes, _params, grid = worker.processing.for_unshaped_2d(
         {"x": x, "y": x}, np.ones(size, dtype=bool), z,
     )
-    assert grid.shape == (0, 0)
-    assert axes["x"].size == axes["y"].size == 0
+    assert grid.shape == (size, size) and np.isnan(grid).all()
+    assert axes["x"].size == axes["y"].size == size
+    if size:
+        worker.max_full_heatmap_points = 1
+        with pytest.raises(worker_module.OperationExecutionError, match="25.*limit of 1"):
+            worker.processing.for_unshaped_2d({"x": x, "y": x}, np.ones(size, dtype=bool), z)
 
 
 def test_bounded_grid_averages_duplicate_samples_and_skips_missing_values(worker):

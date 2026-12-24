@@ -1,4 +1,4 @@
-"""Native averages follow their sources' actual clipped display samples."""
+"""Viewport changes clip the completed mean without repeating the calculation."""
 
 import numpy as np
 import pyqtgraph as pg
@@ -15,7 +15,7 @@ def _settle(app):
 
 
 @pytest.mark.parametrize("secondary", [False, True])
-def test_average_rebuilds_after_zoom_without_view_feedback(qapplication, monkeypatch, secondary):
+def test_average_tracks_zoom_without_repeating_full_sweep_arithmetic(qapplication, monkeypatch, secondary):
     plot = NativePlotItem()
     host = pg.PlotWidget(plotItem=plot)
     host.resize(600, 400)
@@ -56,10 +56,9 @@ def test_average_rebuilds_after_zoom_without_view_feedback(qapplication, monkeyp
         assert len(displayed[0][0]) < initial_size
         np.testing.assert_array_equal(average.getData()[0], displayed[0][0])
         np.testing.assert_allclose(average.getData()[1], (displayed[0][1] + displayed[1][1]) / 2)
-        assert 1 <= len(calls) <= 3
-        completed_calls = len(calls)
+        assert not calls
         _settle(qapplication)
-        assert len(calls) == completed_calls
+        assert not calls
         assert not plot._qplot_average_refresh_timer.isActive()
     finally:
         monkeypatch.undo()

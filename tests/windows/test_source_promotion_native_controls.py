@@ -219,14 +219,10 @@ def test_appearance_removal_preserves_native_display_and_average(
     assert len(rows[0]) == 4  # All traces selects the two surviving measurements.
     expected_raw = np.column_stack((x, y, x, y))
     np.testing.assert_array_equal(np.asarray(rows[1:], dtype=float), expected_raw)
-    # A standalone exporter retains its implicit plot-item scope, including
-    # the displayed average. The measurement chooser has an explicit scope.
+    # A generated visual mean is never a third measured series.
     standalone = target._capture_line_csv(CSVExporter(target.plot))
-    assert len(standalone.headers) == 6
-    np.testing.assert_array_equal(
-        np.column_stack(standalone.columns[-2:]),
-        np.column_stack((expected_x, expected_y)),
-    )
+    assert len(standalone.headers) == 4
+    np.testing.assert_array_equal(np.column_stack(standalone.columns), expected_raw)
 
 
 @pytest.mark.parametrize("merged_plots", [np.arange(5, 21, dtype=float)], indirect=True)
@@ -270,7 +266,7 @@ def test_removal_keeps_maximum_visible_traces(
     assert len(target.lines) == 2
     if averaging:
         count, average = next(iter(target.plot.avgCurves.values()))
-        assert count == 2 and average.isVisible()
+        assert count == 1 and average.isVisible()
         np.testing.assert_array_equal(average.getData(), [x, y])
     for line in target.lines.values():
         np.testing.assert_array_equal(line.getOriginalDataset(), [x, y])

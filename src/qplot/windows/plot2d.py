@@ -11,8 +11,10 @@ from PyQt6 import QtWidgets as qtw
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
+    NO_SPATIAL_EDGES,
     AxisGeometry,
     HeatmapGeometry,
+    SpatialEdges,
     canonicalize_heatmap_data,
 )
 from qplot.tools.heatmap_resolution import (
@@ -22,6 +24,7 @@ from qplot.tools.heatmap_resolution import (
     resolution_report,
     source_grid_size,
 )
+from qplot.tools.plot_result import PlotLoadResult
 
 from ._commands import command_spec, create_action
 from ._display_precision import (
@@ -43,6 +46,7 @@ from ._mixed_plots import MixedPlotMixin
 from ._plot1d_snap import Plot1DSnapMixin
 from ._plot2d_sweeps import Plot2DSweepMixin
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
+from ._plot_data_viewbox import LinkedViewBox
 from ._plot_marquee import _snapped_span
 from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
@@ -72,6 +76,7 @@ class plot2d(
     )
     _uses_heatmap_viewport = True
     _heatmap_color_range_rejected = False
+    _plot_control_layout_restore: dict[str, Any] | None = None
     _initial_load_message = "Heatmap ready; loading data..."
     get_mergables = QtCore.pyqtSignal()
     open_subplot = QtCore.pyqtSignal([object, object, tuple])
@@ -124,6 +129,7 @@ class plot2d(
             _install_flush_axis_draw_specs(self.plot.getAxis(side))
 
         self.image = pg.ImageItem(axisOrder='row-major')
+        self.image.hide()
         self.image.setZValue(0) # Like *Send to back*
         self.heatmap_mesh = pg.PColorMeshItem()
         self.heatmap_mesh.setZValue(0)
@@ -183,6 +189,12 @@ class plot2d(
 
     def _reset_refresh_views(self) -> None:
         controller = self.__dict__.get("_heatmap_viewport_controller")
+        if self._refresh_publication is not None:
+            # Cancelling an in-flight publication will restore the old image.
+            # Retain its accepted extent and resolution until it is retired.
+            if controller is not None:
+                controller.cancel_pending()
+            return
         if controller is not None:
             controller.reset()
         state = self.__dict__.get("_heatmap_resolution_state")
@@ -191,14 +203,20 @@ class plot2d(
             self._sync_heatmap_resolution_warning()
 
     def _connect_heatmap_range_controls(self) -> None:
-        self.plot.sigRangeChangedManually.connect(
-            self._schedule_visible_heatmap_reload
-            )
-        self.vb.linked_range_changed.connect(self._schedule_visible_heatmap_reload)
+        self.plot.sigRangeChangedManually.connect(self._heatmap_view_navigated)
+        self.vb.linked_range_changed.connect(self._heatmap_view_navigated)
         self.vb.autoRange_triggered.connect(self._zoom_large_heatmap_to_all)
         self.plot.autoBtn.clicked.connect(
             lambda _button: self._zoom_large_heatmap_to_all()
             )
+
+    def _new_axis_view(self) -> LinkedViewBox:
+        view = super()._new_axis_view()
+        # Overlay range changes already schedule their own reload. Only a
+        # navigation, not the resize itself, supersedes the layout restore.
+        view.sigRangeChangedManually.connect(self._discard_layout_restore)
+        view.linked_range_changed.connect(self._discard_layout_restore)
+        return view
 
 
     def _plot_layout_controls(self) -> tuple[Any, ...]:
@@ -269,17 +287,16 @@ class plot2d(
         except (AttributeError, IndexError, TypeError, ValueError):
             return
 
-        token = self.__dict__.get("_plot_control_layout_token", 0) + 1
-        self.__dict__["_plot_control_layout_token"] = token
-        self.__dict__["_plot_control_layout_restore"] = {
+        request = {
             "publication_generation": publication_generation,
             "view_range": saved_range,
             "viewbox": viewbox,
             "worker": worker,
             }
+        self._plot_control_layout_restore = request
 
         def restore(final_pass: bool = False) -> None:
-            if self.__dict__.get("_plot_control_layout_token") != token:
+            if self._plot_control_layout_restore is not request:
                 return
             if (
                     getattr(self, "worker", None) is not worker
@@ -287,7 +304,7 @@ class plot2d(
                     or getattr(self, "_qplot_publication_generation", 0)
                     != publication_generation
                     ):
-                self.__dict__.pop("_plot_control_layout_restore", None)
+                self._plot_control_layout_restore = None
                 return
             try:
                 if getattr(viewbox, "_autoRangeNeedsUpdate", False):
@@ -296,7 +313,10 @@ class plot2d(
                     viewbox.updateAutoRange()
                 current_range = viewbox.viewRange()
             except (AttributeError, TypeError):
-                self.__dict__.pop("_plot_control_layout_restore", None)
+                if self._plot_control_layout_restore is request:
+                    self._plot_control_layout_restore = None
+                return
+            if self._plot_control_layout_restore is not request:
                 return
             if not np.allclose(
                     current_range,
@@ -312,8 +332,10 @@ class plot2d(
                     )
                 self._sync_secondary_heatmap_view_ranges()
 
+            if self._plot_control_layout_restore is not request:
+                return
             if final_pass:
-                self.__dict__.pop("_plot_control_layout_restore", None)
+                self._plot_control_layout_restore = None
             else:
                 # A dock and its canvas resize can arrive in adjacent event-loop
                 # turns. Recheck once after both layout passes have settled.
@@ -323,7 +345,15 @@ class plot2d(
 
 
     def _view_range_changed_programmatically(self) -> None:
+        self._heatmap_view_navigated()
+
+    def _heatmap_view_navigated(self, *_args: Any) -> None:
+        self._discard_layout_restore()
         self._schedule_visible_heatmap_reload()
+
+    def _discard_layout_restore(self, *_args: Any) -> None:
+        """A newer viewport takes precedence over both queued layout passes."""
+        self._plot_control_layout_restore = None
 
 
     def _emit_heatmap_trace_updated(self) -> None:
@@ -339,22 +369,7 @@ class plot2d(
 
     def initContextMenu(self) -> None:
         super().initContextMenu()
-        # Opening a popup clears the transient hover readout. Keep the cut
-        # target until the chosen action has run, including after menu hide.
-        clear_cut_target = QtCore.QTimer(self)
-        clear_cut_target.setSingleShot(True)
-        clear_cut_target.setInterval(0)
-        clear_cut_target.timeout.connect(
-            lambda: self.__dict__.pop("_context_cut_index", None)
-        )
-
-        def capture_cut_target():
-            clear_cut_target.stop()
-            index = self.__dict__.get("z_index")
-            self.__dict__["_context_cut_index"] = list(index) if isinstance(index, list) else None
-
-        self.vbMenu.aboutToShow.connect(capture_cut_target)
-        self.vbMenu.aboutToHide.connect(clear_cut_target.start)
+        self._bind_cut_menu(self.vbMenu)
 
         autoColor = create_action("heatmap.autoscale_color", self)
         self.register_shortcut(autoColor, command_spec("heatmap.autoscale_color"))
@@ -399,7 +414,7 @@ class plot2d(
             is not ran.
         """
         plot_worker = worker if worker is not None else self.worker
-        if finished and self._viewport_state.displayed is not None and self._refine_heatmap_refresh(plot_worker):
+        if finished and self._viewport_state.enabled and self._refine_heatmap_refresh(plot_worker):
             return
         if not super().refreshPlot(finished, worker=worker):
             return
@@ -482,7 +497,7 @@ class plot2d(
                     return
 
                 try:
-                    geometry = self._update_heatmap_geometry(plot_worker.result.heatmap_singleton_spans)
+                    geometry = self._update_heatmap_geometry(plot_worker.result)
                 except (TypeError, ValueError) as error:
                     self._invalidate_heatmap_geometry()
                     if not self._refresh_publication_source_is_current(
@@ -555,7 +570,7 @@ class plot2d(
                     # been applied, so style its axes immediately as well.
                     self.config.theme.style_plotItem(self)
                     self.apply_axis_major_tick_count_preference()
-                self.bar.show()
+                self._sync_colour_visibility()
                 if color_levels is not None:
                     self._set_colorbar_levels(*color_levels)
                 else:
@@ -584,8 +599,8 @@ class plot2d(
 
         Monitor ticks must rediscover the full extent of a growing scan. Do
         not expose that intermediate grid to the renderer, cuts or CSV export.
-        Explicit viewport requests (including Zoom all) already specify the
-        desired display and must not be redirected.
+        A direct zoom can be the first read to see completion. Its limits
+        were clipped before the read, possibly against a shorter live scan.
         """
         controller = self._refresh_controller()
         session = controller.session
@@ -597,21 +612,22 @@ class plot2d(
         if result is None or not result.loaded_from_sql_heatmap:
             return False
         overview = request.heatmap_overview
-        if overview is not None:
-            # The final append may land between the two reads. Recheck the
-            # completed extent before this plot stops polling permanently.
-            if result.dataset_completed and not overview.completed:
+        if result.heatmap_axis_ranges is not None:
+            # Both a monitor refinement and a direct zoom must use an extent
+            # observed after completion before this plot can stop polling.
+            final_bounds = overview.completed if overview is not None else self._viewport_state.full_completed
+            if result.dataset_completed and not final_bounds:
                 controller.start(PlotRefreshRequest(request.operations, automatic=request.automatic))
                 return True
             return False
-        if request.force_sql_heatmap or result.heatmap_axis_ranges is not None:
+        if request.force_sql_heatmap:  # Explicit return to the full scan.
             return False
         if any(result.axis_param[k].name != self.axis_param[k].name for k in ("x", "y")):
             return False
         full = (AxisRanges.normalise(result.heatmap_source_axis_ranges)
                 or AxisRanges.normalise(self._axis_ranges_from_data(result.axis_data)))
         edges = AxisRanges.normalise(self._axis_view_ranges_from_data(
-            result.heatmap_singleton_spans, result.axis_data,
+            result.heatmap_singleton_spans, result.axis_data, result.heatmap_spatial_edges,
         ))
         if full is None or edges is None:
             return False
@@ -645,17 +661,21 @@ class plot2d(
             displayed = AxisRanges.normalise(getattr(worker, "heatmap_axis_ranges", None))
             accepted = controller.accepted
             full, full_view = accepted.full, accepted.full_view
+            full_completed = accepted.full_completed
             session = self._refresh_controller().session
             request = session.request if session is not None else None
             overview = request.heatmap_overview if request is not None else None
             if displayed is not None and overview is not None:
                 full, full_view = overview.full, overview.full_view
+                full_completed = overview.completed
             elif displayed is None or full is None:
+                full_completed = displayed is None and bool(worker.dataset_completed)
                 full = (AxisRanges.normalise(getattr(worker, "heatmap_source_axis_ranges", None))
                         or AxisRanges.normalise(self._axis_ranges_from_data(self.axis_data)))
                 spans = getattr(worker, "heatmap_singleton_spans", DEFAULT_SINGLETON_SPANS)
-                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans, self.axis_data))
-            state = HeatmapViewportState(True, full, full_view, displayed)
+                edges = getattr(worker, "heatmap_spatial_edges", NO_SPATIAL_EDGES)
+                full_view = AxisRanges.normalise(self._axis_view_ranges_from_data(spans, self.axis_data, edges))
+            state = HeatmapViewportState(True, full, full_view, displayed, full_completed)
         controller.stage(publication, state)
 
 
@@ -755,6 +775,7 @@ class plot2d(
     def _axis_view_ranges_from_data(
             spans: tuple[float, float],
             axis_data: Mapping[str, Any],
+            spatial_edges: SpatialEdges = NO_SPATIAL_EDGES,
             ) -> dict[str, tuple[float, float]] | None:
         try:
             geometry = HeatmapGeometry.from_centres(
@@ -762,6 +783,7 @@ class plot2d(
                 axis_data.get("y", []),
                 x_singleton_span=spans[0],
                 y_singleton_span=spans[1],
+                spatial_edges=spatial_edges,
                 )
         except (TypeError, ValueError):
             return None
@@ -773,6 +795,7 @@ class plot2d(
 
 
     def _zoom_large_heatmap_to_all(self) -> None:
+        self._discard_layout_restore()
         if not self._large_heatmap_sql_mode:
             self._sync_secondary_heatmap_view_ranges()
             return
@@ -846,22 +869,24 @@ class plot2d(
             )
 
 
-    def _update_heatmap_geometry(
-            self, spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS,
-            ) -> HeatmapGeometry:
+    def _update_heatmap_geometry(self, result: PlotLoadResult | None = None) -> HeatmapGeometry:
         """Build and install geometry from the current setpoint centres."""
 
         self.__dict__.pop("heatmap_geometry", None)
         self.__dict__.pop("rect", None)
         self._reset_heatmap_hover()
+        spans = result.heatmap_singleton_spans if result is not None else DEFAULT_SINGLETON_SPANS
+        spatial_edges = result.heatmap_spatial_edges if result is not None else NO_SPATIAL_EDGES
         x_centres, y_centres, data_grid = canonicalize_heatmap_data(
             self.axis_data["x"],
             self.axis_data["y"],
             self.dataGrid,
             singleton_spans=spans,
+            spatial_edges=spatial_edges,
             )
         geometry = HeatmapGeometry.from_centres(
             x_centres, y_centres, x_singleton_span=spans[0], y_singleton_span=spans[1],
+            spatial_edges=spatial_edges,
         )
 
         axis_data = dict(self.axis_data)
@@ -1011,6 +1036,30 @@ class plot2d(
             )
 
 
+    def heatmap_scene_sample(
+        self, view: pg.ViewBox, point: QtCore.QPointF,
+    ) -> tuple[int, int, float, float, float | complex] | None:
+        """Look up the same cell whose transformed boundaries are painted."""
+        geometry = self._heatmap_geometry()
+        if geometry is None:
+            return None
+        # Qt composes the item transform before painting. Projecting via
+        # the ViewBox instead rounds differently at large absolute offsets.
+        image = geometry.is_uniform
+        transform = (self.image if image else self.heatmap_mesh).sceneTransform()
+
+        def x_edge(index: int) -> float:
+            return transform.map(QtCore.QPointF(index if image else geometry.x.edges[index], 0.)).x()
+
+        def y_edge(index: int) -> float:
+            return transform.map(QtCore.QPointF(0., index if image else geometry.y.edges[index])).y()
+
+        i = geometry.x.index_at(point.x(), project_edge=x_edge)
+        j = geometry.y.index_at(point.y(), project_edge=y_edge)
+        if i is None or j is None:
+            return None
+        return self.heatmap_sample_at(geometry.x.centre(i), geometry.y.centre(j))
+
     def heatmap_sample_at(
             self,
             x_value: float,
@@ -1095,8 +1144,16 @@ class plot2d(
             self.hover_pixel_outline.hide()
             return
 
-        self.hover_pixel_outline.setRect(QtCore.QRectF(*cell_rect))
-        self.hover_pixel_outline.show()
+        # Match heatmap_scene_sample and the painted item. Converting image
+        # edges back to absolute coordinates first can move them by pixels.
+        outline = self.hover_pixel_outline
+        if geometry.is_uniform:
+            outline.setTransform(self.image.transform())
+            outline.setRect(QtCore.QRectF(i, j, 1, 1))
+        else:
+            outline.resetTransform()
+            outline.setRect(QtCore.QRectF(*cell_rect))
+        outline.show()
 
 
     def _marquee_move_edges(self) -> tuple[tuple[float, ...] | None, tuple[float, ...] | None]:

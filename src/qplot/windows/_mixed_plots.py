@@ -24,6 +24,7 @@ from ._plot_drop_axes import (
 )
 from ._plot_host import PlotHost
 from ._plot_source_promotion import plan_removal
+from ._plot_transform_labels import AxisQuantity
 
 if TYPE_CHECKING:
     from ._axis_edit_session import AxisEditSession
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
 
     class _MixedPlotBase(PlotAxisScalingMixin):
         operation_kind: str
+
+        def _init_native_transform_labels(self) -> None: ...
 
 else:
     class _MixedPlotBase(PlotHost):
@@ -49,6 +52,12 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     _appearance_closing: bool = False
     _plot_item_order: tuple[PlotEntry, ...] = ()
     _plot_appearance_dialog: PlotAppearanceDialog | None = None
+
+    def _init_native_transform_labels(self):
+        self.plot.average_units = self._average_units
+        self.plot.averageChanged.connect(self.sync_plot_item_order)
+        self.plot.sourceVisibilityChanged.connect(self._sync_trace_axis_labels)
+        super()._init_native_transform_labels()
 
     def initMenu(self):
         self._ensure_colorbar_scale_action()
@@ -322,6 +331,15 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _sync_data_drawing_layers(self, renderers):
         layers = self.__dict__.get("_plot_data_viewboxes", {})
+        if not layers and not renderers:
+            return
+        # Coordinate owners can sit behind an opaque map. Give generated
+        # curves the foremost drawing layers without adding editable rows.
+        averages = {
+            ("average", key): (coordinate_viewbox(curve.getViewBox()), [curve])
+            for key, (_, curve) in self.plot.avgCurves.items() if curve.isVisible()
+        }
+        renderers = averages | renderers
         # A single axis pair already has a common graphics parent. Allocate
         # drawing layers only when independent axis pairs need to interleave.
         if not layers and len({owner for owner, _items in renderers.values()}) < 2:
@@ -382,13 +400,26 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self.sync_plot_item_order()
         self._ensure_colorbar_scale_action()
 
+    def _sync_colour_visibility(self) -> None:
+        if "bar" in self.__dict__ and self.bar is not None:
+            if any(self.heatmap_contributes(self.heatmaps[key]) for key in self.heatmap_keys):
+                self.bar.show()
+            else:
+                self.bar.hide()
+
     def _set_layer_visibility(self, layer, visible):
         super()._set_layer_visibility(layer, visible)
-        self._update_plot_annotation()
+        self._sync_colour_visibility()
+        self._sync_colorbar_axis_scaling()
+        self._sync_mixed_axis_labels()
 
     def _set_layer_opacity(self, layer, opacity):
+        before = self.heatmap_contributes(layer)
         super()._set_layer_opacity(layer, opacity)
-        self._update_plot_annotation()
+        if before != self.heatmap_contributes(layer):
+            self._sync_heatmap_colorbar_items(rescale=True)
+            self._sync_colorbar_axis_scaling()
+        self._sync_mixed_axis_labels()
 
     def can_swap_plot_axes(self):
         mixin = Plot1DTraceMixin if self.operation_kind == "plot1d" else Plot2DLayerMixin
@@ -422,12 +453,12 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self._sync_unused_plot_axes()
             self._refresh_appearance_axis_warnings()
             return
-        parameters: dict[str, Any] = {}
-        for side, _identity, parameter in plot_axis_entries(self):
-            parameters.setdefault(side, parameter)
+        parameters: dict[str, list[AxisQuantity]] = {}
+        for side, _identity, parameter in plot_axis_entries(self, visible_only=True):
+            parameters.setdefault(side, []).append(AxisQuantity.from_parameter(parameter))
         for spec in AXIS_SPECS:
             side = spec.assignment_side
-            parameter = parameters.get(side)
+            parameter = AxisQuantity.shared(parameters.get(side, []), combine_labels=True)
             axis = plot.getAxis(side.lower())
             axis.setStyle(showValues=side in parameters)
             label = getattr(parameter, "label", None) or getattr(parameter, "name", "")
@@ -527,10 +558,20 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self._sync_heatmap_colorbar_items(rescale=True)
 
     def _colorbar_display_parameter(self):
-        if self.operation_kind == "plot2d":
-            return self.__dict__.get("display_param", self.__dict__.get("param"))
-        source = heatmap_colour_source(self)
-        return (getattr(source, "display_param", None) or source.param) if source is not None else None
+        primary = self.__dict__.get("display_param", self.__dict__.get("param"))
+        if not self.heatmap_keys and self.operation_kind == "plot2d":
+            # The primary colour bar is formatted before layer registration.
+            return primary
+        quantities = []
+        for key in self.heatmap_keys:
+            layer = self.heatmaps[key]
+            if not self.heatmap_contributes(layer):
+                continue
+            if layer is self:
+                quantities.append(AxisQuantity.from_parameter(primary))
+            else:
+                quantities.append(layer.csv_metadata.quantity)
+        return AxisQuantity.shared(quantities, combine_labels=True)
 
     def _sync_heatmap_colorbar_items(self, *, rescale=False):
         line_host = self.operation_kind == "plot1d"
@@ -572,10 +613,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self.config.theme.style_plotItem(self)
             self.apply_axis_major_tick_count_preference()
             rescale = True
-        if line_host:
-            bar = self.__dict__.get("bar")
-            if bar is not None:
-                bar.show()
+        self._sync_colour_visibility()
         super()._sync_heatmap_colorbar_items(rescale=rescale)
         self._refresh_appearance_axis_warnings()
 

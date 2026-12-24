@@ -232,7 +232,10 @@ class PlotHoverHighlight:
         self.clear()
 
     def _add_warning_badge(self, side: str, axis: Any) -> None:
-        self.warning_badges[side] = _AxisWarningBadge(axis)
+        # One child per axis. Qt may still be painting a previously active
+        # warning when the cursor changes target. The axis owns its lifetime.
+        badge = next((item for item in axis.childItems() if isinstance(item, _AxisWarningBadge)), None)
+        self.warning_badges[side] = badge if badge is not None else _AxisWarningBadge(axis)
         label = axis.label
         document_layout = label.document().documentLayout()
         for owner, signal in (
@@ -313,10 +316,7 @@ class PlotHoverHighlight:
         self._warning_effects.clear()
         for badge in self.warning_badges.values():
             if not sip.isdeleted(badge):
-                badge.setParentItem(None)
-                scene = badge.scene()
-                if scene is not None:
-                    scene.removeItem(badge)
+                badge.hide()
         self.warning_badges.clear()
         if self.outline is not None and not sip.isdeleted(self.outline):
             self.outline.setParentItem(None)

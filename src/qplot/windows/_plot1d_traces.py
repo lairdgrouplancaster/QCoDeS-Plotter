@@ -20,6 +20,7 @@ from ._drawing_controls import (
     colour_swatch_icon,
     drawing_controls_row,
 )
+from ._native_averaging import NativePlotItem, visible_trace
 from ._plot_appearance import (
     CenteredPreviewDelegate,
     PlotAppearance,
@@ -35,7 +36,11 @@ from ._plot_appearance import (
 from ._plot_axes import X_SIDES, Y_SIDES, transposed_sides
 from ._plot_host import PlotHost
 from ._plot_refresh import plot_refresh_required
-from ._plot_transform_labels import native_axis_quantities
+from ._plot_transform_labels import (
+    AxisQuantity,
+    displays_spectrum,
+    native_axis_quantities,
+)
 from ._refresh_interval import refresh_interval_value
 from ._signal_blocking import blocked_signals
 from ._subplots import subplot1d
@@ -232,13 +237,22 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         if line is self.__dict__.get("line"):
             self._marquee_axis_assignment_changed()
 
-    def _trace_axis_parameter(self, trace: Any, display_axis: str) -> Any:
+    def _average_units(self, trace: Any) -> tuple[str, str]:
+        return self._trace_axis_parameter(trace, "x").unit, self._trace_axis_parameter(trace, "y").unit
+
+    def _trace_axis_parameter(self, trace: Any, display_axis: str, *, shared: Sequence[Any] = ()) -> Any:
         """Describe this trace's actual native mapping of published samples."""
-        return native_axis_quantities(
-            self._trace_input_axis_parameter(trace, "x"),
-            self._trace_input_axis_parameter(trace, "y"),
-            getattr(trace, "opts", {}),
-        )[display_axis]
+        options = getattr(trace, "opts", {})
+        others = [self._trace_axis_parameter(other, display_axis) for _, other in shared[1:]]
+        x = self._trace_input_axis_parameter(trace, "x")
+        y = self._trace_input_axis_parameter(trace, "y")
+        quantity = native_axis_quantities(x, y, options)[display_axis]
+        if displays_spectrum(options) and display_axis == "y" and others:
+            # Only a collapsed same-unit caption describes the whole group.
+            methods = {bool(line.opts.get("fftResampled")) for _, line in shared}
+            if len(methods) > 1 and all(other.unit == quantity.unit for other in others):
+                quantity = native_axis_quantities(x, y, {**options, "fftMixedSampling": True})[display_axis]
+        return AxisQuantity.shared([quantity, *others])
 
     def _trace_input_axis_parameter(self, trace: Any, display_axis: str) -> Any:
         """Return metadata for samples before native display transforms."""
@@ -301,7 +315,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         traces = [
             (key, line)
             for key, line in self.__dict__.get("lines", {}).items()
-            if line is not None
+            if line is not None and visible_trace(line)
             and styles.get(key, self._initial_trace_style()).y_axis == style_side
         ]
         axis = plot.getAxis(axis_name)
@@ -310,7 +324,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             axis.setLabel(text="", units="")
         else:
             trace_key, trace = traces[0]
-            param = self._trace_axis_parameter(trace, "y")
+            param = self._trace_axis_parameter(trace, "y", shared=traces)
             label = getattr(param, "label", None) or self._trace_measurement_name(
                 trace_key,
                 trace,
@@ -343,7 +357,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         top_traces = [
             (key, line)
             for key, line in self.__dict__.get("lines", {}).items()
-            if line is not None
+            if line is not None and visible_trace(line)
             and styles.get(key, self._initial_trace_style()).x_axis == "Top"
         ]
         top_axis = plot.getAxis("top")
@@ -357,7 +371,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             return
 
         trace_key, trace = top_traces[0]
-        axis_param = self._trace_axis_parameter(trace, "x")
+        axis_param = self._trace_axis_parameter(trace, "x", shared=top_traces)
         label = getattr(axis_param, "label", None) or getattr(axis_param, "name", "")
         if not label:
             label = self._trace_measurement_name(trace_key, trace)
@@ -380,11 +394,14 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         plot = self.__dict__.get("plot")
         if plot is not None and {"x", "y"}.issubset(self.__dict__.get("axis_param", {})):
             styles = self._ensure_trace_styles()
-            for key, line in self.__dict__.get("lines", {}).items():
-                if line is not None and styles.get(key, self._initial_trace_style()).x_axis == "Bottom":
-                    parameter = self._trace_axis_parameter(line, "x")
-                    plot.getAxis("bottom").setLabel(text=parameter.label, units=parameter.unit)
-                    break
+            traces = [
+                (key, line) for key, line in self.__dict__.get("lines", {}).items()
+                if line is not None and visible_trace(line)
+                and styles.get(key, self._initial_trace_style()).x_axis == "Bottom"
+            ]
+            parameter = (self._trace_axis_parameter(traces[0][1], "x", shared=traces)
+                         if traces else AxisQuantity("", ""))
+            plot.getAxis("bottom").setLabel(text=parameter.label, units=parameter.unit)
         self._sync_left_axis_visibility()
         self._sync_right_axis_visibility()
         self._sync_top_axis_visibility()
@@ -957,9 +974,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             owner = self.plot if side.lower() == "left" else self.right_vb
             owner.removeItem(line)
 
-        self._sync_right_axis_visibility()
-        self._sync_left_axis_visibility()
-        self._sync_top_axis_visibility()
+        self._sync_trace_axis_labels()
         
         # Remove track of window
         self.remove_dataset.emit(line.from_win._dataset_key)
@@ -1196,6 +1211,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             sync_log_mode = getattr(self, "_sync_axis_scale_line_log_mode", None)
             if callable(sync_log_mode):
                 sync_log_mode(label, line)
+            if isinstance(self.plot, NativePlotItem):
+                self.plot.refresh_contributors()
 
         self._sync_trace_axis_labels()
 

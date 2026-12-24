@@ -41,7 +41,7 @@ def test_csv_capture_waits_for_samples_and_labels_to_agree(tmp_path, monkeypatch
         monkeypatch.setattr(plot.plot, "setLabel", observe)
         plot.refresh_plot_data()
         wait_for(lambda: loaded(plot) and plot.axis_data is not old)
-        assert attempts == ["Wait for the plot to finish drawing before exporting CSV."]
+        assert attempts == ["Wait for the plot to finish drawing before exporting."]
         assert capture() is not None
 
 
@@ -272,7 +272,7 @@ def test_cut_notifies_observers_only_after_provenance_commits(horizontal_cut, tr
     plot.select_slice(2)
     wait_for(lambda: loaded(plot) and loaded(cut) and updates)
     assert during_drawing
-    assert all(message == "Wait for the plot to finish drawing before exporting CSV." for message in during_drawing)
+    assert all(message == "Wait for the plot to finish drawing before exporting." for message in during_drawing)
     published, = updates
     np.testing.assert_array_equal(published.columns[1], [434, 430, 455])
     assert "field=4.0 V" in dict(published.constants)["cut"]
@@ -366,3 +366,34 @@ def test_nested_refresh_updates_each_dependent_view_once(tmp_path, monkeypatch, 
         wait_for(lambda: len(calls) == 2 and loaded(plot))
         assert calls[0] is not calls[1]
         assert updates == completed == [calls[1]]
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_cancellation_from_render_signal_restores_samples_before_return(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (_, open_plot):
+        plot = open_plot("signal_a")
+        snapshots = []
+        accepted = (plot.dataGrid if heatmap else plot.axis_data["y"]).copy()
+
+        def inspect():
+            plot.require_stable_display()
+            if heatmap:
+                return plot.image.image.copy(), plot._capture_heatmap_csv().grid.copy()
+            return (plot.line.getOriginalDataset()[1].copy(),
+                    plot._capture_line_csv(CSVExporter(plot.plot)).columns[1].copy())
+
+        def cancel(*args):
+            if not snapshots:
+                snapshots.append(None)
+                plot.cancel_plot_refresh()
+                snapshots.append(inspect())
+
+        signal = plot.image.sigImageChanged if heatmap else plot.line.sigPlotChanged
+        signal.connect(cancel)
+        op = OperationEntry("row_mean", None) if heatmap else OperationEntry("limit_maximum", "2")
+        plot.oper_widget.restore_state(OperationsState((op,), 1))
+        plot.refresh_plot_data()
+        wait_for(lambda: bool(snapshots) and not plot.worker.running)
+        assert len(snapshots) == 2
+        for actual in (*snapshots[1], *inspect()):
+            np.testing.assert_array_equal(actual, accepted)

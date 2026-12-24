@@ -226,7 +226,7 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         Create the cut renderer before setup submits the initial data read.
 
         """
-        self.line = NativePlotDataItem(connect="all")
+        self.line = NativePlotDataItem(connect="finite")
         self.plot.addItem(self.line)
         self._install_axis_scale_trace_handler(self.line)
 
@@ -364,6 +364,13 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         self.dataGrid = grid[:rows, :columns]
         self.fixed_index = (min(transaction.requested_index, rows - 1) if transaction is not None
                             else self._fixed_index_for_value(self.fixed_value))
+        # A cut reads independently. An intervening rebin can move every
+        # centre even after the menu target was revalidated. Only an explicit
+        # axis change requests a new fixed parameter and an initial index.
+        if transaction is None and self.fixed_indep_data[self.fixed_index] != self.fixed_value:
+            raise ValueError(
+                "The selected cut coordinate is unavailable. Refresh the heatmap and select a new point."
+            )
         self._draw_row(x_data[:columns])
         if not self._refresh_publication_source_is_current(worker):
             return False
@@ -533,12 +540,9 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 self._set_slider_state((0, 0), 0, False)
                 self.picker.text_box.setText("")
             self.setWindowTitle(previous_title)
-            with blocked_signals(self.line):
-                if "axis_data" in self.__dict__ and {"x", "y"}.issubset(self.axis_data):
-                    self.line.setData(**self.axis_data)
-                    self._restore_display_labels()
-                else:
-                    self.line.setData([], [])
+            self._restore_line_display(
+                self.line, has_data="axis_data" in self.__dict__ and {"x", "y"}.issubset(self.axis_data),
+            )
 
         def notify() -> None:
             if transaction is not None:

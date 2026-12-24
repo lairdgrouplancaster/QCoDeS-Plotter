@@ -138,6 +138,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
         return self._refresh_controller().retry_required
 
     @property
+    def plot_update_failed(self) -> bool:
+        """A source update failed without a subsequent accepted display."""
+        return self._refresh_controller().update_failed
+
+    @property
     def worker(self) -> Any:
         worker = self._refresh_controller().worker
         if worker is None:
@@ -256,8 +261,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
     @property
     def _display_stable(self) -> bool:
-        publication = self._refresh_publication
-        return publication is None or publication.restore_renderer is None
+        return self._publication_owner().display_stable
 
     @property
     def overlay_source_ready(self) -> bool:
@@ -266,19 +270,35 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
     def require_stable_display(self) -> None:
         if not self._display_stable:
-            raise ValueError("Wait for the plot to finish drawing before exporting CSV.")
+            raise ValueError("Wait for the plot to finish drawing before exporting.")
 
     def _restore_display_labels(self) -> None:
         if "axis_param" in self.__dict__:
             self._set_param_axis_labels()
+            self._update_coordinate_context()
         if "complex_samples" in self.__dict__ and self.complex_samples is not None:
             sync_complex_axes(self)
 
     def _record_refresh_cache_publication(self, worker: Any) -> None:
         self._publication_owner().record_cache(worker)
 
-    def _rollback_refresh_publication(self, worker: Any) -> None:
-        self._publication_owner().rollback(worker, self._refresh_controller().worker, self.__dict__)
+    def _rollback_refresh_publication(self, worker: Any, *, replaced: bool = False) -> None:
+        # A label or cursor callback may abort after the new units have
+        # reached Qt, even before the concrete renderer starts drawing.
+        owner = self._publication_owner()
+        publication = owner.for_worker(worker)
+        if publication is None:
+            return
+        rolled_back = owner.rollback(worker, self._refresh_controller().worker, self.__dict__, restore=not replaced)
+        if replaced and rolled_back and publication.restore_renderer is not None:
+            try:
+                owner.restore_display(self._restore_display_labels)
+            except Exception as error:
+                if self._source_database_matches_key():
+                    raise
+                # The replacement guard must still retire the invalid source.
+                # Capture remains disabled until the next accepted publication.
+                log_exception("Cannot restore labels after database replacement", error, __name__)
 
     def _refresh_publication_source_is_current(
             self,
@@ -291,17 +311,20 @@ class PlotRefreshMixin(_PlotRefreshBase):
         controller = self._refresh_controller()
         if not controller.current_worker(worker) or getattr(worker, "is_cancelled", lambda: False)():
             self._rollback_refresh_publication(worker)
-            # A replacement may already own the visible graphics.
-            if worker is controller.worker and clear_display is not None:
-                clear_display()
+            # The owner has restored the last accepted renderer or a
+            # replacement already owns it. Neither may be cleared here.
+            if controller.current_worker(worker):
+                controller.record_display_outcome(worker, committed=False)
+                self.show_plot_state("Plot load cancelled")
             return False
 
         if self._source_database_matches_key():
             return True
-        self._rollback_refresh_publication(worker)
-        if callable(clear_display):
+        self._rollback_refresh_publication(worker, replaced=True)
+        if worker is controller.worker and callable(clear_display):
             clear_display()
-        self._source_database_is_current()
+        if worker is controller.worker:
+            self._source_database_is_current()
         return False
 
 
@@ -328,6 +351,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
         if not self._publication_owner().commit(publication, self._refresh_controller().worker):
             return
+        self._refresh_controller().record_display_outcome(worker, committed=True)
         publish_preview = self.__dict__.get("_plot_preview_sink")
         result = getattr(worker, "result", None)
         if (
@@ -658,9 +682,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 return False
 
             if not finished:  # error in worker
+                session = controller.session
+                limitation = session.display_limitation if session is not None else None
                 self.show_plot_state(
-                    "Plot load failed",
-                    "Check the diagnostic log for details.",
+                    "Cannot display heatmap" if limitation else "Plot load failed",
+                    limitation or "Check the diagnostic log for details.",
                     kind="error",
                     )
                 return False
@@ -846,6 +872,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
 
         if worker is not None and getattr(worker, "database_replaced", False):
+            # A transient writer journal may already have disappeared when
+            # the GUI checks the retained source again. Keep the diagnostic.
+            log_exception("Plot source changed during read", err, __name__)
             self._source_database_is_current()
             return
 

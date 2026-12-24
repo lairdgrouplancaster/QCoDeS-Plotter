@@ -11,6 +11,7 @@ from PyQt6 import (
     QtWidgets as qtw,
 )
 
+from qplot.datahandling.run_metadata import logical_point_count
 from qplot.datahandling.trusted_presentation import (
     TRUSTED_PRESENTATION_MAX_TOOLTIP_BYTES,
     bounded_presentation_error,
@@ -2436,22 +2437,8 @@ class moreInfo(qtw.QTabWidget):
         self._set_overview(info, None, run_metadata=run_metadata)
 
     @staticmethod
-    def _trusted_logical_point_count(run_metadata):
-        acquired = run_metadata.get("read_setpoint_count")
-        if type(acquired) is int and acquired >= 0:
-            return acquired
-        observed = run_metadata.get("setpoint_count")
-        if (
-            run_metadata.get("setpoint_count_source") == "observed"
-            and type(observed) is int
-            and observed >= 0
-        ):
-            return observed
-        return None
-
-    @classmethod
-    def _trusted_data_points_text(cls, run_metadata):
-        logical_count = cls._trusted_logical_point_count(run_metadata)
+    def _trusted_data_points_text(run_metadata):
+        logical_count = logical_point_count(run_metadata)
         if logical_count is None:
             return None
         if run_metadata.get("setpoint_shape") or run_metadata.get("point_shape"):
@@ -2629,7 +2616,7 @@ class moreInfo(qtw.QTabWidget):
         if seconds is None:
             return ""
 
-        points = self._trusted_logical_point_count(run_metadata)
+        points = logical_point_count(run_metadata)
         per_point = self._time_per_point(
             seconds,
             {"Data Structure": {"Data points": points}},

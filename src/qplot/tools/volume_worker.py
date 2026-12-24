@@ -41,19 +41,15 @@ def processed_plane(frame, operations, param, axis_params, *, check=lambda: None
     """The same plane pipeline backs images, all cuts, and colour statistics."""
     check()
     if complex_mode is not None and (frame.recorded_complex is not None or contains_complex(frame.values)):
-        if np.iscomplexobj(frame.values):
+        if np.iscomplexobj(frame.values) or complex_mode == "phase":
             projected = project_complex(frame.values, complex_mode)
         elif complex_mode == "real":
             projected = frame.values
         elif complex_mode == "magnitude":
             projected = np.abs(frame.values)
         else:
-            # Purely real planes can retain exact integer or decimal values.
-            # Their phase needs only the sign, and their imaginary part is zero.
             projected = np.zeros(frame.values.shape)
-            if complex_mode == "phase":
-                projected[np.signbit(frame.values.astype(float))] = 180.
-            elif complex_mode != "imag":
+            if complex_mode != "imag":
                 raise ValueError(f"Unknown complex display mode: {complex_mode}")
             projected[~numeric_isfinite(frame.values)] = np.nan
         frame = replace(frame, values=projected)

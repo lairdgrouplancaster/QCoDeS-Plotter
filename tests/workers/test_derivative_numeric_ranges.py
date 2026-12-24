@@ -173,9 +173,9 @@ def test_extreme_object_derivative_keeps_missing_stencil_semantics(axis, missing
         data = {"x": np.array([0.]), "y": x, "z": z.T}
     original = data["z"].copy()
     actual = differentiate(axis, data)["z"]
-    # Uniform interiors use the outer samples, even when the centre is absent.
-    expected = np.array([[np.nan, 1., np.nan]] if np.isnan(missing)
-                        else [[missing, 1., -missing]])
+    # A missing centre has no local slope. The outer one-sided
+    # differences still propagate the sign of an infinite neighbour.
+    expected = np.array([[missing, np.nan, -missing]])
     if axis == "y":
         expected = expected.T
     np.testing.assert_array_equal(actual, expected)

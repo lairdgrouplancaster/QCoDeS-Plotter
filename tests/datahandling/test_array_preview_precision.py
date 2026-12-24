@@ -171,3 +171,10 @@ def test_repeated_large_integer_cell_means_keep_relative_colors(offsets, expecte
     shifted = _preview([[0., 0., 0.], [0., 1., 2.], expected])
     assert _image(actual)[0] == _image(shifted)[0]
     assert _image(actual)[1] == 4
+
+
+def test_preview_never_bridges_an_invalid_array_reading():
+    x = np.arange(11.)
+    gap = np.where((x >= 3) & (x <= 7), np.nan, x)
+    valid = np.isfinite(gap)
+    assert _image(_preview([x, gap])) != _image(_preview([x[valid], gap[valid]]))

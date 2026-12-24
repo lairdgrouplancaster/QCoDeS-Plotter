@@ -210,9 +210,8 @@ def _gradient_with_integer_samples(
     if _uniform_coordinate_spacing(coordinates, spacing, cancelled_callback):
         dx = spacing[0]
         if integer_data:
-            # The uniform central stencil uses only its two outer samples.
-            # Summing adjacent differences would involve a missing centre and
-            # erase a valid derivative (or subtract opposite infinities).
+            # Subtract the two outer samples directly to avoid cancellation
+            # and overflow when the centre is much larger than either one.
             outer_difference = _integer_differences(
                 samples, axis=-1, step=2, cancelled_callback=cancelled_callback,
             )
@@ -233,7 +232,6 @@ def _gradient_with_integer_samples(
                 difference = (_sample_fraction(samples[row][left + 2])
                               - _sample_fraction(samples[row][left]))
                 central[position] = _fraction_as_float(difference / distance)
-            result[..., 1:-1] = central
         else:
             with np.errstate(over="ignore", invalid="ignore"):
                 outer_difference = samples[..., 2:] - samples[..., :-2]
@@ -250,7 +248,11 @@ def _gradient_with_integer_samples(
                 central[repair] = (
                     samples[..., 2:][repair] / 2. - samples[..., :-2][repair] / 2.
                 ) / dx
-            result[..., 1:-1] = central
+        # Although the centre has zero coefficient on a uniform grid,
+        # a slope across a gap is not a measurement at its missing centre.
+        if not integer_data or mixed_objects:
+            central[~numeric_isfinite(samples[..., 1:-1])] = np.nan
+        result[..., 1:-1] = central
     else:
         dx1, dx2 = spacing[:-1], spacing[1:]
         # Blend the adjacent secant slopes. Normalized spacings avoid

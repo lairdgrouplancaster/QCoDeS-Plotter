@@ -793,7 +793,8 @@ class PreferencesDialog(qtw.QDialog):
             combo.setAccessibleName(label.rstrip(":"))
             combo.setToolTip(
                 "Choose how complex measurements are plotted. The cursor readout "
-                "retains the original complex value and setpoints."
+                "retains the original complex value and setpoints. "
+                "At zero amplitude the phase is undefined and shown as 0°."
             )
             for text, value in options:
                 combo.addItem(text, value)

@@ -47,6 +47,8 @@ def mixed_plot(request, tmp_path, monkeypatch):
         ("other_heatmap", "q", ("v", "u"), ("T", "K"), "V"),
         ("third_line", "r", ("t",), ("m",), "m"),
     ]
+    if request.param == "layer_labels":
+        specs.append(("drain", "drain", ("y", "x"), ("A", "V"), "A"))
     for key, name, axes, units, unit in specs:
         coordinates = [ManualParameter(axis, unit=axis_unit) for axis, axis_unit in zip(axes, units, strict=True)]
         signal = ManualParameter(name, unit=unit)
@@ -78,11 +80,11 @@ def mixed_plot(request, tmp_path, monkeypatch):
         window.close_database(status=False)
         assert window.load_file(str(path))
         _wait_for(lambda: not window._database_load_active and window.run_selection.guid)
-        window.openPlot(guid=runs[request.param].guid)
+        window.openPlot(guid=runs["heatmap" if request.param == "layer_labels" else request.param].guid)
         _wait_for(lambda: bool(window.windows))
         target = window.windows[-1]
         _wait_for(lambda: not target.worker.running and (
-            hasattr(target, "dataGrid") if request.param == "heatmap" else len(target.axis_data["x"]) == 3
+            hasattr(target, "dataGrid") if request.param != "line" else len(target.axis_data["x"]) == 3
         ))
         yield window, target, runs
     finally:

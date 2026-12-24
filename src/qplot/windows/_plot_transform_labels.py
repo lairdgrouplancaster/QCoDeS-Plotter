@@ -4,6 +4,7 @@ Input parameters describe samples after qPlot operations. These immutable
 descriptions never replace measurement or operation metadata.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +15,19 @@ from qplot.tools.operation_registry import derivative_label, quotient_unit
 class AxisQuantity:
     label: str
     unit: str
+
+    @classmethod
+    def shared(cls, quantities: Sequence["AxisQuantity"], *, combine_labels: bool = False) -> "AxisQuantity":
+        """Never attach a single unit to a shared scale with unlike units."""
+        if not quantities:
+            return cls("", "")
+        if len({item.unit for item in quantities}) > 1:
+            return cls(", ".join(dict.fromkeys(
+                f"{item.label} ({item.unit or 'unitless'})" for item in quantities
+            )), "")
+        if combine_labels:
+            return cls(", ".join(dict.fromkeys(item.label for item in quantities)), quantities[0].unit)
+        return quantities[0]
 
     @classmethod
     def from_parameter(cls, parameter: Any) -> "AxisQuantity":
@@ -37,14 +51,20 @@ def quantity_text(parameter: object) -> str:
     return f"{label} [{unit or 'no unit recorded'}]" if label else ""
 
 
+def displays_spectrum(options: dict[str, Any]) -> bool:
+    """Phase map and derivative use the recorded samples even if FFT is checked."""
+    return bool(options.get("fftMode") and not options.get("phasemapMode")
+                and not options.get("derivativeMode"))
+
+
 def native_axis_quantities(
         x_parameter: Any, y_parameter: Any, options: dict[str, Any],
         ) -> dict[str, AxisQuantity]:
     """Mirror native mapping order, including mappings that reset to input.
 
     PyQtGraph 0.14 subtracts the mean, then computes abs(rfft(y)/N).
-    Derivative mode replaces Y with diff(input Y)/diff(input X), retaining
-    the current X. Phase-map mode replaces both coordinates with input Y
+    Derivative mode uses diff(input Y)/diff(input X) at the left-hand
+    input coordinates. Phase-map mode replaces both coordinates with input Y
     and its derivative. Log ticking still describes these physical quantities.
     """
     input_x = AxisQuantity.from_parameter(x_parameter)
@@ -52,10 +72,13 @@ def native_axis_quantities(
     x, y = input_x, input_y
     if options.get("subtractMeanMode"):
         y = AxisQuantity(f"{y.label} - mean({y.label})", y.unit)
-    if options.get("fftMode"):
+    if displays_spectrum(options):
         x = AxisQuantity(f"Frequency of {input_x.label}", quotient_unit("", input_x.unit))
         fft_input = f"({y.label})" if options.get("subtractMeanMode") else y.label
-        y = AxisQuantity(f"FFT magnitude of {fft_input}", y.unit)
+        method = " (linear resampling)" if options.get("fftResampled") else ""
+        if options.get("fftMixedSampling"):
+            method = " (includes linear resampling)"
+        y = AxisQuantity(f"FFT magnitude of {fft_input}{method}", y.unit)
     if options.get("derivativeMode") or options.get("phasemapMode"):
         y = AxisQuantity(
             derivative_label(input_y.label, input_x.label),

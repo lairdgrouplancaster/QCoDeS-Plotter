@@ -78,7 +78,7 @@ def test_array_measurement_keeps_paired_samples_on_initial_and_cached_load(
     try:
         x_expected = np.concatenate([np.asarray(x) for x, _ in records])
         y_expected = np.concatenate([np.asarray(y) for _, y in records])
-        valid = ~np.isnan(x_expected) & ~np.isnan(y_expected)
+        # Keep the acquired pairs, including the separators between valid segments.
         for x_name in ("x", "signal"):
             initial = _run_worker(dataset, "signal", x_name, read_data=True)
             assert initial.loaded_point_count == y_expected.size
@@ -89,8 +89,8 @@ def test_array_measurement_keeps_paired_samples_on_initial_and_cached_load(
             original = {name: [record.copy() for record in values]
                         for name, values in source.items()}
             assert not hasattr(initial, "dataGrid")
-            expected_x = x_expected[valid] if x_name == "x" else y_expected[valid]
-            expected_y = y_expected[valid] if x_name == "x" else x_expected[valid]
+            expected_x = x_expected if x_name == "x" else y_expected
+            expected_y = y_expected if x_name == "x" else x_expected
             np.testing.assert_array_equal(initial.axis_data["x"], expected_x)
             np.testing.assert_array_equal(initial.axis_data["y"], expected_y)
             assert initial.axis_param["x"].name == x_name
@@ -129,7 +129,7 @@ def test_variable_length_signal_broadcasts_scalar_1d_setpoint(tmp_path):
     try:
         for x_name in ("x", "signal"):
             worker = _run_worker(dataset, "signal", x_name, read_data=True)
-            expected = {"x": [2, 2, 1, 1, 1, 1], "signal": [0, 1, 13, 12, 11, 10]}
+            expected = {"x": [2, 2, 2, 1, 1, 1, 1], "signal": [0, np.nan, 1, 13, 12, 11, 10]}
             np.testing.assert_array_equal(worker.axis_data["x"], expected[x_name])
             np.testing.assert_array_equal(
                 worker.axis_data["y"], expected["signal" if x_name == "x" else "x"],

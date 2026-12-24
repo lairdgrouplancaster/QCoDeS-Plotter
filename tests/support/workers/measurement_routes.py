@@ -70,6 +70,11 @@ def _records(points, encoding):
 
 
 def write_scan(path, points, encoding, *, live, shaped=False):
+    return write_records(path, _records(points, encoding), encoding, live=live,
+                         shape=(len(Y), len(X)) if shaped else None)
+
+
+def write_records(path, records, encoding, *, live, shape=None):
     """Use a new QCoDeS database and close every writer before starting qPlot."""
     assert not path.exists()
     initialise_or_create_database_at(str(path), journal_mode="WAL" if live else "DELETE")
@@ -85,10 +90,10 @@ def write_scan(path, points, encoding, *, live, shaped=False):
         measurement.register_custom_parameter(
             "signal", unit="nA", paramtype=kind, setpoints=NAMES[:2],
         )
-        if shaped:
-            measurement.set_shapes({"signal": (len(Y), len(X))})
+        if shape is not None:
+            measurement.set_shapes({"signal": shape})
         with measurement.run(write_in_background=False, in_memory_cache=False) as saver:
-            for record in _records(points, encoding):
+            for record in records:
                 saver.add_result(*zip(NAMES, record, strict=True))
         return saver.dataset.run_id, saver.dataset.guid
     finally:

@@ -1,10 +1,10 @@
 from collections.abc import Callable
 
-import pyqtgraph as pg
 from PyQt6 import QtCore
 from PyQt6.QtGui import QColor
 
 from .._native_transforms import NativePlotDataItem
+from .._plot_data_viewbox import LinkedViewBox
 from .._plot_drop_axes import DroppedAxisMapping
 from .._plot_export import CutCsvMetadata
 from .._plot_refresh import (
@@ -77,6 +77,7 @@ class subplot1d(NativePlotDataItem):
     Class for handling secondary line plots on plot1d
     """
     def __init__(self, parent, from_win, *args, axis_order=None, **kargs):
+        kargs.setdefault("connect", "finite")
         super().__init__(*args, **kargs)
         
         self.label = from_win.label
@@ -309,7 +310,7 @@ class subplot1d(NativePlotDataItem):
         self.side = side
         
         
-class custom_viewbox(pg.ViewBox):
+class custom_viewbox(LinkedViewBox):
     """
     A custom view box used in qplot.windows.plotWin.PlotWidget which builds on
     the default viewbox of the plotItem
@@ -322,14 +323,6 @@ class custom_viewbox(pg.ViewBox):
     """
     main_moved = QtCore.pyqtSignal([object])
     autoRange_triggered = QtCore.pyqtSignal()
-    linked_range_changed = QtCore.pyqtSignal()
-
-    def linkedViewChanged(self, view, axis):
-        """Notify the receiving plot for either direction of an axis link."""
-        before = self.viewRange()[axis]
-        super().linkedViewChanged(view, axis)
-        if self.viewRange()[axis] != before:
-            self.linked_range_changed.emit()
 
     def __init__(self, *args, **kargs):
         super().__init__(*args, **kargs)

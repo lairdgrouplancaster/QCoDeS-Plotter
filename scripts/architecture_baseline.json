@@ -167,16 +167,12 @@
     "self-dict-get": 3
   },
   "src/qplot/windows/_mixed_plots.py": {
-    "self-dict-get": 22,
-    "self-getattr-default": 1
-  },
-  "src/qplot/windows/_native_averaging.py": {
-    "foreign-private-access": 22,
+    "self-dict-get": 21,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_native_transforms.py": {
     "cross-package-private-import": 8,
-    "self-getattr-default": 6,
+    "self-getattr-default": 5,
     "self-hasattr": 1
   },
   "src/qplot/windows/_plot1d_snap.py": {
@@ -206,14 +202,14 @@
   },
   "src/qplot/windows/_plot2d_sweeps.py": {
     "foreign-private-access": 4,
-    "self-dict-get": 8,
-    "self-getattr-default": 6
+    "self-dict-get": 6,
+    "self-getattr-default": 5
   },
   "src/qplot/windows/_plotWin.py": {
     "cross-package-private-import": 3,
     "foreign-private-access": 4,
-    "self-dict-get": 20,
-    "self-getattr-default": 26,
+    "self-dict-get": 19,
+    "self-getattr-default": 25,
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
@@ -222,7 +218,7 @@
   },
   "src/qplot/windows/_plot_annotation.py": {
     "foreign-private-access": 1,
-    "self-dict-get": 6
+    "self-dict-get": 5
   },
   "src/qplot/windows/_plot_appearance.py": {
     "foreign-private-access": 8
@@ -241,11 +237,11 @@
   },
   "src/qplot/windows/_plot_cursor_hover.py": {
     "foreign-private-access": 3,
-    "self-dict-get": 12,
+    "self-dict-get": 10,
     "self-getattr-default": 3
   },
   "src/qplot/windows/_plot_drop_axes.py": {
-    "foreign-private-access": 3
+    "foreign-private-access": 2
   },
   "src/qplot/windows/_plot_export.py": {
     "foreign-private-access": 23,
@@ -329,7 +325,7 @@
   },
   "src/qplot/windows/_volume_cut.py": {
     "foreign-private-access": 19,
-    "self-dict-get": 4
+    "self-dict-get": 3
   },
   "src/qplot/windows/_widgets/_preview_selection.py": {
     "foreign-private-access": 12
@@ -362,7 +358,7 @@
   },
   "src/qplot/windows/plot2d.py": {
     "foreign-private-access": 3,
-    "self-dict-get": 30,
+    "self-dict-get": 27,
     "self-getattr-default": 6,
     "self-hasattr": 3
   },
@@ -854,8 +850,5 @@
   },
   "tests/workers/test_worker_heatmap_limits.py": {
     "test-private-monkeypatch": 2
-  },
-  "tests/workers/test_worker_shaped_coordinate_validity.py": {
-    "test-private-monkeypatch": 1
   }
 }

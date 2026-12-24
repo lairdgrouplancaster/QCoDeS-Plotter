@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
+from qplot.tools.heatmap_geometry import NO_SPATIAL_EDGES, AxisGeometry
 
 COMPLEX_1D_KEY = "user_preference.complex_1d"
 COMPLEX_ND_KEY = "user_preference.complex_nd"
@@ -55,14 +56,34 @@ def complex_values(values, *, check=lambda: None):
     return promote_complex_samples(values, complex, check) if values.dtype.kind == "O" else values
 
 
+def _phase_degrees(values: np.ndarray) -> np.ndarray:
+    """Keep small changes near the branch cut and ignore signs of exact zeros."""
+    if contains_complex(values):
+        values = complex_values(values)
+        # Widen before atan2. Widening an already rounded complex64 angle
+        # cannot recover a small phase difference near ±180 degrees.
+        dtype = np.result_type(values.real.dtype, np.float64)
+        phase = np.asarray(np.arctan2(values.imag, values.real, dtype=dtype))
+        np.degrees(phase, out=phase)
+    else:
+        # A wholly real volume plane can contain exact integer or decimal
+        # samples. Their sign can be tested without conversion to float.
+        phase = np.empty(values.shape, dtype=float)
+    finite = numeric_isfinite(values)
+    on_axis = finite & (values.imag == 0)
+    phase[on_axis] = np.where(values.real[on_axis] < 0, 180., 0.)
+    phase[~finite] = np.nan
+    return phase
+
+
 def project_complex(values, mode):
+    if mode == "phase":
+        return _phase_degrees(np.asarray(values))
     values = complex_values(values)
     if mode == "magnitude":
         # The norm of two finite complex64 components can overflow float32.
         # Widen the calculation without changing the acquired cursor samples.
         result = np.abs(values, dtype=np.result_type(values.real.dtype, np.float64))
-    elif mode == "phase":
-        result = np.angle(values, deg=True)
     elif mode == "real":
         result = values.real.copy()
     elif mode == "imag":
@@ -95,11 +116,16 @@ class ComplexSamples:
     mode: str
     grid_indices: np.ndarray | None = None
 
-    def bind_grid(self, x, y, *, check=lambda: None, bounds=(None, None), singleton_spans=(1., 1.)):
+    def bind_grid(self, x, y, *, check=lambda: None, bounds=(None, None), singleton_spans=(1., 1.),
+                  spatial_edges=NO_SPATIAL_EDGES):
         """Index source samples off the GUI thread for constant-time hover."""
         if not len(x) or not len(y):
             return self
         x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+        boundaries = tuple(
+            np.asarray(AxisGeometry(axis, singleton_span=span, spatial_edges=cuts).edges)
+            for axis, span, cuts in zip((x, y), singleton_spans, spatial_edges, strict=True)
+        )
         indices = np.full((y.size, x.size), -1, dtype=np.int64)
         best = np.full(indices.shape, np.inf)
         for start in range(0, self.values.size, 65_536):
@@ -108,20 +134,12 @@ class ComplexSamples:
             xs, ys = (np.asarray(axis[start:stop], dtype=float) for axis in self.coordinates)
             valid = np.isfinite(xs) & np.isfinite(ys) & numeric_isfinite(self.values[start:stop])
             positions, distances = [], []
-            for axis, values, limits, span in zip((x, y), (xs, ys), bounds, singleton_spans, strict=True):
+            for axis, values, limits, edges in zip((x, y), (xs, ys), bounds, boundaries, strict=True):
                 # Cell edges can extend past a zoom selection. Match only
                 # readings eligible to contribute to the displayed grid.
                 if limits is not None:
                     valid &= (values >= limits[0]) & (values <= limits[1])
-                middle = axis[:-1] / 2 + axis[1:] / 2
-                edges = np.r_[axis[0] - (middle[0] - axis[0]) if middle.size else axis[0] - span / 2,
-                              middle,
-                              axis[-1] + (axis[-1] - middle[-1]) if middle.size else axis[-1] + span / 2]
-                position = np.searchsorted(middle, values, side="right")
-                # A midpoint can round down to the left centre. Keep that
-                # recorded sample in its own cell, even though an ordinary
-                # boundary hit belongs to the bin on the right.
-                position[(position > 0) & (values == axis[position - 1])] -= 1
+                position = np.searchsorted(edges[1:-1], values, side="right")
                 valid &= (values >= edges[0]) & (values <= edges[-1])
                 positions.append(position)
                 with np.errstate(over="ignore", invalid="ignore", divide="ignore"):

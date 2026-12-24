@@ -29,7 +29,7 @@ def test_native_fft_mixed_real_qcodes_coordinate_span(tmp_path, reverse, coordin
     measurement = Measurement(exp=exp)
     measurement.register_custom_parameter("x", paramtype="array")
     measurement.register_custom_parameter("signal", setpoints=("x",), paramtype="array")
-    x = [-1e308, -5e307, 0., 1e308] if coordinates == "nonuniform" else [-1e308, 0., 1e308]
+    x = [-1e308, -5e307, 0., 6.25e307, 1e308] if coordinates == "nonuniform" else [-1e308, 0., 1e308]
     signal = [value / 1e308 for value in x]
     if coordinates == "integer-step":
         x, signal = [2**53 + 1, float(2**53 + 2), float(2**53 + 4)], [0., 1., 3.]

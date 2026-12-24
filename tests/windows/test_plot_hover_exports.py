@@ -15,6 +15,9 @@ from qplot.windows._plot_hover import PlotHoverHighlight
 
 
 class _ExportHost(PlotExportMixin):
+    def require_stable_display(self):
+        """The static fixture has no refresh worker."""
+
     def show_status(self, *_args):
         pass
 

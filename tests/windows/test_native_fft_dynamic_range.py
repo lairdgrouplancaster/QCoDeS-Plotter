@@ -50,7 +50,7 @@ _CASES = [
     (np.arange(8.), np.array([1e-100, 1e308, 0, 0, -1e-100, 1e308, 0, 0]), [1, 3], 2.5e-101),
     (np.arange(8.), np.array([8 * _TINY, _MAX, 0, 0, -8 * _TINY, _MAX, 0, 0]),
      [1, 3], 2 * _TINY),
-    (np.array([0., 2., 3., 4.]), np.array([_MAX, -_MAX, 1e-100, 1e-100]), [], None),
+    (np.array([0., 1.75, 3., 4.]), np.array([_MAX, -_MAX, 1e-100, 1e-100]), [], None),
 ]
 
 

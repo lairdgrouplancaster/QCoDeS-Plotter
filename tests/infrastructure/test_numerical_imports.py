@@ -20,6 +20,7 @@ pytestmark = pytest.mark.pure
         "qplot.tools.preview_gridding",
         "qplot.tools.preview_raster",
         "qplot.tools.sample_statistics",
+        "qplot.tools.trace_average",
         "qplot.tools.plot_tools",
         "qplot.tools.plot_result",
         "qplot.tools.plot_processing",

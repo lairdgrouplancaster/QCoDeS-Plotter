@@ -9,6 +9,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from qplot.configuration.fonts import FONT_SIZE_KEY
 
+from ._native_averaging import visible_trace
 from ._plot_host import PlotHost
 from ._plot_title import update_plot_title
 
@@ -183,6 +184,7 @@ class PlotAnnotationMixin(PlotHost):
         self.plot.layout.addItem(self.source_annotation, 0, 1)
         self.plot.scene().installEventFilter(self.source_annotation)
         self._annotation_in_layout = True
+        self.plot.averageChanged.connect(self._update_plot_annotation)
         self.trace_updated.connect(self._update_plot_annotation)
         self._update_plot_annotation()
 
@@ -211,28 +213,34 @@ class PlotAnnotationMixin(PlotHost):
         sources = []
         if "lines" not in self.__dict__ and self.__dict__.get("line") is not None:
             sources.append(self)  # A standalone heatmap cut has no trace registry.
-        styles = self.__dict__.get("_trace_styles", {})
-        for key, line in self.__dict__.get("lines", {}).items():
-            if line is None:
-                continue
-            style = styles.get(key)
-            if style is not None and (not style.visible or style.opacity == 0):
+        for line in self.__dict__.get("lines", {}).values():
+            if line is None or not visible_trace(line):
                 continue
             source = self if line is self.__dict__.get("line") else line.from_win
             sources.append(source)
         for layer in self.__dict__.get("heatmaps", {}).values():
-            if layer is not self and getattr(layer, "compatibility_error", None):
-                continue
-            if self._heatmap_is_visible(layer) and self._heatmap_opacity(layer) > 0:
+            if self.heatmap_contributes(layer):
                 sources.append(self if layer is self else layer.from_win)
         # Keep the primary source first even when appearance rows are reordered.
         sources.sort(key=lambda source: source is not self)
         source_info = [source._plot_source_info for source in sources]
         text = format_plot_sources(source_info)
+        rich_text = format_plot_sources(source_info, rich_text=True)
+        if self.plot.ctrl.averageGroup.isChecked():
+            if self.plot.average_error:
+                note = f"Average unavailable. {self.plot.average_error}"
+            elif self.plot.avgCurves:
+                count = sum(entry[0] for entry in self.plot.avgCurves.values())
+                note = f"Average of {count} visible trace{'s' if count != 1 else ''}"
+            else:
+                note = ""
+            if note:
+                text += " · " + note
+                rich_text += " · " + escape(note)
         font = QtGui.QFont(QtWidgets.QApplication.font())
         font.setPointSize(self.config.get(FONT_SIZE_KEY))
         annotation.set_source_text(
             text, font, pg.mkColor(self.config.theme.plot_foreground),
-            rich_text=format_plot_sources(source_info, rich_text=True),
+            rich_text=rich_text,
             background=pg.mkColor(self.config.theme.plot_background),
         )

@@ -14,10 +14,10 @@ def format_number(value: float, significant_figures: int = 3) -> str:
             return "nan"
         return "-inf" if value < 0 else "inf"
 
-    try:
-        exponent = floor(log10(abs(value)))
-    except ValueError:
+    if value == 0:
         return f"{0:.{significant_figures}f}"
+    # The magnitude of a signed integer minimum exceeds its dtype's maximum.
+    exponent = floor(log10(abs(float(value))))
 
     precision = max(significant_figures - 1, 0)
     if exponent >= significant_figures or exponent < 0:

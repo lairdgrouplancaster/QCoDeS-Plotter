@@ -7,6 +7,7 @@ from qplot.tools.heatmap_geometry import (
     AxisGeometry,
     HeatmapGeometry,
     canonicalize_heatmap_data,
+    spatial_axis_bins,
 )
 
 
@@ -205,3 +206,47 @@ class TestHeatmapGeometry:
         )
 
         assert not geometry.is_uniform
+
+
+@pytest.mark.parametrize("offset", [64, 65])
+def test_interior_clock_ticks_need_a_representable_mesh_boundary(offset):
+    epoch = 1_700_000_000.
+    ticks = [epoch + i * math.ulp(epoch) for i in (0, offset, offset + 1, 128)]
+    with pytest.raises(ValueError, match="precision"):
+        AxisGeometry(ticks)
+
+
+def test_odd_clock_spacing_compares_against_the_exact_half_tick():
+    epoch = 1_700_000_000.
+    step = math.ulp(epoch)
+    axis = AxisGeometry(epoch + np.array([0, 64, 69, 128]) * step)
+    assert axis.index_at(epoch + 66 * step) == 1
+    assert axis.index_at(epoch + 67 * step) == 2
+
+
+def test_reduced_clock_bins_cover_the_complete_recorded_domain():
+    epoch = 1_700_000_000.
+    step = math.ulp(epoch)
+    times = epoch + np.arange(12) * step
+    reduced = spatial_axis_bins(times[0], times[-1], 12, 2)
+    axis = AxisGeometry(reduced.centres, spatial_edges=reduced.edges)
+    assert not axis.is_uniform
+    assert [axis.index_at(t) for t in times] == [0] * 6 + [1] * 6
+
+
+def test_subnormal_midpoint_has_a_single_right_owner():
+    unit = math.ulp(0.)
+    axis = AxisGeometry([3 * unit, 11 * unit])
+    assert axis.edges[1] == 7 * unit
+    assert axis.index_at(7 * unit) == 1
+
+
+def test_same_spatial_pitch_above_the_distinct_coordinate_budget():
+    # The bounded reader knows only that this axis exceeds its capacity.
+    # An exact SQL count must give the same grid at the same resolution.
+    full = spatial_axis_bins(0., 262156., 262157, 4)
+    saturated = spatial_axis_bins(0., 262156., 262145, 4)
+    near = math.nextafter(65538.75, -math.inf)
+    assert full.index(near) == saturated.index(near) == 1
+    np.testing.assert_array_equal(full.edges, saturated.edges)
+    np.testing.assert_array_equal(full.centres, saturated.centres)

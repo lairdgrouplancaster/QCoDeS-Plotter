@@ -353,12 +353,20 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
                 self.emissions.append(args)
 
         class Window(Plot2DSweepMixin):
+            overlay_source_ready = True
+
             def __init__(self):
                 self.z_index = [2, 3]
-                self.axis_options = {"x": "gate", "y": "field"}
+                self.axis_param = {"x": SimpleNamespace(name="gate"), "y": SimpleNamespace(name="field")}
                 self.open_subplot = Signal()
                 self._dataset_key = DatasetKey("database.db", "guid")
                 self.param = object()
+
+            def _heatmap_geometry(self):
+                return HeatmapGeometry.from_centres(np.arange(5.), np.arange(5.))
+
+            def _required_heatmap_geometry(self):
+                return self._heatmap_geometry()
 
         first = Window()
         second = Window()
@@ -501,6 +509,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
     def test_large_heatmap_state_keeps_source_and_outer_view_ranges(self):
         class Worker:
             loaded_from_sql_heatmap = True
+            dataset_completed = False
             heatmap_axis_ranges = None
             heatmap_source_axis_ranges = {
                 "x": (0.0, 39.0),
@@ -518,6 +527,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
 
         stage_viewport(window, Worker())
 
+        self.assertFalse(window._viewport_state.full_completed)
         self.assertEqual(
             window._heatmap_full_axis_ranges,
             {"x": (0.0, 39.0), "y": (0.0, 29.0)},
@@ -534,6 +544,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
     def test_full_sql_refresh_invalidates_previously_loaded_visible_range(self):
         class Worker:
             loaded_from_sql_heatmap = True
+            dataset_completed = True
             heatmap_axis_ranges = None
             heatmap_source_axis_ranges = {
                 "x": (0.0, 39.0),
@@ -557,6 +568,7 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
 
         stage_viewport(window, Worker())
 
+        self.assertTrue(window._viewport_state.full_completed)
         self.assertIsNone(window._heatmap_last_view_ranges)
 
     def test_full_resolution_refresh_clears_large_heatmap_sql_state(self):
@@ -697,7 +709,9 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         window._has_plottable_heatmap_data = lambda: True
         window._update_heatmap_geometry = lambda _spans: HeatmapGeometry.from_centres([0., 1.], [0., 1.])
         window._primary_heatmap_viewbox = lambda: SimpleNamespace(width=lambda: 500., height=lambda: 300.)
-        window.bar = SimpleNamespace(levels=lambda: (1.0, 4.0), setLevels=lambda _levels: None, show=lambda: None)
+        window.bar = SimpleNamespace(
+            levels=lambda: (1.0, 4.0), setLevels=lambda _levels: None, show=lambda: None, hide=lambda: None,
+        )
         window._sync_colorbar_axis_scaling = lambda: None
         window._restore_heatmap_interactions = lambda: None
         window._colorbar_manual_levels = None
@@ -2113,14 +2127,12 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
     def test_context_menu_cut_retains_pixel_after_popup_clears_hover(self):
         host = self.menu_window()
-        host.axis_dropdown = {}
-        for axis, name in (("x", "gate"), ("y", "field")):
-            combo = qtw.QComboBox(host)
-            combo.addItem(name)
-            host.axis_dropdown[axis] = combo
+        host.axis_param = {"x": SimpleNamespace(name="gate"), "y": SimpleNamespace(name="field")}
+        host.heatmap_geometry = HeatmapGeometry.from_centres(np.arange(10.), np.arange(10.))
         opened = []
         host.open_subplot.connect(lambda *args: opened.append(args))
-        for label, expected in (("Horizontal cut", 3.0), ("Vertical cut", 2.0)):
+        for label, expected in (("Horizontal cut", ("gate", "field", 3.0)),
+                                ("Vertical cut", ("field", "gate", 2.0))):
             host.z_index = [2, 3]
             host.vbMenu.popup(QtCore.QPoint(20, 20))
             host.hide_hover_pixel_outline()
@@ -2128,12 +2140,14 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             # Qt hides a menu before emitting the chosen action's signal.
             host.vbMenu.hide()
             next(a for a in host.vbMenu.actions() if a.text() == label).trigger()
-            self.assertEqual(opened[-1][2][3], expected)
+            self.assertEqual(opened[-1][2][1:4], expected)
             qtw.QApplication.processEvents()
-            self.assertNotIn("_context_cut_index", host.__dict__)
+        # A fresh cut must follow the new hover after the menu has closed.
+        self.assertEqual(len(opened), 2)
         host.z_index = [7, 8]
         host.openSweep("h")
-        self.assertEqual(opened[-1][2][3], 8.0)
+        self.assertEqual(len(opened), 3)
+        self.assertEqual(opened[-1][2][1:4], ("gate", "field", 8.0))
         host.close()
 
     def test_fit_colour_range_uses_data_inside_selection(self):
@@ -2213,11 +2227,20 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         stats_table.copySelection()
         self.assertEqual(qtw.QApplication.clipboard().text(), "Average\t7.5")
 
+    def configure_cursor_geometry(self, window, **kwargs):
+        self.configure_geometry(window, **kwargs)
+        window.image = pg.ImageItem(axisOrder="row-major")
+        window.image.setImage(window.dataGrid)
+        window.image.setRect(window.rect)
+        window.heatmap_mesh = pg.PColorMeshItem()
+        window.plot.addItem(window.image, ignoreBounds=True)
+        window.plot.addItem(window.heatmap_mesh, ignoreBounds=True)
+
     def test_mouse_moved_clamps_heatmap_edge_to_last_cell(self):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         plot_item = window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=[0.0, 1.0],
             y_centres=[0.0, 1.0],
@@ -2249,7 +2272,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=[0.0, 1.0, 4.0],
             y_centres=[10.0, 13.0],
@@ -2280,7 +2303,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=[0.0, 1.0],
             y_centres=[0.0, 1.0],
@@ -2433,7 +2456,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window = _cursor_window()
         self.addCleanup(window.deleteLater)
         widget, plot_item = window.widget, window.plot
-        self.configure_geometry(
+        self.configure_cursor_geometry(
             window,
             x_centres=np.arange(0.5, 4.0),
             y_centres=np.arange(0.5, 3.0),

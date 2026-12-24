@@ -2,6 +2,8 @@
 
 import os
 from contextlib import closing, contextmanager
+from fractions import Fraction
+from functools import partial
 from random import Random
 
 import numpy as np
@@ -14,12 +16,16 @@ from qplot.datahandling.trusted_live_service import (
     _BrokerQueryExecutor,
 )
 from qplot.tools import worker as worker_module
+from qplot.tools.heatmap_geometry import spatial_axis_bins
+from qplot.tools.operation_registry import OperationCall
+from qplot.tools.plot_tools import differentiate
 from tests.support.datahandling.trusted_plot import prohibit_snapshots, protected_state
 from tests.support.workers.measurement_routes import (
     ENCODINGS,
     assert_grid,
     reference,
     scan,
+    write_records,
     write_scan,
 )
 from tests.support.workers.worker_array_heatmaps import make_worker, run_worker
@@ -38,6 +44,10 @@ if _SEED is not None:
 
 @contextmanager
 def _reader(path, run_id, guid, route, monkeypatch):
+    if route == "trusted-array":
+        with closing(TrustedLiveReadService(path)) as service:
+            yield service.submit_plot_dataset(guid).wait()
+        return
     if route != "paged":
         dataset = load_by_id_read_only(run_id, str(path))
         with closing(dataset.conn):
@@ -289,4 +299,191 @@ def test_grouped_crop_only_publishes_complete_source_extents(tmp_path, monkeypat
         assert result.heatmap_downsample_info["axis_ranges"] == {"x": (1., 4.)}
         assert result.heatmap_downsample_info["aggregated_source_row_count"] == 4
         assert result.heatmap_singleton_spans == (4., 1.)
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("full", "scalar"), ("full", "full"), ("paged", "scalar"), ("grouped", "scalar"),
+    ("buffered", "scalar"), ("buffered", "full"), ("streamed", "full"),
+])
+def test_recorded_invalid_bands_survive_reversal(tmp_path, monkeypatch, route, encoding):
+    # x=2 is measured but invalid at every gate. y=4 is entirely invalid.
+    # No position at x=3 was recorded. The read-back must not add one.
+    xs = np.array([0, 1, 2, 4, 5])
+    ys = np.array([1, 4, 7])
+    expected = np.array([[1., 1., np.nan, 101., 101.], [np.nan] * 5, [7., 7., np.nan, 107., 107.]])
+    y, x = np.meshgrid(ys, xs, indexing="ij")
+    z = expected.copy()
+    z[1] = np.inf
+    x[2], z[2] = x[2, ::-1].copy(), z[2, ::-1].copy()
+    path = tmp_path / "gap.db"
+    run_id, guid = write_records(path, [(y.ravel(), x.ravel(), z.ravel())], encoding,
+                                 live=route == "paged", shape=expected.shape)
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 3)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS",
+                        3 if route in ("grouped", "streamed") else z.size)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=z.size if route == "full" else 1,
+                             max_heatmap_grid_cells=z.size)
+        run_worker(worker)
+        result = worker.result
+        np.testing.assert_array_equal(result.axis_data["x"], xs)
+        np.testing.assert_array_equal(result.axis_data["y"], ys)
+        np.testing.assert_array_equal(np.asarray(result.dataGrid, float), expected)
+        if route in ("paged", "grouped", "streamed"):
+            assert result.heatmap_downsample_info["aggregated_source_row_count"] == 8
+        if route == "full":
+            op = OperationCall("differentiate", partial(differentiate, "x"),
+                               derivative_axis="x", cooperative=True)
+            derivative = make_worker(dataset, operations=[op])
+            run_worker(derivative)
+            np.testing.assert_array_equal(derivative.axis_data["x"], xs)
+            assert np.isnan(derivative.dataGrid[:, [1, 3]]).all()
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"),
+    ("streamed", "full"), ("buffered", "full"),
+])
+def test_invalid_only_grid_still_has_coordinates(tmp_path, monkeypatch, route, encoding):
+    path = tmp_path / "empty.db"
+    y, x = np.divmod(np.arange(8), 4)
+    run_id, guid = write_records(path, [(y, x, np.full(y.size, np.nan))], encoding, live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 3)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 8 if route == "buffered" else 3)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=1, max_heatmap_grid_cells=4)
+        run_worker(worker)
+        assert worker.result.heatmap_source_axis_ranges == {"x": (0, 3), "y": (0, 1)}
+        assert worker.result.loaded_point_count == 0
+        assert worker.result.dataGrid.shape == (1, 2)
+        assert np.isnan(worker.result.dataGrid).all()
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"),
+    ("streamed", "full"), ("buffered", "full"),
+])
+@pytest.mark.parametrize("end,step", [(.01, 0), (.173, -1), (10., 1)])
+def test_exact_and_neighbouring_midpoint_samples(tmp_path, monkeypatch, route, encoding, end, step):
+    x = np.linspace(0., end, 7)
+    x[3] = np.nextafter(end / 2, end * (step + 1) / 2)
+    z = np.array([0, 0, 0, 120, 0, 0, 0])
+    right = [Fraction(v) >= Fraction(end) / 2 for v in x]
+    expected = [sum(z[np.equal(right, side)]) / right.count(side) for side in (False, True)]
+    path = tmp_path / "ridge.db"
+    run_id, guid = write_records(path, [(np.zeros_like(x), x, z)], encoding, live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 3)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 7 if route == "buffered" else 3)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=6, max_heatmap_grid_cells=2)
+        run_worker(worker)
+        np.testing.assert_array_equal(worker.result.dataGrid, [expected])
+        np.testing.assert_array_max_ulp(worker.result.axis_data["x"], [5 * end / 24, 19 * end / 24], maxulp=1)
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("low,high", [
+    (0., .01), (0., 10.), (-.615, .7), (-7e-320, 2e-320),
+    (1_700_000_000., 1_700_000_000.001), (2**60, 2**60 + 2**20),
+])
+def test_interior_edges_and_adjacent_floats_against_rational_intervals(low, high):
+    n, k = 33, 14
+    pitch = (Fraction(high) - Fraction(low)) / (n - 1)
+    left = Fraction(low) - pitch / 2
+    width = n * pitch / k
+    edges = [float(left + i * width) for i in range(1, k)]
+    probes = np.concatenate([np.nextafter(edges, -np.inf), edges, np.nextafter(edges, np.inf)])
+    expected = [(Fraction(v) - left) // width for v in probes]
+    bins = spatial_axis_bins(low, high, n, k)
+    np.testing.assert_array_equal(bins.indices(probes), expected)
+    np.testing.assert_array_equal(bins.centres, [float(left + (2 * i + 1) * width / 2) for i in range(k)])
+
+
+def test_large_axis_construction_checks_for_interruption():
+    calls = 0
+
+    def interrupt():
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        spatial_axis_bins(-.01, .02, 1_000_000, 250_000, check_cancelled=interrupt)
+
+
+@pytest.mark.skipif(_SEED is None, reason="extended spatial checks")
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("size,width", [(249_999, 1001), (249_999, 501), (250_000, 501), (250_001, 501)])
+def test_interrupted_raster_overview_at_buffer_limit(tmp_path, monkeypatch, size, width, live):
+    y, x = np.divmod(np.arange(size, dtype=np.int32), width)
+    path = tmp_path / "prefix.db"
+    default = width == 1001
+    options = {} if default else {"max_full_heatmap_points": 180_000, "max_heatmap_grid_cells": 62_500}
+    run_id, guid = write_records(path, [(y, x, 1000 * y + x)], "full", live=live,
+                                 shape=(2100, width) if default else None)
+    before = protected_state(path)
+    with _reader(path, run_id, guid, "trusted-array" if live else "buffered", monkeypatch) as dataset:
+        worker = make_worker(dataset, **options)
+        run_worker(worker)
+        result = worker.result
+        assert result.loaded_from_sql_heatmap
+        assert result.aggregated_heatmap_source == (size > 250_000)
+        assert result.heatmap_source_axis_ranges == {"x": (0, width - 1), "y": (0, (size - 1) // width)}
+    assert protected_state(path) == before
+
+
+@pytest.mark.skipif(_SEED is None, reason="extended spatial checks")
+def test_default_limit_central_ridge(tmp_path):
+    x = np.linspace(0., .07, 2001)
+    x[1000] = .035
+    y = np.arange(1001, dtype=np.int16)
+    z = np.zeros(x.size, dtype=np.int16)
+    z[1000] = 120
+    path = tmp_path / "ridge.db"
+    record = np.repeat(y, x.size), np.tile(x, y.size), np.tile(z, y.size)
+    run_id, _ = write_records(path, [record], "full", live=False)
+    before = protected_state(path)
+    dataset = load_by_id_read_only(run_id, str(path))
+    with closing(dataset.conn):
+        worker = make_worker(dataset)
+        run_worker(worker)
+        half_step = Fraction(x[-1]) / 4000
+        indices = [(Fraction(v) + half_step) * 706 // (Fraction(x[-1]) + 2 * half_step) for v in x]
+        expected = np.zeros((353, 706))
+        expected[:, indices[1000]] = 120 / indices.count(indices[1000])
+        np.testing.assert_array_equal(worker.result.dataGrid, expected)
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route", ["paged", "grouped"])
+def test_spatial_axis_beyond_sql_expression_budget(tmp_path, monkeypatch, route):
+    # More boundaries than can fit a bound SQL tree. Repeated groups span
+    # trusted pages. Cancelling large signals must still replay exactly.
+    n, k = 2051, 1026
+    x = np.linspace(0., .07, n)
+    x[n // 2] = .035
+    z = np.zeros(n)
+    z[n // 2] = 120
+    x = np.r_[x, .035, .035]
+    z = np.r_[z, 1e18, -1e18]
+    path = tmp_path / "wide.db"
+    run_id, guid = write_records(path, [(np.zeros_like(x), x, z)], "scalar", live=route == "paged")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", n + 1)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", 500)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=1, max_heatmap_grid_cells=k)
+        run_worker(worker)
+        h = Fraction(.07) / (2 * (n - 1))
+        members = [(Fraction(v) + h) * k // (Fraction(.07) + 2 * h) for v in x]
+        expected = np.zeros((1, k))
+        expected[0, k // 2] = 120 / members.count(k // 2)
+        np.testing.assert_array_equal(worker.result.dataGrid, expected)
     assert protected_state(path) == before

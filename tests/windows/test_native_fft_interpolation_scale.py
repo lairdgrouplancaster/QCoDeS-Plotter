@@ -61,8 +61,8 @@ _SCALES = [
 
 
 @pytest.mark.parametrize("fft_plots", [
-    {"x": np.array([0., 1., 2., 4.]) * sx,
-     "y": np.array([0., 1., 2., 4.]) * sy, "scalar": scalar}
+    {"x": np.array([0., 1., 2.5, 4.]) * sx,
+     "y": np.array([0., 1., 2.5, 4.]) * sy, "scalar": scalar}
     for sx, sy in _SCALES for scalar in (False, True)
 ], indirect=True)
 def test_scale_extremes_through_actual_fft_refresh_csv_and_reset(

@@ -9,8 +9,10 @@ from PyQt6 import QtWidgets as qtw
 
 from ._commands import command_spec, command_with_status, create_action
 from ._complex_plots import set_cursor_value, show_complex_line_readout
+from ._native_averaging import draws_pen, visible_trace
 from ._native_transforms import NativePlotDataItem
 from ._plot_host import PlotHost
+from ._plot_transform_labels import displays_spectrum
 from ._trace_snap_geometry import TraceSnapGeometry
 
 if TYPE_CHECKING:
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
         snap_to_trace_action: QtGui.QAction | None
         trace_label: qtw.QLabel | None
         lines: dict[Any, Any]
+        axis_param: dict[str, Any]
         pos_labels: dict[str, qtw.QLabel]
         plot: Any
         right_vb: Any
@@ -118,17 +121,6 @@ def _nearest_trace_sample(
         )
 
 
-def _line_is_snap_visible(line: object) -> bool:
-    """
-    Return whether a plotted line should participate in snap selection.
-
-    """
-    is_visible = getattr(line, "isVisible", None)
-    if callable(is_visible):
-        return bool(is_visible())
-    return True
-
-
 def _line_snap_data(line: object | None) -> _LineData | None:
     """
     Return full trace samples with aligned physical and view coordinates.
@@ -139,7 +131,7 @@ def _line_snap_data(line: object | None) -> _LineData | None:
     aligned for snapping and selection statistics.
 
     """
-    if (line is None or not _line_is_snap_visible(line)
+    if (line is None or not visible_trace(line)
             or getattr(line, "_qplot_precision_error", None)):
         return None
 
@@ -172,8 +164,7 @@ def _line_snap_data(line: object | None) -> _LineData | None:
             # Native log-X drops DC within the FFT stage. Phase map runs later
             # and replaces both coordinates with full input-derived samples,
             # so that FFT slice must not remove a valid phase-map point here.
-            if (processing["fftMode"] and not processing["phasemapMode"]
-                    and opts.get("logMode", (False, False))[0]):
+            if displays_spectrum(processing) and opts.get("logMode", (False, False))[0]:
                 raw_data = (raw_data[0][1:], raw_data[1][1:])
         view_data = tuple(np.asarray(values, dtype=float) for values in raw_data)
         log_mode = opts.get("logMode", (False, False))
@@ -214,7 +205,7 @@ class _LineSnapCache:
 
 def _line_snap_geometry(line):
     """Reuse preparation until samples or native processing settings change."""
-    if (line is None or not _line_is_snap_visible(line)
+    if (line is None or not visible_trace(line)
             or getattr(line, "_qplot_precision_error", None)):
         return None
     source = getattr(line, "_dataset", None)
@@ -383,6 +374,10 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
 
         run_id, vertical, horizontal, tooltip = self._coordinate_context_parts(label)
         message = f"Run {run_id}: {vertical} vs {horizontal}"
+        # Keep a primary sample available for precision changes on leave,
+        # but retire a secondary sample before restoring the primary caption.
+        if label is None and self._inspecting_secondary_trace():
+            self._retire_cursor_values()
         trace_label.setText(message)
         trace_label.setToolTip(tooltip)
         trace_label.updateGeometry()
@@ -401,11 +396,16 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
         except (AttributeError, RuntimeError):
             dataset = None
         run_id = getattr(dataset, "run_id", "?")
+        options = getattr(line, "opts", {})
         samples = source.__dict__.get("complex_samples")
-        if samples is not None and len(samples.coordinates) == 1:
+        if samples is not None and len(samples.coordinates) == 1 and not displays_spectrum(options):
             return (run_id, source.param.label or source.param.name,
                     samples.parameters[0].label or samples.parameters[0].name,
                     str(getattr(source, "label", "")))
+
+        if any(options.get(mode) for mode in ("fftMode", "derivativeMode", "phasemapMode", "subtractMeanMode")):
+            axes = {axis: self._trace_axis_parameter(line, axis) for axis in ("x", "y")}
+            return run_id, axes["y"].label, axes["x"].label, str(getattr(source, "label", ""))
 
         displayed_axes = getattr(type(self), "_displayed_axes", None)
         host_options = displayed_axes(self) if callable(displayed_axes) else self.__dict__.get("_axis_selection", {})
@@ -501,7 +501,7 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
 
             viewbox = self._viewbox_for_line(line)
             pen = getattr(line, "opts", {}).get("pen")
-            segments = pen is not None and pg.mkPen(pen).style() != QtCore.Qt.PenStyle.NoPen
+            segments = draws_pen(pen)
             result = geometry.nearest(scene_pos, viewbox, SNAP_RADIUS_PIXELS, segments=segments)
             if result is None:
                 continue

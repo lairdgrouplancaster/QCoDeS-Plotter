@@ -81,9 +81,8 @@ def sweep_plot(tmp_path, monkeypatch, request):
         # since worker completion would otherwise rearm a merely stopped timer.
         plot.spinBox.setValue(0)
         monkeypatch.setattr(plot, "show_error", lambda *_args: None)
-        valid = ~np.isnan(values)
-        np.testing.assert_array_equal(plot.axis_data["x"], np.asarray(coordinates)[valid])
-        np.testing.assert_array_equal(plot.axis_data["y"], np.asarray(values)[valid])
+        np.testing.assert_array_equal(plot.axis_data["x"], np.asarray(coordinates))
+        np.testing.assert_array_equal(plot.axis_data["y"], np.asarray(values))
         yield plot
     finally:
         close_main_window(window)
@@ -382,19 +381,22 @@ def test_invalid_derivative_retains_plot_and_recovers(sweep_plot, preceding_limi
 def test_valid_derivative_preserves_order_and_updates_metadata(sweep_plot):
     plot = sweep_plot
     original_x = plot.axis_data["x"].copy()
+    missing = np.isnan(plot.axis_data["y"]).any()
     operation_option(plot, "dy/dx").input.setChecked(True)
     _worker, finished, errors = apply_operations(plot)
     assert finished == [True]
     assert errors == []
     np.testing.assert_array_equal(plot.axis_data["x"], original_x)
-    np.testing.assert_allclose(plot.axis_data["y"], 3)
+    # An invalid centre and both stencils touching it are unavailable.
+    expected = [3., np.nan, np.nan, np.nan, 3.] if missing else np.full(len(original_x), 3.)
+    np.testing.assert_allclose(plot.axis_data["y"], expected)
     assert (plot.display_param.label, plot.display_param.unit) == ("d(Signal)/d(Position)", "A/V")
     assert (plot.param.label, plot.param.unit) == ("Signal", "A")
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])
-def test_registered_heatmap_derivative_preserves_missing_data(tmp_path, axis):
-    coordinates = np.array([0.0, 0.5, 2.0, 3.0, 5.0])
+@pytest.mark.parametrize("coordinates", [np.array([0.0, 0.5, 2.0, 3.0, 5.0]), np.arange(5.)])
+def test_registered_heatmap_derivative_preserves_missing_data(tmp_path, axis, coordinates):
     values = coordinates[:, None] + 3 * coordinates[None, :]
     values[2, 2] = np.nan
     records = [
@@ -410,6 +412,7 @@ def test_registered_heatmap_derivative_preserves_missing_data(tmp_path, axis):
             run_worker(worker)
         assert not [warning for warning in emitted if issubclass(warning.category, RuntimeWarning)]
         expected = np.gradient(values, coordinates, axis=1 if axis == "x" else 0)
+        expected[2, 2] = np.nan
         assert np.isnan(expected).any()
         assert np.isfinite(expected).any()
         np.testing.assert_allclose(worker.dataGrid, expected, equal_nan=True)

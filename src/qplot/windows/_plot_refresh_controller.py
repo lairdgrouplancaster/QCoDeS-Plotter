@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Protocol
 
+from qplot.tools.heatmap_geometry import HeatmapPrecisionError
+
 from ._fenced_work import DeferredCompletion, WorkFence, quietly, run_startup
 
 if TYPE_CHECKING:
@@ -34,12 +36,21 @@ class _Phase(Enum):
     RETIRED = auto()
 
 
+class _UpdateState(Enum):
+    """Failure feedback survives an attempted retry until display commit."""
+
+    CURRENT = auto()
+    STALE = auto()
+    RETRY_REQUIRED = auto()
+
+
 @dataclass(eq=False, slots=True)
 class PlotRefreshSession:
     """The event sequence for one job, independent of whether it still owns the plot."""
 
     generation: int
     request: PlotRefreshRequest
+    display_limitation: str | None = field(default=None, init=False)
     _worker: loader | None = field(default=None, init=False)
     _phase: _Phase = field(default=_Phase.STARTING, init=False)
     _completion: DeferredCompletion[bool] = field(default_factory=DeferredCompletion, init=False)
@@ -107,8 +118,7 @@ class PlotRefreshController:
         # None: no request; False: automatic; True: explicitly forced.
         self._pending: bool | None = None
         self._scheduled: object | None = None
-        # Startup and display failures both wait for an explicit retry.
-        self._retry_required = False
+        self._update = _UpdateState.CURRENT
 
     @property
     def session(self) -> PlotRefreshSession | None:
@@ -120,7 +130,16 @@ class PlotRefreshController:
 
     @property
     def retry_required(self) -> bool:
-        return self._retry_required
+        return self._update is _UpdateState.RETRY_REQUIRED
+
+    @property
+    def update_failed(self) -> bool:
+        return self._update is not _UpdateState.CURRENT
+
+    def record_display_outcome(self, worker: Any, *, committed: bool) -> None:
+        """Read failures and cancellations permit polling until a fresh commit."""
+        if self.current_worker(worker):
+            self._update = _UpdateState.CURRENT if committed else _UpdateState.STALE
 
     def allows_refresh(self, *, automatic: bool) -> bool:
         """A failed job waits for an explicit retry, including a queued one."""
@@ -209,7 +228,7 @@ class PlotRefreshController:
             self._retire(session)
 
     def _failed(self, error: Exception, *, startup: bool) -> None:
-        self._retry_required = True
+        self._update = _UpdateState.RETRY_REQUIRED
         self.discard_automatic()
         quietly(
             lambda: self.host.failed(error, startup=startup),
@@ -256,7 +275,8 @@ class PlotRefreshController:
         self._session = session
         self._wait_generation = session.generation
         self._scheduled = None
-        self._retry_required = False
+        if self.retry_required:
+            self._update = _UpdateState.STALE
         if previous is not None:
             self._cancel(previous.worker)
         if not self.accepts(session):
@@ -316,6 +336,8 @@ class PlotRefreshController:
             return
         try:
             if self.host.can_refresh() and self.accepts(session):
+                if not finished:
+                    self.record_display_outcome(session.worker, committed=False)
                 self.host.publish(session.worker, finished)
         except Exception as error:
             if self.accepts(session):
@@ -330,7 +352,12 @@ class PlotRefreshController:
 
     def error(self, session: PlotRefreshSession, error: Exception) -> None:
         if self.accepts(session):
-            self.host.error(session.worker, error)
+            if isinstance(error, HeatmapPrecisionError):
+                # Keep this expected limitation with the failed request.
+                # Its completion supplies the persistent plot feedback.
+                session.display_limitation = str(error)
+            else:
+                self.host.error(session.worker, error)
 
     def queue(self, *, force: bool = False) -> None:
         self._pending = bool(self._pending or force)

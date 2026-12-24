@@ -657,13 +657,14 @@ def test_snapshot_refresh_keeps_completed_grid_after_initial_details(
         assert item not in window.RunList.watching
         assert item.run_metadata["result_count"] == 6
         assert item.run_metadata.get("read_setpoint_count") in (None, 6)
-        assert item.text(window.RunList.cols.index("Setpoints")) == "6 = 2 × 3"
+        count = "6 = 2 × 3" if item.run_metadata.get("read_setpoint_count") == 6 else "6 = 2 × 3 planned"
+        assert item.text(window.RunList.cols.index("Setpoints")) == count
         assert item.text(window.RunList.cols.index("Status")) == "Completed"
         details = window.infoBox
         assert details.overview.item(details._overview_row("Status"), 1).text() == "Completed"
         row = details._overview_row("Data points")
         if row is not None:
-            assert details.overview.item(row, 1).text() == "6 = 2 × 3"
+            assert details.overview.item(row, 1).text() == count
         assert _artifacts(path) == before
 
 

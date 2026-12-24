@@ -33,6 +33,7 @@ from qplot.tools.preview_raster import (
     display_grid,
     preview_values,
     relative_preview_signal,
+    sampled_line_indices,
     viridis_rgb_grid,
 )
 
@@ -1840,13 +1841,12 @@ def render_displayed_plot_preview(worker, parameter, size):
             return None
         x, y = x[:count], y[:count]
         valid = numeric_isfinite(x) & numeric_isfinite(y)
-        x, y = x[valid], y[valid]
-        if not x.size:
+        if not valid.any():
             return None
         # Keep GUI-thread painting bounded even for a very long line.
         limit = max(2, 4 * size)
         if x.size > limit:
-            indices = np.linspace(0, x.size - 1, limit, dtype=np.intp)
+            indices = sampled_line_indices(valid, limit)
             x, y = x[indices], y[indices]
         image = render_sparkline_preview(x, y, size=size)
     else:
@@ -1936,12 +1936,16 @@ def render_sparkline_preview(x, y, size=PREVIEW_SIZE):
     painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
     painter.setPen(QtGui.QPen(QtGui.QColor(210, 0, 0), 3))
 
-    if x.size == 1:
-        painter.drawEllipse(QtCore.QPointF(float(xs[0]), float(ys[0])), 3, 3)
-    else:
-        path = QtGui.QPainterPath(QtCore.QPointF(float(xs[0]), float(ys[0])))
-        for x_value, y_value in zip(xs[1:], ys[1:], strict=False):
-            path.lineTo(float(x_value), float(y_value))
+    indices = np.flatnonzero(valid)
+    starts = np.r_[0, np.flatnonzero(np.diff(indices) > 1) + 1]
+    for start, stop in zip(starts, [*starts[1:], len(indices)], strict=True):
+        point = QtCore.QPointF(float(xs[start]), float(ys[start]))
+        if stop == start + 1:
+            painter.drawEllipse(point, 3, 3)
+            continue
+        path = QtGui.QPainterPath(point)
+        for index in range(start + 1, stop):
+            path.lineTo(float(xs[index]), float(ys[index]))
         painter.drawPath(path)
 
     painter.end()

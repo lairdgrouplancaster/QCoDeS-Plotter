@@ -70,7 +70,7 @@ def test_free_and_heatmap_readouts(cfg, heatmap, figures, expected):
         _nearest_1d_array_index=lambda value: None,
         _clear_cursor_highlight=lambda: None,
         _highlight_cursor_heatmap=lambda: None,
-        heatmap_sample_at=lambda x, y: (0, 0, x, y, x),
+        heatmap_scene_sample=lambda view, pos: (0, 0, pos.x(), pos.y(), pos.x()),
         formatNum=plotWidget.formatNum,
     )
     host.format_cursor_number = lambda value: plotWidget.format_cursor_number(host, value)
@@ -251,7 +251,9 @@ def test_index_space_includes_overlays_and_grows_with_live_data(loaded_plot, no_
     # A retained overlay may be much longer than the primary trace. Its full
     # sample count must reserve space even while the cursor is on the primary.
     samples = range(10_001)
-    window.lines["long_overlay"] = SimpleNamespace(from_win=window, getOriginalDataset=lambda: (samples, samples))
+    overlay = pg.PlotDataItem(list(samples))
+    overlay.from_win = window
+    window.lines["long_overlay"] = overlay
     try:
         positions = []
         for index in ("[0]", "[10000]", "[1]", ""):
@@ -262,7 +264,7 @@ def test_index_space_includes_overlays_and_grows_with_live_data(loaded_plot, no_
         label = window.pos_labels["index"]
         width = label.width()
         assert label.fontMetrics().horizontalAdvance("[10000]") <= width
-        samples = range(100_001)
+        overlay.setData(list(range(100_001)))
         window.trace_updated.emit()
         qtw.QApplication.processEvents()
         assert label.width() > width

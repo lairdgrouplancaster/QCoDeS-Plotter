@@ -46,7 +46,7 @@ def test_collapsed_coordinates_fail_before_publishing_averaged_cells(
 @pytest.mark.parametrize("force_sql", [False, True])
 @pytest.mark.parametrize("duplicate", [False, True])
 def test_large_representable_and_truly_duplicate_coordinates_remain_supported(tmp_path, force_sql, duplicate):
-    coordinates = np.array([2**53, 2**53 if duplicate else 2**53 + 4, 2**53 + 8])
+    coordinates = np.array([2**53, 2**53 if duplicate else 2**53 + 8, 2**53 + 16])
     with coordinate_dataset(tmp_path, coordinates=coordinates) as dataset:
         worker = coordinate_worker(dataset, force_sql_heatmap=force_sql)
         assert run_coordinate_worker(worker) == ([True], [])
@@ -184,3 +184,12 @@ def test_scalar_heatmaps_check_coordinates_before_sql_reduction(
         elif dataset is not None:
             dataset.conn.close()
         assert database_state(path) == protected
+
+
+@pytest.mark.parametrize("force_sql", [False, True])
+def test_two_tick_centres_report_insufficient_render_precision(tmp_path, force_sql):
+    with coordinate_dataset(tmp_path, coordinates=np.array([2**53, 2**53 + 4, 2**53 + 8])) as dataset:
+        worker = coordinate_worker(dataset, force_sql_heatmap=force_sql)
+        finished, errors = run_coordinate_worker(worker)
+        assert finished == [False] and len(errors) == 1
+        assert "display precision" in str(errors[0])

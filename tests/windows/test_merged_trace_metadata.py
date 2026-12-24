@@ -66,14 +66,15 @@ def test_completed_merged_operations_publish_samples_and_metadata(
         assert host._trace_styles[key].y_axis == y_axis
 
 
-def test_shared_axis_keeps_first_trace_metadata_and_uses_current_assignment(merged_plots):
+def test_shared_axis_identifies_unlike_units_and_uses_current_assignment(merged_plots):
     window, (host, source, other), x, y = merged_plots
     source_key, source_line = merge(window, host, source)
     other_key, other_line = merge(window, host, other)
     operation_option(other, "dy/dx").input.setChecked(True)
     assert apply_operations(other)[1:] == ([True], [])
     assert_samples(other_line, x, np.gradient(y, x))
-    assert_axis(host, "right", "Signal", "nA")
+    mixed = "Signal (nA), d(Signal)/d(Gate voltage) (nA/V)"
+    assert_axis(host, "right", mixed, "")
 
     # Move the first trace after merging: publication follows its current side.
     host._set_trace_y_axis(source_key, "left")
@@ -81,13 +82,13 @@ def test_shared_axis_keeps_first_trace_metadata_and_uses_current_assignment(merg
     operation_option(source, "dy/dx").input.setChecked(True)
     assert apply_operations(source)[1:] == ([True], [])
     assert_samples(source_line, x, np.gradient(y, x))
-    assert_axis(host, "left", "Signal", "nA")  # main trace still supplies label
+    assert_axis(host, "left", mixed, "")
     host._set_trace_y_axis(source_key, "right")
     assert_axis(host, "right", "d(Signal)/d(Gate voltage)", "nA/V")
     operation_option(other, "dy/dx").input.setChecked(False)
     assert apply_operations(other)[1:] == ([True], [])
     assert_samples(other_line, x, y)
-    assert_axis(host, "right", "d(Signal)/d(Gate voltage)", "nA/V")
+    assert_axis(host, "right", "d(Signal)/d(Gate voltage) (nA/V), Signal (nA)", "")
     host.remove_line(source.label, trace_key=source_key)
     assert_axis(host, "right", "Signal", "nA")
     assert other_key in host.lines

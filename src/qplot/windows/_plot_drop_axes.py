@@ -6,6 +6,7 @@ from typing import Any
 from PyQt6 import QtWidgets as qtw
 
 from ._config_persistence import persist_config_value
+from ._native_averaging import visible_trace
 from ._plot_axes import X_SIDES, Y_SIDES
 from ._plot_transform_labels import native_axis_quantities
 from ._window_controls import CONFIRM_INCOMPATIBLE_AXES_KEY
@@ -39,7 +40,7 @@ def window_display_unit(window: Any) -> str | None:
 
 
 def heatmap_colour_source(target: Any) -> Any:
-    """Line plots use the first heatmap for both the label and unit comparisons."""
+    """Line plots use the first heatmap as the reference for unit comparisons."""
     if getattr(target, "operation_kind", None) != "plot1d":
         return target
     first = next(iter(target.__dict__.get("heatmaps", {}).values()), None)
@@ -107,15 +108,17 @@ def dataset_axis_entries(target: Any, kind: str, key: Any):
                 yield side, _axis_identity(source, source_axis, parameter), parameter
 
 
-def plot_axis_entries(target: Any):
+def plot_axis_entries(target: Any, *, visible_only: bool = False):
     """Yield each dataset's physical axis, identity and displayed metadata."""
     def line_entries():
-        for key in target.__dict__.get("lines", {}):
-            yield from dataset_axis_entries(target, "trace", key)
+        for key, line in target.__dict__.get("lines", {}).items():
+            if not visible_only or visible_trace(line):
+                yield from dataset_axis_entries(target, "trace", key)
 
     def heatmap_entries():
-        for key in target.__dict__.get("heatmaps", {}):
-            yield from dataset_axis_entries(target, "heatmap", key)
+        for key, layer in target.__dict__.get("heatmaps", {}).items():
+            if not visible_only or target.heatmap_contributes(layer):
+                yield from dataset_axis_entries(target, "heatmap", key)
 
     # Follow the same renderer priority and registry order as the axis labels.
     generators = (line_entries, heatmap_entries) if target.operation_kind == "plot1d" else (
@@ -155,7 +158,8 @@ def dataset_axis_warning_details(target: Any, kind: str, key: Any) -> tuple[Axis
     if kind == "heatmap":
         source = target.plot_source(kind, key)
         parameter = getattr(source, "display_param", None) or source.param
-        plot_parameter = target._colorbar_display_parameter()
+        reference_map = heatmap_colour_source(target)
+        plot_parameter = getattr(reference_map, "display_param", None) or reference_map.param
         if heatmap_colour_unit_error(*heatmap_colour_units(target, source)):
             reasons.append(AxisWarning(
                 "colour_scale",

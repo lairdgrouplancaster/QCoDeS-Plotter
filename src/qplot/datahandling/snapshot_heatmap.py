@@ -9,6 +9,7 @@ import numpy as np
 
 from qplot.diagnostics import log_exception
 from qplot.tools import preview_gridding
+from qplot.tools.heatmap_geometry import spatial_axis_bins
 from qplot.tools.preview_gridding import PreviewGrid, Shape
 from qplot.tools.preview_raster import (
     ASCENDING,
@@ -23,10 +24,12 @@ from ._sqlite_identifiers import quote_identifier_text
 from .heatmap_reduction import (
     GroupedQueryUnavailable,
     can_plan_snapshot_axes,
+    finite_numeric,
     grouped_means,
+    located_rows,
     planned_group,
     snapshot_planned_axes,
-    spatial_group,
+    snapshot_spatial_group,
 )
 
 # Other operational errors, including interrupted reads, must propagate.
@@ -116,14 +119,6 @@ def _counter_origin(low, high) -> int | None:
     return None
 
 
-def _preview_axis_group(column, low, high, count, bins):
-    if _counter_origin(low, high) is not None and low != high and bins > 1:
-        _, expression, bindings = spatial_group(f"({column} - ?)", 0., float(high - low), count, bins)
-        return expression, (low, *bindings)
-    _, expression, bindings = spatial_group(column, float(low), float(high), count, bins)
-    return expression, bindings
-
-
 def _spatial_plan(
     cursor: sqlite3.Cursor, table_name: str, parameter: str, *,
     x_axis: str, y_axis: str, grid_shape: Shape | None, size: int, check_cancelled: Callable[[], None],
@@ -131,13 +126,10 @@ def _spatial_plan(
 ) -> _SpatialPlan | None:
     table = quote_identifier_text(table_name)
     x, y, z = map(quote_identifier_text, (x_axis, y_axis, parameter))
-    limit = float(np.finfo(float).max)
     # Rows with finite setpoints define the axes and sweep direction, so a row
     # whose readings are all missing keeps its place; means need a reading.
-    located = " AND ".join(f"{name} BETWEEN {-limit} AND {limit}" for name in (x, y))
-    if require_signal:
-        located += f" AND {z} IS NOT NULL"
-    valid = f"{located} AND {z} BETWEEN {-limit} AND {limit}"
+    located = located_rows(x, y, z if require_signal else None)
+    valid = f"{located} AND {finite_numeric(z)}"
     cursor.execute(
         f"SELECT MIN({x}), MAX({x}), COUNT(DISTINCT {x}), "
         f"MIN({y}), MAX({y}), COUNT(DISTINCT {y}), COUNT(*) FROM {table} WHERE {located}"
@@ -205,7 +197,12 @@ def _spatial_plan(
             # except the last is the inclusive upper bound of its own cell.
             expression = planned_group(coordinates[index], axis[:-1])
         if expression is None:
-            return (*_preview_axis_group(column, low, high, count, bins), None)
+            origin = _counter_origin(low, high)
+            if origin is not None:
+                column = f"({column} - ({origin:d}))"
+                low, high = 0, high - origin
+            spatial = spatial_axis_bins(low, high, count, bins, check_cancelled=check_cancelled)
+            return (*snapshot_spatial_group(cursor.connection, index, column, spatial), None)
         if count > bins:
             # Reduce whole setpoints to pixels, never split a jitter cluster.
             sql, bindings = expression

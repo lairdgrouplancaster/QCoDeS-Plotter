@@ -4,8 +4,9 @@ Rendering, display-range checks and PyQtGraph hooks stay in
 ``windows._native_transforms``; these helpers operate on recorded samples.
 """
 
+from dataclasses import dataclass
 from fractions import Fraction
-from math import lcm
+from math import lcm, pi, sqrt
 
 import numpy as np
 
@@ -367,11 +368,53 @@ def _resample_fft_samples(coordinates, samples, recorded_coordinates, *, cancell
     return result
 
 
+def _requires_resampling(
+    x: np.ndarray, dx: np.ndarray, spacing: float, recorded: np.ndarray, *, cancelled_callback=None,
+) -> bool:
+    """Test local support and displacement from the grid used for frequency labels."""
+    # Budget round-off in rebasing, forming the span and spacing, and
+    # multiplying by the index. Cap this in sample units: a shift of d
+    # samples means at most pi*d radians up to Nyquist. The loss of the
+    # in-phase component, 1 - cos(pi*d), is then at most half an epsilon.
+    eps = np.finfo(float).eps
+    roundoff = 4 * eps * (len(x) - 1)
+    tolerance = min(roundoff, sqrt(eps) / pi)
+    unsupported = (
+        "FFT requires consistent sampling. Each interval must be more than half "
+        "and less than one and a half times the mean spacing. Check for gaps or clusters."
+    )
+    resample = False
+    with np.errstate(over="ignore", under="ignore"):
+        for start in range(0, len(dx), 65_536):
+            _check_cancelled(cancelled_callback)
+            stop = min(start + 65_536, len(dx))
+            deviation = np.abs(dx[start:stop] / spacing - 1.)
+            # Each interval must be closer to one nominal step than to
+            # zero or two. At a half-step boundary, compare the actual
+            # recorded coordinates exactly instead of rounding a tie.
+            if np.any(deviation > .5 + roundoff):
+                raise _FFTCoordinatesError(unsupported)
+            borderline = np.flatnonzero(deviation >= .5 - roundoff)
+            if borderline.size:
+                step = (sample_fraction(recorded[-1]) - sample_fraction(recorded[0])) / (len(x) - 1)
+                for index in _checked_items(start + borderline, cancelled_callback):
+                    interval = sample_fraction(recorded[index + 1]) - sample_fraction(recorded[index])
+                    if 2 * abs(interval - step) >= step:
+                        raise _FFTCoordinatesError(unsupported)
+            if not resample:
+                targets = np.arange(start + 1, stop + 1) * spacing
+                offsets = (x[start + 1:stop + 1] - x[0] - targets) / spacing
+                resample = bool(np.any(deviation > tolerance) or np.any(np.abs(offsets) > tolerance))
+    return resample
+
+
 def _prepare_fft_coordinates(
-    x: np.ndarray, *, cancelled_callback=None,
-) -> tuple[np.ndarray, np.ndarray, float, bool]:
-    """Return increasing interpolation coordinates and the frequency step."""
+    x: np.ndarray, y: np.ndarray | None = None, *, cancelled_callback=None,
+) -> tuple[np.ndarray, float, bool, bool]:
+    """Validate a trace and determine its physical frequency grid and sampling."""
     message = "FFT requires finite, strictly monotonic coordinates with a nonzero span."
+    if y is not None and (y.shape != x.shape or not np.all(numeric_isfinite(y))):
+        raise _FFTCoordinatesError("FFT requires finite readings paired with every coordinate.")
     if x.dtype.kind == "b":
         x = x.astype(np.uint8)
     elif x.dtype.kind == "f" and x.dtype.itemsize < 8:
@@ -384,12 +427,13 @@ def _prepare_fft_coordinates(
         raise _FFTCoordinatesError(message)
     # Retain PyQtGraph's supported one-sample DC spectrum.
     if len(x) == 1:
-        return x, dx, 1., False
+        return x, 1., False, False
     reverse = bool(np.all(dx < 0))
     if reverse:
         x, dx = x[::-1], -dx[::-1]
     elif not np.all(dx > 0):
         raise _FFTCoordinatesError(message)
+    recorded = x
     coordinate_scale = 1.
     if x.dtype.kind in "iuO":
         # Rebase before float conversion to retain nearby steps above 2**53
@@ -446,9 +490,6 @@ def _prepare_fft_coordinates(
         dx = np.diff(x)
     with np.errstate(over="ignore", invalid="ignore"):
         spacing = float(x[-1] - x[0]) / (len(x) - 1)
-    # The recorded coordinates were strictly monotonic above. Their float
-    # projection can merge a narrow interval; exact resampling below retains
-    # its original endpoints instead of rejecting the acquired sweep.
     if not (np.isfinite(spacing) and spacing > 0 and np.all(np.diff(x) >= 0)):
         raise _FFTCoordinatesError(message)
     period = spacing * len(x)
@@ -459,15 +500,16 @@ def _prepare_fft_coordinates(
     if (not np.isfinite(frequency_step) or frequency_step <= 0
             or not np.isfinite(frequency_step * (len(x) // 2))):
         raise _FFTCoordinatesError("FFT requires finite, representable frequencies.")
-    return x, dx, frequency_step, reverse
+    resampled = _requires_resampling(x, dx, spacing, recorded, cancelled_callback=cancelled_callback)
+    return x, frequency_step, reverse, resampled
 
 
-def native_fft_coordinate_error(x: np.ndarray | None) -> str | None:
+def native_fft_coordinate_error(x: np.ndarray | None, y: np.ndarray | None = None) -> str | None:
     """Validate populated traces; pending or empty curves have no spectrum."""
     if x is None or len(x) == 0:
         return None
     try:
-        _prepare_fft_coordinates(x)
+        _prepare_fft_coordinates(x, y)
     except _FFTCoordinatesError as error:
         return str(error)
     return None
@@ -511,14 +553,31 @@ def _resample_wide_integers(x, y, anchor, *, cancelled_callback=None):
     return result, total / count
 
 
+@dataclass(frozen=True)
+class NativeSpectrum:
+    frequencies: np.ndarray
+    magnitudes: np.ndarray
+    resampled: bool
+
+
 def native_fourier_transform(
     x: np.ndarray, y: np.ndarray, *, subtract_mean=False, cancelled_callback=None,
-):
-    """Return the full normalized spectrum in physical frequency coordinates."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the pair of physical columns for transformed data consumers."""
+    spectrum = native_spectrum(x, y, subtract_mean=subtract_mean, cancelled_callback=cancelled_callback)
+    return spectrum.frequencies, spectrum.magnitudes
+
+
+def native_spectrum(
+    x: np.ndarray, y: np.ndarray, *, subtract_mean=False, cancelled_callback=None,
+) -> NativeSpectrum:
+    """Return the full normalised spectrum with the sampling decision used."""
     recorded_coordinates = x
     _check_cancelled(cancelled_callback)
-    x, dx, frequency_step, reverse = _prepare_fft_coordinates(x, cancelled_callback=cancelled_callback)
-    resampled = len(x) > 1 and np.any(np.abs(dx - dx[0]) > abs(dx[0]) / 1000)
+    x, frequency_step, reverse, resampled = _prepare_fft_coordinates(
+        x, y, cancelled_callback=cancelled_callback,
+    )
+    _check_cancelled(cancelled_callback)
     exact_objects = False
     if y.dtype.kind == "O":
         numeric: np.ndarray = y.astype(np.float64)
@@ -540,7 +599,7 @@ def native_fourier_transform(
     if len(x) == 1:
         # abs(minimum signed integer) wraps in the recorded dtype.
         # The FFT spectrum uses floating magnitudes, including its DC bin.
-        return np.array([0.]), np.abs(y.astype(np.float64))
+        return NativeSpectrum(np.array([0.]), np.abs(y.astype(np.float64)), False)
     if reverse:
         y = y[::-1]
         recorded_coordinates = recorded_coordinates[::-1]
@@ -601,9 +660,9 @@ def native_fourier_transform(
             y = y - anchor
     if acquired_mean is not None:
         dc_offset = (float_anchor or Fraction()) - acquired_mean
-    # Match PyQtGraph's uniformity tolerance and normalized real FFT.
     resampled_mean = None
     if resampled:
+        _check_cancelled(cancelled_callback)
         if (recorded_samples.dtype.kind in "iu" or exact_objects) and np.max(np.abs(y)) >= 2**53:
             y, resampled_mean = _resample_wide_integers(
                 recorded_coordinates, recorded_samples, resampling_anchor,
@@ -617,8 +676,7 @@ def native_fourier_transform(
             else:
                 # Resampling changes the centered mean. Restore its sign
                 # and the exact anchor before rounding the resulting DC.
-                centered_mean = sum((Fraction(float(value))
-                                     for value in _checked_items(y, cancelled_callback)), Fraction()) / len(y)
+                centered_mean = exact_finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
                 float_dc = float(float_anchor + centered_mean)
     _check_cancelled(cancelled_callback)
     magnitudes = np.abs(_normalized_real_fft(y))
@@ -638,4 +696,4 @@ def native_fourier_transform(
     elif float_dc is not None:
         magnitudes[0] = abs(float_dc)
     frequencies = np.arange(len(magnitudes), dtype=float) * frequency_step
-    return frequencies, magnitudes
+    return NativeSpectrum(frequencies, magnitudes, resampled)

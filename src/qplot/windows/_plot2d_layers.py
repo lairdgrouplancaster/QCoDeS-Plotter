@@ -19,7 +19,6 @@ from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
 from qplot.tools.heatmap_geometry import (
-    DEFAULT_SINGLETON_SPANS,
     HeatmapGeometry,
     canonicalize_heatmap_data,
 )
@@ -327,21 +326,18 @@ class HeatmapLayer:
             if axis_order == ("y", "x"):
                 data_grid = data_grid.transpose()
             source_geometry = getattr(self.from_win, "heatmap_geometry", None)
-            x_span, y_span = DEFAULT_SINGLETON_SPANS
             if isinstance(source_geometry, HeatmapGeometry):
-                if np.size(x_data) == 1:
-                    x_span = getattr(source_geometry, source_x_axis).span
-                if np.size(y_data) == 1:
-                    y_span = getattr(source_geometry, source_y_axis).span
-            x_data, y_data, data_grid = canonicalize_heatmap_data(
-                x_data,
-                y_data,
-                data_grid,
-                singleton_spans=(x_span, y_span),
-            )
-            geometry = HeatmapGeometry.from_centres(
-                x_data, y_data, x_singleton_span=x_span, y_singleton_span=y_span,
-            )
+                # Reuse the accepted immutable axes, including spatial
+                # thresholds that cannot be recovered from rounded centres.
+                geometry = HeatmapGeometry(
+                    getattr(source_geometry, source_x_axis), getattr(source_geometry, source_y_axis),
+                )
+                if (data_grid.shape != geometry.shape or not np.array_equal(x_data, geometry.x.centres)
+                        or not np.array_equal(y_data, geometry.y.centres)):
+                    raise ValueError("The layer coordinates do not match the source geometry.")
+            else:
+                x_data, y_data, data_grid = canonicalize_heatmap_data(x_data, y_data, data_grid)
+                geometry = HeatmapGeometry.from_centres(x_data, y_data)
         except (KeyError, TypeError, ValueError):
             self._clear_data()
             if sync_colorbar:
@@ -738,6 +734,11 @@ class Plot2DLayerMixin(PlotHost):
         if layer is self:
             return float(self.__dict__.get("_primary_heatmap_opacity", 1.0))
         return float(getattr(layer, "opacity", DEFAULT_OVERLAY_OPACITY))
+
+    def heatmap_contributes(self, layer: Any) -> bool:
+        """A shared source, colour and annotation decision for a drawn map."""
+        return (self._heatmap_is_visible(layer) and self._heatmap_opacity(layer) > 0
+                and (layer is self or (layer.geometry is not None and not layer.compatibility_error)))
 
     def _set_layer_visibility(self, layer: Any, visible: bool) -> None:
         changed = self._heatmap_is_visible(layer) != bool(visible)
@@ -1209,10 +1210,10 @@ class Plot2DLayerMixin(PlotHost):
         visible_only, _ = self._colour_fit_options()
         overlays = (layer for layer in self.__dict__.get("heatmaps", {}).values() if layer is not self)
         for layer in (self, *overlays):
-            if not self._heatmap_is_visible(layer):
+            if not self.heatmap_contributes(layer):
                 continue
             data = self.__dict__.get("dataGrid") if layer is self else getattr(layer, "data_grid", None)
-            if data is None or (layer is not self and getattr(layer, "geometry", None) is None):
+            if data is None:
                 continue
             values = np.asarray(data)
             if visible_only:

@@ -33,6 +33,7 @@ from qplot.datahandling.readonly import (
     replacement_wal_is_quarantined,
     set_qcodes_database_location,
 )
+from qplot.datahandling.run_metadata import logical_point_count
 from qplot.datahandling.trusted_live_service import (
     SNAPSHOT_FALLBACK_MODE,
     TRUSTED_LIVE_MODE,
@@ -2353,30 +2354,17 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             if self._selection_source(row) is None:
                 self.restore_current_selected_run_view()
                 return
-            self._show_selected_run_status(row.run_id, self._run_point_count(row.metadata))
+            self._show_selected_run_status(row.run_id, logical_point_count(row.metadata))
 
         if not row.current(self.run_selection) or (source is not None and self._selection_source(row) is None):
             self.restore_current_selected_run_view()
-
-    @staticmethod
-    def _run_point_count(metadata):
-        for key in ("result_count", "setpoint_count", "expected_results"):
-            value = metadata.get(key)
-            if value is None:
-                continue
-            try:
-                return int(value)
-            except (TypeError, ValueError):
-                continue
-        return None
-
 
     def _show_selected_run_status(self, run_id, point_count):
         if point_count is None:
             self.show_status(f"Selected run {run_id}.", 5000)
         else:
             self.show_status(
-                f"Selected run {run_id} with {int(point_count):,} points.",
+                f"Selected run {run_id} with {point_count:,} {'point' if point_count == 1 else 'points'}.",
                 5000,
             )
 

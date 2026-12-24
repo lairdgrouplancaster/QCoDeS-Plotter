@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from itertools import count
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -12,12 +13,28 @@ from ._subplots.subplot2d import sweeper
 _SweepAxis = Literal["x", "y"]
 
 
+@dataclass(frozen=True)
+class _CutPoint:
+    """The displayed setpoint names and physical centres under the pointer."""
+
+    x: tuple[str, float]
+    y: tuple[str, float]
+
+
+@dataclass(frozen=True)
+class _CutMenu:
+    """An open menu without a target must never fall back to a later hover."""
+
+    point: _CutPoint | None
+
+
 if TYPE_CHECKING:
     from qplot.tools.heatmap_geometry import HeatmapGeometry
 
     class _Plot2DSweepBase(PlotHost, qtw.QMainWindow):
         _dataset_key: Any
         active_sweep_line_id: int | None
+        axis_param: dict[str, Any]
         axis_options: dict[str, str]
         close_sweeps_requested: Any
         dataGrid: npt.NDArray[Any]
@@ -39,6 +56,9 @@ if TYPE_CHECKING:
         def _required_heatmap_geometry(self) -> HeatmapGeometry: ...
 
         def _reset_heatmap_hover(self) -> None: ...
+
+        @property
+        def overlay_source_ready(self) -> bool: ...
 else:
     class _Plot2DSweepBase(PlotHost):
         pass
@@ -49,6 +69,61 @@ _SWEEP_ID_COUNTER = count()
 
 class Plot2DSweepMixin(_Plot2DSweepBase):
     """Sweep and cut interactions for 2D heatmap plot windows."""
+
+    z_index: list[int] | None = None
+    _cut_menu: _CutMenu | None = None
+
+    def _bind_cut_menu(self, menu: qtw.QMenu) -> None:
+        # Qt hides the popup before triggering the selected action.
+        clear = QtCore.QTimer(self)
+        clear.setSingleShot(True)
+        clear.setInterval(0)
+
+        def capture() -> None:
+            clear.stop()
+            self._cut_menu = _CutMenu(self._cut_point())
+
+        def release() -> None:
+            self._cut_menu = None
+
+        clear.timeout.connect(release)
+        menu.aboutToShow.connect(capture)
+        menu.aboutToHide.connect(clear.start)
+
+    def _cut_point(self, *, default_centre: bool = False) -> _CutPoint | None:
+        geometry = self._heatmap_geometry()
+        if geometry is None or not self.overlay_source_ready:
+            return None
+        if self.z_index is not None:
+            i, j = self.z_index
+        elif default_centre:
+            i, j = geometry.x.count // 2, geometry.y.count // 2
+        else:
+            return None
+        if not (0 <= i < geometry.x.count and 0 <= j < geometry.y.count):
+            return None
+        return _CutPoint(
+            (self.axis_param["x"].name, geometry.x.centre(i)),
+            (self.axis_param["y"].name, geometry.y.centre(j)),
+        )
+
+    def _resolve_cut(self, side: str, *, default_centre: bool = False) -> tuple[_SweepAxis, int] | None:
+        """Resolve the fixed coordinate on the current grid, even after an axis swap."""
+        point = self._cut_menu.point if self._cut_menu else self._cut_point(default_centre=default_centre)
+        if point is None:
+            return None
+        if side not in ("h", "v"):
+            raise KeyError(f"Invalid sweep side, {side=}, must be 'v' or 'h'.")
+        fixed, sweep = (point.y, point.x) if side == "h" else (point.x, point.y)
+        geometry = self._heatmap_geometry()
+        if geometry is not None and self.overlay_source_ready:
+            for role, other, axis in (("x", "y", geometry.x), ("y", "x", geometry.y)):
+                if self.axis_param[role].name == fixed[0] and self.axis_param[other].name == sweep[0]:
+                    index = axis.index_at(fixed[1])
+                    if index is not None and axis.centre(index) == fixed[1]:
+                        return ("x" if role == "x" else "y"), index
+        self.show_status("The selected cut coordinate is no longer displayed. Select a new point.")
+        return None
 
     def _init_cut_keyboard_shortcuts(self) -> None:
         for command, backwards in (
@@ -109,33 +184,13 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
             Invalid side parameter.
 
         """
-        # Quit out if not on heatmap
-        z_index = self.__dict__.get("_context_cut_index", self.__dict__.get("z_index"))
-        if not isinstance(z_index, list):
+        selected = self._resolve_cut(side)
+        if selected is None:
             return
-        
-        # Fetch axes names
-        axes = self.axis_options
-        
-        # Get fixed and sweep parameter
-        if side == "v":
-            fixed_var = axes["x"]
-            sweep_var = axes["y"]
-            fixed_index = z_index[0]
-            fixed_axis: _SweepAxis = "x"
-        elif side == "h":
-            fixed_var = axes["y"]
-            sweep_var = axes["x"]
-            fixed_index = z_index[1]
-            fixed_axis = "y"
-        else:
-            raise KeyError(f"Invalid sweep side, {side=}, must be 'v' or 'h'.")
-
-        fixed_value = float(fixed_index)
-        geometry_getter = getattr(self, "_heatmap_geometry", None)
-        if callable(geometry_getter) and geometry_getter() is not None:
-            fixed_value = self.sweep_pixel_centre(fixed_axis, fixed_index)
-            
+        fixed_axis, fixed_index = selected
+        fixed_var = self.axis_param[fixed_axis].name
+        sweep_var = self.axis_param["y" if fixed_axis == "x" else "x"].name
+        fixed_value = self.sweep_pixel_centre(fixed_axis, fixed_index)
         sweep_id = self._reserve_sweep_id()
 
         # Emit to Main window to open new window

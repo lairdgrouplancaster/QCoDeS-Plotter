@@ -1,7 +1,7 @@
 from collections.abc import Callable, Mapping
 from math import gcd, isfinite
 from os import path
-from typing import TYPE_CHECKING, cast, final
+from typing import TYPE_CHECKING, Any, cast, final
 
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui
@@ -561,24 +561,44 @@ class plotWidget(
             viewport.setAcceptDrops(False)
 
 
+    def _restore_line_display(self, line: pg.PlotDataItem, *, has_data: bool) -> None:
+        # Unpublished samples must not reach trace consumers. The local
+        # generated average normally follows the suppressed change signal.
+        with blocked_signals(line):
+            if has_data:
+                line.setData(**self.axis_data)
+                self._restore_display_labels()
+            else:
+                line.setData([], [])
+        self.plot.recomputeAverages()
+
+
     def _set_param_axis_label(self, axis, param):
         self.plot.setLabel(axis=axis, text=param.label, units=param.unit)
 
+
+    def _trace_axis_parameter(self, trace: Any, display_axis: str) -> Any:
+        """A standalone curve such as a cut uses its published window axes."""
+        return native_axis_quantities(
+            self.axis_param["x"], self.axis_param["y"], trace.opts,
+        )[display_axis]
 
     def _set_param_axis_labels(self):
         parameters = self.axis_param
         line = self.__dict__.get("line")
         if line is not None:
-            parameters = native_axis_quantities(
-                parameters["x"], parameters["y"], line.opts,
-            )
+            parameters = {axis: self._trace_axis_parameter(line, axis) for axis in ("x", "y")}
         self._set_param_axis_label("bottom", parameters["x"])
         self._set_param_axis_label("left", parameters["y"])
 
     def _init_native_transform_labels(self):
         """Coordinate line transforms before any native curve update runs."""
         control_tips = {
-            "fftCheck": "Display the Fourier spectrum of each trace against frequency.",
+            "fftCheck": (
+                "Display |FFT| divided by the sample count against frequency. "
+                "Uneven spacing uses linear resampling, which can attenuate peaks "
+                "and introduce artefacts, especially near Nyquist. Large gaps or clusters prevent FFT."
+            ),
             "derivativeCheck": "Display the derivative of each trace with respect to its X coordinate.",
             "phasemapCheck": "Plot the derivative of each trace against its Y value.",
             "subtractMeanCheck": "Subtract each trace's mean value before displaying it.",
@@ -611,9 +631,6 @@ class plotWidget(
         self._qplot_native_transform_update = False
         for name, slot in native_slots.items():
             control = getattr(self.plot.ctrl, name)
-            if self.__dict__.get("line") is None:
-                control.toggled.connect(self._native_transform_labels_changed)
-                continue
             # PlotItem connected these first. A later label/validation slot is
             # too late: its native setters synchronously rebuild curve data.
             control.toggled.disconnect(slot)
@@ -650,6 +667,9 @@ class plotWidget(
             self.plot.recomputeAverages()
         finally:
             self._qplot_native_transform_update = False
+        if "pos_labels" in self.__dict__:
+            self._clear_cursor_hover()
+            self._retire_cursor_values()
         self._native_transform_labels_changed()
         if error:
             self._qplot_native_fft_error_text = error
@@ -684,7 +704,7 @@ class plotWidget(
     def _native_fft_validation_error(self):
         for line in tuple(self.plot.items):
             if is_native_source_curve(line):
-                error = native_fft_coordinate_error(line.getOriginalDataset()[0])
+                error = native_fft_coordinate_error(*line.getOriginalDataset())
                 if error:
                     return error
         return None
@@ -701,6 +721,7 @@ class plotWidget(
             return
         if {"x", "y"}.issubset(self.__dict__.get("axis_param", {})):
             self._set_param_axis_labels()
+            self._update_coordinate_context()
         if (self._qplot_native_fft_error_text
                 and self._native_fft_validation_error()):
             # A worker's load-status message may follow the initial rollback
@@ -1799,6 +1820,12 @@ class plotWidget(
             self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
 
 
+    def heatmap_scene_sample(
+        self, view: pg.ViewBox, point: QtCore.QPointF,
+    ) -> tuple[int, int, float, float, float | complex] | None:
+        """Only plots with a primary heatmap supply a cell under the cursor."""
+        return None
+
     @QtCore.pyqtSlot(object)
     def mouseMoved(self, pos):
         """
@@ -1874,12 +1901,7 @@ class plotWidget(
             self.pos_labels["z"].show()
         # For 2d plots.
         if self.pos_labels.get("z", 0):
-            sample_at = getattr(self, "heatmap_sample_at", None)
-            sample = (
-                sample_at(mousePoint.x(), mousePoint.y())
-                if callable(sample_at)
-                else None
-                )
+            sample = self.heatmap_scene_sample(coordinate_viewbox, pos)
             if sample is not None:
                 self._highlight_cursor_heatmap()
                 i, j, x, y, z = sample

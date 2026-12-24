@@ -84,7 +84,7 @@ def test_extended_coordinate_grid_stencils_keep_axes_and_missingness(axis):
     actual = differentiate(axis, dict(**axes, z=grid))["z"]
     actual = actual if axis == "x" else actual.T
     expected = 1 / float(np.finfo(np.longdouble).eps)
-    np.testing.assert_array_equal(actual[0], [np.nan, expected, np.nan])
+    np.testing.assert_array_equal(actual[0], [np.nan] * 3)
     np.testing.assert_array_equal(actual[1], [2 * expected] * 3)
     np.testing.assert_array_equal(grid, samples if axis == "x" else samples.T)
 

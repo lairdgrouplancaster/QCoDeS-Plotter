@@ -131,3 +131,12 @@ def test_real_qcodes_extreme_range_heatmap_matches_scaled_colors(tmp_path, monke
     assert actual == expected, 'Finite acquired cells must retain scale-invariant Qt colors.'
     assert not observed
     assert _artifact_state(path) == protected
+
+
+def test_sparkline_leaves_recorded_gap_blank(qapplication):
+    x = np.arange(11.)
+    y = np.where((x >= 3) & (x <= 7), np.nan, x)
+    gap = render_sparkline_preview(x, y, size=200)
+    sparse = render_sparkline_preview(x[np.isfinite(y)], y[np.isfinite(y)], size=200)
+    assert gap.pixelColor(100, 100) == gap.pixelColor(0, 0)
+    assert sparse.pixelColor(100, 100) != gap.pixelColor(100, 100)

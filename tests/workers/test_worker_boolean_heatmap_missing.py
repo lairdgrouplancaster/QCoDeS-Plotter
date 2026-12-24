@@ -146,6 +146,7 @@ def test_boolean_missing_heatmap_from_public_qcodes(
                 reference = np.gradient(
                     expected_grid, cached.axis_data[axis], axis=axis_number,
                 )
+                reference[~np.isfinite(expected_grid)] = np.nan
                 np.testing.assert_array_equal(derivative.dataGrid, reference)
             centered = loader(
                 dataset.cache, specs["signal"], specs, axes, read_data=False,

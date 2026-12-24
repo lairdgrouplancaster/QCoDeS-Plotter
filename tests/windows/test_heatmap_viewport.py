@@ -200,11 +200,11 @@ def test_reset_retires_staged_publication_and_queued_callback(viewport):
     assert controller.accepted == HeatmapViewportState()
 
 
-def test_range_clamping_full_view_and_existing_tolerance():
+def test_range_clamping_full_view_and_query_identity():
     assert AxisRanges((-2., 4.), (3., 22.)).visible_within(FULL) == AxisRanges((0., 4.), (3., 20.))
     assert FULL.visible_within(FULL) is None
     assert AxisRanges((20., 30.), (0., 10.)).visible_within(FULL) is None
-    assert ZOOM.matches(AxisRanges((2.001, 4.), (3., 7.)))
+    assert not ZOOM.matches(AxisRanges((2.001, 4.), (3., 7.)))
     assert not ZOOM.matches(NEXT)
 
 
@@ -212,3 +212,11 @@ def test_range_clamping_full_view_and_existing_tolerance():
                                    {"x": (0., float("inf")), "y": (0., 1.)}])
 def test_invalid_ranges_are_rejected(ranges):
     assert AxisRanges.normalise(ranges) is None
+
+
+@pytest.mark.parametrize("unit", [1., 1e-15])
+def test_disjoint_pans_are_distinct_in_any_unit(unit):
+    def crop(column):
+        return AxisRanges(((column - .35) * unit, (column + .35) * unit), (.9, 4.2))
+
+    assert not crop(2).matches(crop(5))

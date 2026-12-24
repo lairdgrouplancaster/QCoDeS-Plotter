@@ -1570,7 +1570,7 @@ class RunListTooltipTestCase(unittest.TestCase):
                 ),
                 1,
             )
-            self.assertEqual(items["unfinished-guid"].text(setpoints_col), "10")
+            self.assertEqual(items["unfinished-guid"].text(setpoints_col), "1 acquired / 10 planned")
             self.assertEqual(
                 items["unfinished-guid"].text(status_col), "Running (10.0%)"
             )
@@ -2423,3 +2423,17 @@ class RunListTooltipTestCase(unittest.TestCase):
             self.assertTrue(run_list.isSortingEnabled())
         finally:
             treeWidgets.isfile = old_isfile
+
+
+def test_planned_trace_shows_count_even_when_shape_duplicates_plan():
+    for acquired in (0, 3, 13):
+        metadata = dict(setpoint_shape=[4], setpoint_count=4, setpoint_shape_source="planned",
+                        read_setpoint_count=acquired)
+        assert treeWidgets.format_point_count(metadata) == f"{acquired} acquired / 4 planned"
+
+
+def test_unverified_plan_is_never_presented_as_the_actual_count():
+    for shape in ((4,), (2, 2)):
+        metadata = dict(setpoint_shape=shape, setpoint_count=4, setpoint_shape_source="planned",
+                        setpoint_count_source="planned", result_count=13, is_completed=True)
+        assert treeWidgets.format_point_count(metadata).endswith(" planned")

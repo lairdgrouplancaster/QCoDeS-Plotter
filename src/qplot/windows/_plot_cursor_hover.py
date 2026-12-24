@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from ._native_averaging import visible_trace
 from ._plot_axes import AXIS_BY_NAME, AxisName
 from ._plot_drop_axes import dataset_axis_warning_details
 from ._plot_host import PlotHost
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
         widget: Any
         plot: Any
         trace_updated: Any
+        pos_labels: dict[str, Any]
 
         def _axis_scale_axis_for_line(
             self, line: Any, dimension: Literal["x", "y"],
@@ -52,6 +54,8 @@ else:
 
 
 class PlotCursorHoverMixin(_PlotCursorHoverBase):
+    _cursor_hover_trace: Any = None
+
     def _init_cursor_hover(self):
         self._hover_highlight = PlotHoverHighlight(self)
         self._cursor_hover_refresh_timer = QtCore.QTimer(self)
@@ -115,7 +119,7 @@ class PlotCursorHoverMixin(_PlotCursorHoverBase):
         if not lines or scene_pos is None or not self._cursor_inside_plot(scene_pos):
             return None
         self.mouseMoved(scene_pos)
-        line = self.__dict__.get("_cursor_hover_trace")
+        line = self._cursor_hover_trace
         if line is not None:
             return next((key for key, item in lines.items() if item is line), None)
         return None
@@ -151,7 +155,7 @@ class PlotCursorHoverMixin(_PlotCursorHoverBase):
 
     def _watch_cursor_trace(self, line):
         """Track updates from an inspected secondary trace as well as the main one."""
-        previous = self.__dict__.get("_cursor_hover_trace")
+        previous = self._cursor_hover_trace
         if previous is line:
             return
         if previous is not None:
@@ -172,10 +176,28 @@ class PlotCursorHoverMixin(_PlotCursorHoverBase):
         """Refresh the readout and its emphasis when the displayed data changes."""
         pos = self.__dict__.get("_last_cursor_scene_pos")
         if pos is not None and "_hover_highlight" in self.__dict__:
+            trace = self._cursor_hover_trace
+            if trace is not None and not visible_trace(trace):
+                # Wait for a real move instead of synthesising a free
+                # coordinate in the primary axes at the old pixel.
+                self._clear_cursor_hover()
+                return
             self.mouseMoved(pos)
+
+    def _inspecting_secondary_trace(self) -> bool:
+        trace = self._cursor_hover_trace
+        return trace is not None and getattr(trace, "from_win", self) is not self
+
+    def _retire_cursor_values(self) -> None:
+        if "pos_labels" in self.__dict__:
+            for label in self.pos_labels.values():
+                label.clear()
+        self.__dict__.pop("_cursor_values", None)
 
     def _clear_cursor_hover(self):
         self.__dict__.pop("_last_cursor_scene_pos", None)
+        if self._inspecting_secondary_trace():
+            self._retire_cursor_values()
         self._clear_cursor_highlight()
         timer = self.__dict__.get("_cursor_hover_refresh_timer")
         if timer is not None:

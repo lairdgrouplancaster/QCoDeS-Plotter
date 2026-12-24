@@ -26,7 +26,8 @@ from fractions import Fraction
 import numpy as np
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
-from qplot.tools.heatmap_geometry import AxisGeometry
+from qplot.tools.heatmap_geometry import AxisGeometry, HeatmapPrecisionError
+from qplot.tools.sample_statistics import finite_mean
 
 MISSING_CELL_RGB = (230, 230, 230)
 # Matplotlib's 256-entry viridis table, as packed RGB bytes.
@@ -124,13 +125,54 @@ def display_grid(grid, size, *, x=None, y=None) -> np.ndarray:
     if grid.size == 0:
         return grid
     size = max(1, int(size))
-    for axis, centres in ((0, y), (1, x)):
-        geometry = non_uniform_axis(centres, grid.shape[axis])
-        if geometry is not None:
-            grid = _resample_by_coordinate(grid, geometry, size, axis)
-        elif grid.shape[axis] > size:
-            grid = _downsample_axis(grid, size, axis)
-    return grid
+    try:
+        rows = _pixel_spans(y, grid.shape[0], size)
+        columns = _pixel_spans(x, grid.shape[1], size)
+    except HeatmapPrecisionError:
+        # An unresolved coordinate mapping cannot be replaced by index space.
+        return np.full((1, 1), np.nan)
+    if rows is None and columns is None:
+        return grid
+    if rows is None:
+        rows = [slice(i, i + 1) for i in range(grid.shape[0])]
+    if columns is None:
+        columns = [slice(i, i + 1) for i in range(grid.shape[1])]
+    # Read each rectangular footprint directly. Combining partial means
+    # distorts sparse cells and partial sums can overflow or lose residuals
+    # before encountering the opposite sign on the second axis.
+    result = np.full((len(rows), len(columns)), np.nan)
+    finite = np.isfinite(grid)
+    for j, row in enumerate(rows):
+        for i, column in enumerate(columns):
+            cells = grid[row, column]
+            if cells.size == 1:
+                result[j, i] = cells.item()
+                continue
+            readings = cells[finite[row, column]]
+            if readings.size:
+                result[j, i] = finite_mean(readings)
+    return result
+
+
+def _pixel_spans(centres, length: int, size: int) -> list[slice] | None:
+    """Return the contiguous source interval represented by each pixel."""
+    geometry = non_uniform_axis(centres, length)
+    if geometry is None:
+        if length <= size:
+            return None
+        owner = (2 * np.arange(length) + 1) * size // (2 * length)
+        containing = None
+    else:
+        owner, containing = _pixel_mapping(geometry, size)
+    boundaries = np.searchsorted(owner, np.arange(size + 1))
+    first, last = boundaries[:-1], boundaries[1:]
+    if containing is not None:
+        # Only a footprint with no recorded centre inherits a wider cell.
+        # A recorded but invalid sample still occupies its own footprint.
+        empty = first == last
+        first = np.where(empty, containing, first)
+        last = np.where(empty, containing + 1, last)
+    return [slice(a, b) for a, b in zip(first, last, strict=True)]
 
 
 def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
@@ -146,7 +188,12 @@ def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
     if centres.ndim != 1 or centres.size != count or count < 3:
         return None
     try:
-        geometry = AxisGeometry(centres.astype(float))
+        # Unlike an interactive plot, a thumbnail needs only relative
+        # positions. Subtract a nearby origin before constructing edges.
+        coordinates = preview_values(centres)
+        geometry = AxisGeometry(relative_preview_signal(coordinates))
+    except HeatmapPrecisionError:
+        raise
     except (TypeError, ValueError):
         return None
     if geometry.is_uniform or not math.isfinite(geometry.span):
@@ -154,45 +201,14 @@ def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
     return geometry
 
 
-def _downsample_axis(grid, target_count, axis):
-    parts = np.array_split(np.arange(grid.shape[axis]), target_count)
-    return np.stack([_finite_mean(np.take(grid, part, axis=axis), axis) for part in parts], axis=axis)
-
-
-def _finite_mean(values, axis):
-    finite = np.isfinite(values)
-    count = np.sum(finite, axis=axis)
-    total = np.sum(np.where(finite, values, 0.0), axis=axis)
-    out = np.full(total.shape, np.nan)
-    np.divide(total, count, out=out, where=count > 0)
-    return out
-
-
-def _resample_by_coordinate(grid, geometry, pixels, axis):
-    """Give each of ``pixels`` equal coordinate intervals its cells' finite mean.
-
-    Cells span midway to their neighbours, as in the plot. A pixel holding
-    one or more cell centres averages them; a pixel inside a wider cell
-    takes that cell's value.
-    """
+def _pixel_mapping(geometry, pixels):
     centres = np.asarray(geometry.centres)
     edges = np.asarray(geometry.edges)
     low, span = edges[0], geometry.span
     owner = np.clip(((centres - low) / span * pixels).astype(np.intp), 0, pixels - 1)
-    cells = np.moveaxis(grid, axis, 0)
-    finite = np.isfinite(cells)
-    totals = np.zeros((pixels, *cells.shape[1:]))
-    counts = np.zeros((pixels, *cells.shape[1:]))
-    np.add.at(totals, owner, np.where(finite, cells, 0.0))
-    np.add.at(counts, owner, finite)
-    means = np.full(totals.shape, np.nan)
-    np.divide(totals, counts, out=means, where=counts > 0)
     pixel_centres = low + (np.arange(pixels) + 0.5) * (span / pixels)
     containing = np.clip(np.searchsorted(edges, pixel_centres, side="right") - 1, 0, centres.size - 1)
-    has_centre = np.bincount(owner, minlength=pixels) > 0
-    shape = (pixels,) + (1,) * (cells.ndim - 1)
-    resampled = np.where(has_centre.reshape(shape), means, cells[containing])
-    return np.moveaxis(resampled, 0, axis)
+    return owner, containing
 
 
 def nearest_coordinate_bins(pixel_count: int, positions) -> tuple[int, ...]:
@@ -298,6 +314,20 @@ def viridis_rgb_grid(values) -> np.ndarray:
 def means_need_relative_precision(low: int | float, high: int | float) -> bool:
     """Preserve exact means when rounding a float can cost a colour step."""
     return high - low <= len(_VIRIDIS_TABLE) * math.ulp(max(abs(low), abs(high)))
+
+
+def sampled_line_indices(valid: np.ndarray, limit: int) -> np.ndarray:
+    """Keep a break for each sampled interval containing invalid readings."""
+    if len(valid) <= limit:
+        return np.arange(len(valid))
+    indices = np.linspace(0, len(valid) - 1, limit, dtype=np.intp)
+    if valid.all():
+        return indices
+    # Include one invalid marker even when regular sampling skips a gap.
+    invalid = np.flatnonzero(~valid)
+    intervals = np.searchsorted(indices, invalid)
+    first = np.r_[True, intervals[1:] != intervals[:-1]]
+    return np.union1d(indices, invalid[first])
 
 
 def preview_values(values) -> np.ndarray:

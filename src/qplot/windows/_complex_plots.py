@@ -7,6 +7,8 @@ import numpy as np
 
 from qplot.datahandling.complex_data import COMPLEX_1D_KEY, COMPLEX_ND_KEY
 
+from ._plot_transform_labels import displays_spectrum
+
 
 def configured_complex_mode(window: Any) -> str:
     key = COMPLEX_1D_KEY if len(window.param.depends_on_) == 1 else COMPLEX_ND_KEY
@@ -78,7 +80,9 @@ def sync_complex_axes(window: Any) -> None:
 def show_complex_line_readout(window: Any, line: Any, index: int) -> bool:
     source = getattr(line, "from_win", window)
     samples = source.__dict__.get("complex_samples")
-    if samples is None:
+    if samples is None or displays_spectrum(getattr(line, "opts", {})):
+        # A Fourier bin has no corresponding complex source reading.
+        # Keep the frequency and magnitude already supplied by the cursor.
         return False
     if len(samples.coordinates) == 2:
         if getattr(source, "operation_kind", None) != "sweeper":
@@ -88,10 +92,7 @@ def show_complex_line_readout(window: Any, line: Any, index: int) -> bool:
             window.pos_labels["x"].setText("—")
             window.pos_labels["y"].setText("—")
             return True
-    # An FFT bin has no unique recorded complex sample. Never present a
-    # frequency-domain value as if it were a measurement from the source.
-    if (getattr(line, "opts", {}).get("fftMode") or not 0 <= index < samples.values.size
-            or not np.isfinite(samples.values[index])):
+    if not 0 <= index < samples.values.size or not np.isfinite(samples.values[index]):
         window.pos_labels["x"].setText("—")
         window.pos_labels["y"].setText("—")
     else:

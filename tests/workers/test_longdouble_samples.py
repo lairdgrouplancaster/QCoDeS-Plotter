@@ -64,12 +64,12 @@ def test_mixed_longdouble_cells_center_and_differentiate(qapplication):
     np.testing.assert_array_equal(bins.means(), [2.5])
 
 
-@pytest.mark.parametrize("replacement", [False, True])
-def test_native_mixed_longdouble_average_exact_fallback(qapplication, replacement):
+@pytest.mark.parametrize("repeat_first", [False, True])
+def test_native_mixed_longdouble_average_exact_fallback(qapplication, repeat_first):
     values = np.array([1e308, 1e-308], dtype=np.longdouble)
     plot = NativePlotItem()
     try:
-        arrays = ([np.zeros(1)] if replacement else []) + [np.ones(2, dtype=np.int64), values]
+        arrays = ([np.ones(2, dtype=np.int64)] if repeat_first else []) + [np.ones(2, dtype=np.int64), values]
         # Invoke synchronously so a regression is an ordinary test exception,
         # rather than an unhandled Qt checkbox callback.
         for array in arrays:
@@ -78,7 +78,7 @@ def test_native_mixed_longdouble_average_exact_fallback(qapplication, replacemen
             plot.addItem(source)
             plot.addAvgCurve(source)
         count, average = next(iter(plot.avgCurves.values()))
-        weight = 2 if replacement else 1
+        weight = 2 if repeat_first else 1
         expected = [float((weight + _ratio(value)) / (weight + 1)) for value in values]
         assert count == weight + 1
         np.testing.assert_array_equal(average.getData()[1], expected)

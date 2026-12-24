@@ -61,7 +61,7 @@ def test_array_record_metadata_does_not_invent_sample_counts(tmp_path, monkeypat
             for row in range(widget.overview.rowCount())
         }
         assert "Data points" not in overview
-        assert format_point_count(metadata) == ("6" if planned else "unknown")
+        assert format_point_count(metadata) == ("6 planned" if planned else "unknown")
     finally:
         widget.preview.shutdown()
         widget.close()

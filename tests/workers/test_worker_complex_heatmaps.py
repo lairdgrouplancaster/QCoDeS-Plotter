@@ -96,6 +96,24 @@ def test_zoomed_complex_cursor_excludes_offscreen_singleton_samples(tmp_path, mo
         assert worker.complex_samples.cell_index(0, 0) is not None
 
 
+@pytest.mark.parametrize("buffer", [2, 100])
+def test_complex_cursor_uses_physical_bin_thresholds(tmp_path, monkeypatch, buffer):
+    # Invalid readings still locate the outer positions. The two finite
+    # readings straddle the exact midpoint by a single representable step.
+    hi = .027
+    edge = hi / 2
+    x = np.array([0., .002, np.nextafter(edge, 0.), edge, .02, .022, hi])
+    z = np.array([np.nan, np.nan, 3j, 11j, np.nan, np.nan, np.nan])
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    with heatmap_dataset(tmp_path, shaped=False, records=[(0, x, z)]) as dataset:
+        worker = make_worker(dataset, max_full_heatmap_points=6, max_heatmap_grid_cells=2)
+        run_worker(worker)
+        result = worker.result
+        np.testing.assert_array_equal(result.dataGrid, [[3., 11.]])
+        assert result.complex_samples.cell_index(0, 0) == 0
+        assert result.complex_samples.cell_index(1, 0) == 1
+
+
 @pytest.mark.parametrize("complex_axis", ["fast", "slow"])
 def test_arrays_from_values_rejects_the_named_complex_coordinate(complex_axis):
     worker = _bare_worker()

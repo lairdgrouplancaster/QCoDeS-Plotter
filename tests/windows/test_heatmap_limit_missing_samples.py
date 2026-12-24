@@ -66,7 +66,7 @@ def test_duplicate_integer_heatmap_gradient_preserves_finite_stencils(tmp_path, 
         operation_option(plot, "dz/dx").input.setChecked(True)
         assert apply_operations(plot)[1:] == ([True], [])
         np.testing.assert_array_equal(plot.dataGrid[0], [2., 2., 2., 2.])
-        np.testing.assert_array_equal(plot.dataGrid[1], [np.nan, 2., np.nan, 2.])
+        np.testing.assert_array_equal(plot.dataGrid[1], [np.nan, np.nan, np.nan, 2.])
 
 
 @pytest.mark.parametrize("control", ["derivativeCheck", "phasemapCheck"])
@@ -146,11 +146,11 @@ def test_decimal_difference_keeps_infinity_and_exact_finite_steps():
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])
-def test_integer_uniform_gradient_ignores_missing_central_sample(axis):
+def test_integer_uniform_gradient_preserves_missing_central_sample(axis):
     base = 2**63
     values = np.array([[base, np.nan, base + 2, base + 3]], dtype=object)
     if axis == "y":
         values = values.T
     result = differentiate(axis, {"x": np.arange(values.shape[1]),
                                   "y": np.arange(values.shape[0]), "z": values})["z"]
-    np.testing.assert_array_equal(result.ravel(), [np.nan, 1., np.nan, 1.])
+    np.testing.assert_array_equal(result.ravel(), [np.nan, np.nan, np.nan, 1.])

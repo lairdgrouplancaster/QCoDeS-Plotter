@@ -25,12 +25,13 @@ from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
     integer_preserving_dtype,
     numeric_isfinite,
-    numeric_isnan,
 )
 from qplot.tools.general import data2matrix
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
     MAX_AGGREGATED_HEATMAP_CELLS,
+    NO_SPATIAL_EDGES,
+    SpatialEdges,
     axis_bounds,
     canonicalize_heatmap_data,
     full_axis_ranges,
@@ -43,6 +44,7 @@ from qplot.tools.heatmap_gridding import (
     bin_means,
     binned_grid,
     choose_bin_shape,
+    finite_samples,
     planned_axis_groupings,
     unique_coordinate_grid,
 )
@@ -109,6 +111,7 @@ class PlotProcessingResult:
     # present only when an axis had more distinct coordinates than planned.
     heatmap_planned_binning: dict[str, Any] | None = None
     aggregated_source_rows: int | None = None
+    heatmap_spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +123,7 @@ class SpatialHeatmap:
     unique_counts: tuple[int, int]
     bounds: tuple[tuple[float, float], tuple[float, float]]
     cardinality_exact: tuple[bool, bool] = (True, True)
+    spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +171,7 @@ class PlotProcessor:
         self.heatmap_source_grid_shape: tuple[int, int] | None = None
         self.heatmap_source_axis_ranges: dict | None = None
         self.heatmap_singleton_spans = DEFAULT_SINGLETON_SPANS
+        self.heatmap_spatial_edges = NO_SPATIAL_EDGES
         self.heatmap_planned_binning: dict[str, Any] | None = None
         self._spatial: SpatialHeatmap | None = None
         self._read = HeatmapRead()
@@ -184,15 +189,21 @@ class PlotProcessor:
         self._spatial = spatial
         self.sampled_heatmap_source = False
         self.aggregated_heatmap_source = spatial is not None
+        # A cropped read knows only its selection. Only an overview may
+        # replace the navigation limits with newly observed extrema.
+        self.heatmap_source_axis_ranges = full_axis_ranges(self.heatmap_full_axis_ranges)
         if spatial is None:
             return
+        self.heatmap_spatial_edges = spatial.spatial_edges
         self.heatmap_singleton_spans = spatial_singleton_spans(
             spatial.axes, spatial.unique_counts, spatial.bounds,
         )
-        full = full_axis_ranges(self.heatmap_full_axis_ranges)
-        if full is None and self.heatmap_axis_ranges is None and read.matching:
-            full = dict(zip(("x", "y"), spatial.bounds, strict=True))
-        self.heatmap_source_axis_ranges = full
+        if all(axis.size for axis in spatial.axes):
+            self._record_overview_bounds(spatial.bounds)
+
+    def _record_overview_bounds(self, bounds: tuple[tuple[float, float], tuple[float, float]]) -> None:
+        if not self.heatmap_axis_ranges:
+            self.heatmap_source_axis_ranges = dict(zip(("x", "y"), bounds, strict=True))
 
     def _check_cancelled(self) -> None:
         if self.is_cancelled():
@@ -210,19 +221,13 @@ class PlotProcessor:
             values = self._prepare_complex_heatmap(data, values, acquired)
         self.loaded_point_count = int(np.count_nonzero(acquired))
         if len(self.param.depends_on_) == 1:
-            self.axis_data, self.axis_param = self.for_1d(
-                data, acquired & ~numeric_isnan(values)
-            )
+            self.axis_data, self.axis_param = self.for_1d(data, acquired)
         elif len(values.shape) == 2:
             self.axis_data, self.axis_param, self.dataGrid = self.for_shaped_2d(
                 data, values, acquired=acquired
             )
         else:
-            self.axis_data, self.axis_param, self.dataGrid = self.for_unshaped_2d(
-                data,
-                acquired & ~numeric_isnan(values),
-                values,
-            )
+            self.axis_data, self.axis_param, self.dataGrid = self.for_unshaped_2d(data, acquired, values)
 
     def process(self, acquired_input: PlotProcessingInput) -> PlotProcessingResult:
         """Process captured arrays without constructing a worker, Qt or a reader."""
@@ -285,6 +290,7 @@ class PlotProcessor:
                 self.axis_data["y"],
                 bounds=(axis_bounds(self.heatmap_axis_ranges, "x"), axis_bounds(self.heatmap_axis_ranges, "y")),
                 singleton_spans=self.heatmap_singleton_spans,
+                spatial_edges=self.heatmap_spatial_edges,
                 check=self._check_cancelled,
             )
         return self.snapshot()
@@ -314,6 +320,7 @@ class PlotProcessor:
             ),
             complex_samples=self.complex_samples,
             heatmap_singleton_spans=self.heatmap_singleton_spans,
+            heatmap_spatial_edges=self.heatmap_spatial_edges,
             heatmap_planned_binning=(
                 dict(self.heatmap_planned_binning)
                 if self.heatmap_planned_binning is not None
@@ -456,11 +463,31 @@ class PlotProcessor:
         if x_data.size == 0 or y_data.size == 0 or data_grid.size == 0:
             return
 
+        if self.heatmap_axis_ranges and self.heatmap_downsample_info is None:
+            # An isolated detail sample has no visible neighbours to infer
+            # its width from. Use the requested footprint in the same units.
+            def detail_width(axis, values, original):
+                limits = axis_bounds(self.heatmap_axis_ranges, axis)
+                if not limits or values.size != 1:
+                    return original
+                span = limits[1] - limits[0]
+                # Isolated detail cells have no measured pitch. A crop
+                # can narrow their nominal footprint but cannot justify
+                # inflating it. Never install an unrepresentable inverse.
+                if not np.isfinite(1. / span):
+                    return original
+                return min(original, span)
+
+            self.heatmap_singleton_spans = (
+                detail_width("x", x_data, self.heatmap_singleton_spans[0]),
+                detail_width("y", y_data, self.heatmap_singleton_spans[1]),
+            )
         x_data, y_data, data_grid = canonicalize_heatmap_data(
             x_data,
             y_data,
             data_grid,
             singleton_spans=self.heatmap_singleton_spans,
+            spatial_edges=self.heatmap_spatial_edges,
         )
         self._check_cancelled()
         self.axis_data["x"] = x_data
@@ -529,7 +556,7 @@ class PlotProcessor:
     def heatmap_samples(
         self, x_values: npt.ArrayLike, y_values: npt.ArrayLike, z_values: npt.ArrayLike,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Broadcast one record and keep only complete finite observations."""
+        """Locate the acquired pairs, including readings in a missing band."""
         self._check_cancelled()
         x_values = self._real_heatmap_values(
             x_values,
@@ -563,11 +590,7 @@ class PlotProcessor:
         self._check_cancelled()
         z_data = np.asarray(z_values).reshape(-1)
         self._check_cancelled()
-        finite = (
-            numeric_isfinite(x_data)
-            & numeric_isfinite(y_data)
-            & numeric_isfinite(z_data)
-        )
+        finite = numeric_isfinite(x_data) & numeric_isfinite(y_data)
         self._check_cancelled()
 
         return x_data[finite], y_data[finite], z_data[finite]
@@ -579,6 +602,7 @@ class PlotProcessor:
 
     def record_complex_chunk(self, xs: np.ndarray, ys: np.ndarray, zs: np.ndarray) -> None:
         """Keep decoded SQL samples for the cursor once per acquisition pass."""
+        xs, ys, zs = finite_samples(xs, ys, zs)
         size = self._complex_parts_bytes + xs.nbytes + ys.nbytes + zs.nbytes
         if size > self.max_decode_bytes:
             raise ValueError(
@@ -671,6 +695,9 @@ class PlotProcessor:
             if max_cells is None
             else max(1, min(int(max_cells), display_limit))
         )
+        # A grouped read can have recorded axes and no finite means.
+        if self._spatial is not None and planned:
+            return self.spatial_grid(z_data)
         if z_data.size == 0:
             self._heatmap_grid_info = {
                 "unique_x_count": 0,
@@ -690,12 +717,12 @@ class PlotProcessor:
                 np.empty((0, 0), dtype=float),
             )
 
-        if self._spatial is not None and planned:
-            return self.spatial_grid(z_data)
         unique_x = np.unique(x_data)
         self._check_cancelled()
         unique_y = np.unique(y_data)
         self._check_cancelled()
+        bounds = ((float(unique_x[0]), float(unique_x[-1])), (float(unique_y[0]), float(unique_y[-1])))
+        self._record_overview_bounds(bounds)
         exact_cells = unique_x.size * unique_y.size
         source_grid_rows, source_grid_columns = self.heatmap_source_grid_shape or (int(unique_y.size), int(unique_x.size))
         source_grid_cell_count = int(source_grid_rows * source_grid_columns)
@@ -743,10 +770,11 @@ class PlotProcessor:
             x_data, y_data, z_data, bins, unique=(unique_x, unique_y), planned=groups,
             **self._gridding_options(),
         )
+        self.heatmap_spatial_edges = grid.spatial_edges
         x_axis, y_axis, data_grid = grid.x, grid.y, grid.values
         self.heatmap_singleton_spans = spatial_singleton_spans(
             (x_axis, y_axis), (unique_x.size, unique_y.size),
-            ((unique_x[0], unique_x[-1]), (unique_y[0], unique_y[-1])),
+            bounds,
         )
         effective_cells = int(np.prod([
             axis_groups.count if axis_groups is not None else unique.size
@@ -1086,11 +1114,7 @@ class PlotProcessor:
             values = complex_values(data[self.param.name], check=self._check_cancelled)
             if setpoints.shape != values.shape:
                 raise ValueError("1D setpoint and measurement shapes do not match")
-            valid = (
-                np.asarray(valid_rows)
-                & numeric_isfinite(setpoints)
-                & np.isfinite(values)
-            )
+            valid = np.asarray(valid_rows)
             setpoints, values = setpoints[valid].ravel(), values[valid].ravel()
             mode = getattr(self, "complex_mode", "magnitude")
             self.complex_samples = ComplexSamples(
@@ -1122,9 +1146,8 @@ class PlotProcessor:
         y_values = self._real_line_values(data[y_name], y_name)
         if x_values.shape != y_values.shape:
             raise ValueError("1D setpoint and measurement shapes do not match")
-        valid_rows = (
-            np.asarray(valid_rows) & ~numeric_isnan(x_values) & ~numeric_isnan(y_values)
-        )
+        # Only planned padding is absent. Recorded non-finite samples
+        # separate acquisitions for rendering, transforms and export.
         axis_data["x"] = x_values[valid_rows].reshape(-1)
         self._check_cancelled()
         axis_param["x"] = self.param_dict[x_name]
@@ -1168,22 +1191,12 @@ class PlotProcessor:
                 depvarData,
                 getattr(self.param, "name", "measurement"),
             )
-        if acquired is not None and not np.all(acquired):
-            # Plotting-only missing values preserve the planned shape and
-            # source dtypes. Boolean values fit exactly in float cells, while
-            # integers need object cells to preserve their precision with NaN.
-            # Never infer acquisition from zeros or completion.
-            missing_dtype = depvarData.dtype
-            if missing_dtype.kind in "iuO":
-                missing_dtype = object
-            elif missing_dtype.kind == "b":
-                missing_dtype = float
-            depvarData = depvarData.astype(
-                missing_dtype,
-                copy=True,
-            )
-            depvarData[~acquired] = np.nan
-        self._check_cancelled()
+        # A missing setpoint invalidates the pair. A missing reading still
+        # supplies both coordinates. Unwritten planned padding supplies neither.
+        located = np.ones(depvarData.shape, dtype=bool) if acquired is None else acquired.copy()
+        for name in (self.axes_dict["x"], self.axes_dict["y"]):
+            located &= numeric_isfinite(data[name])
+            self._check_cancelled()
 
         # Find correct data for each axis
         for axis in ["x", "y"]:
@@ -1196,12 +1209,12 @@ class PlotProcessor:
                 name,
                 coordinate=True,
             )
-            if acquired is not None and not np.all(acquired):
+            if not np.all(located):
                 # Unwritten coordinates must not choose axis representatives
                 # or make a rectilinear acquired prefix appear serpentine.
                 if param_data.dtype.kind in "iuO":
                     param_data = param_data.astype(object)
-                param_data = np.where(acquired, param_data, np.nan)
+                param_data = np.where(located, param_data, np.nan)
             param_data = self.checked_coordinates(param_data, name)
             dimension = self._shaped_axis_dimension(name, param_data, depvarData)
             shaped_axes_are_rectilinear &= self._shaped_axis_is_rectilinear(
@@ -1219,7 +1232,7 @@ class PlotProcessor:
         # In particular, repeated cells must retain the unshaped path's mean.
         if (
             not shaped_axes_are_rectilinear
-            or axis_dimension["x"] == axis_dimension["y"]
+            or set(axis_dimension.values()) != {0, 1}
             or self.requires_bounded_heatmap(
                 int(axis_data["x"].size) * int(axis_data["y"].size)
             )
@@ -1228,14 +1241,10 @@ class PlotProcessor:
                 for axis in ("x", "y")
             )
         ):
-            valid_rows = numeric_isfinite(depvarData)
-            for axis in ("x", "y"):
-                name = self.axes_dict[axis]
-                valid_rows &= np.isfinite(np.asarray(data[name], dtype=float))
-            return self.for_unshaped_2d(data, valid_rows, depvarData)
+            return self.for_unshaped_2d(data, located, depvarData)
 
         dataGrid = self._shaped_data_grid(
-            data,
+            located,
             depvarData,
             axis_dimension,
             valid,
@@ -1302,42 +1311,29 @@ class PlotProcessor:
         # coordinate-based assembly unless every recorded position agrees.
         return bool(np.all(param_data[valid] == expected[valid]))
 
-    def _shaped_data_grid(self, data, depvarData, axis_dimension, valid):
+    def _shaped_data_grid(self, located, depvarData, axis_dimension, valid):
         self._check_cancelled()
         x_dimension = axis_dimension["x"]
-        y_dimension = axis_dimension["y"]
-
-        # Axis representatives may come from another row or column. Retain
-        # each sample's recorded coordinate validity before using those axes
-        # to publish the grid or pass it to operations.
-        valid_rows = numeric_isfinite(depvarData)
-        for axis in ["x", "y"]:
-            self._check_cancelled()
-            name = self.axes_dict[axis]
-            valid_rows &= np.isfinite(np.asarray(data[name], dtype=float))
+        valid_rows = located & numeric_isfinite(depvarData)
         self._check_cancelled()
-
-        if {x_dimension, y_dimension} == {0, 1}:
-            selection = (
-                np.ix_(valid["y"], valid["x"])
-                if x_dimension == 1
-                else np.ix_(valid["x"], valid["y"])
-            )
-            # Advanced indexing creates a private grid, leaving the QCoDeS
-            # cache intact for later loads and different axis selections.
-            data_grid = depvarData[selection]
-            self._check_cancelled()
-            invalid = ~valid_rows[selection]
-            if np.any(invalid):
-                if data_grid.dtype.kind in "iu":
-                    data_grid = data_grid.astype(object)
-                elif data_grid.dtype.kind == "b":
-                    data_grid = data_grid.astype(float)
-                data_grid[invalid] = np.nan
-            self._check_cancelled()
-            return data_grid if x_dimension == 1 else data_grid.transpose()
-
-        return self.for_unshaped_2d(data, valid_rows, depvarData)[2]
+        selection = (
+            np.ix_(valid["y"], valid["x"])
+            if x_dimension == 1
+            else np.ix_(valid["x"], valid["y"])
+        )
+        # Advanced indexing creates a private grid, leaving the QCoDeS
+        # cache intact for later loads and different axis selections.
+        data_grid = depvarData[selection]
+        self._check_cancelled()
+        invalid = ~valid_rows[selection]
+        if np.any(invalid):
+            if data_grid.dtype.kind in "iu":
+                data_grid = data_grid.astype(object)
+            elif data_grid.dtype.kind == "b":
+                data_grid = data_grid.astype(float)
+            data_grid[invalid] = np.nan
+        self._check_cancelled()
+        return data_grid if x_dimension == 1 else data_grid.transpose()
 
     def for_unshaped_2d(self, data, valid_rows, depvarData):
         self._check_cancelled()
@@ -1388,7 +1384,7 @@ class PlotProcessor:
             # A completed cache can supply a bounded viewport without an
             # SQL read. Preserve the full extent for navigation, but never
             # include off-screen samples in the displayed means.
-            source_count = int(z_data.size)
+            source_count = int(np.count_nonzero(numeric_isfinite(z_data)))
             x_data, y_data, z_data = self.visible_heatmap_values((x_data, y_data, z_data))
             x_axis, y_axis, data_grid = self.grid_heatmap(
                 x_data,
@@ -1396,8 +1392,8 @@ class PlotProcessor:
                 z_data,
                 max_cells=self.max_full_heatmap_points,
             )
-            self.loaded_point_count = int(z_data.size)
-            self._read = HeatmapRead(source_count, int(z_data.size), int(z_data.size))
+            self.loaded_point_count = int(np.count_nonzero(numeric_isfinite(z_data)))
+            self._read = HeatmapRead(source_count, self.loaded_point_count, self.loaded_point_count)
             self.finish_heatmap_read()
             return {"x": x_axis, "y": y_axis}, axis_param, data_grid
 
@@ -1545,11 +1541,8 @@ class PlotProcessor:
         y_data = np.repeat(y_axis, x_axis.size)
         self._check_cancelled()
         z_data = data_grid.reshape(-1)
-        finite = np.isfinite(x_data) & np.isfinite(y_data) & np.isfinite(z_data)
+        measured = int(np.count_nonzero(np.isfinite(z_data)))
         self._check_cancelled()
-        x_data = x_data[finite]
-        y_data = y_data[finite]
-        z_data = z_data[finite]
 
         max_cells = min(self.max_full_heatmap_points, self.max_heatmap_grid_cells)
         # Operations can replace coordinates, so the plan no longer applies.
@@ -1568,7 +1561,7 @@ class PlotProcessor:
                 if groups is not None:
                     self._heatmap_grid_info[key] = groups
         source_count = int(source_rows * source_columns)
-        self._read = HeatmapRead(source_count, source_count, int(z_data.size))
+        self._read = HeatmapRead(source_count, source_count, measured)
         self.axis_data["x"] = x_axis
         self.axis_data["y"] = y_axis
         self.dataGrid = data_grid

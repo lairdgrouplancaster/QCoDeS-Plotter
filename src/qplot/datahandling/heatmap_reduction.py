@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from qplot.tools.heatmap_geometry import spatial_axis_bins
+from qplot.tools.heatmap_geometry import SpatialBins
 from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
     MAX_PLANNED_GROUPS,
@@ -18,18 +18,24 @@ from qplot.tools.heatmap_gridding import (
 )
 
 
-def spatial_group(column, lower, upper, count, bins):
-    """Return display centres and the corresponding bound SQLite expression."""
-    axis = spatial_axis_bins(lower, upper, count, bins)
-    if axis.centres.size <= 1:
-        return axis.centres, "0", ()
-    # Keep the division last, matching SpatialBins.indices at exact edges.
-    expression = f"MIN(CAST((({column} / ? - ?) * ? + ?) * ? / ? AS INTEGER), ?)"
-    bindings = (axis.scale, axis.origin, 2 * axis.intervals, axis.span, bins, axis.denominator, bins - 1)
-    return axis.centres, expression, bindings
+def finite_numeric(column: str) -> str:
+    """SQLite predicate for finite INTEGER or REAL samples, excluding text NaNs."""
+    limit = float(np.finfo(float).max)
+    return f"{column} BETWEEN {-limit} AND {limit}"
 
 
-# A planned grouping is a binary CASE tree with one bound edge per split.
+def located_rows(x: str, y: str, signal: str | None) -> str:
+    """Both setpoints must be finite and the selected parameter tree present."""
+    located = f"{finite_numeric(x)} AND {finite_numeric(y)}"
+    return located if signal is None else f"{located} AND {signal} IS NOT NULL"
+
+
+def nullable_reading(column: str) -> str:
+    """Keep coordinates for every located row while omitting invalid readings from AVG."""
+    return f"CASE WHEN {finite_numeric(column)} THEN {column} END"
+
+
+# Each grouping is a binary CASE tree with one bound edge per split.
 # These bounds keep two grouped axes within one trusted query's limits on
 # bindings (4,096) and SQL text (256 KiB).
 MAX_PLANNED_GROUP_EDGES = MAX_PLANNED_GROUPS - 1
@@ -43,9 +49,32 @@ def planned_group(column, thresholds):
     is the number of thresholds below it, as in ``PlannedAxisGroups.indices``.
     Returns ``None`` if the expression would exceed its bounds.
     """
-    edges = [float(value) for value in thresholds]
-    if len(edges) > MAX_PLANNED_GROUP_EDGES:
+    return _group_tree(column, thresholds, ">")
+
+
+def spatial_group(column: str, bins: SpatialBins) -> tuple[str, tuple] | None:
+    """Spatial thresholds are inclusive lower bounds, unlike planned splits."""
+    return _group_tree(column, bins.thresholds, ">=")
+
+
+def snapshot_spatial_group(
+    connection: sqlite3.Connection, index: int, column: str, bins: SpatialBins,
+) -> tuple[str, tuple]:
+    """Use the same comparisons even for axes too long for one SQL expression."""
+    expression = spatial_group(column, bins)
+    if expression is not None:
+        return expression
+    # This is a private snapshot connection. A connection-local scalar
+    # function can search the retained thresholds without a temporary table.
+    name = ("qplot_x_bin", "qplot_y_bin")[index]
+    connection.create_function(name, 1, bins.index, deterministic=True)
+    return f"{name}({column})", ()
+
+
+def _group_tree(column, thresholds, comparison):
+    if len(thresholds) > MAX_PLANNED_GROUP_EDGES:
         return None
+    edges = [float(value) for value in thresholds]
 
     # A long instrument name repeated at every branch can fill the query
     # budget by itself. Bind it once in a one-row projection in that case.
@@ -58,7 +87,7 @@ def planned_group(column, thresholds):
         middle = (first + last + 1) // 2
         above, above_bindings = tree(middle, last)
         below, below_bindings = tree(first, middle - 1)
-        return (f"CASE WHEN {coordinate} > ? THEN {above} ELSE {below} END",
+        return (f"CASE WHEN {coordinate} {comparison} ? THEN {above} ELSE {below} END",
                 [edges[middle - 1], *above_bindings, *below_bindings])
 
     expression, bindings = tree(0, len(edges))
@@ -177,12 +206,13 @@ def grouped_means(
 ):
     """Reduce one private snapshot. Retain at most one entry per occupied bin.
 
-    The source selects x_group, y_group and z_value. Exact means stay rational
+    The source selects x_group, y_group and z_value. NULL readings keep their
+    coordinate group but add nothing to its mean. Exact means stay rational
     until the caller selects physical plot units or relative preview colours.
     """
     try:
         cursor.execute(
-            "SELECT x_group, y_group, AVG(z_value), COUNT(*), "
+            "SELECT x_group, y_group, AVG(z_value), COUNT(z_value), "
             "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
             "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
             + source + ") GROUP BY x_group, y_group ORDER BY y_group, x_group",
@@ -204,7 +234,9 @@ def grouped_means(
         if number % 1024 == 0:
             check_cancelled()
         # MIN preserves constant samples exactly, even across many repeats.
-        if count == 1 or lo == hi:
+        if not count:
+            value = math.nan
+        elif count == 1 or lo == hi:
             value = lo
         elif mean_needs_replay(value, count, lo, hi, bool(integer), bool(fraction)):
             replay[x, y] = (number, count)
@@ -228,7 +260,7 @@ def grouped_means(
         for number, (x, y, sample) in enumerate(cursor):
             if number % 1024 == 0:
                 check_cancelled()
-            if (x, y) in totals:
+            if sample is not None and (x, y) in totals:
                 totals[x, y] += Fraction(sample)
         for number, (key, total) in enumerate(totals.items()):
             if number % 1024 == 0:

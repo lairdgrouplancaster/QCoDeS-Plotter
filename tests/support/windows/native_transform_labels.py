@@ -33,10 +33,8 @@ def expected_mapping(x, y, controls):
     if "subtractMeanCheck" in controls:
         mapped_y = y - np.mean(y)
     if "fftCheck" in controls:
-        dx = np.diff(x)
-        if np.any(np.abs(dx - dx[0]) > abs(dx[0]) / 1000):
-            uniform_x = np.linspace(x[0], x[-1], len(x))
-            mapped_y = np.interp(uniform_x, x, mapped_y)
+        uniform_x = np.linspace(x[0], x[-1], len(x))
+        mapped_y = np.interp(uniform_x, x, mapped_y)
         spacing = float(x[-1] - x[0]) / (len(x) - 1)
         mapped_x = np.fft.rfftfreq(len(x), spacing)
         mapped_y = np.abs(np.fft.rfft(mapped_y) / len(y))

@@ -13,7 +13,7 @@ from qplot.tools.native_transform_math import (
     _center_object_samples,
     _FFTCoordinatesError,
     _safe_secant,
-    native_fourier_transform,
+    native_spectrum,
 )
 from qplot.tools.native_transform_math import _fft_sample_ratio as _fft_sample_ratio
 from qplot.tools.native_transform_math import (
@@ -174,8 +174,11 @@ class NativePlotDataItem(pg.PlotDataItem):
     def _fourierTransform(self, x, y, *, subtract_mean=False):
         """Share the exact native FFT arithmetic with numeric exports."""
         self._qplot_fft_error = None
+        self.opts["fftResampled"] = False
         try:
-            return native_fourier_transform(x, y, subtract_mean=subtract_mean)
+            spectrum = native_spectrum(x, y, subtract_mean=subtract_mean)
+            self.opts["fftResampled"] = spectrum.resampled
+            return spectrum.frequencies, spectrum.magnitudes
         except _FFTCoordinatesError as error:
             self._qplot_fft_error = str(error)
             return np.array([], dtype=float), np.array([], dtype=float)
@@ -207,32 +210,33 @@ class NativePlotDataItem(pg.PlotDataItem):
     def _get_coordinate_safe_display_dataset(self) -> PlotDataset | None:
         """Use native viewport slicing only for ordered mapped coordinates."""
         clipping = self.opts["clipToView"]
+        reducing = self.opts["downsample"] > 1 or self.opts["autoDownsample"]
         if self._datasetMapped is None:
             dataset = super()._getDisplayDataset()
-            if not clipping or self._datasetMapped is None:
+            if self._datasetMapped is None or not (clipping or reducing):
                 return dataset
         mapped = self._datasetMapped
-        if clipping:
-            if getattr(self, "_qplot_clip_dataset", None) is not mapped:
+        if clipping or reducing:
+            if self._qplot_clip_dataset is not mapped:
                 x = mapped.x
-                self._qplot_clip_ordered = bool(
-                    np.all(numeric_isfinite(x)) and np.all(x[1:] >= x[:-1])
-                )
+                finite_x = bool(np.all(numeric_isfinite(x)))
+                self._qplot_clip_ordered = finite_x and bool(np.all(x[1:] >= x[:-1]))
+                self._qplot_has_gaps = not finite_x or not np.all(numeric_isfinite(mapped.y))
                 self._qplot_clip_dataset = mapped
-                if not self._qplot_clip_ordered:
-                    # Upstream may have just mapped and sliced a new dataset.
-                    # Discard that slice before it reaches the curve renderer.
+                if (clipping and not self._qplot_clip_ordered) or (reducing and self._qplot_has_gaps):
                     self._datasetDisplay = None
-            if not self._qplot_clip_ordered:
-                # PyQtGraph bisects X assuming increasing order. Descending
-                # sweeps and phase maps must retain their acquisition order,
-                # including every branch. Keep the requested control intact
-                # and still allow native downsampling and range limiting.
-                self.opts["clipToView"] = False
-                try:
-                    return super()._getDisplayDataset()
-                finally:
-                    self.opts["clipToView"] = clipping
+            # PyQtGraph bisects X assuming increasing order. A stride may
+            # skip missing Y, and mean/peak select one X per block even
+            # when a different sample has no valid coordinate.
+            downsample, auto = self.opts["downsample"], self.opts["autoDownsample"]
+            try:
+                self.opts["clipToView"] = clipping and self._qplot_clip_ordered
+                if reducing and self._qplot_has_gaps:
+                    self.opts["downsample"], self.opts["autoDownsample"] = 1, False
+                return super()._getDisplayDataset()
+            finally:
+                self.opts["clipToView"] = clipping
+                self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
         return super()._getDisplayDataset()
 
     def _get_mapped_display_dataset(self) -> PlotDataset | None:

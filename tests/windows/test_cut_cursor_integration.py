@@ -88,6 +88,9 @@ def test_cut_native_processing_indices(heatmap_cut, control, logarithmic):
     cut.line.setData(x=x, y=x ** 2 + 1)
     getattr(cut.plot.ctrl, control).setChecked(True)
     cut.plot.setLogMode(x=logarithmic)
+    if control == "fftCheck":
+        assert "FFT magnitude" in cut.trace_label.text()
+        assert "Frequency of" in cut.trace_label.text()
     full_x = cut.line.getData()[0].copy()
     index = 18
     assert_toolbar_index(cut, full_x[index], index)
@@ -129,3 +132,27 @@ def test_cut_empty_and_nonfinite_cursor(heatmap_cut, x, expected):
     assert_toolbar_index(cut, 2, expected)
     assert cut._nearest_1d_array_index(float("nan")) is None
     assert cut._nearest_1d_array_index(float("inf")) is None
+
+
+def test_cut_keeps_a_break_at_missing_cells(heatmap_cut):
+    _, cut = heatmap_cut
+    cut.line.setData(x=np.arange(6.), y=np.array([1., 2., np.nan, np.nan, 5., 6.]))
+    assert cut.line.curve.opts["connect"] == "finite"
+    # No stroke crosses the central missing interval.
+    path = cut.line.curve.getPath()
+    assert path.toSubpathPolygons() and len(path.toSubpathPolygons()) == 2
+
+
+@pytest.mark.parametrize("mode", ["subsample", "mean", "peak"])
+@pytest.mark.parametrize("missing", ["x", "y"])
+def test_downsampling_preserves_a_single_recorded_gap(heatmap_cut, mode, missing):
+    _, cut = heatmap_cut
+    x = np.arange(12.)
+    y = x.copy()
+    if missing == "x":
+        x[4] = np.nan
+    else:
+        y[5] = np.nan
+    cut.line.setData(x=x, y=y)
+    cut.plot.setDownsampling(ds=2, auto=False, mode=mode)
+    assert len(cut.line.curve.getPath().toSubpathPolygons()) == 2

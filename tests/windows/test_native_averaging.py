@@ -1,12 +1,16 @@
 """Average real QCoDeS traces through the actual native Qt controls."""
 
+from dataclasses import replace
+
 import numpy as np
 import pyqtgraph as pg
 import pytest
-from PyQt6 import QtCore
+from PyQt6 import QtCore, QtWidgets
 
 from qplot.windows._native_averaging import NativePlotItem
 from tests.support.windows.merged_trace_metadata import assert_samples, merge
+from tests.support.windows.mixed_plot_drops import _added, _drop
+from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 from tests.support.windows.native_averaging import (
     assert_average as assert_average,
 )
@@ -68,6 +72,10 @@ def assert_transformed_average(host, controls):
         expected = expected_mapping(x, y, controls)
         assert_spectrum(line, *expected)
         processed.append(expected)
+    if any(not np.array_equal(p[0], processed[0][0]) for p in processed):
+        # Phase maps use each trace's own Y values as physical X.
+        assert not host.plot.avgCurves
+        return None
     return assert_average(host, processed[0][0], np.mean([p[1] for p in processed], axis=0),
                           len(processed))
 
@@ -147,8 +155,8 @@ def test_average_log_and_downsampling_process_display_once(fft_plots, no_callbac
     display_x, display_y = host.line.getData()
     assert len(display_x) == 4
     average = assert_average(host, display_x, display_y, 1)
-    assert average.opts["logMode"] == [False, False]
-    assert average.opts["downsample"] == 1
+    assert average.opts["logMode"] == [True, True]
+    assert average.opts["downsample"] == 2
     click_control(host, "logXCheck")
     click_control(host, "logYCheck")
     host.plot.setDownsampling(ds=False)
@@ -156,21 +164,24 @@ def test_average_log_and_downsampling_process_display_once(fft_plots, no_callbac
 
 
 @pytest.mark.parametrize("fft_plots", [{**RUNS, "other_x": X + 100}], indirect=True)
-def test_average_keeps_native_positional_coordinate_compatibility(fft_plots, no_callback_errors):
+def test_average_refuses_displaced_coordinates(fft_plots, no_callback_errors):
     window, (host, source), x, y = fft_plots
     merge(window, host, source, x_axis="Bottom", y_axis="Left")
     click_average(host)
-    assert_average(host, x, (y + 2 * y + 3) / 2, 2)
+    assert not host.plot.avgCurves
+    assert "coordinates" in host.plot.ctrl.averageGroup.toolTip()
 
 
 @pytest.mark.parametrize("fft_plots", [{**RUNS, "other_x": X[:8], "other_y": Y[:8]}], indirect=True)
-def test_average_keeps_native_shape_replacement(fft_plots, no_callback_errors):
+def test_average_refuses_unequal_support(fft_plots, no_callback_errors):
     window, (host, source), _x, _y = fft_plots
     merge(window, host, source, x_axis="Bottom", y_axis="Left")
     click_average(host)
-    assert_average(host, X[:8], Y[:8], 2)
+    assert not host.plot.avgCurves
+    assert "coordinates" in host.plot.ctrl.averageGroup.toolTip()
     click_control(host, "fftCheck")
-    assert_average(host, np.fft.rfftfreq(8), np.abs(np.fft.rfft(Y[:8]) / 8), 2)
+    assert not host.plot.avgCurves
+    assert "coordinates" in host.plot.ctrl.averageGroup.toolTip()
 
 
 def test_average_metadata_grouping_and_skip_average(qapplication):
@@ -212,3 +223,121 @@ def test_phase_average_is_excluded_from_fft_coordinate_validation(fft_plots, no_
     click_control(host, "phasemapCheck")
     assert host.plot.ctrl.fftCheck.isChecked()
     assert_transformed_average(host, ("fftCheck",))
+
+
+@pytest.mark.parametrize("fft_plots", [dict(x=X, y=Y, other_x=X[::-1], other_y=3 * Y[::-1])],
+                         indirect=True)
+@pytest.mark.parametrize("hidden", [
+    dict(visible=False), dict(opacity=0.), dict(line_enabled=False, markers_enabled=False),
+])
+def test_average_uses_visible_physical_samples_before_log(fft_plots, no_callback_errors, hidden):
+    window, (host, source), x, y = fft_plots
+    key, _ = merge(window, host, source, x_axis="Bottom", y_axis="Left")
+    click_average(host)
+    assert_average(host, x, 2 * y, 2)
+    click_control(host, "logYCheck")
+    assert_average(host, x, np.log10(2 * y), 2)
+    both = host.source_annotation.text
+    style = host.trace_style(key)
+    host.set_trace_style(key, replace(style, **hidden))
+    assert_average(host, x, np.log10(y), 1)
+    assert host.source_annotation.text != both
+    click_average(host)
+    click_average(host)
+    assert_average(host, x, np.log10(y), 1)
+    host.set_trace_style(key, style)
+    assert_average(host, x, np.log10(2 * y), 2)
+    assert host.source_annotation.text == both
+
+
+@pytest.mark.parametrize("fft_plots", [dict(x=X, y=Y, other_x=X, other_y=Y,
+                                           other_unit="mA")], indirect=True)
+def test_average_refuses_unequal_units(fft_plots, no_callback_errors):
+    window, (host, source), _, _ = fft_plots
+    merge(window, host, source, x_axis="Bottom", y_axis="Left")
+    click_average(host)
+    assert not host.plot.avgCurves
+    assert "units" in host.plot.average_error
+
+
+@pytest.mark.parametrize("fft_plots", [dict(x=X, y=np.where((X > 4) & (X < 9), np.nan, Y),
+                                           other_x=X, other_y=Y)], indirect=True)
+def test_recorded_gap_remains_in_trace_and_mean(fft_plots, no_callback_errors):
+    window, (host, source), x, y = fft_plots
+    assert_samples(host.line, x, y)
+    assert host.line.curve.opts["connect"] == "finite"
+    merge(window, host, source, x_axis="Bottom", y_axis="Left")
+    click_average(host)
+    assert_average(host, x, y, 2)
+
+
+@pytest.mark.parametrize("fft_plots", [RUNS], indirect=True)
+def test_restored_axis_pair_restores_the_physical_mean(fft_plots, no_callback_errors):
+    window, (host, source), x, y = fft_plots
+    key, _ = merge(window, host, source, y_axis="Left")
+    click_average(host)
+    original = host.trace_style(key)
+    host.set_trace_style(key, replace(original, y_axis="Right"))
+    assert not host.plot.avgCurves and "axes" in host.plot.average_error
+    host.set_trace_style(key, original)
+    assert_average(host, x, (3 * y + 3) / 2, 2)
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_mixed_host_respects_trace_units_and_heatmap_visibility(mixed_plot, no_callback_errors, monkeypatch):
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", lambda box: QtWidgets.QMessageBox.StandardButton.Ok)
+    _, host, runs = mixed_plot
+    for name in ("other_line", "line"):
+        _drop(host, runs[name])
+        trace = _added(host, runs[name])
+        key = next(k for k, item in host.lines.items() if item is trace)
+        host.set_trace_style(key, replace(host.trace_style(key), x_axis="Bottom", y_axis="Left"))
+        if name == "other_line":
+            grid = host.heatmap_keys[0]
+            initial = host.heatmap_style(grid)
+            for hidden in (dict(visible=False), dict(opacity=0.)):
+                host.set_heatmap_style(grid, replace(initial, **hidden))
+                assert host.plot.getAxis("left").labelUnits == "Hz"
+                assert not host.bar.isVisible()
+                host.set_heatmap_style(grid, initial)
+    click_average(host)
+    assert not host.plot.avgCurves and "units" in host.plot.average_error
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_mixed_host_excludes_incompatible_transforms(mixed_plot, no_callback_errors):
+    _, host, runs = mixed_plot
+    _drop(host, runs["other_line"])
+    trace = _added(host, runs["other_line"])
+    click_control(host, "fftCheck")
+    assert trace.opts["fftMode"]
+    click_control(host, "derivativeCheck")
+    assert trace.opts["derivativeMode"] and not trace.opts["fftMode"]
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_mixed_host_identifies_resampling_beside_a_map(mixed_plot, no_callback_errors):
+    _, host, runs = mixed_plot
+    _drop(host, runs["line"])
+    trace = _added(host, runs["line"])
+    trace.setData(x=np.array([0., 1., 2.1, 3.]), y=np.arange(4.))
+    click_control(host, "fftCheck")
+    assert "linear resampling" in host.plot.getAxis("left").labelText
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_average_paints_above_opaque_map_on_other_axes(mixed_plot, no_callback_errors):
+    _, host, runs = mixed_plot
+    _drop(host, runs["other_line"])
+    trace = _added(host, runs["other_line"])
+    key = next(k for k, item in host.lines.items() if item is trace)
+    host.set_trace_style(key, replace(host.trace_style(key), x_axis="Top", y_axis="Right"))
+    click_average(host)
+    x, y = trace.getOriginalDataset()
+    average = assert_average(host, x, y, 1)
+    QtWidgets.QApplication.processEvents()
+    assert host.image.isVisible() and average.curve.isVisible()
+    stack = host.plot.scene().items()
+    assert stack.index(average.curve) < stack.index(host.image)
+    click_average(host)
+    assert not average.isVisible()

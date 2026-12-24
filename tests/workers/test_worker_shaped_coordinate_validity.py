@@ -15,6 +15,7 @@ from qcodes.dataset import (
 
 from qplot.datahandling.qcodes_cache import update_cache_parameter_data
 from qplot.datahandling.readonly import load_by_id_read_only
+from qplot.tools import plot_processing
 from qplot.tools.operation_registry import PLOT_OPERATION_SPECS
 from qplot.tools.worker import PlotWorkCancelled, loader
 from tests._plot_worker import make_plot_worker
@@ -126,7 +127,7 @@ def test_real_qcodes_coordinate_validity_agrees_across_loading_paths(
 
 
 @pytest.mark.parametrize("phase", ["coordinate-mask", "grid-selection"])
-def test_shaped_coordinate_masking_is_cancellable_without_modifying_source(phase):
+def test_shaped_coordinate_masking_is_cancellable_without_modifying_source(phase, monkeypatch):
     worker = make_plot_worker()
     worker.axes_dict = {"x": "fast", "y": "slow"}
     worker.param = SimpleNamespace(name="signal", depends_on_=("slow", "fast"))
@@ -137,27 +138,16 @@ def test_shaped_coordinate_masking_is_cancellable_without_modifying_source(phase
         "signal": np.array([[0, 999, 2], [10, 11, 12]], dtype=float),
     }
     original = {name: values.copy() for name, values in data.items()}
-    shaped_grid = worker.processing._shaped_data_grid
+    owner, name = (plot_processing, "numeric_isfinite") if phase == "coordinate-mask" else (np, "ix_")
+    function = getattr(owner, name)
 
-    def cancel_during_grid(*args):
-        calls = 0
-        function = np.isfinite if phase == "coordinate-mask" else np.ix_
+    def cancel_after_call(*values):
+        result = function(*values)
+        worker.cancel()
+        return result
 
-        def cancel_after_call(*values):
-            nonlocal calls
-            result = function(*values)
-            calls += 1
-            # The second isfinite checks the first original coordinate array.
-            if calls == (2 if phase == "coordinate-mask" else 1):
-                worker.cancel()
-            return result
-
-        with patch.object(np, "isfinite" if phase == "coordinate-mask" else "ix_",
-                          side_effect=cancel_after_call):
-            return shaped_grid(*args)
-
-    with patch.object(worker.processing, "_shaped_data_grid", side_effect=cancel_during_grid):
-        with pytest.raises(PlotWorkCancelled):
-            worker.processing.for_shaped_2d(data, data["signal"])
+    monkeypatch.setattr(owner, name, cancel_after_call)
+    with pytest.raises(PlotWorkCancelled):
+        worker.processing.for_shaped_2d(data, data["signal"])
     for name, values in data.items():
         np.testing.assert_array_equal(values, original[name])

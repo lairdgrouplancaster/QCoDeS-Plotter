@@ -67,3 +67,17 @@ def test_reset_retires_staged_and_accepted_reports(accepted):
     state.reset()
     assert owner.commit(record, record.worker)
     assert state.accepted is None
+
+
+def test_renderer_restoration_cannot_retire_the_accepted_report(accepted):
+    state, owner, previous = accepted
+    record = stage(state, owner, None)
+
+    def restore():
+        assert not owner.display_stable
+        assert state.accepted is previous
+
+    record.restore_renderer = restore
+    assert owner.rollback(record.worker, record.worker, {}, restore=True)
+    assert state.accepted is previous
+    assert owner.display_stable

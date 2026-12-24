@@ -396,6 +396,17 @@ columns need more room, use the horizontal scroll bar below the table.
 
 ## Main Window
 
+When a trace has a different number of readings from its planned length,
+the run details distinguish acquired and planned points. A planned shape
+alone does not confirm that every position was measured. When only a plan
+is available, the Setpoints column marks it as planned. The Overview can
+omit the acquired count because one database row may hold many samples.
+
+Thumbnails are guides to structure. A sampled preview can omit a narrow peak
+or an invalid reading. Retained breaks in a line indicate missing samples.
+For reduced raster previews, each finite cell assigned to a pixel has equal
+weight. Use the plot or raw data for quantitative measurements.
+
 The main window is the database and run-selection hub.
 
 Common actions:
@@ -502,20 +513,29 @@ magnitude, phase, Re or Im against the setpoint, or **Im vs Re** (Re horizontal,
 Im vertical). **Higher-dimensional complex plots** select magnitude, phase, Re
 or Im for heatmaps and 3D slices, retaining their usual setpoint axes. The
 1D default is **Im vs Re** and the higher-dimensional default is **Magnitude**.
-Phase is in degrees. Applying a preference
-refreshes open plots, run-table thumbnails and the Preview pane. A small ℂ
+Phase is in degrees, without unwrapping. qPlot calculates it with at least
+double precision, including for `complex64` measurements. Exactly negative
+real values have phase +180° even if the imaginary component is −0.
+At zero amplitude phase is undefined. qPlot uses 0° as a placeholder in
+phase plots and their CSV exports. Check the magnitude before interpreting
+phase or its derivative, particularly near zeros and jumps across ±180°.
+
+Applying a preference refreshes open plots, run-table thumbnails and the
+Preview pane. A small ℂ
 badge identifies complex measurements; its tooltip names the displayed
 component. Frozen snapshots retain their captured display.
 
 For a 2D heatmap, qPlot averages the finite complex readings in each cell
 before calculating the selected component. This applies both to repeated
 coordinates and to spatial bins. For example, two equal-magnitude readings
-at +179° and −179° give a phase of 180° or −180°. When the complex mean is
-exactly zero, the phase has no physical meaning and qPlot displays 0°.
+at +179° and −179° give a phase close to ±180°. The same zero-amplitude
+convention applies when the complex mean is exactly zero.
 
 The lower-left readout retains the original complex value and recorded
 setpoints, including in Im vs Re plots. Complex readouts select a recorded
-sample even when trace snapping is turned off. Raw measurement CSV exports
+sample even when trace snapping is turned off. In an FFT plot the cursor
+reports frequency and magnitude because a bin has no individual complex
+reading. Raw measurement CSV exports
 preserve both components. Setpoint axes must remain real-valued.
 If a thumbnail is unavailable, double-click its `1D` or `2D` tile to open the
 plot; an unavailable preview does not disable plotting.
@@ -729,7 +749,52 @@ When multiple traces use different Y axes:
 * Interacting with a side axis controls that axis only.
 * Secondary traces attached to the right axis cannot be rotated.
 
+#### Averaging measurements
+
+**Plot options → Average** draws an equal-weight arithmetic mean of the
+visible traces. Hidden traces, zero opacity and traces with neither line
+nor markers contribute nothing. The source strip identifies the measurements
+and the number of contributing traces. The generated line is a visual result.
+Plot CSV exports the selected measurements in their own sweep orders.
+When traces with different units share an axis, its label lists those units.
+qPlot performs no automatic conversion. Use separate axes to compare them.
+
+Use this control for repeats of the same physical quantity. qPlot checks
+both units, the axis assignment and the full transformed X coordinates.
+Matching units alone cannot establish that the signals represent the same
+quantity or calibration. Values at identical coordinates are paired in order.
+An exactly reversed, strictly monotonic sweep is aligned to the first.
+Different lengths or displaced coordinates make the mean unavailable. No
+trace is truncated, interpolated or given extra weight. Previously, averaging
+by array position could combine unrelated voltages or give a replacement
+trace the weight of several measurements.
+
+Processing applies to each trace first. For example, an average of FFT
+magnitudes differs from the FFT of the mean waveform. Log axes, clipping
+and rendering downsampling apply *after* the arithmetic mean. Every trace
+must have a finite value at a position for the mean there to exist. A gap
+keeps its place in the data. Lines between consecutive recorded samples
+can still span large intervals when acquisition itself was sparse.
+
 ### Heatmaps
+
+When just one row or column has been acquired, a large reduced map may
+remain an overview even after zooming. Check the resolution indicator
+before interpreting individual cells. The raw export retains the readings.
+
+qPlot uses the recorded pairs of finite setpoints for the selected measurement.
+A position still counts if every reading there was NaN or infinite. A whole
+failed sweep can therefore appear as a blank band. Only finite readings
+contribute to an average. A cell with none stays empty unless a plot operation
+supplies a value. qPlot does not infer the coordinates of unwritten samples.
+
+When a line contains a gap, qPlot can skip downsampling to avoid drawing
+a continuous segment across that gap. This can increase drawing time.
+
+The **Operations** derivatives for traces, grids, slices and cuts leave a
+gap at a missing reading, even on a uniform axis where the slope could be
+calculated from its two neighbours. Adjacent derivatives that need that
+reading are also unavailable.
 
 When a heatmap is displayed at reduced resolution, its warning button opens a
 modeless report showing the source and displayed grid dimensions (columns ×
@@ -747,6 +812,21 @@ kept at its available resolution. Larger grids normally reduce both dimensions
 proportionally. If one dimension reaches one bin, the other can use the
 remaining budget. For example, 2,000 by 100 fits unchanged, while 1,000 by
 1,000 becomes 500 by 500. Window resizing does not change this budget.
+In a reduced plot each cell can combine several positions, so a narrow gap
+can share a cell with valid readings. Zooming in uses the measured extent,
+including the outermost recorded positions.
+
+For spatial averaging, qPlot extends each end of a reduced axis by half
+the nominal spacing between source positions and divides that extent into
+equal bins. A reading exactly on an interior boundary belongs to the bin
+at the higher coordinate. Hover and cuts use those same boundaries.
+The displayed and exported positions are bin centres. Above 262,144
+distinct positions on an axis, the nominal spacing uses the measured
+span divided by 262,144. This keeps the same edges for a given grid size
+even when a reader knows only a lower bound on the number of positions.
+The spacing describes the display grid, not the acquisition interval.
+For a single isolated sample, a narrower viewport can limit its drawn
+width. Do not interpret this width as a measured interval.
 
 Some instruments record a slightly different value each time they return to
 a setpoint. A 100 ? 100 scan can then look like sparse stripes. If the run
@@ -795,8 +875,18 @@ trace. Large hidden heatmap sources also follow the visible window's viewport
 when qPlot reloads zoomed data.
 
 Cursor readout, selection statistics, fitting the colour range to a selection,
-and 1D cut extraction use the original heatmap in the window. Heatmaps also add the following
-colour-scale and cut controls.
+and 1D cut extraction use the original heatmap in the window, even when
+hidden. Check the source before interpreting the readout. The colour scale
+names the drawn layers. A fully transparent map does not contribute. When
+units differ and you explicitly accept a shared scale, the layer values are
+shown numerically without unit conversion. Cuts break at missing cells.
+
+Viewport requests use the physical bounds in the selected units. For a single
+isolated sample in a detailed crop, the query width supplies a display width
+when neighbouring spacing is unknown. qPlot declines a mesh if a boundary
+coincides with a centre or is just one floating-point step away. Scaling
+the view can draw both at the same position. Use coordinates relative to
+a nearby origin to resolve small differences at a large offset.
 
 Colour-scale controls:
 
@@ -817,6 +907,10 @@ Colour-scale controls:
 
 * Right-click the heatmap and select **Horizontal cut** or **Vertical cut**.
 * A cut window opens, with a cursor shown on the heatmap.
+* A refresh while the menu is open preserves the selected physical
+  coordinate. If the grid changes and the selected centre is no longer
+  available, qPlot warns you. Refresh the heatmap and choose a new point.
+  This can happen when a growing scan changes the bin centres.
 * A **Zoomed** cut uses the region loaded in the heatmap when you opened the
   cut. Its slider and trace cover that region, even if you later pan or zoom
   the heatmap. Open another cut to use a different region.
@@ -1004,6 +1098,39 @@ checked clears FFT and keeps `dy/dx`. If only one is checked, that transform is
 retained. These controls update all traces in the window, including traces on
 secondary axes, and the axis labels follow the displayed quantities.
 
+### Interpreting the FFT
+
+FFT uses the full trace after Operations-panel processing. The horizontal
+axis is cycles per X unit, for example Hz for seconds or cycles per volt
+for a gate sweep. For `N` samples, qPlot uses the endpoint span divided by
+`N − 1` as the spacing `h`. Bin `k` is at `k / (N h)`. The magnitude is
+the absolute Fourier coefficient divided by `N`, with no window or
+doubling. A uniformly sampled 1 V cosine exactly on an interior bin gives
+0.5 V there. A single reading gives only the zero-frequency (DC) bin.
+
+qPlot checks finite readings, strict coordinate order, local intervals and
+the displacement of each sample from its expected position. It reverses
+descending sweeps with their readings. Small floating-point rounding errors
+can pass as uniform. If the clock drifts or sample times differ beyond this
+allowance, qPlot uses **linear resampling** at `N` equally spaced positions
+between the endpoints. This appears in the magnitude axis label and the
+transformed CSV heading. On a shared axis the label indicates when only
+some traces use resampling. Mean subtraction uses the acquired mean before
+resampling, so the resampled DC need not vanish.
+
+The resampled spectrum describes the linear interpolant. Interpolation
+can reduce amplitudes and create spurious peaks, especially near the
+Nyquist frequency `1 / (2 h)`. Strongly alternating intervals can even produce
+a dominant peak at the wrong frequency. Verify peaks against the original
+timestamps and use a faster, steadier acquisition when possible. Changing
+a transform or leaving a secondary trace clears its cursor sample. Move the pointer to read
+a new bin. The index refers to the plotted array, which omits DC on a
+logarithmic frequency axis. qPlot refuses
+FFT if any interval is at most `h / 2` or at least `3 h / 2`. Such an interval
+is no closer to one expected step than to zero or two steps and can indicate
+clustering or missing readings. These checks cannot detect every missing
+sample or alias, or recover readings already omitted from a plotted trace.
+
 ## Export
 
 Use **File → Save a copy of the database…** to create a standalone `.db` for sharing.
@@ -1110,7 +1237,14 @@ are included when selected. Generated average curves are omitted from this
 measurement selection. The initial choice is all measurement traces for a line
 plot, or the primary grid for a heatmap plot.
 This is a single-choice list: choose one measurement or **All traces**.
-**Columns** is shown only when exporting multiple traces.
+**Columns** is shown only when exporting multiple traces. A single shared
+X column requires matching X coordinates and units after the selected
+processing. Choose **(x,y) per plot** for independent coordinates, including
+when the numbers agree but one sweep uses seconds and another milliseconds.
+
+When a plot is changing its values and labels, wait for drawing to finish
+before copying, printing or exporting. After a cancelled update the previous
+accepted measurements and their labels remain together.
 
 **Descriptive headers** includes run numbers, quantity labels and units in
 line and heatmap column headings. Multiple traces are numbered in export
@@ -1138,6 +1272,10 @@ Check **Values** for the selected measurements:
 Plot CSV values are captured from the plot after the destination is chosen;
 later refreshes do not change the queued export. No plot CSV mode reads fresh
 database data. Use the main-window CSV action for raw measurements.
+
+If an operation is interrupted before drawing, the previous plot retains
+its values, labels and units. The Operations panel can still show your
+requested change. Retry the update and check the axes before exporting.
 
 Plot windows can export plot images and data through **File → Export figure or plot data…**
 or `Ctrl+E` (`Cmd+E` on macOS). On the **Figure** tab, choose **PNG image**,
@@ -1189,6 +1327,11 @@ qPlot can display running QCoDeS experiments. **Refresh every** in the main
 window sets one interval for checking the run table and updating all live plots.
 New plots and cuts inherit this interval; frozen snapshots remain unchanged.
 
+A zoom into a growing heatmap can cross the previous edge of the scan.
+When acquisition finishes, qPlot checks the final extent and updates the
+visible region, including newly acquired rows or columns inside the view.
+Wait for this update before exporting the final grid.
+
 In the database window, the refresh button and **File → Refresh runs and live plots**
 refresh the run table and all live plots once. In a plot window, **View → Refresh plot**
 refreshes that plot's sources. Set the main interval to `0.0 s` for manual refresh only.
@@ -1199,6 +1342,13 @@ the measurement is still running. Press `R` in the plot to retry. Use
 sources, including a closed volume that supplies a cut. Applying operations,
 changing a setting that reloads the plot or reopening the plot also retries
 it. Changing the refresh interval alone leaves it stopped.
+
+If a source fails to update, plots using it can retain its last accepted
+samples. A warning names the affected source, including when its own window
+is closed. The warning remains until that source publishes a new display.
+Refresh the plot and check the warning has cleared before using the data as
+current. Snapshot reads can be declined while a writer creates a temporary
+rollback journal. Retry after the writer finishes.
 
 ## Keyboard and Mouse Controls
 

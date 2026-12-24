@@ -50,7 +50,9 @@ def _render_1d(
     cancel_check: CancelCheck,
 ) -> tuple[bytearray, int]:
     indexes = {name: index for index, name in enumerate(observation.sample_columns)}
-    points: list[tuple[int | float | Fraction, int | float | Fraction]] = []
+    points: list[tuple[int | float | Fraction | None, int | float | Fraction | None]] = []
+    peers = [indexes[name] for name in observation.dependent_parameters
+             if name != y_name and name in indexes]
     for index, row in enumerate(observation.sample_rows):
         if index % 128 == 0:
             cancel_check()
@@ -58,20 +60,23 @@ def _render_1d(
             raise _UnsupportedNumericData(
                 "The bounded numeric sample has inconsistent vector lengths."
             )
+        # QCoDeS can interleave rows from independent dependents. A NULL
+        # slot on another trace's row is not a break in this acquisition.
+        if row[indexes[y_name]] is None and any(row[column] is not None for column in peers):
+            continue
         x = _finite_number(row[indexes[x_name]])
         y = _finite_number(row[indexes[y_name]])
-        if x is not None and y is not None:
-            points.append((x, y))
+        points.append((x, y))
     return _render_line_points(points, width, height, cancel_check)
 
 
 def _render_line_points(points, width, height, cancel_check):
     """Rasterise finite acquired pairs in their original order."""
     rgba = bytearray(b"\xff" * (width * height * 4))
-    if not points:
+    finite = [(x, y) for x, y in points if x is not None and y is not None]
+    if not finite:
         return rgba, 0
-    x_values = tuple(point[0] for point in points)
-    y_values = tuple(point[1] for point in points)
+    x_values, y_values = zip(*finite, strict=True)
     x_min, x_max = min(x_values), max(x_values)
     y_min, y_max = min(y_values), max(y_values)
     margin = max(2, min(width, height) // 20)
@@ -79,6 +84,9 @@ def _render_line_points(points, width, height, cancel_check):
     for index, (x, y) in enumerate(points):
         if index % 128 == 0:
             cancel_check()
+        if x is None or y is None:
+            prior = None
+            continue
         raw_px = _normalised_position(x, x_min, x_max) * (width - 1 - 2 * margin)
         raw_py = _normalised_position(y, y_min, y_max) * (height - 1 - 2 * margin)
         if not math.isfinite(raw_px) or not math.isfinite(raw_py):
@@ -89,16 +97,10 @@ def _render_line_points(points, width, height, cancel_check):
         py = height - 1 - margin - round(raw_py)
         if prior is not None:
             _line(rgba, width, height, prior[0], prior[1], px, py, (24, 92, 170, 255))
+        else:
+            _pixel(rgba, width, px, py, (24, 92, 170, 255))
         prior = (px, py)
-    if len(points) == 1 and prior is not None:
-        _pixel(
-            rgba,
-            width,
-            min(width - 1, max(0, prior[0])),
-            min(height - 1, max(0, prior[1])),
-            (24, 92, 170, 255),
-        )
-    return rgba, len(points)
+    return rgba, len(finite)
 
 
 def _viridis_rgba(

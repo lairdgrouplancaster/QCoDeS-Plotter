@@ -29,11 +29,13 @@ class PublicationOutcome(Enum):
     PENDING = auto()
     COMMITTED = auto()
     ROLLED_BACK = auto()
+    RESTORED = auto()
     RENDER_FAILED = auto()
     DISCARDED = auto()
 
 
-# A heatmap clears its image on either failure. Volume and cut snapshots
+# A cancelled publication can restore its accepted renderer. A rejected
+# source or failed render clears the heatmap. Volume and cut snapshots
 # retain their accepted record on rollback, unless their renderer is cleared.
 CLEARED_HEATMAP_OUTCOMES = frozenset({PublicationOutcome.RENDER_FAILED, PublicationOutcome.ROLLED_BACK})
 
@@ -192,6 +194,17 @@ class PlotPublicationOwner:
         self._generation = 0
         self._current: RefreshPublication | None = None
         self._display = DisplaySync.PENDING
+        self._restoration_pending = False
+
+    @property
+    def display_stable(self) -> bool:
+        return not self._restoration_pending and (self.current is None or self.current.restore_renderer is None)
+
+    def restore_display(self, restore: Callable[[], None]) -> None:
+        """Fence exports during rollback, including a failed restoration."""
+        self._restoration_pending = True
+        restore()
+        self._restoration_pending = False
 
     @property
     def generation(self) -> int:
@@ -224,7 +237,7 @@ class PlotPublicationOwner:
             self.discard(publication.worker)
             # Retire the transaction before a graphics update can emit signals.
             if publication.restore_renderer is not None:
-                publication.restore_renderer()
+                self.restore_display(publication.restore_renderer)
 
     def begin(
         self, worker: Any, state: MutableMapping[str, Any], *,
@@ -273,11 +286,13 @@ class PlotPublicationOwner:
         if not self.owns(publication, current_worker):
             return False
         self._display = publication.display_at_commit()
+        self._restoration_pending = False
         publication.outcome = PublicationOutcome.COMMITTED
         self._current = None
         return True
 
-    def rollback(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any]) -> bool:
+    def rollback(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any], *,
+                 restore: bool = False) -> bool:
         publication = self.for_worker(worker)
         if publication is None:
             return False
@@ -290,8 +305,14 @@ class PlotPublicationOwner:
                 publication.prior_cache, publication.published_cache,
             )
         publication.plot.install(state)
-        publication.outcome = PublicationOutcome.ROLLED_BACK
         self._current = None
+        if restore and publication.restore_renderer is not None:
+            # A renderer callback may already ask which viewport or warning
+            # survived. Capture stays blocked until restoration succeeds.
+            publication.outcome = PublicationOutcome.RESTORED
+            self.restore_display(publication.restore_renderer)
+        else:
+            publication.outcome = PublicationOutcome.ROLLED_BACK
         return True
 
     def render_failed(self, worker: Any, current_worker: Any, state: MutableMapping[str, Any]) -> bool:

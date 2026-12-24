@@ -14,7 +14,7 @@ from ._refresh_interval import refresh_interval_value, set_refresh_interval
 
 
 class _SourceWarning(QtWidgets.QLabel):
-    """Keep a hidden source's failure visible through unrelated host loads."""
+    """Keep a retained source's failure visible through unrelated host loads."""
 
     def __init__(self, source, parent):
         super().__init__(parent)
@@ -24,7 +24,8 @@ class _SourceWarning(QtWidgets.QLabel):
         self.setWordWrap(True)
         self.setMargin(5)
         self.setText(
-            f"Plot update failed for {source.param.name}. "
+            f"Plot update failed or was cancelled for {source.param.name}. "
+            f"Data may be out of date ({source.name}). "
             "Use Refresh runs and live plots in the database window to retry."
         )
         source.end_wait.connect(self.sync)
@@ -34,7 +35,7 @@ class _SourceWarning(QtWidgets.QLabel):
 
     @QtCore.pyqtSlot()
     def sync(self):
-        self.setVisible(not self.source.visible and self.source.plot_retry_required)
+        self.setVisible(self.source.plot_update_failed)
 
 
 class SourceConsumerRegistration:

@@ -55,8 +55,8 @@ def test_singleton_signed_minimum_has_positive_fft_magnitude(fft_plots, no_callb
 _OFFSET_CASES = [
     {"x": np.arange(4), "y": np.array([2**60 + k for k in range(4)])},
     {"x": np.arange(4), "y": np.array([2**64 - 4 + k for k in range(4)], dtype=np.uint64)},
-    {"x": np.array([0, 1, 2, 6]), "y": np.array([2**60 + k for k in range(4)])},
-    {"x": np.array([0, 1, 2, 6]), "y": np.array([-(2**63) + k for k in range(4)])},
+    {"x": np.array([0, 2, 3, 5]), "y": np.array([2**60 + k for k in range(4)])},
+    {"x": np.array([0, 2, 3, 5]), "y": np.array([-(2**63) + k for k in range(4)])},
 ]
 
 
@@ -144,20 +144,21 @@ def test_integer_fft_dc_is_exact_original_mean(fft_plots, no_callback_errors):
     {"x": np.array([0, 1, 2, 6]), "y": np.array([1, 2**60, 2, 4], dtype=dtype), "heatmap": heatmap}
     for dtype, heatmap in ((int, False), (int, True), (float, False))
 ], indirect=True, ids=["integer-line", "object-cut", "float-line"])
-def test_fft_skipped_spike_preserves_display_and_export(fft_plots, no_callback_errors, tmp_path):
+def test_fft_refuses_to_skip_a_spike_and_preserves_display_and_export(fft_plots, no_callback_errors, tmp_path):
     _, plots, _, _ = fft_plots
-    # The uniform grid [0, 2, 4, 6] samples [1, 2, 3, 4]. The discarded
-    # impulse affects only the optional subtraction of the acquired mean.
+    # Linear interpolation to [0, 2, 4, 6] would discard the spike entirely.
     acquired_mean = Fraction(2**60 + 7, 4)
     for index, plot in enumerate(plots):
         original = tuple(a.copy() for a in plot.line.getOriginalDataset())
         plot.line.setDynamicRangeLimit(None)
-        click_control(plot, "fftCheck")
         for subtract in (False, True):
             if subtract:
                 click_control(plot, "subtractMeanCheck")
-            dc = abs(Fraction(5, 2) - (acquired_mean if subtract else 0))
-            expected = np.array([[0., float(dc)], [.125, np.sqrt(.5)], [.25, .5]])
+            click_control(plot, "fftCheck")
+            assert not plot.plot.ctrl.fftCheck.isChecked()
+            assert "gaps or clusters" in plot.plot_status.message
+            centered = [float(Fraction(float(v)) - acquired_mean) for v in original[1]]
+            expected = np.column_stack((original[0], centered if subtract else original[1])).astype(float)
             for item in (plot.line, plot.line.curve):
                 np.testing.assert_allclose(np.column_stack(item.getData()), expected, rtol=1e-14, atol=0)
             export = plot._capture_line_csv(CSVExporter(plot.plot), transformed=True)
@@ -173,27 +174,28 @@ def test_fft_skipped_spike_preserves_display_and_export(fft_plots, no_callback_e
 @pytest.mark.parametrize("fft_plots", [
     dict(case, heatmap=heatmap)
     for heatmap in (False, True) for case in (
-        {"x": [0, 1, 4, 6, 8], "y": [2**60 + 1, 0, 0, 0, -(2**60)]},
-        {"x": [0, 1, 3, 4, 8], "y": [0, 2**60 + 1, -(2**60), 0, 0]},
+        {"x": [0, 3, 8, 12, 16], "y": [2**60 + 1, 0, 0, 0, -(2**60)]},
+        {"x": [0, 8, 16, 24, 29, 35, 40, 51, 62, 72],
+         "y": [0, 0, 0, 0, 2**60 + 1, -(2**60), 0, 0, 0, 0]},
     )
 ], indirect=True)
 def test_wide_integer_fft_retains_cancellation(fft_plots, no_callback_errors, tmp_path):
     _, plots, x, _ = fft_plots
-    # The grid [0, 2, 4, 6, 8] retains the two endpoints in the first
-    # sweep. In the second it samples a single impulse of height 1/2.
-    # Both acquired means are 1/5, before any uniform interpolation.
-    impulse = x[2] == 3
+    # The first sweep retains both endpoints. In the second, only the
+    # target at 32 mixes the opposite readings, giving a single 1/2 impulse.
+    # The sum of acquired samples is exactly one for each sweep.
+    impulse = len(x) == 10
     for plot in plots:
         plot.line.setDynamicRangeLimit(None)
         click_control(plot, "fftCheck")
         for subtract in (False, True):
             if subtract:
                 click_control(plot, "subtractMeanCheck")
-            expected = .1 if impulse else (0. if subtract else .2)
+            expected = .05 if impulse else (0. if subtract else .2)
             for item in (plot.line, plot.line.curve):
                 assert item.getData()[1][0] == expected
                 if impulse:
-                    np.testing.assert_allclose(item.getData()[1], .1, rtol=1e-14)
+                    np.testing.assert_allclose(item.getData()[1], .05, rtol=1e-14)
             path = tmp_path / "spectrum.csv"
             plot._capture_line_csv(CSVExporter(plot.plot), transformed=True).write(path)
             with path.open(newline="", encoding="utf-8") as stream:

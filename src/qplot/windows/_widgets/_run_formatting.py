@@ -344,6 +344,9 @@ def format_storage_size(bytes_value):
 def format_point_count(metadata):
     expected = metadata.get("setpoint_count", metadata.get("expected_results"))
     acquired = metadata.get("read_setpoint_count")
+    planned = (metadata.get("setpoint_count_source") == "planned"
+               or metadata.get("setpoint_shape_source") == "planned")
+    suffix = " planned" if planned and acquired is None else ""
     shape = metadata.get("setpoint_shape") or metadata.get("point_shape")
     if shape:
         try:
@@ -354,26 +357,27 @@ def format_point_count(metadata):
             shape_parts = ""
 
         duplicate_count = one_dimensional_duplicate_point_count(metadata, shape_values)
-        if duplicate_count is not None:
-            return duplicate_count
-
         if (
             acquired is not None
             and expected
-            and metadata.get("setpoint_shape_source") == "planned"
+            and planned
             and acquired != expected
         ):
             try:
+                if duplicate_count is not None:
+                    return f"{int(acquired):,} acquired / {duplicate_count} planned"
                 return f"{int(acquired):,} / {int(expected):,} = {shape_parts}"
             except (TypeError, ValueError):
                 pass
+        if duplicate_count is not None:
+            return duplicate_count + suffix
         if expected:
-            return f"{int(expected):,} = {shape_parts}"
+            return f"{int(expected):,} = {shape_parts}{suffix}"
         if shape_parts:
-            return shape_parts
+            return shape_parts + suffix
 
     if expected:
-        return f"{int(expected):,}"
+        return f"{int(expected):,}{suffix}"
 
     # With no physical result rows, logical multiplicity is immaterial: the
     # acquired logical count is exactly zero.  Positive MAX(id) values remain

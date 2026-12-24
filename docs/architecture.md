@@ -378,6 +378,35 @@ share these shortcuts, which apply only when the canvas or a child has focus.
 
 ## Plot Windows
 
+`tools/trace_average.py` validates coordinate alignment and computes
+equal-weight means in physical units. It retains exact binary totals where
+possible. `windows/_native_averaging.py` selects drawn traces using the
+same visibility predicate as annotation and snapping. It checks their
+published units and view boxes, then uses the physical transformations of
+`TransformedTrace`. Generated curves register for drawing with their coordinate owner.
+When different axes need interleaving, the mixed plot draws averages in
+foreground layers above opaque maps. They cannot enter source registration,
+CSV selection or the native trace limit.
+Drawn sources determine labels independently of axis occupancy and drop
+compatibility. Shared CSV columns validate each captured horizontal unit
+and each physical coordinate. The figure capture context asks the refresh
+owner to reject mid-publication graphics before invoking a renderer.
+Clipping and log mapping act on the completed mean. The mean follows the
+drawing view's zoom without recalculating the full trace. Source data,
+visibility, display availability, mappings or controls can require a rebuild.
+
+The viewport controller compares normalised query bounds exactly. Its timer
+coalesces user interaction. `AxisGeometry` requires strictly interior cell
+centres with a representable gap to each boundary. Scaling adjacent
+floating-point values in Qt can produce identical positions. Hover tests
+project cell edges into scene space to avoid losing low bits when inverting
+a large translation. Reduced axes carry exterior boundaries from the
+source extent as well as the comparison thresholds. The mesh draws
+uneven widths even when the rounded centres appear evenly spaced.
+Colour labelling and fitting use the drawn layers. The reference for accepting
+an overlay remains stable when a layer is hidden. Each overlay retains its
+quantity with the CSV metadata captured at publication.
+
 `src/qplot/windows/_plotWin.py` is the shared base for plot windows. It owns
 common plotting behaviour such as refresh timers, axis selection controls,
 context menus, plot-area resizing, and operation panels.
@@ -418,6 +447,12 @@ retry hint. Only an explicit start clears the flag. Users can retry
 by refreshing the plot or all plots, reapplying settings or operations, or
 reopening the plot. Errors reported by a running worker follow the separate
 **Plot load failed** path.
+
+The controller distinguishes failed updates that can continue polling from
+failures that require a manual retry. A current display commit clears the
+failure observation. Neither a new load nor a successful worker callback is
+sufficient. Each source-consumer registration uses this observation for a
+persistent warning on the consuming window, independent of its own loads.
 
 The plot's refresh monitor stops even for a running measurement. A queued
 heatmap zoom cannot restart it. Automatic volume publications update a failed
@@ -478,7 +513,13 @@ Volume and frozen snapshots extend the record with colour state and frozen
 operation metadata respectively. Volume mode controls and the replacement
 range scan follow a committed change of units.
 Source rejection restores the plot fields and conditionally restores shared
-cache slots, preserving any newer cache publication. Rendering failure instead
+cache slots, preserving any newer cache publication. Once a candidate has
+started updating labels, rollback also rebuilds the Qt axis labels, cursor
+context and complex-axis controls from the restored samples. This includes
+interruption before the concrete renderer starts. Cancellation during a
+drawing callback restores the accepted renderer before control returns.
+The publication owner fences exports during restoration. A failed restoration
+keeps the fence until a successful publication. Rendering failure instead
 retains valid shared cache data, restores plot fields and leaves the display
 retryable. The Qt adapter clears the incomplete renderer and presents the error.
 A nested newer publication replaces the record; older callbacks cannot commit,
@@ -555,6 +596,10 @@ cancelled callbacks cannot load a later source or consume a newer zoom request.
 Busy publications retain pending intent, including an explicit return to the
 full view. Hidden overlay sources remain usable until their final consumer
 releases them. Window observations of viewport state are read-only.
+The accepted viewport records whether its full extent came from a completed
+scan. A detail read that first sees completion must rediscover that extent
+and reapply the current view before publication. This also covers a final
+append between a monitor's overview and its detail read.
 
 `tools/heatmap_resolution.py` converts processing metadata into an immutable
 `HeatmapResolutionReport` and formats its summary and details. Source rows,
@@ -566,9 +611,10 @@ explicit resolution status.
 
 `windows/_heatmap_resolution_state.py` uses `StagedDisplay` to stage the
 report with its `RefreshPublication`. The viewport and report share
-`CLEARED_HEATMAP_OUTCOMES` to handle a cleared image. Volume and cut records
-retain their accepted samples on rollback because those renderers can restore
-the previous display. Only a committed result replaces the accepted explanation;
+`CLEARED_HEATMAP_OUTCOMES` to handle a cleared image. The separate
+`RESTORED` outcome retains the prior viewport, resolution and samples on
+cancellation. Volume and cut records also retain their accepted samples
+when their renderers can restore the previous display. Only a committed result replaces the accepted explanation;
 a cleared failed display or retired source has no warning. Nested publications
 cannot overwrite a newer report. `_heatmap_resolution_ui.py` owns the warning
 button and dialogue. Reports settle for hidden sources too, releasing completed
@@ -644,9 +690,18 @@ sides and tooltips. The drop planner, side selectors, renderers, cursor and
 range editor share these definitions. Swapping axes transposes the assignments
 of both renderer types and the settings owned by the edit session.
 
-`tools/native_transform_math.py` owns sample differences, secants, interpolation,
-and FFT coordinate arithmetic. `windows/_native_transforms.py`
-retains the PyQtGraph item, display checks, and existing helper entry points.
+`tools/native_transform_math.py` owns sample differences, secants, interpolation
+and FFT sampling policy. Preflight, rendering, snapping and transformed CSV
+use the same finite, ordered input and interval checks. A supported interval
+must be closer to one mean step than to zero or two. This also means every
+interior reading has a non-zero interpolation weight at some uniform target.
+Local and accumulated timing errors are checked in sample units. The
+round-off allowance for constructing the endpoint grid is capped at
+`sqrt(eps) / pi` samples, limiting phase error at Nyquist to `sqrt(eps)`
+radians for binary64 epsilon `eps`. Larger deviations on supported grids
+use linear interpolation. `NativeSpectrum` records that decision alongside
+the coefficients. `windows/_native_transforms.py` keeps it with the mapped
+trace for axis and CSV labels and owns PyQtGraph display checks.
 
 `src/qplot/windows/_range_entry.py` shares the Min / Max and Centre / Span
 input selector between axis and colour-scale dialogs. It retains canonical
@@ -680,7 +735,8 @@ and colour bar. A deliberate reorder installs both renderer registries in the
 new order. New overlays append to the registries, so their label priority
 can differ from the drawing order. Cancel restores both priorities and
 promotion keeps the order in which the replacement rebuilt the sources.
-The first heatmap supplies the shared colour unit on a line plot.
+The first heatmap provides a stable compatibility reference on a line plot.
+Drawn layers supply the current colour caption and scale.
 The axis owner groups traces and heatmaps together for automatic limits,
 using the same side definitions that control which axes can be edited.
 `_plot_appearance.py` shares row movement and permutation validation with
@@ -713,6 +769,12 @@ outstanding previews in surviving windows.
 
 `src/qplot/windows/plot2d.py` extends the shared plot window for heatmaps. It
 owns heatmap rendering, hover pixel display, and marquee colour scaling.
+When a toolbar or dock changes size, the heatmap keeps its viewport across
+two layout passes. A new range edit, pan, linked navigation or reset to Auto
+retires the pending restoration so it cannot undo the change on either plot.
+`LinkedViewBox` in `_plot_data_viewbox.py` reports changes received from
+either end of a link on primary and secondary axes. Secondary views already
+schedule their own heatmap reloads when their ranges change.
 
 `src/qplot/windows/_plot2d_layers.py` owns secondary heatmap layers added by
 preview drag-and-drop, including per-layer renderers and opacity controls,
@@ -738,6 +800,10 @@ heatmap colour bar mixin.
 `src/qplot/windows/_plot2d_sweeps.py` contains the heatmap sweep/cut mixin. It
 owns horizontal and vertical cut creation, cut-line cursor behaviour, keyboard
 movement, grouped dragging, and synchronisation with 1D sweep windows.
+The menu retains displayed parameter names and cell centres. Ordinary and
+frozen heatmaps resolve the requested fixed parameter and exact centre
+against the grid at activation. A displaced or missing centre cannot select
+another row by index.
 
 `windows/_subplots/subplot2d.py` publishes an ordinary heatmap cut through
 the same render scope as its parent. Its `_SweepSnapshot` keeps the exact grid
@@ -746,6 +812,11 @@ The separate axis request saves only the controls and queued intent it changes
 before a worker starts. If drawing fails, the cut rebuilds its line, title and
 slider from the restored state. Only a committed cut updates its parent's
 marker and notifies overlays.
+The ordinary cut reads independently of the parent. It checks that the
+fixed coordinate still exists before drawing the candidate row.
+An explicit axis change selects a new fixed parameter
+and index instead. Nearest-coordinate snapping remains available for
+interactive probe movement.
 
 `src/qplot/windows/_colorbar.py` contains the heatmap colour-map catalogue,
 filtering helpers, preview rendering, and colour bar table items used by
@@ -1683,6 +1754,9 @@ the numerical component independently executable and testable.
 their exactness and the observed bounds together. Grouped SQLite reads,
 trusted pages and streamed arrays pass these to `PlotProcessor`. It owns
 the singleton widths, source extent, gridding and final resolution report.
+Buffered overviews take their extent from the sorted source coordinates
+before grouping or spatial reduction. Grouped reads supply the same extrema
+directly. A cropped read retains the overview extent for future navigation.
 The processor also resets complex cursor storage and its byte count together
 at each new pass. Workers never need its private containers.
 
@@ -1715,14 +1789,34 @@ not applied to plot windows.
 
 The worker's internal heatmap spatial summary names its matching-row count and
 coordinate bounds/cardinalities, keeping the SQL result contract explicit.
+The spatial summary counts every acquired pair of finite coordinates for the
+selected output. The signal may be missing. `heatmap_reduction.located_rows`
+defines this selection for SQL. Array readers and caches use the same rule
+after broadcasting and excluding unwritten padding. These pairs determine
+the coordinate extent, bin shape, allocation limit and planned grouping.
+Only finite readings enter the pivot means, `heatmap_gridding.mean_grid`,
+streamed accumulators and SQL totals. A complex reading needs both components
+to be finite. The grouped snapshot query retains groups with zero finite
+readings so even an exact companion axis can have a wholly missing band.
 
 `tools/heatmap_geometry.py` defines the common spatial bins for reduced
-numeric grids. A viewport filters observations. The outer remaining
-setpoints are cell centres. A power-of-two scale bounds the span, then
-the common offset is removed before extending each end by half a source
-step. Deferring division avoids rounding the pitch before assigning
-observations on a boundary. `datahandling/heatmap_reduction.py` uses the
-same order in bound SQL expressions. It identifies totals that need another
+numeric grids. A viewport filters observations. For *n* positions from
+*a* to *b*, extend both ends by half the nominal step `(b - a) / (n - 1)`
+and divide the interval into equal bins. `spatial_axis_bins` evaluates the
+centres and edges as integer ratios of the recorded binary64 endpoints.
+Centres round to nearest. Each interior threshold is the smallest binary64
+value greater than or equal to the exact edge. The sample at the threshold
+belongs to the upper bin. This is exact for representable coordinates,
+including subnormals, and requires no tolerance. The worker passes these
+thresholds to the plot geometry and the complex cursor index. Secondary
+layers reuse the source geometry, including when the axes are transposed.
+
+`datahandling/heatmap_reduction.py` generates a balanced SQL comparison
+tree within the same statement bounds as planned groups. For a longer axis
+the private snapshot registers a connection-local scalar lookup. The trusted
+reader groups by the raw coordinate on that axis and assigns the returned
+groups to bins during its bounded page merge and any exact replay.
+Neither approach creates a source table. The reduction module identifies totals that need another
 pass over original samples and shares grouped means between snapshot plots
 and spatial previews. The trusted reader retains its bounded query pages.
 Relative preview colours can preserve steps in a large integer counter even
@@ -1746,14 +1840,14 @@ thumbnail renderer does not use it. The trusted live heatmap reader in
 `datahandling` takes its bin shape and planned-setpoint groups from it, but
 keeps its own SQL reductions.
 
-The streamed array path is a deliberate exception. When snapshot array records
+When snapshot array records
 exceed the buffered-row limit, the worker streams them twice from its private
 snapshot: once to accumulate means, and again only to replay risky cells
-exactly. It keeps its own exact-or-spatial axis decision and accumulation loop
-because its replay re-reads the database rather than retained samples, and a
-saturated axis has only a cardinality lower bound. It still takes its bin
-shape, spatial bins and accumulators from `heatmap_gridding` through the plot
-processor.
+exactly. Its accumulation loop re-reads the database and reuses the same
+axis assignments for every chunk. `heatmap_gridding.axis_reduction` selects
+exact coordinates, planned groups or spatial bins for memory, streamed,
+snapshot SQL and trusted plots. A saturated axis has only a cardinality
+lower bound, so it always needs spatial bins.
 
 #### Planned-shape binning of read-back coordinates
 
@@ -1776,10 +1870,10 @@ planned count. The rule, with `PLANNED_GROUP_SEPARATION` = 2:
   evidence against the plan if every group has at least three distinct
   readings. A single planned point also rejects separate clusters.
 - A full grid requires exactly the planned number of groups. A partial or
-  cropped grid can have fewer. This test counts finite, paired observations,
-  not the run's completion flag. More observations than the planned product
-  rule out grouping. A missing or invalid reading can leave a completed run
-  with only a partial grid.
+  cropped grid can have fewer. This test counts pairs of finite setpoints
+  regardless of the recorded signal or the run's completion flag. More
+  observations than the planned product rule out grouping. An absent or
+  invalid setpoint can leave a completed run with only a partial grid.
 - Require more than two distinct readings per group on average. Check the
   actual display edges, including both outer edges and the width of a
   singleton. Every reading must lie strictly inside its own cell.
@@ -1827,7 +1921,11 @@ Paths:
   limit. Only the two coordinates are requested. The trusted reader yields
   between pages and checks cancellation before each query.
 - Across readers, a proposal can have at most 1,024 groups per grouped axis
-  and needs at most 262,144 distinct coordinates per axis.
+  and needs at most 262,144 distinct coordinates per axis. Beyond that
+  budget, the nominal exterior half-step for spatial reduction uses the
+  common lower bound on cardinality. A full count remains available for
+  reporting where known. Different resolutions can still be chosen when
+  the reader has only partial information about the grid shape.
 - SQL readers assign groups with a bound binary `CASE` expression
   (`heatmap_reduction.planned_group`). It has at most 1,023 thresholds and
   96 KiB of SQL per axis, to stay within one trusted query's 4,096 bindings and
@@ -1863,8 +1961,10 @@ this result while the worker retains cancellation and progress state. Existing
 source fences and publication rollback still govern acceptance.
 
 `datahandling/complex_data.py` defines the explicit magnitude, degree-phase,
-real and imaginary projections. Line workers can instead place Re on X and Im
-on Y. Projection affects private display arrays, leaving QCoDeS cache samples
+real and imaginary projections. It computes phase in at least binary64 before
+rounding the angle and owns the real-axis and zero-amplitude conventions, even
+for wholly real planes of mixed volumes. Line workers can instead place Re on
+X and Im on Y. Projection affects private display arrays, leaving QCoDeS cache samples
 and raw exports intact. `PlotLoadResult.complex_samples` carries acquired source
 values and setpoints through the same fenced publication and rollback as the
 display arrays. Heatmap workers build a cancellable cell-to-source index off
@@ -1932,7 +2032,13 @@ They share these rules:
 
 * **No invented values.** No preview interpolates. Missing, infinite and
   not-yet-measured cells take the neutral missing colour. Reducing cells to
-  pixels averages finite cells only.
+  pixels averages finite cells only. Snapshot and plot-derived rasters
+  assign centres to equal pixel widths, rebase tightly spaced coordinates
+  and compute a single finite mean for each rectangular footprint. This
+  avoids weighting rows equally when their valid counts differ. The shared
+  finite mean recovers overflow and cancellation. Line previews retain gaps
+  at known invalid samples,
+  including breaks skipped by bounded drawing of an acquired array.
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.
