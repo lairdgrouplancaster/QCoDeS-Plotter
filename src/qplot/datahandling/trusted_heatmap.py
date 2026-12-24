@@ -48,6 +48,9 @@ LARGE_SUMMARY_ROWS = 262_144
 # amortise helper/transaction overhead while retaining the reply split limit.
 AGGREGATE_ROWS = 262_144
 MAX_GROUPS = 32_768
+# One byte per cell, base64 on the wire. Leave room in the 1 MiB request
+# for both axis expressions, their thresholds and the remaining bindings.
+MAX_REPLAY_MASK_BYTES = 256 * 1024
 MAX_AXIS_VALUES = MAX_PLANNED_AXIS_VALUES
 MAX_NUMERIC_HEATMAP_CELLS = MAX_AGGREGATED_HEATMAP_CELLS
 
@@ -253,7 +256,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         return index(1, gy), index(0, gx)
 
     def source(start, stop):
-        sql = (f'SELECT id, {groups_sql[0]} AS gx, {groups_sql[1]} AS gy, {z} AS v '
+        sql = (f'SELECT {groups_sql[0]} AS gx, {groups_sql[1]} AS gy, {z} AS v '
                f'FROM {table} WHERE id>? AND id<=? AND {located} AND {finite_numeric(z)}')
         return sql, (*group_bindings, start, stop, *range_bindings)
 
@@ -304,10 +307,20 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         executor.report_progress("Refining numerical precision", 0, watermark, stage=2)
         # Replay original values, never averages of page averages. This keeps
         # cancellation residuals, large integers and near-overflow means.
+        # Only when both SQL expressions return cell indices can SQLite
+        # test the row-major mask directly. Raw coordinate keys still need
+        # Python's exact or wide-axis lookup, as do oversized grids.
+        mask = None
+        if not exact_keys and not wide and risky.nbytes <= MAX_REPLAY_MASK_BYTES:
+            mask = risky.tobytes()
         for start in range(0, watermark, MAX_GROUPS):
             executor.check_cancelled()
             sql, bindings = source(start, min(start + MAX_GROUPS, watermark))
-            for number, (_id, gx, gy, value) in enumerate(executor.query(sql, bindings).rows):
+            if mask is not None:
+                sql = (f"SELECT gx, gy, v FROM ({sql}) "
+                       f"WHERE substr(?, 1 + gy * {shape[1]} + gx, 1) != x'00'")
+                bindings = (*bindings, mask)
+            for number, (gx, gy, value) in enumerate(executor.query(sql, bindings).rows):
                 if number % 1024 == 0:
                     executor.check_cancelled()
                 key = indices(gx, gy)
