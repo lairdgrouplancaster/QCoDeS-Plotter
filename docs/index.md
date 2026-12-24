@@ -57,3 +57,6 @@ lists what changed in each release.
 If [troubleshooting](troubleshooting.md) does not solve your problem, report it
 on [GitHub](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/issues).
 Include your qPlot version and any error message.
+
+To suggest a feature or help to improve qPlot, see
+[Contributing](contributing.md).

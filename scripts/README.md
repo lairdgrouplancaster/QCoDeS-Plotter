@@ -63,7 +63,7 @@ For a manual GUI smoke check, use `python -m qplot` instead: it propagates the
 launcher’s exit status. `manual_run.py` discards the status returned by the public
 API, so a failed child launch can still leave this script with exit status zero.
 Its repair handler runs only when the API raises an `Exception`, not when it
-returns a failure status. See [contributor checks](../CONTRIBUTING.md#manual-gui-check)
+returns a failure status. See [Contributing](../docs/contributing.md#2-set-up-python)
 for the project-venv and macOS Matplotlib cache requirements.
 
 ## `liveplot.py`

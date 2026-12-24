@@ -125,6 +125,12 @@ or `..\.venv\Scripts\python.exe` for a neighbouring environment. On macOS use
 `MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python` and reuse
 that cache directory for each command.
 
+The suite runs PyQt without a display. The shared Qt setup lives in
+`tests/conftest.py`. Do not set `QT_QPA_PLATFORM` or create a `QApplication` in a
+test unless it has a specific reason to override that setup. For an automated
+startup check outside pytest, set `QT_QPA_PLATFORM=offscreen` and request shutdown
+after observing startup.
+
 ### How GitHub selects the checks
 
 **Choose validation scope** reports the routine, intermediate or comprehensive
@@ -217,7 +223,44 @@ To choose a tier yourself, use **Actions → CI → Run workflow**:
 
 Check the automatic selection first to avoid duplicating a run. A manual run
 does not replace the checks selected for a pull request.
-The [distribution guide](distribution.md) describes the release checks.
+The aggregate **Required checks** job requires every selected job to succeed. A
+successful pull request run does not establish release acceptance, which needs
+comprehensive validation of the exact tagged revision. The
+[distribution guide](distribution.md) describes the release checks.
+
+### How the suite is divided
+
+CI splits the full suite into four partitions on Windows and two on Apple
+Silicon, each with two xdist workers. `tests/_ci_scheduling.py` assigns whole
+files using `tests/ci_timings.json`, then starts the expensive files first. Tests
+within a file keep their order. All partitions read the same committed profile,
+and CI does not fetch timing data while collecting tests.
+
+File costs scale with the number of collected tests. A new file uses the average
+cost per test, so it is included immediately. The costs are scheduling estimates.
+The initial profile uses the successful macOS ARM64 Python 3.12 jobs linked in its
+`source` field. It excludes final worker and session teardown, and is not a
+Windows benchmark.
+
+To refresh the profile, download the `qplot-test-timings-*` artifacts from
+successful full-suite jobs, covering every partition. Comprehensive runs have them
+on every Python version, and intermediate runs on Python 3.14. You can supply
+several platforms together, because the updater keeps the slowest total for each
+file:
+
+```console
+python scripts/update_ci_timings.py /path/to/partition-1.xml /path/to/partition-2.xml
+```
+
+Review and commit the result. Do not use compatibility-only or interrupted runs,
+which omit tests. For a local measurement, add
+`-o junit_family=xunit1 --junitxml=/path/to/results.xml` to the test command. The
+updater rejects failed or malformed reports before it writes the profile.
+
+To measure turnaround after ten pull request runs, use
+[`scripts/report_ci_runs.py`](../scripts/README.md#report_ci_runspy). Compare the
+routine median with the 15–20 minute target when runners are available. Long
+queue delays call for a different response from slow test files.
 
 ## Extended scientific and interaction checks
 
@@ -318,7 +361,8 @@ MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-analysis/bin/python -m my
 ```
 
 For an unpublished native dependency, include the matching locally built native
-wheel in the install command, as described in [contributing](../CONTRIBUTING.md).
+wheel in the install command, as described in
+[Using an unpublished native package](distribution.md#using-an-unpublished-native-package).
 CI installs its current-revision application/native wheels before the same
 analysis requirements. No extracted stubs or `PYTHONPATH` overrides are needed.
 Keep runtime tests in the development venv.

@@ -1,6 +1,7 @@
 site_name: qPlot
 site_description: QCoDeS measurement data viewer
 repo_url: https://github.com/lairdgrouplancaster/QCoDeS-Plotter
+edit_uri: edit/main/docs/
 docs_dir: docs
 site_dir: site
 theme:
@@ -36,6 +37,7 @@ nav:
   - Help:
       - Troubleshooting: troubleshooting.md
   - Development:
+      - Contributing: contributing.md
       - Architecture: architecture.md
       - Testing: testing.md
       - Demo data and screenshots: demo-data.md

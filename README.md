@@ -65,6 +65,5 @@ Report problems on
 in each version are listed in the
 [changelog](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/blob/main/CHANGELOG.md).
 
-To work on qPlot, start with
-[CONTRIBUTING.md](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/blob/main/CONTRIBUTING.md)
-and the [architecture guide](https://qplot.readthedocs.io/en/latest/architecture/).
+To suggest a feature, correct the documentation or work on the code, see
+[Contributing](https://qplot.readthedocs.io/en/latest/contributing/).

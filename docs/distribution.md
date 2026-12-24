@@ -143,10 +143,31 @@ python -m pip install --only-binary=:all: -e ".[dev]"
 python -m qplot
 ```
 
-Before publication, supply the exact local native wheel as an additional pip
-argument. See [CONTRIBUTING](../CONTRIBUTING.md#development-environment). Python
-edits are picked up when qPlot next starts, without reinstalling the application
-or rebuilding native code. All runtime and development dependencies are wheels.
+Python edits are picked up when qPlot next starts, without reinstalling the
+application or rebuilding native code. All runtime and development dependencies
+are wheels. See [Contributing](contributing.md#change-the-code) for the complete
+setup.
+
+### Using an unpublished native package
+
+Until the pinned native version is on PyPI, either
+[build it](#native-development) or take the wheel from a CI run of the same
+revision. On GitHub, open **Actions → CI**, choose a successful run and download
+the artifact for your platform. You must be signed in.
+
+| Platform | Artifact |
+| --- | --- |
+| Windows x64 | `qplotter-native-windows-x64` |
+| macOS ARM64 | `qplotter-native-macos-arm64` |
+| macOS Intel | `qplotter-native-macos-intel` |
+| Linux x86_64 | `qplotter-native-linux-x86_64` |
+
+Extract the wheel into `dist` and supply its exact path as an additional pip
+argument, replacing the placeholder:
+
+```console
+python -m pip install --only-binary=:all: "dist/<matching-native-wheel>.whl" -e ".[dev]"
+```
 
 ## Replacing the old distribution
 
@@ -165,9 +186,15 @@ python -c "from importlib.metadata import packages_distributions; p = packages_d
 If both names were previously installed, removing the old one can delete shared
 files; reinstalling the new packages **after both removals** repairs ownership.
 For old editable installs, uninstall first and remove the legacy generated
-metadata from the reused checkout as described in
-[Contributing](../CONTRIBUTING.md), before installing the new editable app.
-Settings and measurement
+metadata from the reused checkout before installing the new editable app:
+
+```console
+python -c "import shutil; from pathlib import Path; [shutil.rmtree(p) for p in (Path('src/qplot.egg-info'), Path('src/qcodes_plotter.egg-info'), Path('native/src/qcodes_plotter_native.egg-info')) if p.is_dir()]"
+```
+
+These ignored directories contain only generated packaging metadata, and a fresh
+checkout does not have them. Removing them prevents pip from reporting the old
+distribution alongside `qplotter`. Settings and measurement
 databases are outside pip's package files. Historical Git tags, such as `v1.5.0`
 and `v1.6.0b1`, retain their original packaging.
 
@@ -232,7 +259,9 @@ outside scope. No source-build fallback is part of ordinary installation.
 
 ## Native development
 
-Use the project venv and an explicitly installed platform C toolchain/SDK.
+Use the project venv and an explicitly installed platform C toolchain/SDK: MSVC
+Build Tools with the C++ workload and Windows SDK on Windows, Xcode Command Line
+Tools on macOS, or a C toolchain and Python development headers on Linux.
 From the root:
 
 ```console
@@ -245,10 +274,23 @@ python -m pytest --no-cov tests/datahandling/test_trusted_live.py tests/datahand
 Native source archives are built/validated in CI and retained in its
 `qplotter-native-linux-x86_64` artifact, but never uploaded to PyPI. Building an
 explicit archive path with `python -m pip install --only-binary apsw <native-sdist-path>`
-is also a developer-only source build. See
-[CONTRIBUTING](../CONTRIBUTING.md#native-development-explicit-compiler-workflow)
-for rebuild instructions. Retain the stable ABI, physical read-only main/WAL
-handles, exact-SHM protections and coordinated native/APSW/SQLite pins.
+is also a developer-only source build.
+
+An editable install of the application does not rebuild native code. After
+changing C sources, run:
+
+```console
+python -m pip install --no-deps --force-reinstall ./native
+```
+
+Remove stale `native/build/` output before switching compilers or architectures.
+The full `python -m pytest` includes all database-safety and concurrent-writer
+checks.
+
+Retain the stable ABI, physical read-only main/WAL handles, exact-SHM protections
+and coordinated native/APSW/SQLite pins. When those change, release a new native
+version and coordinate the application pin and compatibility checks. Python-only
+releases can keep the existing pin.
 
 ## Package Validation
 
@@ -812,7 +854,7 @@ Before creating a tagged release:
 11. Confirm unprivileged Windows x64, ARM64 macOS, Intel macOS, and Linux
     installed-wheel jobs passed on Python 3.12–3.14 for the exact source, and
     use the repaired manylinux artifact for Linux publication.
-12. Run the manual GUI check from `CONTRIBUTING.md`.
+12. Start `python -m qplot`, inspect it and close it normally.
 13. Confirm README install and compatibility notes still match the release.
 14. Confirm publisher/environment settings, push the appropriate tag using the
     commands above, review both validation and PyPI verification, then announce
