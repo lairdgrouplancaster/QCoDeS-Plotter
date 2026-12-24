@@ -522,11 +522,13 @@ def test_heatmap_link_between_layout_passes(mixed_plot, x_side, y_side, axis, re
     plot.toolbarCo_ord.toggleViewAction().trigger()
     qtw.QApplication.processEvents()
     assert target.viewRange()[axis] == [10, 15]
-    peer.vb.setRange(xRange=(1, 3), yRange=(1, 3), padding=0)
-    assert target.viewRange()[axis] == [1, 3]
+    # The paired view converts the span to units per pixel and back. Use
+    # endpoints that stay exact across different window sizes.
+    peer.vb.setRange(xRange=(6, 8), yRange=(6, 8), padding=0)
+    assert target.viewRange()[axis] == [6, 8]
     qtw.QApplication.processEvents()
-    assert target.viewRange()[axis] == [1, 3]
-    assert peer.vb.viewRange()[axis] == [1, 3]
+    assert target.viewRange()[axis] == [6, 8]
+    assert peer.vb.viewRange()[axis] == [6, 8]
 
 
 @pytest.mark.parametrize("action", ["inherited", "layout", "new-link", "navigate-peer", "close-preview", "keep"])
