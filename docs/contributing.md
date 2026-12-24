@@ -29,8 +29,11 @@ was still running.
 
 Open an [issue](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/issues) and
 describe what you are trying to do with your data, not only the button you would
-like. Please do this before you write a large change, so that we can agree on the
-approach first.
+like.
+
+qPlot is developed at Lancaster University and is changing quickly. If you are
+outside Lancaster, please open an issue before you write a large change, so that
+it does not clash with work already under way.
 
 qPlot is a viewer for current QCoDeS databases. Changes that write to a
 measurement database will not be accepted.
