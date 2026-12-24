@@ -773,6 +773,30 @@ def test_request_and_control_decoders_reject_malformed_or_oversized_frames(
         decoder(frame)
 
 
+@pytest.mark.parametrize("sample", [
+    "".join(chr(i) for i in range(32, 127)), "0x1.bcdefp+100", "A/B+==" * 200,
+    "\t\r\n\x00", "µΩ🌡", "\x7f", "",
+])
+def test_frame_preflight_charges_exact_string_bytes(sample: str) -> None:
+    def minimum_budget(value: str) -> int:
+        low, high = 0, MAX_REQUEST_BYTES
+        while high - low > 1:
+            budget = (high + low) // 2
+            try:
+                frame = encode_frame(
+                    _TEST_PROTOCOL_SESSION, 1, "query", {"value": value}, maximum_bytes=budget,
+                )
+            except TrustedLiveProtocolValidationError:
+                low = budget
+            else:
+                assert json.loads(frame)["payload"]["value"] == value
+                high = budget
+        return high
+
+    size = len(json.dumps(sample, ensure_ascii=False).encode("utf-8"))
+    assert minimum_budget(sample) - minimum_budget("") == size - 2
+
+
 def test_control_decoder_normalizes_json_integer_digit_limit_errors() -> None:
     previous_limit = sys.get_int_max_str_digits()
     test_limit = 640
