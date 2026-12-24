@@ -358,7 +358,7 @@
   },
   "src/qplot/windows/plot2d.py": {
     "foreign-private-access": 3,
-    "self-dict-get": 29,
+    "self-dict-get": 27,
     "self-getattr-default": 6,
     "self-hasattr": 3
   },

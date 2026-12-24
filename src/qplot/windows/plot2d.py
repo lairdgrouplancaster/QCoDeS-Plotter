@@ -46,6 +46,7 @@ from ._mixed_plots import MixedPlotMixin
 from ._plot1d_snap import Plot1DSnapMixin
 from ._plot2d_sweeps import Plot2DSweepMixin
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
+from ._plot_data_viewbox import LinkedViewBox
 from ._plot_marquee import _snapped_span
 from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
@@ -75,6 +76,7 @@ class plot2d(
     )
     _uses_heatmap_viewport = True
     _heatmap_color_range_rejected = False
+    _plot_control_layout_restore: dict[str, Any] | None = None
     _initial_load_message = "Heatmap ready; loading data..."
     get_mergables = QtCore.pyqtSignal()
     open_subplot = QtCore.pyqtSignal([object, object, tuple])
@@ -201,14 +203,20 @@ class plot2d(
             self._sync_heatmap_resolution_warning()
 
     def _connect_heatmap_range_controls(self) -> None:
-        self.plot.sigRangeChangedManually.connect(
-            self._schedule_visible_heatmap_reload
-            )
-        self.vb.linked_range_changed.connect(self._schedule_visible_heatmap_reload)
+        self.plot.sigRangeChangedManually.connect(self._heatmap_view_navigated)
+        self.vb.linked_range_changed.connect(self._heatmap_view_navigated)
         self.vb.autoRange_triggered.connect(self._zoom_large_heatmap_to_all)
         self.plot.autoBtn.clicked.connect(
             lambda _button: self._zoom_large_heatmap_to_all()
             )
+
+    def _new_axis_view(self) -> LinkedViewBox:
+        view = super()._new_axis_view()
+        # Overlay range changes already schedule their own reload. Only a
+        # navigation, not the resize itself, supersedes the layout restore.
+        view.sigRangeChangedManually.connect(self._discard_layout_restore)
+        view.linked_range_changed.connect(self._discard_layout_restore)
+        return view
 
 
     def _plot_layout_controls(self) -> tuple[Any, ...]:
@@ -279,17 +287,16 @@ class plot2d(
         except (AttributeError, IndexError, TypeError, ValueError):
             return
 
-        token = self.__dict__.get("_plot_control_layout_token", 0) + 1
-        self.__dict__["_plot_control_layout_token"] = token
-        self.__dict__["_plot_control_layout_restore"] = {
+        request = {
             "publication_generation": publication_generation,
             "view_range": saved_range,
             "viewbox": viewbox,
             "worker": worker,
             }
+        self._plot_control_layout_restore = request
 
         def restore(final_pass: bool = False) -> None:
-            if self.__dict__.get("_plot_control_layout_token") != token:
+            if self._plot_control_layout_restore is not request:
                 return
             if (
                     getattr(self, "worker", None) is not worker
@@ -297,7 +304,7 @@ class plot2d(
                     or getattr(self, "_qplot_publication_generation", 0)
                     != publication_generation
                     ):
-                self.__dict__.pop("_plot_control_layout_restore", None)
+                self._plot_control_layout_restore = None
                 return
             try:
                 if getattr(viewbox, "_autoRangeNeedsUpdate", False):
@@ -306,7 +313,10 @@ class plot2d(
                     viewbox.updateAutoRange()
                 current_range = viewbox.viewRange()
             except (AttributeError, TypeError):
-                self.__dict__.pop("_plot_control_layout_restore", None)
+                if self._plot_control_layout_restore is request:
+                    self._plot_control_layout_restore = None
+                return
+            if self._plot_control_layout_restore is not request:
                 return
             if not np.allclose(
                     current_range,
@@ -322,8 +332,10 @@ class plot2d(
                     )
                 self._sync_secondary_heatmap_view_ranges()
 
+            if self._plot_control_layout_restore is not request:
+                return
             if final_pass:
-                self.__dict__.pop("_plot_control_layout_restore", None)
+                self._plot_control_layout_restore = None
             else:
                 # A dock and its canvas resize can arrive in adjacent event-loop
                 # turns. Recheck once after both layout passes have settled.
@@ -333,7 +345,15 @@ class plot2d(
 
 
     def _view_range_changed_programmatically(self) -> None:
+        self._heatmap_view_navigated()
+
+    def _heatmap_view_navigated(self, *_args: Any) -> None:
+        self._discard_layout_restore()
         self._schedule_visible_heatmap_reload()
+
+    def _discard_layout_restore(self, *_args: Any) -> None:
+        """A newer viewport takes precedence over both queued layout passes."""
+        self._plot_control_layout_restore = None
 
 
     def _emit_heatmap_trace_updated(self) -> None:
@@ -775,6 +795,7 @@ class plot2d(
 
 
     def _zoom_large_heatmap_to_all(self) -> None:
+        self._discard_layout_restore()
         if not self._large_heatmap_sql_mode:
             self._sync_secondary_heatmap_view_ranges()
             return

@@ -24,7 +24,7 @@ from ._plot_axes import (
     AxisSpec,
     axis_pair,
 )
-from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
+from ._plot_data_viewbox import LinkedViewBox, PlotDataViewBox, coordinate_viewbox
 from ._plot_host import PlotHost
 from ._range_controls import RangeControls, RangeFitError, RangeState
 from ._signal_blocking import blocked_signals
@@ -447,8 +447,8 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def _secondary_views(self) -> tuple[pg.ViewBox, ...]:
         return tuple(view for view in (self.right_vb, self.top_vb, self.top_right_vb) if view is not None)
 
-    def _new_axis_view(self) -> pg.ViewBox:
-        view = pg.ViewBox()
+    def _new_axis_view(self) -> LinkedViewBox:
+        view = LinkedViewBox()
         view.setDefaultPadding(0)
         self.plot.scene().addItem(view)
         return view
