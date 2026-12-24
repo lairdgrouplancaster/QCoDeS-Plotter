@@ -72,7 +72,7 @@ Python modules in `src/qplot/` is reflected by the next application process;
 the native binary is not rebuilt. Start it with `python -m qplot`.
 The native import package is `qplot_native`; application imports remain `qplot`.
 For an environment containing the old `qplot` distribution, follow the
-[replacement instructions](README.md#replacing-an-older-installation) before
+[replacement instructions](docs/installation.md#replace-a-very-old-installation) before
 installing editable mode. Never leave both application distributions installed.
 When reusing an old editable checkout, also remove its generated legacy
 metadata before installing the new editable application:

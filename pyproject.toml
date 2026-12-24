@@ -61,6 +61,7 @@ qplot-generate-db = "qplot.testdata:main"
 
 [project.urls]
 Homepage = "https://github.com/lairdgrouplancaster/QCoDeS-Plotter.git"
+Documentation = "https://qplot.readthedocs.io/"
 Source = "https://github.com/lairdgrouplancaster/QCoDeS-Plotter"
 Issues = "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/issues"
 

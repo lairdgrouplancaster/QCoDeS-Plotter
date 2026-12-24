@@ -13,6 +13,9 @@ a reference.
 
 ### Changed
 
+- Rewrite the user documentation, now published at
+  [qplot.readthedocs.io](https://qplot.readthedocs.io/). The single-page user
+  guide is split into a tutorial, task pages and a reference.
 - Remove the unused `runtime_settings.max_heatmap_grid_side` setting. It
   already had no effect: the total cell budget, **Maximum heatmap grid
   cells**, alone sets the size of an aggregated heatmap grid.
