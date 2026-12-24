@@ -1,0 +1,66 @@
+# Line plots
+
+A quantity measured against one swept parameter opens as a line plot.
+
+![A line plot in qPlot](assets/qplot-line-plot.png)
+
+qPlot joins neighbouring points with straight lines. A missing reading leaves a
+gap. To see where the measured points are, turn on **Markers** in
+**View → Plot settings**.
+
+## Put several traces in one plot
+
+Drag a thumbnail from the main window onto an open line plot. To add several at
+once, [select them first](browsing-runs.md#work-with-several-runs-or-measurements)
+and drag any one of them.
+
+You can also choose **View → Plot settings**, pick a measurement from the list
+and select **Add**. This list also offers [cuts](heatmaps.md#take-a-cut) that are
+open in other windows.
+
+Once you have added a trace, you can close the window it came from.
+
+### Use a second axis
+
+To compare quantities with different units, put one on the other side of the
+plot:
+
+1. Choose **View → Plot settings**.
+2. Select the trace.
+3. Under **Trace axes**, set **Vertical** to **Right**.
+
+Scrolling over the middle of the plot zooms both axes. Scrolling over an axis at
+the side zooms only that one.
+
+!!! warning
+    qPlot does not convert units. If traces in different units share an axis,
+    the axis label lists all the units, but the numbers are plotted as recorded.
+
+You can also add a heatmap to a line plot, or a trace to a heatmap.
+
+## Average several traces
+
+To draw the mean of the visible traces:
+
+1. Right-click the plot and open **Plot options → Average**.
+2. Turn on averaging.
+
+Every visible trace has equal weight. To leave a trace out, hide it in **Plot
+settings**. The strip above the plot says how many traces were used.
+
+The traces must have been measured at **exactly the same X values**. qPlot can
+line up a sweep with one taken in the opposite direction, but it does not
+interpolate. If the values do not match, the control reads **Average
+unavailable**.
+
+- Where any trace has no reading, the average has a gap.
+- Any [processing](data-operations.md) is applied to each trace before averaging.
+  The average of several FFTs is therefore not the FFT of the average.
+- Only average repeats of the same quantity. qPlot checks the units, but cannot
+  tell whether two signals mean the same thing.
+- The average is not included in CSV exports, which contain the separate traces.
+
+## Process a trace
+
+You can differentiate a trace, subtract its mean, limit its values or show its
+Fourier transform. See [Processing data](data-operations.md).

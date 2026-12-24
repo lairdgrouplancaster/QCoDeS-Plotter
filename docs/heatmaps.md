@@ -1,0 +1,124 @@
+# Heatmaps and cuts
+
+A quantity measured against two swept parameters opens as a heatmap. The
+parameter swept fastest (the inner loop) is normally horizontal. To exchange the
+axes, choose **View → Plot settings** and select **Swap X/Y**.
+
+![A heatmap with its colour scale](assets/qplot-heatmap.png)
+
+Each cell shows the average of the readings taken at that position. Cells with
+no valid reading are left empty: qPlot never fills gaps unless you
+[ask it to](data-operations.md#heatmaps).
+
+## Adjust the colours
+
+The quickest way is to drag on the colour bar beside the plot:
+
+- Drag a handle to change one limit.
+- Drag between the handles to move both.
+- Drag outside them to widen or narrow the range.
+
+Press **C** to return to the full range of the data. To fit the colours to one
+part of the plot, [select a region](plot-windows.md#select-a-region), right-click
+inside it and choose **Fit colour range to selection**.
+
+For exact limits, double-click the colour bar or choose **View → Colour scale**.
+
+![The colour scale settings](assets/qplot-color-scale-dialog.png)
+
+The range boxes and padlocks work
+[in the same way as those for the axes](plot-windows.md#set-the-axes). There are
+two more options:
+
+- **Visible area only** uses the part of the heatmap you have zoomed in to.
+- **Central percentage** ignores the extremes. For example, 98% leaves out the
+  lowest 1% and highest 1% of values, which helps when a few points are much
+  larger than the rest.
+
+**Choose colour map** changes the colours. To centre a diverging colour map on
+zero, set **Centre** to `0` and lock it.
+
+## Take a cut
+
+A cut shows one row or column of the heatmap as a line plot.
+
+1. Point at the position you want.
+2. Press **H** for a horizontal cut or **V** for a vertical one. You can also
+   right-click and choose from the menu.
+
+A line on the heatmap marks the cut. Drag it to move the cut, or use the slider
+in the cut window. You can open as many cuts as you like.
+
+| To… | Do this |
+| --- | --- |
+| Move a cut by one cell | Click its line, then press an arrow key. |
+| Choose the next cut | Press **Ctrl+Tab**. |
+| Move all parallel cuts together | Hold **Shift** and drag one of them. |
+| Close a cut | Double-click its line, or close its window. |
+| Close every cut | Hold **Shift** and double-click a line. |
+| Compare cuts in one plot | [Add them to a line plot](line-plots.md#put-several-traces-in-one-plot). |
+
+A cut contains the values shown in the heatmap, so check the cut window's title:
+
+- **Zoomed**: the cut covers only the region that was loaded when you opened it.
+- **Binned**: each point is an average over several positions.
+- **Sampled**: some readings have been left out.
+
+To see the individual readings, zoom in on the heatmap, wait for it to reload
+and open a new cut.
+
+## Overlay several heatmaps
+
+Drag a heatmap thumbnail onto an open heatmap. The new layer is partly
+transparent. Both should show the same kind of quantity, swept over the same two
+parameters in the same units. If they do not match, qPlot warns you first and
+does not convert any units. They do not need to cover the same range.
+
+All layers share one colour scale. The cursor readout, selection statistics and
+cuts always refer to the heatmap that was in the window first, even if you hide
+it.
+
+## Large heatmaps
+
+qPlot shows a large heatmap at reduced resolution, so that it stays responsive.
+A warning button then appears in the window. Select it to see how the picture
+was made. Each cell is usually the average of several neighbouring positions, so:
+
+- narrow features can be fainter or missing;
+- a small gap can be hidden by the readings around it;
+- cuts, statistics and plot exports use the averaged cells.
+
+**Zoom in to see more detail.** qPlot reloads the visible region at a higher
+resolution. To work with every reading, [export the raw
+data](exporting.md#export-raw-measurements-as-csv).
+
+### Show more detail at once
+
+Two settings in **Preferences → Performance** control this. Raising either makes
+qPlot slower and uses more memory.
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| **Full-resolution heatmap limit** | 2,000,000 | Heatmaps with more points than this are averaged. |
+| **Maximum heatmap grid cells** | 250,000 | The number of cells in an averaged heatmap, such as 500 × 500. |
+
+### How averaged cells are placed
+
+Each reduced axis is divided into equal bins. The bins extend half a step beyond
+the first and last positions, and each one is drawn, exported and cut at its
+centre. A reading on the boundary between two bins belongs to the higher one.
+
+## Setpoints that vary slightly
+
+Some instruments record the value they read back, which differs a little each
+time they return to a setpoint. A 100 × 100 scan can then have thousands of
+distinct coordinates and look like thin stripes.
+
+If the run was registered in QCoDeS with a planned shape, qPlot tries to group
+these values back into the intended rows and columns, and says so in the status
+and the resolution report. Each group is placed at the average of its
+coordinates. qPlot does this only if no two readings land in the same cell. If
+it cannot be sure, it shows the coordinates as recorded.
+
+A deliberate change of setpoint between sweeps can look the same as this
+scatter. If you are unsure, compare with the raw data.
