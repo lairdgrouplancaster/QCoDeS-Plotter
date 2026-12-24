@@ -656,14 +656,19 @@ Common plot controls:
   to** lists other plot axes by plot title, axis position and quantity.
   When a linked range changes, large heatmaps reload the new region after
   navigation settles. Wait for loading to finish before exporting the grid.
+  If the last trace moves off the linked axis, its entry shows **Unassigned**.
   Select **None** to control the range independently.
 * Scroll over an axis to scale that axis. Right-drag on the plot has no scaling action.
 * The bottom toolbar shows cursor coordinates and array indices.
+  After the pointer leaves the plot, you can still copy the last reading
+  until the plotted data changes. Move over the plot again to read the
+  new values. A slice depth on its own is not a cursor reading.
 * **Swap X/Y** on the Datasets page exchanges Bottom with Left and Top with Right.
   Each quantity carries its zoom, manual or automatic range settings, log scale
   and axis direction. A range link to another plot pauses while its two axes
-  have different orientations. **Link range to** shows the paused link and
-  reconnects it when the orientations match again. Choose **None** to remove it.
+  have different orientations or one is linear and the other logarithmic.
+  **Link range to** shows the paused link and reconnects it when both the
+  orientation and scale match again. Choose **None** to remove it.
 * **View → Plot settings…** opens the **Datasets** page for measurements and
   drawing styles. **Axis scales…** opens the coordinate ranges in that dialog.
   For a plot with a heatmap, **Colour scale…** opens its colour map and limits.

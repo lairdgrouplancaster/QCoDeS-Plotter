@@ -64,7 +64,12 @@ class PlotCursorHoverMixin(_PlotCursorHoverBase):
         self._cursor_hover_events = _CursorHoverEvents(self)
         self.widget.viewport().installEventFilter(self._cursor_hover_events)
         self.installEventFilter(self._cursor_hover_events)
-        self.trace_updated.connect(self._refresh_cursor_hover)
+        self.trace_updated.connect(self._cursor_data_changed)
+
+    def _cursor_data_changed(self) -> None:
+        """A retained reading belongs to the previous display, even after Leave."""
+        self._retire_cursor_values()
+        self._refresh_cursor_hover()
 
     def _cursor_inside_plot(self, pos):
         """Exclude axis strokes and inward ticks from the inspection area."""

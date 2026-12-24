@@ -55,8 +55,13 @@ class RangeLink:
             return None
         if isinstance(owner, PlotAxisScalingMixin):
             return owner.link_endpoint(self.axis)
-        if owner.getViewWidget() is None:
-            return None
+        # A native view can be registered without a window or belong to
+        # a retired overlay. Registration may lapse while a link is paused.
+        widget = owner.getViewWidget()
+        plot = widget.window() if widget is not None else None
+        if plot is None or (isinstance(plot, PlotAxisScalingMixin) and not plot.axis_links_available):
+            if pg.ViewBox.NamedViews.get(owner.name) is not owner:
+                return None
         return owner, self.axis
 
 
@@ -946,11 +951,14 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         target = self._axis_scale_viewbox(axis).linkedView(number)
         if target is None:
             return self._paused_axis_links.get(axis)
+        return self._link_for_view(axis, target)
+
+    def _link_for_view(self, axis: AxisName, target: pg.ViewBox) -> RangeLink:
         widget = target.getViewWidget()
         owner = widget.window() if widget is not None else None
-        if isinstance(owner, PlotAxisScalingMixin):
-            for spec in AXIS_SPECS:
-                if spec.dimension == AXIS_BY_NAME[axis].dimension and owner._axis_scale_viewbox(spec.name) is target:
+        if isinstance(owner, PlotAxisScalingMixin) and owner.axis_links_available:
+            for spec, view in owner.range_link_views():
+                if spec.dimension == AXIS_BY_NAME[axis].dimension and view is target:
                     return owner.axis_link(spec.name)
         return RangeLink(ref(target), axis)
 
@@ -963,7 +971,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         endpoint = link.endpoint() if link is not None else None
         if link is not None and endpoint is not None:
             target, target_axis = endpoint
-            if self._axis_scale_axis_number(target_axis) != number:
+            # Native links copy view coordinates, which are log10 values on
+            # logarithmic axes. They are meaningful only in matching scales.
+            if (self._axis_scale_axis_number(target_axis) != number
+                    or target.state["logMode"][number] != self._axis_scale_log_mode(axis)):
                 paused[axis] = link
                 target = None
         if view.linkedView(number) is not target:
@@ -978,12 +989,19 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     def axis_links_available(self) -> bool:
         return not sip.isdeleted(self) and not self._closed
 
+    def range_link_views(self) -> Iterator[tuple[AxisSpec, pg.ViewBox]]:
+        """Visit every independent range once, including temporarily unused sides."""
+        for spec in AXIS_SPECS:
+            view = self._axis_scale_viewbox(spec.name)
+            if spec.name != spec.dimension and view is self.vb:
+                continue
+            yield spec, view
+
     def links_to(self, source: "PlotAxisScalingMixin") -> Iterator[tuple[AxisName, RangeLink]]:
-        for axis in AXIS_BY_NAME:
-            if self.uses_axis(axis):
-                link = self._range_link(axis)
-                if link is not None and link.owner() is source:
-                    yield axis, link
+        for spec, _view in self.range_link_views():
+            link = self._range_link(spec.name)
+            if link is not None and link.owner() is source:
+                yield spec.name, link
 
     def pause_axis_link(self, axis: AxisName) -> None:
         """Detach the native link without changing the editor's choices."""
@@ -1190,6 +1208,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         source_combo = getattr(menu, "ctrl", [None, None])[axis_number]
         source_combo = getattr(source_combo, "linkCombo", None)
         current = viewbox.getState(copy=False)["linkedViews"][axis_number] or ""
+        linked_view = viewbox.linkedView(axis_number)
 
         ui.linkCombo.clear()
         ui.linkCombo.addItem("None", "")
@@ -1199,14 +1218,15 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             for window in sorted(self._axis_peers(), key=lambda w: w.windowTitle()):
                 if not window.axis_links_available or not window.isVisible() or "plot" not in window.__dict__:
                     continue
-                for spec in AXIS_SPECS:
-                    if (
-                        spec.number != axis_number
-                        or not window.uses_axis(spec.name)
-                    ):
+                for spec, target in window.range_link_views():
+                    if spec.number != axis_number:
                         continue
-                    target = window._axis_scale_viewbox(spec.name)
-                    quantity = _axis_quantity_text(window.plot, spec.name)
+                    # Keep an existing link selectable for removal after the
+                    # last trace moves away. Never offer it as a new link.
+                    used = window.uses_axis(spec.name)
+                    if not used and target is not linked_view:
+                        continue
+                    quantity = _axis_quantity_text(window.plot, spec.name) if used else "Unassigned"
                     text = f"{window.windowTitle()} — {spec.assignment_side}: {quantity}"
                     ui.linkCombo.addItem(text, target.name or ref(target))
                     targets.add(target)
@@ -1216,7 +1236,6 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             if name and pg.ViewBox.NamedViews.get(name) not in targets:
                 ui.linkCombo.addItem(name, name)
 
-        linked_view = viewbox.linkedView(axis_number)
         linked_target = ref(linked_view) if linked_view is not None else ""
         index = ui.linkCombo.findData(current or linked_target)
         if index < 0:
@@ -1225,13 +1244,16 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         tooltip = _LINK_TOOLTIP
         if paused is not None and (endpoint := paused.endpoint()) is not None:
             target_view, target_axis = endpoint
-            window = target_view.getViewWidget().window()
-            label = f"Paused — {window.windowTitle()} · {AXIS_BY_NAME[target_axis].assignment_side}"
-            if isinstance(window, PlotAxisScalingMixin):
-                label += f" · {_axis_quantity_text(window.plot, target_axis)}"
+            widget = target_view.getViewWidget()
+            target_window = widget.window() if widget is not None else None
+            title = target_window.windowTitle() if target_window is not None else target_view.name
+            label = f"Paused — {title} · {AXIS_BY_NAME[target_axis].assignment_side}"
+            if isinstance(target_window, PlotAxisScalingMixin):
+                label += f" · {_axis_quantity_text(target_window.plot, target_axis)}"
             ui.linkCombo.addItem(label, paused)
             index = ui.linkCombo.count() - 1
-            tooltip = f"{label}\nThe link resumes when both axes have the same orientation. Choose None to remove it."
+            tooltip = (f"{label}\nThe link resumes when the axes have the same orientation "
+                       "and are both linear or both logarithmic. Choose None to remove it.")
             ui.linkCombo.setItemData(index, tooltip, QtCore.Qt.ItemDataRole.ToolTipRole)
         ui.linkCombo.setToolTip(tooltip)
         ui.linkCombo.setCurrentIndex(max(index, 0))
@@ -1656,20 +1678,17 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     def _axis_scale_link_changed(self, axis: AxisName) -> None:
         ui = self._axis_scale_controls[axis]
-        viewbox = self._axis_scale_viewbox(axis)
         target = ui.linkCombo.currentData() or None
         if isinstance(target, RangeLink):
             return
-        self._paused_axis_links.pop(axis, None)
+        if isinstance(target, str):
+            target = pg.ViewBox.NamedViews.get(target)
         if isinstance(target, ReferenceType):
             target = target()
             if target is None or sip.isdeleted(target):
                 self._sync_axis_scale_controls(axis)
                 return
-        if self._axis_scale_dimension(axis) == "x":
-            viewbox.setXLink(target)
-        else:
-            viewbox.setYLink(target)
+        self.resume_axis_link(axis, self._link_for_view(axis, target) if target is not None else None)
 
     def _axis_scale_visible_only_toggled(self, axis: AxisName, checked: bool) -> None:
         viewbox = self._axis_scale_viewbox(axis)
@@ -1754,7 +1773,27 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self._view_range_changed_programmatically()
 
     def _set_axis_log_mode(self, axis: AxisName, checked: bool) -> None:
-        self.plot.getAxis(AXIS_BY_NAME[axis].side).setLogMode(checked)
+        link = self._range_link(axis)
+        with self.pause_following_range_links():
+            self.pause_axis_link(axis)
+            try:
+                self._map_axis_scale(axis, checked)
+            finally:
+                self.resume_axis_link(axis, link)
+
+    def _map_axis_scale(self, axis: AxisName, checked: bool) -> None:
+        spec = AXIS_BY_NAME[axis]
+        item = self.plot.getAxis(spec.side)
+        item.setLogMode(checked)
+        # An unassigned axis mirrors the opposite view. PyQtGraph forwards
+        # setLogMode to that view even when Cancel is restoring the hidden
+        # side. Keep each view's limits in its own coordinate system.
+        view = self._axis_scale_viewbox(axis)
+        linked = item.linkedView()
+        if linked is not view:
+            view.setLogMode(spec.dimension, checked)
+            if linked is not None:
+                linked.setLogMode(spec.dimension, self._axis_scale_log_mode(spec.opposite))
         if axis in ("x", "y"):
             control_name = "logXCheck" if axis == "x" else "logYCheck"
             plot_control = getattr(

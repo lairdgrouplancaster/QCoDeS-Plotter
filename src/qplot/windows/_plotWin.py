@@ -1473,7 +1473,8 @@ class plotWidget(
             for axis in ("x", "y", "depth", "z")
             if axis in labels and not labels[axis].isHidden()
         ]
-        if not any(coordinates):
+        # A volume can show its slice depth even without a cursor position.
+        if not coordinates or not all(coordinates):
             return False
         index = labels["index"].text().strip()
         text = f"({', '.join(coordinates)})"

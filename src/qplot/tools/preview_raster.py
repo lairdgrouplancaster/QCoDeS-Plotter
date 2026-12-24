@@ -163,7 +163,7 @@ def _pixel_spans(centres, length: int, size: int) -> list[slice] | None:
         owner = (2 * np.arange(length) + 1) * size // (2 * length)
         containing = None
     else:
-        owner, containing = _pixel_mapping(geometry, size)
+        owner, containing = geometry.pixel_mapping(size)
     boundaries = np.searchsorted(owner, np.arange(size + 1))
     first, last = boundaries[:-1], boundaries[1:]
     if containing is not None:
@@ -199,16 +199,6 @@ def non_uniform_axis(centres, count: int) -> AxisGeometry | None:
     if geometry.is_uniform or not math.isfinite(geometry.span):
         return None
     return geometry
-
-
-def _pixel_mapping(geometry, pixels):
-    centres = np.asarray(geometry.centres)
-    edges = np.asarray(geometry.edges)
-    low, span = edges[0], geometry.span
-    owner = np.clip(((centres - low) / span * pixels).astype(np.intp), 0, pixels - 1)
-    pixel_centres = low + (np.arange(pixels) + 0.5) * (span / pixels)
-    containing = np.clip(np.searchsorted(edges, pixel_centres, side="right") - 1, 0, centres.size - 1)
-    return owner, containing
 
 
 def nearest_coordinate_bins(pixel_count: int, positions) -> tuple[int, ...]:

@@ -332,6 +332,99 @@ def test_cancel_reverts_only_previewed_linked_ranges(dialog_plot, link):
         assert plot.vb.viewRange()[0] == pytest.approx(before)
 
 
+@pytest.mark.parametrize("dialog_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("change_first", ["leader", "follower", "before-link", "inactive", "cancel"])
+def test_link_pauses_between_linear_and_logarithmic_scales(dialog_plot, change_first):
+    main, leader, app, guids = dialog_plot
+    main.openPlot(guid=guids[1])
+    wait_for(lambda: len(main.windows) == 2 and not main.windows[-1].worker.running)
+    follower = main.windows[-1]
+
+    def editor(plot, axis="x"):
+        plot.open_axis_scale_dialog(axis)
+        app.processEvents()
+        dialog = next(w for w in app.topLevelWidgets() if isinstance(w, qtw.QDialog)
+                      and w.isVisible() and w.findChild(qtw.QCheckBox, "axisScaleLogCheck"))
+        log = next(c for c in dialog.findChildren(qtw.QCheckBox, "axisScaleLogCheck") if c.isVisible())
+        combo = next(c for c in dialog.findChildren(qtw.QComboBox)
+                     if c.isVisible() and c.accessibleName() == "Link range to")
+        return dialog, log, combo
+
+    def toggle(plot):
+        dialog, log, _ = editor(plot)
+        log.click()
+        dialog.accept()
+        app.processEvents()
+
+    def move_follower(side):
+        dialog = follower.open_plot_appearance_dialog()
+        dialog.x_axis.setCurrentText(side)
+        dialog.accept()
+        app.processEvents()
+        assert follower.uses_axis("x" if side == "Bottom" else "x2")
+
+    if change_first in ("before-link", "cancel"):
+        toggle(leader)
+    if change_first == "cancel":
+        draft = leader.open_plot_appearance_dialog()
+        draft.x_axis.setCurrentText("Top")
+        _, top_log, _ = editor(leader, "x2")
+        top_log.click()
+        assert top_log.isChecked()
+        draft.reject()
+        app.processEvents()
+        assert leader.capture_axis_settings("x").log
+        assert leader.vb.state["logMode"][0] and not leader.top_vb.state["logMode"][0]
+    dialog, _, combo = editor(follower)
+    combo.setCurrentIndex(combo.findData(ref(leader.vb)))
+    dialog.accept()
+    if change_first not in ("before-link", "cancel"):
+        assert follower.vb.linkedView(0) is leader.vb
+        if change_first == "inactive":
+            move_follower("Top")
+        toggle(follower if change_first == "follower" else leader)
+        if change_first == "inactive":
+            move_follower("Bottom")
+    assert follower.vb.linkedView(0) is None
+    assert "Paused" in combo.currentText()
+    before = tuple(follower.vb.viewRange()[0])
+    leader.vb.setXRange(0.1, 0.4, padding=0)
+    assert tuple(follower.vb.viewRange()[0]) == before
+    toggle(leader if change_first == "follower" else follower)
+    assert follower.vb.linkedView(0) is leader.vb
+    assert "Paused" not in combo.currentText()
+
+
+@pytest.mark.parametrize("merged_plots", [[1, 2, 3, 4]], indirect=True)
+def test_unlink_after_last_trace_moves_off_the_linked_axis(merged_plots, qapplication):
+    _main, (leader, follower, *_others), _x, _y = merged_plots
+
+    def edit_link():
+        dialog = follower.open_plot_appearance_dialog()
+        follower.open_axis_scale_dialog("x")
+        qapplication.processEvents()
+        combo = next(c for c in dialog.findChildren(qtw.QComboBox)
+                     if c.isVisible() and c.accessibleName() == "Link range to")
+        return dialog, combo
+
+    dialog, combo = edit_link()
+    combo.setCurrentIndex(combo.findData(ref(leader.vb)))
+    dialog.accept()
+    assert follower.vb.linkedView(0) is leader.vb
+    draft = leader.open_plot_appearance_dialog()
+    draft.x_axis.setCurrentText("Top")
+    draft.accept()
+    assert not leader.uses_axis("x")
+    dialog, combo = edit_link()
+    assert combo.currentData() == ref(leader.vb)
+    combo.setCurrentIndex(combo.findText("None"))
+    dialog.accept()
+    assert follower.vb.linkedView(0) is None
+    dialog, combo = edit_link()
+    assert combo.findData(ref(leader.vb)) == -1
+    dialog.reject()
+
+
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
 def test_range_link_tracks_both_plots_through_swaps(mixed_plot):
     main, target, runs = mixed_plot

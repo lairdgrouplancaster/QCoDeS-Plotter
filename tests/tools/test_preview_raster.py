@@ -159,6 +159,28 @@ def test_non_uniform_axis_averages_cells_sharing_a_pixel():
     np.testing.assert_array_equal(columns[1:], [7.0, 7.0, 7.0])
 
 
+@pytest.mark.parametrize("offset", [0., -28.])
+@pytest.mark.parametrize("side", [-1, 0, 1])
+def test_irregular_preview_assigns_a_sample_on_the_pixel_edge_to_the_right(offset, side):
+    centres = np.array([0., 2., 27.75, 28., 28.25, 96., 98.]) + offset
+    if side:
+        centres[3] = np.nextafter(centres[3], np.inf * side)
+    # The 100-unit extent starts at -1 + offset. Pixels 57 and 58 meet
+    # at 28 + offset. Each already contains one recorded zero.
+    grid = np.array([[0., 0., 0., 10., 0., 0., 0.]])
+    expected = [5., 0.] if side < 0 else [0., 5.]
+    np.testing.assert_array_equal(display_grid(grid, 200, x=centres)[0, 57:59], expected)
+    np.testing.assert_array_equal(display_grid(grid.T, 200, y=centres)[57:59, 0], expected)
+
+
+def test_empty_pixel_on_a_cell_boundary_inherits_the_cell_on_the_right():
+    # The axis spans [0, 29]. Pixel 12 has no sample and its centre
+    # 12.5 * 29 / 200 = 1.8125 is exactly halfway between 0.75 and 2.875.
+    centres = np.array([0.25, 0.75, 2.875, 26., 28.])
+    grid = np.array([[1., 2., 3., 4., 5.]])
+    np.testing.assert_array_equal(display_grid(grid, 200, x=centres)[0, 11:14], [2., 3., 3.])
+
+
 def test_nearest_coordinate_bins_follows_positions():
     positions = [0.0, 0.001, 0.5, 1.0]
     # Pixel 1 (0.25) is nearer 0.001; pixel 3 (0.75) ties and takes the lower bin.

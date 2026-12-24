@@ -146,6 +146,15 @@ def _pitch_count(source_count: int) -> int:
     return min(source_count, MAX_PLANNED_AXIS_VALUES + 1)
 
 
+def _integer_span(lower: float, upper: float) -> tuple[int, int, int]:
+    """Return the left edge and width in a common exact binary unit."""
+    lo, d1 = float(lower).as_integer_ratio()
+    hi, d2 = float(upper).as_integer_ratio()
+    unit = max(d1, d2)
+    left = lo * (unit // d1)
+    return left, hi * (unit // d2) - left, unit
+
+
 def spatial_axis_bins(
     lower: float, upper: float, source_count: int, bin_count: int, *,
     check_cancelled: Callable[[], None] | None = None,
@@ -162,14 +171,7 @@ def spatial_axis_bins(
     if source_count <= 1 or lower == upper:
         return SpatialBins(np.array([lower], dtype=float), np.empty(0))
     n, k = _pitch_count(int(source_count)), max(1, int(bin_count))
-    lo, d1 = float(lower).as_integer_ratio()
-    hi, d2 = float(upper).as_integer_ratio()
-    # Binary64 denominators are powers of two. Use a shared unit, then
-    # express both the left edge and half-bin pitch in this integer scale.
-    unit = max(d1, d2)
-    lo *= unit // d1
-    hi *= unit // d2
-    span = hi - lo
+    lo, span, unit = _integer_span(lower, upper)
     denominator = unit * 2 * (n - 1) * k
     left = (2 * (n - 1) * lo - span) * k
     half_width = span * n
@@ -348,6 +350,26 @@ class AxisGeometry:
 
         checked_index = self._checked_index(index)
         return self.edges[checked_index], self.edges[checked_index + 1]
+
+    def pixel_mapping(self, pixels: int) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+        """Map each sample to a pixel and each pixel midpoint to a cell."""
+        if pixels < 1:
+            raise ValueError("A raster axis needs at least one pixel.")
+        lo, span, unit = _integer_span(*self.bounds)
+        left = lo * 2 * pixels
+        denominator = unit * 2 * pixels
+        # Compare representable samples to exact cuts by rounding cuts up.
+        # Conversely, round a midpoint down before comparing it to cell edges.
+        # Both lookups give an exact tie to the interval on the right.
+        cuts = [_directed_edge(left + 2 * i * span, denominator) for i in range(1, pixels)]
+        midpoints = [
+            _directed_edge(left + (2 * i + 1) * span, denominator, upward=False)
+            for i in range(pixels)
+        ]
+        return (
+            np.searchsorted(cuts, self.centres, side="right"),
+            np.searchsorted(self.edges[1:-1], midpoints, side="right"),
+        )
 
     def index_at(
         self, value: float, *, clamp: bool = False,

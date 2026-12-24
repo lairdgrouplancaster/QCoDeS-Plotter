@@ -2,6 +2,8 @@
 
 import numpy as np
 import pytest
+from PyQt6 import QtCore
+from PyQt6 import QtWidgets as qtw
 from pyqtgraph.exporters import CSVExporter
 
 from qplot.windows import _plot_refresh
@@ -14,6 +16,7 @@ from tests.support.windows.plot_integration import (
     trusted_database_artifact_state,
     wait_for,
 )
+from tests.support.windows.plot_overlay_integration import loaded_plot as loaded_plot
 from tests.support.windows.refresh_interval_precision import live_view
 
 
@@ -169,6 +172,58 @@ def apply_operation(plot, key="derivative_x"):
     previous = plot.worker
     plot.oper_widget.apply_but.click()
     wait_for(lambda: plot.worker is not previous and loaded(plot))
+
+
+def retain_coordinates(plot, x, y):
+    plot.resize(1000, 700)
+    qtw.QApplication.processEvents()
+    plot.mouseMoved(plot.vb.mapViewToScene(QtCore.QPointF(x, y)))
+    qtw.QApplication.sendEvent(plot.widget.viewport(), QtCore.QEvent(QtCore.QEvent.Type.Leave))
+    assert plot.copy_coordinates()
+    assert float(plot.pos_labels["x"].text()) == pytest.approx(x)
+    assert float(plot.pos_labels["y"].text()) == pytest.approx(y)
+
+
+def assert_coordinates_retired(plot):
+    for name, label in plot.pos_labels.items():
+        if name != "depth":
+            assert not label.text()
+    clipboard = qtw.QApplication.clipboard()
+    clipboard.setText("unchanged")
+    assert not plot.copy_coordinates()
+    assert clipboard.text() == "unchanged"
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_readout_after_leaving_then_swapping_axes(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (_, open_plot):
+        plot = open_plot("signal_a")
+        if not heatmap:
+            plot.snap_to_trace_action.setChecked(True)
+        retain_coordinates(plot, 1., 0. if heatmap else 2.)
+        plot.set_plot_axes_swapped(True)
+        wait_for(lambda: loaded(plot) and plot.plot_axes_swapped())
+        assert_coordinates_retired(plot)
+
+
+def test_readout_after_leaving_then_differentiating(loaded_plot):
+    plot = loaded_plot
+    plot.snap_to_trace_action.setChecked(True)
+    x, y = plot.line.getData()
+    retain_coordinates(plot, x[32], y[32])
+    apply_operation(plot, "line_derivative")
+    assert_coordinates_retired(plot)
+
+
+def test_inactive_volume_readout_keeps_only_the_current_slice_depth(volume):
+    _, plot = volume
+    retain_coordinates(plot, 0., 3.)
+    plot.set_plot_axes_swapped(True)
+    wait_for(lambda: loaded(plot) and plot.axis_options["x"] == "bias")
+    assert_coordinates_retired(plot)
+    assert float(plot.pos_labels["depth"].text()) == plot.slice_frame.depth
+    assert "X: bias" in plot.cursor_readout.toolTip()
+    retain_coordinates(plot, 3., 0.)
 
 
 def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):

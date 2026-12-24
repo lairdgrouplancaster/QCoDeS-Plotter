@@ -279,6 +279,11 @@ class plot3d(plot2d):
         else:
             depth_label.setText("")
 
+    def _retire_cursor_values(self) -> None:
+        super()._retire_cursor_values()
+        self._update_depth_readout()
+        self._update_cursor_tooltip()
+
     def mouseMoved(self, pos):
         super().mouseMoved(pos)
         self._update_depth_readout()

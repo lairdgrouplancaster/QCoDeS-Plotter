@@ -148,6 +148,31 @@ def test_visible_auto_follows_perpendicular_range(loaded_plot, sides, dimension,
 
 
 @pytest.mark.parametrize("loaded_plot", [True], indirect=True)
+def test_paused_native_link_cannot_resume_after_unregistration(loaded_plot):
+    follower = loaded_plot
+    source = next(line.from_win for key, line in follower.lines.items() if key != follower.label)
+    source.vb.register("Retained source")
+    source.show()
+    qtw.QApplication.processEvents()
+    dialog = follower.open_plot_appearance_dialog()
+    follower.open_axis_scale_dialog("x")
+    qtw.QApplication.processEvents()
+    combo = next(c for c in dialog.findChildren(qtw.QComboBox)
+                 if c.isVisible() and c.accessibleName() == "Link range to")
+    log = next(c for c in dialog.findChildren(qtw.QCheckBox, "axisScaleLogCheck") if c.isVisible())
+    combo.setCurrentIndex(combo.findData(source.vb.name))
+    assert follower.vb.linkedView(0) is source.vb
+    log.click()
+    assert follower.vb.linkedView(0) is None and "Paused" in combo.currentText()
+    source.vb.unregister()
+    log.click()
+    assert not log.isChecked()
+    assert follower.vb.linkedView(0) is None
+    assert combo.currentText() == "None"
+    dialog.accept()
+
+
+@pytest.mark.parametrize("loaded_plot", [True], indirect=True)
 @pytest.mark.parametrize("hold_span", [False, True])
 def test_multiple_visible_auto_axes_keep_options_and_empty_regions(loaded_plot, hold_span):
     window = loaded_plot

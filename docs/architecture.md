@@ -684,6 +684,9 @@ the independent horizontal and vertical views. Line plots track geometry
 changes because an axis label can shift the origin without resizing the view.
 Heatmaps retain their native Auto handling. Manual and automatic range writes
 share the same guard against interpreting a preview as independent navigation.
+`range_link_views` enumerates each independent range once. An unused side
+can still own a link. The editor retains that target for removal and pauses
+links between different orientations or scales before copying view coordinates.
 
 `_plot_axes.py` defines the four axis identities, their aliases, dimensions,
 sides and tooltips. The drop planner, side selectors, renderers, cursor and
@@ -2061,7 +2064,11 @@ They share these rules:
   axis is drawn in proportion, as in the plot. Uniform axes, and axes binned
   spatially, look exactly as they would in index order. The snapshot and
   plot-derived previews give each cell the span midway to its neighbours and
-  test uniformity with the plot's `AxisGeometry` tolerance. The trusted
+  test uniformity with the plot's `AxisGeometry` tolerance. For a non-uniform
+  axis, `AxisGeometry.pixel_mapping` uses exact ratios of the axis bounds.
+  An interior pixel boundary belongs to the pixel on its right. A pixel
+  without a recorded centre inherits the cell containing its midpoint,
+  with the same rule for ties at cell boundaries. The trusted
   renderer anchors its outer cell centres at the image edges, as its index
   mapping does.
 * **One colour scale.** `tools/preview_raster.py` owns the 256-entry Viridis
