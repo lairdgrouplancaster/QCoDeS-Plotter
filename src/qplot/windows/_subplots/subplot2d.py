@@ -852,7 +852,7 @@ class fixed_var_picker(qtw.QWidget):
         row_1 = main.axes_dock.HBox_context(main.axes_dock.event_filter)
         row_2 = main.axes_dock.HBox_context(main.axes_dock.event_filter)
         
-        row_1.addWidget(qtw.QLabel("Fixed Varaible: "))
+        row_1.addWidget(qtw.QLabel("Fixed Variable: "))
         
         # Create box to change paramater
         self.option_box = expandingComboBox()
