@@ -1,4 +1,4 @@
-"""Choose the routine, intermediate or comprehensive CI tier for one run.
+"""Choose the documentation, routine, intermediate or comprehensive CI tier for one run.
 
 Each path belongs to the lowest tier whose allowlist names it, and a run uses
 the highest tier of any changed path. Unlisted paths need comprehensive CI.
@@ -16,7 +16,12 @@ from pathlib import Path
 PYTHON_VERSIONS = ("3.12", "3.13", "3.14")
 PROJECT_FILE = Path(__file__).resolve().parents[2] / "pyproject.toml"
 # Ordered from least to most coverage.
-TIERS = ("routine", "intermediate", "comprehensive")
+TIERS = ("documentation", "routine", "intermediate", "comprehensive")
+
+# Pages, their images and the site navigation, with everything under docs/. No
+# application test reads them. The Documentation workflow builds the site, and
+# CI still checks the README in the package metadata.
+DOCUMENTATION_FILES = frozenset({"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "mkdocs.yml"})
 
 # Application modules outside the routine allowlist that only compute, plan
 # bounded reads or present results. Modules that open databases, protect files,
@@ -59,7 +64,7 @@ INTERMEDIATE_FILES = frozenset({
     ".github/pytest-subprocess-coverage.txt",
     ".github/workflows/documentation.yml", ".github/workflows/extended-checks.yml",
     ".gitattributes", ".gitignore", "MANIFEST.in",
-    ".readthedocs.yaml", "mkdocs.yml", "limits-mockup.html",
+    ".readthedocs.yaml", "limits-mockup.html",
     "requirements/analysis.txt", "requirements/docs.txt",
     "requirements/images.txt", "requirements/screenshots.txt",
     "scripts/README.md", "scripts/benchmark_metrics.py", "scripts/benchmark_plot_launch.py",
@@ -80,9 +85,14 @@ def minimum_pyqt6_version(project_file: Path = PROJECT_FILE) -> str:
     raise ValueError("CI requires an explicit PyQt6>=VERSION runtime dependency.")
 
 
+def documentation_path(path: str) -> bool:
+    """Allow only files that no application, packaging or CI code runs."""
+    return path in DOCUMENTATION_FILES or path.startswith("docs/")
+
+
 def routine_path(path: str) -> bool:
-    """Allow ordinary UI, analysis, test and documentation changes only."""
-    if path in {"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "scripts/architecture_baseline.json"}:
+    """Allow ordinary UI, analysis and test changes only."""
+    if path == "scripts/architecture_baseline.json":
         return True
     if path.startswith((
         "tests/infrastructure/", "tests/ci_timings.json", "tests/_ci_", "tests/conftest.py",
@@ -101,12 +111,14 @@ def routine_path(path: str) -> bool:
         return False
     return path.startswith((
         "src/qplot/windows/", "src/qplot/tools/", "src/qplot/configuration/",
-        "src/qplot/assets/", "src/qplot/resources/", "tests/", "docs/",
+        "src/qplot/assets/", "src/qplot/resources/", "tests/",
     ))
 
 
 def path_tier(path: str) -> str:
     """Return the lowest tier that adequately checks a change to one path."""
+    if documentation_path(path):
+        return "documentation"
     if routine_path(path):
         return "routine"
     if (
@@ -172,6 +184,7 @@ def diff_tier(base_sha: str) -> str:
 
 
 DIFF_REASONS = {
+    "documentation": "Only documentation changed, so no application tests are needed.",
     "routine": "Only routine files changed.",
     "intermediate": "Substantial changes outside the routine and comprehensive-only areas.",
     "comprehensive": "Sensitive or unrecognised changes, or no reliable comparison.",
@@ -194,13 +207,15 @@ def validation_mode(
         return "comprehensive", "Comprehensive validation explicitly requested."
     if full_validation != "false" or intermediate_validation not in {"true", "false"}:
         return "comprehensive", "Validation override unavailable or invalid."
-    requested = "intermediate" if intermediate_validation == "true" else "routine"
+    intermediate_requested = intermediate_validation == "true"
     if event_name in {"push", "pull_request"}:
         tier = diff_tier(base_sha)
-        if TIERS.index(requested) > TIERS.index(tier):
-            return requested, "Intermediate validation explicitly requested."
+        if intermediate_requested and TIERS.index(tier) < TIERS.index("intermediate"):
+            return "intermediate", "Intermediate validation explicitly requested."
         return tier, DIFF_REASONS[tier]
     if event_name in {"workflow_dispatch", "workflow_call"}:
+        # A manual run has no diff, so it always tests the application.
+        requested = "intermediate" if intermediate_requested else "routine"
         return requested, f"{requested.capitalize()} validation explicitly requested."
     return "comprehensive", "Unknown event requires comprehensive validation."
 
@@ -284,13 +299,15 @@ def check_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
         add("windows-x64", "3.13", "latest")
         add("macos-arm64", "3.14", "latest", inline_native=True, installation=True)
         add("macos-intel", "3.12", "latest", inline_native=True, installation=True)
-    else:
+    elif tier != "documentation":  # No application checks for documentation.
         raise ValueError(f"Unknown CI tier: {tier!r}")
     return {"include": entries}
 
 
 def installation_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
     entries = []
+    if tier == "documentation":
+        return {"include": entries}
     for platform, (runner, name) in RUNNERS.items():
         if platform in FOLDED_INSTALLATIONS:
             continue  # Performed by that platform's check rows marked "installation".

@@ -59,13 +59,11 @@ def test_each_platform_waits_only_for_its_own_native_build(workflow, name, platf
     workflows, _ = workflow
     native = job(workflows['ci'], f'native-{name}')
     assert 'uses: ./.github/workflows/ci-native.yml' in native
-    if name.startswith('macos'):
-        # Routine runs build the macOS native wheel inside the one macOS check row.
-        assert 'needs: [ci-plan]' in native
-        assert HIGHER_TIERS in native
-    else:
-        assert 'needs:' not in native
-        assert '\n    if:' not in native
+    assert 'needs: [ci-plan]' in native
+    # Routine runs build the macOS native wheel inside the one macOS check row.
+    # Documentation runs skip every build, and with it each job that needs one.
+    condition = HIGHER_TIERS if name.startswith('macos') else "if: needs.ci-plan.outputs.tier != 'documentation'"
+    assert f'\n    {condition}\n' in native
     assert f'artifact-name: qplotter-native-{platform}' in native
     assert 'reuse-native: ${{ inputs.reuse-native || false }}' in native
     consumer = job(workflows['ci'], f'platform-{name}')

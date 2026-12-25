@@ -54,6 +54,13 @@ def test_full_suites_on_an_older_python_identify_comprehensive_runs():
     assert report.timing(RUN, jobs)["scope"] == "comprehensive"
 
 
+def test_documentation_runs_do_not_shorten_the_routine_median():
+    skipped = [{"name": name, "conclusion": "skipped"} for name in ("native-linux", "platform-windows")]
+    assert report.timing(RUN, skipped)["scope"] == "documentation"
+    built = {"name": "native-linux / Linux wheel", "conclusion": "success", "created_at": RUN["created_at"]}
+    assert report.timing(RUN, [built])["scope"] == "routine"
+
+
 def test_report_excludes_superseded_runs_and_rejects_incomplete_data(monkeypatch, capsys):
     pages = {
         "workflows/ci.yml/runs?event=pull_request&status=completed&per_page=100": {

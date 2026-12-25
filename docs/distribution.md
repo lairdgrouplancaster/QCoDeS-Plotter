@@ -435,9 +435,10 @@ Pull requests and pushes to `main` follow the
 test the full suite on Windows with Python 3.14 and compatibility on Windows
 with 3.12 and 3.13, ARM64 macOS with 3.14 and Intel macOS with 3.12.
 Compiler-free ordinary and editable installation checks run on Windows and
-ARM64 macOS with 3.14 and Intel macOS with 3.12. Every run includes Ruff,
-application and native builds and mypy against the same run's Linux native
-wheel and application artefact.
+ARM64 macOS with 3.14 and Intel macOS with 3.12. Every run includes Ruff and
+the application build. Every run except one for documentation alone also
+includes the native builds and mypy against the same run's Linux native wheel
+and application artefact.
 
 Routine source tests use the latest PyQt6 release except for Windows with
 Python 3.12, which tests the minimum declared in `pyproject.toml`
@@ -460,8 +461,8 @@ stress cases: the ten-run shape specification, two large interleaved-grid
 prefix checks, the maximum row/cell reply, and the near-limit snapshot.
 All other compatibility checks remain, including database protections,
 concurrent writers, shutdown and real GUI integration. The complete Python
-3.14 suite still runs these five cases on Windows on every PR and on ARM64
-macOS during intermediate and comprehensive validation.
+3.14 suite still runs these five cases on Windows on every PR that tests the
+application, and on ARM64 macOS during intermediate and comprehensive validation.
 Both of those tiers use `.github/pytest-compatibility.txt` without exclusions,
 including on Intel macOS and Linux.
 
@@ -508,7 +509,7 @@ run, or also select `intermediate-validation` for an intermediate run.
 Comprehensive validation is scheduled for Mondays at 04:23 UTC. The tag release workflow
 explicitly passes `full-validation: true`, and release tags always require
 comprehensive validation, retaining every release gate for that exact tagged revision.
-All three tiers publish the same aggregate **Required checks** status,
+All four tiers publish the same aggregate **Required checks** status,
 which checks the jobs required by the selected mode.
 
 The validator writes a real `if __name__ == "__main__"`-guarded smoke script

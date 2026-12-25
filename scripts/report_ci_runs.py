@@ -43,12 +43,17 @@ def timing(run, jobs):
 
     # Only comprehensive runs have full suites on Python 3.13. The coverage jobs
     # use literal partition numbers only in the two higher tiers: a skipped Linux
-    # matrix may retain an unexpanded name in the Actions API.
+    # matrix may retain an unexpanded name in the Actions API. Every tier but
+    # documentation builds the Linux native wheel.
     names = [job["name"] for job in jobs]
     if any("Python 3.13 PyQt6 latest (full " in name for name in names):
         scope = "comprehensive"
+    elif "Coverage (1/2)" in names:
+        scope = "intermediate"
+    elif any(job["name"].startswith("native-linux") and job["conclusion"] == "skipped" for job in jobs):
+        scope = "documentation"
     else:
-        scope = "intermediate" if "Coverage (1/2)" in names else "routine"
+        scope = "routine"
     return {
         "run": run["run_number"],
         "scope": scope,
@@ -89,7 +94,7 @@ def main():
         wait, test = ("-" if row[key] is None else f"{row[key]:.1f}" for key in ("wait", "test"))
         print(f"{row['run']:6}  {row['scope']:13}  {row['result']:10}  {row['attempts']:8}  {row['total']:6.1f}  "
               f"{wait:>6}  {test:>6}  {row['unassigned']:10}")
-    for scope in ("routine", "intermediate", "comprehensive"):
+    for scope in ("documentation", "routine", "intermediate", "comprehensive"):
         times = [row["total"] for row in rows if row["scope"] == scope]
         if times:
             print(f"{scope.title()} median elapsed time (n={len(times)})  {median(times):.1f} min")

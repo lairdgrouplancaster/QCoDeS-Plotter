@@ -19,7 +19,7 @@ plan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plan)
 
 
-TIERS = ("routine", "intermediate", "comprehensive")
+TIERS = ("documentation", "routine", "intermediate", "comprehensive")
 
 
 @pytest.mark.parametrize("intermediate,tier", [("false", "routine"), ("true", "intermediate")])
@@ -62,17 +62,19 @@ def test_schedule_unknown_events_and_missing_comparisons_are_comprehensive(event
 
 
 @pytest.mark.parametrize("changed,expected", [
-    ("routine", "intermediate"), ("intermediate", "intermediate"), ("comprehensive", "comprehensive"),
+    ("documentation", "intermediate"), ("routine", "intermediate"), ("intermediate", "intermediate"), ("comprehensive", "comprehensive"),
 ])
 def test_intermediate_request_raises_but_never_lowers_the_diff_tier(monkeypatch, changed, expected):
     monkeypatch.setattr(plan, "diff_tier", lambda base: changed)
     assert plan.validation_mode("push", "refs/heads/main", "false", "a" * 40, "true")[0] == expected
+    assert plan.validation_mode("push", "refs/heads/main", "false", "a" * 40, "false")[0] == changed
 
 
 # (runner, Python, Qt, suite, partitions, folded installation); "min" is the Qt floor.
 WINDOWS, ARM, INTEL, LINUX = "windows-2025", "macos-latest", "macos-15-intel", "ubuntu-latest"
 ALL_PYTHONS = ("3.12", "3.13", "3.14")
 EXPECTED_CHECKS = {
+    "documentation": set(),
     "routine": {
         (WINDOWS, "3.14", "latest", "full", 4, False),
         (WINDOWS, "3.12", "min", "compatibility", 0, False),
@@ -118,7 +120,7 @@ def test_every_platform_python_and_qt_combination_is_explicit(tier):
         (row["os"], row["python-version"], "min" if row["qt-version"] == minimum else row["qt-version"],
          row["suite"], row.get("partition", ""), row.get("installation", False)) for row in entries
     ) == expected
-    assert len(entries) == {"routine": 8, "intermediate": 20, "comprehensive": 36}[tier]
+    assert len(entries) == {"documentation": 0, "routine": 8, "intermediate": 20, "comprehensive": 36}[tier]
     artifacts = {WINDOWS: "windows-x64", ARM: "macos-arm64", INTEL: "macos-intel", LINUX: "linux-x86_64"}
     test_list = f".github/pytest-compatibility{'-routine' if tier == 'routine' else ''}.txt"
     assert (SCRIPT.parents[2] / test_list).is_file()
@@ -182,7 +184,7 @@ def installation_pairs(tier):
 @pytest.mark.parametrize("tier", TIERS)
 def test_every_desktop_installation_check_still_runs_in_one_place(tier):
     separate, folded = installation_pairs(tier)
-    expected = {
+    expected = set() if tier == "documentation" else {
         ("macos-arm64", "3.14"), ("macos-intel", "3.12"), ("windows-x64", "3.14"),
     } if tier == "routine" else {
         (platform, version) for platform in ("macos-arm64", "macos-intel", "windows-x64", "linux-x86_64")
@@ -202,7 +204,7 @@ def test_every_desktop_installation_check_still_runs_in_one_place(tier):
 def test_installation_rows_run_in_the_shared_runner_without_dropping_the_check_row(tier):
     entries = plan.check_matrix(tier)["include"]
     folded = [row for row in entries if row.get("installation")]
-    assert len(folded) == (2 if tier == "routine" else 6)
+    assert len(folded) == {"documentation": 0, "routine": 2}.get(tier, 6)
     assert all(row["installation"] is True and row["suite"] == "compatibility"
                and "partition" not in row and row["os"] in MACOS_RUNNERS for row in folded)
     if tier == "comprehensive":
@@ -243,22 +245,26 @@ def runner_allocations(tier):
     counts = {platform: len(matrices["checks"]["include"]) + len(matrices["installations"]["include"])
               for platform, matrices in plan.platform_matrices(tier).items()}
     for platform in counts:
-        # Only routine macOS rows build their native wheel inline.
-        counts[platform] += not (tier == "routine" and platform.startswith("macos"))
+        # Documentation needs no wheel. Routine macOS rows build theirs inline.
+        counts[platform] += not (tier == "documentation" or tier == "routine" and platform.startswith("macos"))
     return counts
 
 
 def test_runner_allocations_stay_within_the_documented_budget():
     assert {tier: runner_allocations(tier) for tier in TIERS} == {
+        "documentation": {"windows-x64": 0, "macos-arm64": 0, "macos-intel": 0, "linux-x86_64": 0},
         "routine": {"windows-x64": 8, "macos-arm64": 1, "macos-intel": 1, "linux-x86_64": 1},
         "intermediate": {"windows-x64": 10, "macos-arm64": 6, "macos-intel": 4, "linux-x86_64": 10},
         "comprehensive": {"windows-x64": 19, "macos-arm64": 10, "macos-intel": 7, "linux-x86_64": 10},
     }
 
 
+DOCUMENTATION_PATHS = (
+    "docs/testing.md", "docs/assets/example.png", "docs/css/tables.css", "docs/new-page.md",
+    "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "mkdocs.yml",
+)
 ROUTINE_PATHS = (
     "scripts/architecture_baseline.json",
-    "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/testing.md", "docs/assets/example.png",
     "src/qplot/windows/plot3d.py", "src/qplot/windows/_preferences.py",
     "src/qplot/tools/plot_processing.py", "src/qplot/configuration/config_schema.json",
     "src/qplot/assets/icon.svg", "tests/windows/test_plot_lifetime.py", "tests/tools/test_general.py",
@@ -275,7 +281,9 @@ INTERMEDIATE_PATHS = (
     "tests/infrastructure/test_ci_plan.py", ".github/pytest-compatibility.txt",
     ".github/pytest-compatibility-routine.txt", ".github/workflows/documentation.yml",
     "requirements/analysis.txt", "scripts/validate_distribution.py", "scripts/update_ci_timings.py",
-    "MANIFEST.in", "mkdocs.yml", "AGENTS.md",
+    "MANIFEST.in", "AGENTS.md",
+    # Unlike the pages, these can change how the documentation is built or checked.
+    ".readthedocs.yaml", "requirements/docs.txt", "scripts/docs_hooks.py",
 )
 COMPREHENSIVE_PATHS = (
     "scripts/check_architecture_ratchet.py", "scripts/architecture_baseline.json.bak",
@@ -306,8 +314,10 @@ COMPREHENSIVE_PATHS = (
     # Unknown files, including new modules beside reviewed ones.
     "new-build-config.toml", "src/qplot/new_module.py", "src/qplot/datahandling/new_module.py",
     "src/qplot/windows/_database_new.py", "src/qplot/windows/_trusted_new.py", "tools/README.md", "",
+    "docs", "docs-tools/build.py", "src/docs/page.md", "other/mkdocs.yml",
 )
-PATHS = {"routine": ROUTINE_PATHS, "intermediate": INTERMEDIATE_PATHS, "comprehensive": COMPREHENSIVE_PATHS}
+PATHS = {"documentation": DOCUMENTATION_PATHS, "routine": ROUTINE_PATHS,
+         "intermediate": INTERMEDIATE_PATHS, "comprehensive": COMPREHENSIVE_PATHS}
 
 
 @pytest.mark.parametrize("tier,path", [(tier, path) for tier in TIERS for path in PATHS[tier]])
@@ -330,9 +340,10 @@ def test_malformed_or_empty_diff_never_reduces_coverage(monkeypatch, diff):
     assert plan.diff_tier("a" * 40) == "comprehensive"
 
 
-def test_intermediate_allowlists_name_existing_files_and_do_not_overlap_routine():
+def test_allowlists_name_existing_files_and_do_not_overlap():
     root = SCRIPT.parents[2]
-    classified = plan.INTERMEDIATE_MODULES | plan.INTERMEDIATE_FILES
+    intermediate = plan.INTERMEDIATE_MODULES | plan.INTERMEDIATE_FILES
+    classified = intermediate | plan.DOCUMENTATION_FILES
     if (root / ".git").exists():
         # A generated file in a developer checkout can conceal a stale entry.
         # The Windows test account runs with an isolated home in a runner-owned checkout.
@@ -344,6 +355,7 @@ def test_intermediate_allowlists_name_existing_files_and_do_not_overlap_routine(
     for path in classified:
         assert (root / path).is_file(), f"Remove or rename the stale CI classification: {path}"
         assert not plan.routine_path(path)
+    assert not any(plan.documentation_path(path) for path in intermediate)
 
 
 def test_intermediate_modules_do_not_open_databases_or_control_processes():
@@ -469,6 +481,18 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     assert selected_tier("pull_request", base) == "intermediate"
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "routine"
 
+    # A documentation commit skips the application tests only while it is alone.
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/guide.md").write_text("Guide\n")
+    git("add", "docs")
+    git("commit", "-m", "Documentation change")
+    assert selected_tier("push", git("rev-parse", "HEAD^")) == "documentation"
+    assert selected_tier("push", git("rev-parse", "HEAD^"), "true") == "comprehensive"
+    assert selected_tier("pull_request", base) == "intermediate"
+    git("mv", "src/qplot/windows/example.py", "docs/example.py")
+    git("commit", "-m", "Move code into docs")
+    assert selected_tier("push", git("rev-parse", "HEAD^")) == "routine"
+
     # Moving a file out of a higher tier, or deleting it, still counts as that tier.
     git("mv", "src/qplot/tools/worker.py", "src/qplot/windows/moved_worker.py")
     git("commit", "-m", "Move worker")
@@ -522,15 +546,19 @@ def test_cli_emits_complete_matrices_without_git_or_event_payload(
 def test_platform_matrices_preserve_every_check_once_and_bind_matching_artifacts(tier):
     platforms = plan.platform_matrices(tier)
     assert set(platforms) == {"linux-x86_64", "windows-x64", "macos-arm64", "macos-intel"}
+    desktops = {"windows-x64", "macos-arm64", "macos-intel"}
+    checked = {"documentation": set(), "routine": desktops}.get(tier, set(platforms))
+    # macOS performs its installation checks inside its check rows.
+    installed = checked & {"windows-x64", "linux-x86_64"}
     for suite, expected in (("checks", plan.check_matrix(tier)),
                             ("installations", plan.installation_matrix(tier))):
         actual = []
         for platform, matrices in platforms.items():
             rows = matrices[suite]["include"]
             if suite == "checks":
-                assert bool(rows) == (tier != "routine" or platform != "linux-x86_64")
+                assert bool(rows) == (platform in checked)
             else:
-                assert bool(rows) == (platform == "windows-x64" or (tier != "routine" and platform == "linux-x86_64"))
+                assert bool(rows) == (platform in installed)
                 assert matrices["has-installations"] is bool(rows)
             assert all(row["native-artifact"] == f"qplotter-native-{platform}" for row in rows)
             actual.extend(rows)

@@ -133,15 +133,21 @@ after observing startup.
 
 ### How GitHub selects the checks
 
-**Choose validation scope** reports the routine, intermediate or comprehensive
-tier in the Actions summary.
+**Choose validation scope** reports the documentation, routine, intermediate or
+comprehensive tier in the Actions summary.
 Each pull request gets one matrix. CI compares the proposed merge with the
 PR base, so a later small edit cannot hide an earlier sensitive change.
 For pushes to `main`, CI compares the pushed tree with the previous branch tip.
 
+**Documentation validation** applies when a change touches only `docs/`,
+`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` or `mkdocs.yml`. No application
+test reads these files, so it needs no Windows or Mac runner. CI runs Ruff and
+the architecture ratchet, builds the application packages and checks the README
+in their metadata. The separate **Documentation** workflow, which runs for every
+change, builds the site in strict mode and checks the screenshots.
+
 **Routine validation** covers recognised UI, plot processing, configuration,
-asset, ordinary test and documentation changes. It also covers edits to
-`README.md`, `CONTRIBUTING.md` and `CHANGELOG.md`. Each desktop platform builds
+asset and ordinary test changes. Each desktop platform builds
 its native wheel and tests ordinary and editable installations without a compiler.
 Each Mac uses a single runner, because Mac runner availability dominates
 turnaround. That runner builds the native wheel, runs the compatibility tests and
@@ -157,8 +163,9 @@ only the audited wheels, so the earlier test installation is not reused.
 
 The compatibility tests include the protected reader, concurrent writers,
 shutdown, desktop integration and real Qt windows. The Windows suite runs
-under a standard user account. Every run also builds the application and Linux
-native wheel, checks Ruff and runs mypy against the installed artefacts.
+under a standard user account. Every tier from routine upwards also builds the
+application and Linux native wheel, checks Ruff and runs mypy against the
+installed artefacts.
 The Ubuntu lint job runs the architecture ratchet in every tier. A baseline
 change alone selects routine validation. When other files change alongside
 the baseline, those files determine the tier.
@@ -188,7 +195,8 @@ them, and a smaller run cannot exercise every job they define.
 
 | Example change | Tier |
 | --- | --- |
-| `windows/plot3d.py`, `configuration/`, `docs/`, `tests/windows/` | Routine |
+| `docs/`, `README.md`, `CHANGELOG.md`, `mkdocs.yml` | Documentation |
+| `windows/plot3d.py`, `configuration/`, `tests/windows/` | Routine |
 | `scripts/architecture_baseline.json` | Routine |
 | `tools/worker.py`, `datahandling/trusted_live_queries.py`, `windows/_database_actions.py` | Intermediate |
 | `tests/datahandling/`, `tests/conftest.py`, `MANIFEST.in`, `validate_distribution.py` | Intermediate |
@@ -221,6 +229,7 @@ To choose a tier yourself, use **Actions → CI → Run workflow**:
 | Intermediate | cleared | selected |
 | Routine | cleared | cleared |
 
+The documentation tier is only ever selected from the changed files.
 Check the automatic selection first to avoid duplicating a run. A manual run
 does not replace the checks selected for a pull request.
 The aggregate **Required checks** job requires every selected job to succeed. A

@@ -174,9 +174,10 @@ Push your branch and open a pull request against `main`. Say what changes for th
 user, why, and how you tested it. Include a screenshot if it looks different, but
 use generated data.
 
-GitHub then runs the checks on Windows, macOS and Linux. **Required checks** must
-pass before the change can be merged. If this is your first contribution, a
-maintainer may have to start them.
+GitHub then runs the checks on Windows, macOS and Linux. If you only changed
+documentation, it skips the application tests. **Required checks** must pass before
+the change can be merged. If this is your first contribution, a maintainer may have
+to start them.
 
 ## Find out more
 

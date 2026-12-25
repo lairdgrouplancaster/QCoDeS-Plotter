@@ -59,7 +59,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Choose routine, intermediate or comprehensive validation
+      - name: Choose the validation tier
         id: plan
         env:
           QPLOT_FULL_VALIDATION: ${{ inputs.full-validation || false }}
@@ -122,7 +122,11 @@ jobs:
           if-no-files-found: error
 
   # Explicit jobs let each platform proceed without waiting for another runner.
+  # Documentation changes skip every native build, which in turn skips the jobs that
+  # need one. Required checks confirms that exactly the expected jobs were skipped.
   native-linux:
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.tier != 'documentation'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: ubuntu-latest
@@ -133,6 +137,8 @@ jobs:
       reuse-native: ${{ inputs.reuse-native || false }}
 
   native-windows:
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.tier != 'documentation'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: windows-2025
@@ -468,10 +474,14 @@ jobs:
     steps:
       - name: Check matrix result
         run: |
-          # These jobs run in both higher tiers; the planner sizes their matrices.
+          # Application jobs run in every tier but documentation. Higher-tier jobs run
+          # in both higher tiers; the planner sizes their matrices.
+          expected_application_result=success
+          expected_higher_tier_result=skipped
           case "${{ needs.ci-plan.outputs.tier }}" in
             intermediate|comprehensive) expected_higher_tier_result=success ;;
-            routine) expected_higher_tier_result=skipped ;;
+            routine) ;;
+            documentation) expected_application_result=skipped ;;
             *) echo "Missing or invalid validation tier."; exit 1 ;;
           esac
           if [ "${{ needs.lint.result }}" != "success" ]; then
@@ -486,12 +496,12 @@ jobs:
             echo "Required job application-artifacts did not succeed."
             exit 1
           fi
-          if [ "${{ needs.native-linux.result }}" != "success" ]; then
-            echo "Required job native-linux did not succeed."
+          if [ "${{ needs.native-linux.result }}" != "$expected_application_result" ]; then
+            echo "native-linux result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.native-windows.result }}" != "success" ]; then
-            echo "Required job native-windows did not succeed."
+          if [ "${{ needs.native-windows.result }}" != "$expected_application_result" ]; then
+            echo "native-windows result does not match the required validation tier."
             exit 1
           fi
           if [ "${{ needs.native-macos-arm64.result }}" != "$expected_higher_tier_result" ]; then
@@ -502,20 +512,20 @@ jobs:
             echo "native-macos-intel result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.static-analysis.result }}" != "success" ]; then
-            echo "Required job static-analysis did not succeed."
+          if [ "${{ needs.static-analysis.result }}" != "$expected_application_result" ]; then
+            echo "static-analysis result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.platform-windows.result }}" != "success" ]; then
-            echo "Required job platform-windows did not succeed."
+          if [ "${{ needs.platform-windows.result }}" != "$expected_application_result" ]; then
+            echo "platform-windows result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.platform-macos-arm64.result }}" != "success" ]; then
-            echo "Required job platform-macos-arm64 did not succeed."
+          if [ "${{ needs.platform-macos-arm64.result }}" != "$expected_application_result" ]; then
+            echo "platform-macos-arm64 result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.platform-macos-intel.result }}" != "success" ]; then
-            echo "Required job platform-macos-intel did not succeed."
+          if [ "${{ needs.platform-macos-intel.result }}" != "$expected_application_result" ]; then
+            echo "platform-macos-intel result does not match the required validation tier."
             exit 1
           fi
           if [ "${{ needs.platform-linux.result }}" != "$expected_higher_tier_result" ]; then
