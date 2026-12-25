@@ -258,9 +258,9 @@ and CI does not fetch timing data while collecting tests.
 
 File costs scale with the number of collected tests. A new file uses the average
 cost per test, so it is included immediately. The costs are scheduling estimates.
-The initial profile uses the successful macOS ARM64 Python 3.12 jobs linked in its
-`source` field. It excludes final worker and session teardown, and is not a
-Windows benchmark.
+The profile's `source` field records where it was measured. The current one comes
+from a complete local run on Windows, so it does not show files that are unusually
+slow on a Mac. It excludes final worker and session teardown.
 
 To refresh the profile, download the `qplot-test-timings-*` artifacts from
 successful full-suite jobs, covering every partition. Comprehensive runs have them

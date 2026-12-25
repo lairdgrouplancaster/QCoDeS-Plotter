@@ -3,1382 +3,1802 @@
   "source": {
     "description": "Maximum file setup/call/teardown total from successful JUnit reports.",
     "reports": [
-      "qplot-test-timings-0-windows-2025-3.12-full.xml",
-      "qplot-test-timings-1-windows-2025-3.12-full.xml",
-      "qplot-test-timings-10-macos-latest-3.12-full.xml",
-      "qplot-test-timings-12-macos-latest-3.14-full.xml",
-      "qplot-test-timings-13-macos-latest-3.14-full.xml",
-      "qplot-test-timings-2-windows-2025-3.12-full.xml",
-      "qplot-test-timings-3-windows-2025-3.12-full.xml",
-      "qplot-test-timings-5-windows-2025-3.14-full.xml",
-      "qplot-test-timings-6-windows-2025-3.14-full.xml",
-      "qplot-test-timings-7-windows-2025-3.14-full.xml",
-      "qplot-test-timings-8-windows-2025-3.14-full.xml",
-      "qplot-test-timings-9-macos-latest-3.12-full.xml"
+      "local-windows-3.14-full-1.xml",
+      "local-windows-3.14-full-2.xml",
+      "local-windows-3.14-full-3.xml",
+      "local-windows-3.14-full-4.xml"
     ],
-    "commit": "16980b03d3b98d9b72932f46bd1e1c5b69db4a0d",
-    "workflow_run": "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/42518062305"
+    "commit": "c1af69d468a48563b11835b40a01e742efb88bc9",
+    "environment": "Local Windows run, Python 3.14, four partitions at once with two workers each"
   },
   "files": {
+    "tests/configuration/test_auxiliary_database_protection.py": {
+      "seconds": 3.442,
+      "tests": 18
+    },
+    "tests/configuration/test_auxiliary_hardlink_protection.py": {
+      "seconds": 1.388,
+      "tests": 5
+    },
+    "tests/configuration/test_config.py": {
+      "seconds": 7.728,
+      "tests": 77
+    },
+    "tests/configuration/test_config_cli.py": {
+      "seconds": 0.022,
+      "tests": 14
+    },
+    "tests/configuration/test_diagnostics.py": {
+      "seconds": 0.352,
+      "tests": 19
+    },
+    "tests/configuration/test_log_destination_replacement.py": {
+      "seconds": 0.987,
+      "tests": 12
+    },
+    "tests/configuration/test_log_path_recovery.py": {
+      "seconds": 0.006,
+      "tests": 4
+    },
+    "tests/configuration/test_settings_recovery.py": {
+      "seconds": 0.894,
+      "tests": 24
+    },
+    "tests/configuration/test_settings_single_source.py": {
+      "seconds": 1.035,
+      "tests": 3
+    },
+    "tests/datahandling/test_array_preview_precision.py": {
+      "seconds": 1.902,
+      "tests": 25
+    },
     "tests/datahandling/test_array_record_metadata.py": {
-      "seconds": 1.286,
+      "seconds": 2.498,
       "tests": 8
     },
+    "tests/datahandling/test_banded_scans.py": {
+      "seconds": 6.004,
+      "tests": 11
+    },
     "tests/datahandling/test_blocked_grid_counts.py": {
-      "seconds": 1.395,
+      "seconds": 2.446,
       "tests": 5
     },
     "tests/datahandling/test_cloud_files.py": {
-      "seconds": 0.918,
+      "seconds": 0.864,
       "tests": 10
     },
     "tests/datahandling/test_csv_export.py": {
-      "seconds": 7.541,
-      "tests": 24
+      "seconds": 16.862,
+      "tests": 30
+    },
+    "tests/datahandling/test_database_export.py": {
+      "seconds": 11.723,
+      "tests": 27
     },
     "tests/datahandling/test_database_info_formatting.py": {
-      "seconds": 0.129,
+      "seconds": 0.235,
       "tests": 18
     },
     "tests/datahandling/test_database_probe.py": {
-      "seconds": 0.325,
+      "seconds": 0.514,
       "tests": 17
     },
     "tests/datahandling/test_database_worker_instance_binding.py": {
-      "seconds": 13.55,
+      "seconds": 7.916,
       "tests": 25
     },
     "tests/datahandling/test_dimensions.py": {
-      "seconds": 0.009,
+      "seconds": 0.003,
       "tests": 2
     },
+    "tests/datahandling/test_empty_incremental_records.py": {
+      "seconds": 8.628,
+      "tests": 10
+    },
     "tests/datahandling/test_export_data.py": {
-      "seconds": 0.004,
+      "seconds": 0.006,
       "tests": 3
     },
+    "tests/datahandling/test_export_reader_audit.py": {
+      "seconds": 16.312,
+      "tests": 3
+    },
+    "tests/datahandling/test_extended_float_previews.py": {
+      "seconds": 11.094,
+      "tests": 32
+    },
+    "tests/datahandling/test_failed_status_refresh.py": {
+      "seconds": 0.218,
+      "tests": 10
+    },
+    "tests/datahandling/test_file_identity.py": {
+      "seconds": 0.011,
+      "tests": 12
+    },
     "tests/datahandling/test_high_dimensional_setpoints.py": {
-      "seconds": 2.547,
+      "seconds": 3.017,
       "tests": 15
     },
+    "tests/datahandling/test_inferred_parameter_loading.py": {
+      "seconds": 49.508,
+      "tests": 18
+    },
     "tests/datahandling/test_inferred_planned_counts.py": {
-      "seconds": 0.58,
+      "seconds": 1.282,
       "tests": 12
     },
     "tests/datahandling/test_integer_record_cache.py": {
-      "seconds": 0.475,
-      "tests": 6
+      "seconds": 1.539,
+      "tests": 8
     },
     "tests/datahandling/test_live_acquired_point_counts.py": {
-      "seconds": 7.79,
+      "seconds": 7.908,
       "tests": 6
     },
+    "tests/datahandling/test_live_run_discovery.py": {
+      "seconds": 28.024,
+      "tests": 8
+    },
+    "tests/datahandling/test_live_schema_refresh.py": {
+      "seconds": 7.812,
+      "tests": 3
+    },
+    "tests/datahandling/test_metadata_omission_recovery.py": {
+      "seconds": 17.721,
+      "tests": 8
+    },
+    "tests/datahandling/test_multidimensional_measurements.py": {
+      "seconds": 18.146,
+      "tests": 31
+    },
     "tests/datahandling/test_numeric_arrays.py": {
-      "seconds": 0.038,
-      "tests": 36
+      "seconds": 0.063,
+      "tests": 38
     },
     "tests/datahandling/test_numeric_samples.py": {
-      "seconds": 0.238,
+      "seconds": 0.298,
       "tests": 1
     },
     "tests/datahandling/test_plot_progress.py": {
-      "seconds": 1.604,
+      "seconds": 4.119,
+      "tests": 4
+    },
+    "tests/datahandling/test_precision_replay.py": {
+      "seconds": 0.009,
       "tests": 4
     },
     "tests/datahandling/test_qcodes_cache.py": {
-      "seconds": 0.022,
+      "seconds": 0.023,
       "tests": 22
     },
+    "tests/datahandling/test_qcodes_measurement_layouts.py": {
+      "seconds": 142.819,
+      "tests": 142
+    },
     "tests/datahandling/test_read_sql.py": {
-      "seconds": 0.702,
-      "tests": 38
+      "seconds": 1.075,
+      "tests": 39
     },
     "tests/datahandling/test_read_sql_database_identity.py": {
-      "seconds": 0.012,
+      "seconds": 0.009,
       "tests": 9
     },
     "tests/datahandling/test_readonly.py": {
-      "seconds": 9.646,
+      "seconds": 17.151,
       "tests": 77
     },
     "tests/datahandling/test_run_metadata.py": {
-      "seconds": 0.154,
+      "seconds": 0.223,
       "tests": 11
     },
+    "tests/datahandling/test_scalar_preview_sampling.py": {
+      "seconds": 9.987,
+      "tests": 9
+    },
+    "tests/datahandling/test_singleton_array_previews.py": {
+      "seconds": 37.424,
+      "tests": 76
+    },
     "tests/datahandling/test_snapshot_planned_setpoints.py": {
-      "seconds": 1.646,
+      "seconds": 1.283,
       "tests": 6
+    },
+    "tests/datahandling/test_snapshot_preview.py": {
+      "seconds": 1.215,
+      "tests": 16
+    },
+    "tests/datahandling/test_snapshot_special_files.py": {
+      "seconds": 0.011,
+      "tests": 16
+    },
+    "tests/datahandling/test_split_storage_safety.py": {
+      "seconds": 4.83,
+      "tests": 3
     },
     "tests/datahandling/test_sqlite_identifiers.py": {
-      "seconds": 0.01,
+      "seconds": 0.007,
       "tests": 6
     },
-    "tests/datahandling/test_qcodes_measurement_layouts.py": {
-      "seconds": 472.046,
-      "tests": 142
-    },
     "tests/datahandling/test_supervisor_poll_ownership.py": {
-      "seconds": 0.061,
+      "seconds": 0.05,
       "tests": 24
     },
     "tests/datahandling/test_trusted_array_preview.py": {
-      "seconds": 1.454,
-      "tests": 26
+      "seconds": 2.693,
+      "tests": 41
     },
     "tests/datahandling/test_trusted_array_record_metadata.py": {
-      "seconds": 5.732,
+      "seconds": 4.951,
       "tests": 17
     },
     "tests/datahandling/test_trusted_database_information.py": {
-      "seconds": 1.367,
+      "seconds": 2.653,
       "tests": 1
     },
     "tests/datahandling/test_trusted_derived_cache.py": {
-      "seconds": 24.724,
-      "tests": 72
+      "seconds": 25.129,
+      "tests": 75
     },
     "tests/datahandling/test_trusted_derived_cache_ownership.py": {
-      "seconds": 2.554,
+      "seconds": 4.623,
       "tests": 9
     },
     "tests/datahandling/test_trusted_derived_live_integration.py": {
-      "seconds": 18.954,
+      "seconds": 22.464,
       "tests": 8
     },
     "tests/datahandling/test_trusted_derived_queries.py": {
-      "seconds": 0.02,
+      "seconds": 0.021,
       "tests": 7
     },
     "tests/datahandling/test_trusted_derived_rendering.py": {
-      "seconds": 5.547,
-      "tests": 39
+      "seconds": 0.815,
+      "tests": 40
     },
     "tests/datahandling/test_trusted_header_cleanup.py": {
-      "seconds": 0.016,
+      "seconds": 0.018,
       "tests": 6
     },
     "tests/datahandling/test_trusted_heatmap.py": {
-      "seconds": 41.137,
-      "tests": 15
+      "seconds": 51.407,
+      "tests": 17
     },
     "tests/datahandling/test_trusted_live.py": {
-      "seconds": 53.088,
-      "tests": 65
+      "seconds": 105.707,
+      "tests": 68
     },
     "tests/datahandling/test_trusted_live_partial_frames.py": {
-      "seconds": 7.052,
+      "seconds": 8.568,
       "tests": 8
     },
     "tests/datahandling/test_trusted_live_protocol.py": {
-      "seconds": 0.014,
+      "seconds": 0.011,
       "tests": 8
     },
     "tests/datahandling/test_trusted_live_queries.py": {
-      "seconds": 53.39,
-      "tests": 78
+      "seconds": 29.525,
+      "tests": 81
     },
     "tests/datahandling/test_trusted_live_result_limits.py": {
-      "seconds": 29.623,
+      "seconds": 21.442,
       "tests": 23
     },
     "tests/datahandling/test_trusted_live_service.py": {
-      "seconds": 3.339,
+      "seconds": 0.981,
       "tests": 55
     },
-    "tests/datahandling/test_live_run_discovery.py": {
-      "seconds": 19.072,
-      "tests": 8
-    },
     "tests/datahandling/test_trusted_live_supervisor.py": {
-      "seconds": 42.861,
-      "tests": 81
+      "seconds": 58.556,
+      "tests": 88
     },
     "tests/datahandling/test_trusted_live_worker_integration.py": {
-      "seconds": 0.343,
-      "tests": 24
+      "seconds": 0.307,
+      "tests": 25
     },
     "tests/datahandling/test_trusted_plot.py": {
-      "seconds": 15.989,
-      "tests": 19
+      "seconds": 18.554,
+      "tests": 21
     },
     "tests/datahandling/test_trusted_presentation.py": {
-      "seconds": 0.094,
-      "tests": 20
+      "seconds": 0.067,
+      "tests": 24
     },
     "tests/datahandling/test_trusted_read_scope.py": {
-      "seconds": 2.143,
-      "tests": 10
+      "seconds": 6.303,
+      "tests": 11
+    },
+    "tests/datahandling/test_trusted_shm_error_guidance.py": {
+      "seconds": 0.008,
+      "tests": 7
     },
     "tests/datahandling/test_trusted_snapshot.py": {
-      "seconds": 10.088,
-      "tests": 38
+      "seconds": 5.863,
+      "tests": 40
     },
     "tests/datahandling/test_trusted_source_identifiers.py": {
-      "seconds": 3.852,
+      "seconds": 4.683,
       "tests": 5
     },
     "tests/datahandling/test_trusted_wal_contention.py": {
-      "seconds": 27.665,
-      "tests": 2
+      "seconds": 22.774,
+      "tests": 3
     },
     "tests/datahandling/test_trusted_work_coordinator.py": {
-      "seconds": 9.556,
-      "tests": 85
+      "seconds": 3.763,
+      "tests": 86
     },
     "tests/datahandling/test_trusted_work_scheduler.py": {
-      "seconds": 0.968,
+      "seconds": 0.387,
       "tests": 61
     },
     "tests/datahandling/test_volume.py": {
-      "seconds": 0.116,
-      "tests": 5
+      "seconds": 0.127,
+      "tests": 16
+    },
+    "tests/datahandling/test_wal_artifact_observation.py": {
+      "seconds": 0.065,
+      "tests": 11
     },
     "tests/datahandling/test_wal_lineage_subprocess.py": {
-      "seconds": 14.594,
+      "seconds": 18.018,
       "tests": 11
     },
     "tests/datahandling/test_windows_readonly_lock_cleanup.py": {
-      "seconds": 0.041,
+      "seconds": 0.087,
       "tests": 7
     },
-    "tests/configuration/test_auxiliary_database_protection.py": {
-      "seconds": 0.65,
-      "tests": 17
+    "tests/desktop/test_desktop.py": {
+      "seconds": 2.998,
+      "tests": 31
     },
-    "tests/workers/test_bounded_heatmap_means.py": {
-      "seconds": 7.505,
-      "tests": 49
-    },
-    "tests/workers/test_bounded_integer_precision.py": {
-      "seconds": 2.42,
-      "tests": 17
-    },
-    "tests/workers/test_array_bin_ranges.py": {
-      "seconds": 3.348,
-      "tests": 24
-    },
-    "tests/configuration/test_auxiliary_hardlink_protection.py": {
-      "seconds": 0.442,
-      "tests": 5
-    },
-    "tests/windows/test_average_view_updates.py": {
-      "seconds": 0.222,
-      "tests": 3
-    },
-    "tests/workers/test_bounded_mixed_means.py": {
-      "seconds": 7.889,
-      "tests": 47
-    },
-    "tests/configuration/test_settings_recovery.py": {
-      "seconds": 1.632,
-      "tests": 4
-    },
-    "tests/windows/test_constant_auto_recovery.py": {
-      "seconds": 6.861,
-      "tests": 5
-    },
-    "tests/datahandling/test_failed_status_refresh.py": {
-      "seconds": 0.327,
-      "tests": 10
-    },
-    "tests/workers/test_derivative_cancellation.py": {
-      "seconds": 0.665,
-      "tests": 3
-    },
-    "tests/workers/test_duplicate_mean_cancellation.py": {
-      "seconds": 0.978,
-      "tests": 8
-    },
-    "tests/workers/test_fill_cancellation.py": {
-      "seconds": 0.271,
-      "tests": 13
-    },
-    "tests/windows/test_float_average_performance.py": {
-      "seconds": 13.779,
-      "tests": 14
-    },
-    "tests/generation/test_special_destinations.py": {
-      "seconds": 1.754,
-      "tests": 5
-    },
-    "tests/generation/test_instruction_output_protection.py": {
-      "seconds": 12.589,
-      "tests": 26
-    },
-    "tests/windows/test_heatmap_display_ranges.py": {
-      "seconds": 46.33,
-      "tests": 21
-    },
-    "tests/workers/test_integer_mean_cancellation.py": {
-      "seconds": 0.537,
-      "tests": 17
-    },
-    "tests/windows/test_line_display_ranges.py": {
-      "seconds": 15.138,
-      "tests": 20
-    },
-    "tests/workers/test_longdouble_samples.py": {
-      "seconds": 0.219,
-      "tests": 5
-    },
-    "tests/windows/test_marquee_statistics_performance.py": {
-      "seconds": 17.678,
-      "tests": 10
-    },
-    "tests/generation/test_finite_sweep_coordinates.py": {
-      "seconds": 2.277,
+    "tests/desktop/test_desktop_associations.py": {
+      "seconds": 0.045,
       "tests": 12
     },
-    "tests/windows/test_integer_line_display_precision.py": {
-      "seconds": 5.519,
-      "tests": 9
+    "tests/desktop/test_desktop_sidecars.py": {
+      "seconds": 0.036,
+      "tests": 17
     },
-    "tests/datahandling/test_array_preview_precision.py": {
-      "seconds": 2.497,
-      "tests": 24
+    "tests/desktop/test_macos_identity.py": {
+      "seconds": 0.065,
+      "tests": 17
     },
-    "tests/windows/test_mixed_average_performance.py": {
-      "seconds": 0.624,
+    "tests/desktop/test_macos_window.py": {
+      "seconds": 0.009,
       "tests": 7
     },
-    "tests/windows/test_integer_average_rounding.py": {
-      "seconds": 0.468,
-      "tests": 24
-    },
-    "tests/workers/test_object_scan_cancellation.py": {
-      "seconds": 1.044,
-      "tests": 8
-    },
-    "tests/workers/test_shaped_coordinate_ranges.py": {
-      "seconds": 4.242,
-      "tests": 19
-    },
-    "tests/datahandling/test_snapshot_special_files.py": {
-      "seconds": 2.034,
-      "tests": 16
-    },
-    "tests/workers/test_tiny_heatmap_bins.py": {
-      "seconds": 5.518,
-      "tests": 16
-    },
-    "tests/windows/test_cut_source_promotion.py": {
-      "seconds": 11.067,
+    "tests/desktop/test_windows_launcher.py": {
+      "seconds": 0.676,
       "tests": 3
-    },
-    "tests/windows/test_heatmap_display_precision.py": {
-      "seconds": 12.398,
-      "tests": 14
-    },
-    "tests/windows/test_refresh_worker_ownership.py": {
-      "seconds": 0.007,
-      "tests": 1
-    },
-    "tests/workers/test_array_expansion_budget.py": {
-      "seconds": 4.718,
-      "tests": 20
-    },
-    "tests/windows/test_boolean_derivative.py": {
-      "seconds": 13.976,
-      "tests": 36
-    },
-    "tests/windows/test_clipped_trace_reparenting.py": {
-      "seconds": 9.242,
-      "tests": 4
-    },
-    "tests/configuration/test_log_destination_replacement.py": {
-      "seconds": 0.5,
-      "tests": 12
-    },
-    "tests/datahandling/test_empty_incremental_records.py": {
-      "seconds": 4.216,
-      "tests": 9
-    },
-    "tests/windows/test_extended_float_centering.py": {
-      "seconds": 41.257,
-      "tests": 35
-    },
-    "tests/windows/test_extended_float_derivative.py": {
-      "seconds": 0.037,
-      "tests": 32
-    },
-    "tests/windows/test_extended_float_display.py": {
-      "seconds": 7.954,
-      "tests": 11
-    },
-    "tests/windows/test_extended_float_fft.py": {
-      "seconds": 8.256,
-      "tests": 35
-    },
-    "tests/workers/test_extended_float_heatmap.py": {
-      "seconds": 6.318,
-      "tests": 19
-    },
-    "tests/datahandling/test_extended_float_previews.py": {
-      "seconds": 10.32,
-      "tests": 32
     },
     "tests/generation/test_backend_isolation.py": {
-      "seconds": 0.974,
+      "seconds": 2.091,
       "tests": 11
+    },
+    "tests/generation/test_database_generation.py": {
+      "seconds": 38.632,
+      "tests": 103
+    },
+    "tests/generation/test_finite_sweep_coordinates.py": {
+      "seconds": 2.383,
+      "tests": 12
+    },
+    "tests/generation/test_generation_destination_access.py": {
+      "seconds": 3.37,
+      "tests": 10
+    },
+    "tests/generation/test_instruction_output_protection.py": {
+      "seconds": 6.73,
+      "tests": 26
     },
     "tests/generation/test_invalid_instructions.py": {
       "seconds": 0.015,
       "tests": 2
     },
-    "tests/windows/test_heatmap_csv_precision.py": {
-      "seconds": 18.738,
-      "tests": 12
-    },
-    "tests/workers/test_inferred_array_missing_cells.py": {
-      "seconds": 17.746,
-      "tests": 39
-    },
-    "tests/datahandling/test_inferred_parameter_loading.py": {
-      "seconds": 51.801,
-      "tests": 18
-    },
-    "tests/datahandling/test_live_schema_refresh.py": {
-      "seconds": 2.083,
-      "tests": 3
-    },
-    "tests/configuration/test_log_path_recovery.py": {
-      "seconds": 0.017,
-      "tests": 4
-    },
-    "tests/workers/test_measurement_coordinate_gaps.py": {
-      "seconds": 5.938,
-      "tests": 39
-    },
-    "tests/windows/test_measurement_longdouble_csv.py": {
-      "seconds": 0.059,
+    "tests/generation/test_special_destinations.py": {
+      "seconds": 0.006,
       "tests": 5
     },
-    "tests/datahandling/test_metadata_omission_recovery.py": {
-      "seconds": 4.979,
-      "tests": 8
+    "tests/generation/test_specifications.py": {
+      "seconds": 0.181,
+      "tests": 13
     },
-    "tests/windows/test_mixed_extended_clipping.py": {
-      "seconds": 12.911,
-      "tests": 15
-    },
-    "tests/workers/test_mixed_extended_finiteness.py": {
-      "seconds": 0.015,
-      "tests": 18
-    },
-    "tests/windows/test_narrow_float_clipping.py": {
-      "seconds": 15.02,
-      "tests": 16
-    },
-    "tests/infrastructure/test_profiling_scripts.py": {
-      "seconds": 58.81,
-      "tests": 15
-    },
-    "tests/workers/test_rounded_uniform_derivative.py": {
-      "seconds": 27.291,
-      "tests": 255
-    },
-    "tests/workers/test_safety_cancellation.py": {
-      "seconds": 4.362,
-      "tests": 5
-    },
-    "tests/datahandling/test_singleton_array_previews.py": {
-      "seconds": 31.597,
-      "tests": 68
-    },
-    "tests/datahandling/test_split_storage_safety.py": {
-      "seconds": 4.943,
-      "tests": 3
-    },
-    "tests/windows/test_cut_axis_refresh.py": {
-      "seconds": 3.052,
-      "tests": 1
-    },
-    "tests/windows/test_cut_source_ownership.py": {
-      "seconds": 16.478,
-      "tests": 4
-    },
-    "tests/windows/test_paused_plot_manual_refresh.py": {
-      "seconds": 58.5,
-      "tests": 21
-    },
-    "tests/windows/test_source_promotion_refresh_interval.py": {
-      "seconds": 38.884,
-      "tests": 10
-    },
-    "tests/windows/test_deferred_drop_ownership.py": {
-      "seconds": 43.225,
-      "tests": 18
-    },
-    "tests/windows/test_promoted_cut_mapping.py": {
-      "seconds": 26.77,
-      "tests": 6
-    },
-    "tests/windows/test_source_promotion_operations.py": {
-      "seconds": 61.247,
-      "tests": 16
-    },
-    "tests/datahandling/test_wal_artifact_observation.py": {
-      "seconds": 0.088,
-      "tests": 11
+    "tests/infrastructure/test_architecture_ratchet.py": {
+      "seconds": 12.804,
+      "tests": 353
     },
     "tests/infrastructure/test_ci_artifacts.py": {
-      "seconds": 0.032,
-      "tests": 10
+      "seconds": 0.085,
+      "tests": 20
+    },
+    "tests/infrastructure/test_ci_coverage.py": {
+      "seconds": 0.399,
+      "tests": 6
     },
     "tests/infrastructure/test_ci_gate.py": {
-      "seconds": 0.911,
-      "tests": 61
+      "seconds": 1.029,
+      "tests": 252
     },
     "tests/infrastructure/test_ci_plan.py": {
-      "seconds": 4.154,
-      "tests": 90
+      "seconds": 15.369,
+      "tests": 328
     },
     "tests/infrastructure/test_ci_scheduling.py": {
-      "seconds": 32.231,
+      "seconds": 47.593,
       "tests": 26
     },
     "tests/infrastructure/test_compiler_free_install.py": {
-      "seconds": 1.445,
+      "seconds": 4.797,
       "tests": 30
     },
-    "tests/configuration/test_config.py": {
-      "seconds": 1.35,
-      "tests": 80
-    },
-    "tests/configuration/test_config_cli.py": {
-      "seconds": 0.015,
-      "tests": 14
-    },
     "tests/infrastructure/test_demo_database_safety.py": {
-      "seconds": 2.919,
+      "seconds": 2.4,
       "tests": 6
-    },
-    "tests/workers/test_derivative_numeric_ranges.py": {
-      "seconds": 5.43,
-      "tests": 40
-    },
-    "tests/desktop/test_desktop.py": {
-      "seconds": 2.783,
-      "tests": 31
-    },
-    "tests/desktop/test_desktop_associations.py": {
-      "seconds": 0.027,
-      "tests": 11
-    },
-    "tests/desktop/test_desktop_sidecars.py": {
-      "seconds": 0.044,
-      "tests": 17
-    },
-    "tests/configuration/test_diagnostics.py": {
-      "seconds": 0.067,
-      "tests": 16
     },
     "tests/infrastructure/test_distribution_validator.py": {
-      "seconds": 16.346,
-      "tests": 51
+      "seconds": 20.048,
+      "tests": 68
+    },
+    "tests/infrastructure/test_extended_checks.py": {
+      "seconds": 0.034,
+      "tests": 18
     },
     "tests/infrastructure/test_fixture_scope.py": {
-      "seconds": 1.797,
-      "tests": 3
-    },
-    "tests/generation/test_generation_destination_access.py": {
-      "seconds": 1.588,
-      "tests": 10
-    },
-    "tests/workers/test_heatmap_cancellation_residuals.py": {
-      "seconds": 4.679,
-      "tests": 9
-    },
-    "tests/workers/test_heatmap_float_means.py": {
-      "seconds": 1.781,
-      "tests": 12
-    },
-    "tests/tools/test_heatmap_geometry.py": {
-      "seconds": 0.038,
-      "tests": 33
-    },
-    "tests/workers/test_independent_heatmap_extremes.py": {
-      "seconds": 1.298,
-      "tests": 10
+      "seconds": 5.202,
+      "tests": 4
     },
     "tests/infrastructure/test_liveplot_database_safety.py": {
-      "seconds": 0.191,
+      "seconds": 0.553,
       "tests": 6
     },
-    "tests/desktop/test_macos_identity.py": {
-      "seconds": 6.884,
-      "tests": 17
-    },
-    "tests/desktop/test_macos_window.py": {
-      "seconds": 0.007,
-      "tests": 7
-    },
-    "tests/datahandling/test_multidimensional_measurements.py": {
-      "seconds": 21.884,
-      "tests": 31
-    },
-    "tests/windows/test_native_fft_mixed_coordinates.py": {
-      "seconds": 1.579,
-      "tests": 10
-    },
-    "tests/tools/test_nonuniform_cancellation.py": {
-      "seconds": 0.108,
-      "tests": 37
+    "tests/infrastructure/test_numerical_imports.py": {
+      "seconds": 4.079,
+      "tests": 14
     },
     "tests/infrastructure/test_package_import.py": {
-      "seconds": 2.361,
+      "seconds": 2.186,
       "tests": 7
     },
     "tests/infrastructure/test_packaging_split.py": {
-      "seconds": 0.011,
+      "seconds": 0.013,
       "tests": 7
     },
-    "tests/tools/test_plot_result.py": {
-      "seconds": 0.013,
-      "tests": 4
-    },
-    "tests/lifecycle/test_process_shutdown.py": {
-      "seconds": 1.58,
-      "tests": 6
+    "tests/infrastructure/test_profiling_scripts.py": {
+      "seconds": 76.665,
+      "tests": 18
     },
     "tests/infrastructure/test_release.py": {
-      "seconds": 1.037,
+      "seconds": 0.999,
       "tests": 47
     },
-    "tests/tools/test_sample_statistics_accuracy.py": {
-      "seconds": 0.016,
-      "tests": 10
+    "tests/infrastructure/test_report_ci_runs.py": {
+      "seconds": 0.001,
+      "tests": 5
     },
-    "tests/lifecycle/test_shutdown_bootstrap.py": {
-      "seconds": 0.032,
-      "tests": 29
+    "tests/infrastructure/test_screenshot_release.py": {
+      "seconds": 15.621,
+      "tests": 25
     },
-    "tests/lifecycle/test_shutdown_protocol.py": {
-      "seconds": 0.038,
-      "tests": 36
-    },
-    "tests/generation/test_database_generation.py": {
-      "seconds": 18.307,
-      "tests": 103
-    },
-    "tests/generation/test_specifications.py": {
-      "seconds": 0.151,
-      "tests": 13
+    "tests/infrastructure/test_subprocess_coverage.py": {
+      "seconds": 7.038,
+      "tests": 4
     },
     "tests/infrastructure/test_time_stress_database_safety.py": {
-      "seconds": 5.781,
+      "seconds": 6.057,
       "tests": 2
     },
-    "tests/tools/test_tools.py": {
-      "seconds": 0.293,
-      "tests": 34
+    "tests/infrastructure/test_typing_inventory.py": {
+      "seconds": 0.083,
+      "tests": 15
     },
     "tests/infrastructure/test_update_ci_timings.py": {
-      "seconds": 0.025,
+      "seconds": 0.02,
       "tests": 9
     },
-    "tests/updates/test_update_presentation.py": {
-      "seconds": 0.013,
-      "tests": 13
-    },
-    "tests/updates/test_updates.py": {
-      "seconds": 0.008,
-      "tests": 8
-    },
     "tests/infrastructure/test_version_info.py": {
-      "seconds": 4.445,
+      "seconds": 13.924,
       "tests": 12
     },
     "tests/infrastructure/test_windows_ci.py": {
-      "seconds": 1.723,
-      "tests": 10
+      "seconds": 3.512,
+      "tests": 14
     },
-    "tests/lifecycle/test_windows_shutdown_job.py": {
-      "seconds": 0.43,
-      "tests": 21
-    },
-    "tests/workers/test_worker_array_heatmaps.py": {
-      "seconds": 12.905,
-      "tests": 81
-    },
-    "tests/workers/test_worker_array_measurements.py": {
-      "seconds": 1.253,
-      "tests": 8
-    },
-    "tests/workers/test_worker_boolean_heatmap_missing.py": {
-      "seconds": 18.367,
-      "tests": 144
-    },
-    "tests/workers/test_worker_complex_heatmaps.py": {
-      "seconds": 4.021,
-      "tests": 44
-    },
-    "tests/workers/test_worker_complex_lines.py": {
-      "seconds": 0.048,
-      "tests": 24
-    },
-    "tests/workers/test_worker_coordinate_precision.py": {
-      "seconds": 4.725,
-      "tests": 23
-    },
-    "tests/workers/test_worker_heatmap_limits.py": {
-      "seconds": 0.363,
-      "tests": 17
-    },
-    "tests/workers/test_worker_nonfinite_sql_heatmaps.py": {
-      "seconds": 23.805,
-      "tests": 32
-    },
-    "tests/workers/test_worker_shaped_coordinate_validity.py": {
-      "seconds": 18.189,
-      "tests": 50
-    },
-    "tests/workers/test_worker_sidecar_identities.py": {
-      "seconds": 0.019,
-      "tests": 2
-    },
-    "tests/widgets/test_high_dimensional_setpoint_display.py": {
-      "seconds": 0.174,
-      "tests": 2
-    },
-    "tests/widgets/test_measurements_column_width.py": {
-      "seconds": 0.043,
-      "tests": 4
-    },
-    "tests/widgets/test_operations.py": {
-      "seconds": 0.059,
+    "tests/lifecycle/test_process_shutdown.py": {
+      "seconds": 1.185,
       "tests": 11
     },
-    "tests/widgets/test_plot_preview_reuse.py": {
-      "seconds": 0.017,
-      "tests": 6
+    "tests/lifecycle/test_shutdown_bootstrap.py": {
+      "seconds": 0.029,
+      "tests": 29
     },
-    "tests/widgets/test_preview_database_instance.py": {
-      "seconds": 1.341,
-      "tests": 22
-    },
-    "tests/widgets/test_preview_dragdrop.py": {
-      "seconds": 0.049,
-      "tests": 21
-    },
-    "tests/widgets/test_preview_extreme_range.py": {
-      "seconds": 0.34,
-      "tests": 5
-    },
-    "tests/widgets/test_preview_multiselect.py": {
-      "seconds": 0.177,
-      "tests": 16
-    },
-    "tests/widgets/test_preview_placeholders.py": {
-      "seconds": 0.076,
-      "tests": 17
-    },
-    "tests/widgets/test_run_details.py": {
-      "seconds": 2.81,
-      "tests": 69
-    },
-    "tests/widgets/test_run_list.py": {
-      "seconds": 0.586,
-      "tests": 55
-    },
-    "tests/widgets/test_themes.py": {
-      "seconds": 0.019,
-      "tests": 4
-    },
-    "tests/windows/test_appearance_bulk_properties.py": {
-      "seconds": 126.622,
-      "tests": 50
-    },
-    "tests/windows/test_appearance_numeric_keyboard.py": {
-      "seconds": 54.637,
-      "tests": 22
-    },
-    "tests/windows/test_appearance_reordering.py": {
-      "seconds": 0.019,
-      "tests": 13
-    },
-    "tests/windows/test_appearance_swap_cuts.py": {
-      "seconds": 52.925,
-      "tests": 10
-    },
-    "tests/windows/test_application_teardown.py": {
-      "seconds": 13.157,
-      "tests": 8
-    },
-    "tests/windows/test_auto_plot.py": {
-      "seconds": 0.013,
-      "tests": 10
-    },
-    "tests/windows/test_axis_auto_padding_overflow.py": {
-      "seconds": 26.237,
-      "tests": 16
-    },
-    "tests/windows/test_axis_global_auto_validation.py": {
-      "seconds": 64.297,
-      "tests": 32
-    },
-    "tests/windows/test_axis_limit_overflow.py": {
-      "seconds": 78.693,
+    "tests/lifecycle/test_shutdown_cancellation.py": {
+      "seconds": 36.438,
       "tests": 46
     },
-    "tests/windows/test_axis_limit_precision.py": {
-      "seconds": 0.285,
-      "tests": 4
+    "tests/lifecycle/test_shutdown_protocol.py": {
+      "seconds": 0.033,
+      "tests": 36
     },
-    "tests/windows/test_bounded_shutdown.py": {
-      "seconds": 14.84,
+    "tests/lifecycle/test_shutdown_public_api.py": {
+      "seconds": 2.742,
+      "tests": 19
+    },
+    "tests/lifecycle/test_shutdown_supervisor.py": {
+      "seconds": 16.569,
+      "tests": 37
+    },
+    "tests/lifecycle/test_windows_shutdown_job.py": {
+      "seconds": 0.344,
+      "tests": 24
+    },
+    "tests/tools/test_fft_sampling.py": {
+      "seconds": 0.266,
+      "tests": 23
+    },
+    "tests/tools/test_heatmap_geometry.py": {
+      "seconds": 0.053,
+      "tests": 39
+    },
+    "tests/tools/test_heatmap_gridding.py": {
+      "seconds": 0.012,
       "tests": 12
     },
-    "tests/windows/test_centering_extremes.py": {
-      "seconds": 3.369,
-      "tests": 5
+    "tests/tools/test_heatmap_gridding_golden.py": {
+      "seconds": 0.219,
+      "tests": 75
     },
-    "tests/windows/test_close_confirmation_live_plots.py": {
-      "seconds": 6.102,
+    "tests/tools/test_heatmap_resolution.py": {
+      "seconds": 0.046,
+      "tests": 37
+    },
+    "tests/tools/test_nonuniform_cancellation.py": {
+      "seconds": 0.048,
+      "tests": 37
+    },
+    "tests/tools/test_planned_binning_plot.py": {
+      "seconds": 0.06,
+      "tests": 10
+    },
+    "tests/tools/test_planned_grouping.py": {
+      "seconds": 0.02,
+      "tests": 18
+    },
+    "tests/tools/test_plot_processing.py": {
+      "seconds": 0.024,
+      "tests": 19
+    },
+    "tests/tools/test_plot_result.py": {
+      "seconds": 0.01,
       "tests": 4
     },
-    "tests/windows/test_color_scale_locale.py": {
-      "seconds": 40.899,
-      "tests": 99
+    "tests/tools/test_preview_raster.py": {
+      "seconds": 0.061,
+      "tests": 47
     },
-    "tests/windows/test_color_scale_refresh.py": {
-      "seconds": 15.912,
-      "tests": 24
+    "tests/tools/test_sample_statistics_accuracy.py": {
+      "seconds": 0.022,
+      "tests": 17
     },
-    "tests/windows/test_color_scale_symmetric.py": {
-      "seconds": 13.247,
-      "tests": 24
+    "tests/tools/test_tools.py": {
+      "seconds": 0.387,
+      "tests": 32
     },
-    "tests/windows/test_commands.py": {
+    "tests/tools/test_trace_average.py": {
+      "seconds": 0.014,
+      "tests": 9
+    },
+    "tests/updates/test_update_presentation.py": {
+      "seconds": 0.009,
+      "tests": 13
+    },
+    "tests/updates/test_updates.py": {
       "seconds": 0.012,
       "tests": 8
     },
+    "tests/widgets/test_high_dimensional_setpoint_display.py": {
+      "seconds": 0.492,
+      "tests": 2
+    },
+    "tests/widgets/test_item_text_colour.py": {
+      "seconds": 0.649,
+      "tests": 42
+    },
+    "tests/widgets/test_measurements_column_width.py": {
+      "seconds": 0.027,
+      "tests": 4
+    },
+    "tests/widgets/test_operations.py": {
+      "seconds": 0.074,
+      "tests": 22
+    },
+    "tests/widgets/test_plot_preview_reuse.py": {
+      "seconds": 3.302,
+      "tests": 16
+    },
+    "tests/widgets/test_preview_controller.py": {
+      "seconds": 0.016,
+      "tests": 14
+    },
+    "tests/widgets/test_preview_database_instance.py": {
+      "seconds": 3.951,
+      "tests": 26
+    },
+    "tests/widgets/test_preview_dragdrop.py": {
+      "seconds": 0.086,
+      "tests": 21
+    },
+    "tests/widgets/test_preview_extreme_range.py": {
+      "seconds": 2.307,
+      "tests": 10
+    },
+    "tests/widgets/test_preview_gridding_golden.py": {
+      "seconds": 0.098,
+      "tests": 61
+    },
+    "tests/widgets/test_preview_heatmap_semantics.py": {
+      "seconds": 0.104,
+      "tests": 39
+    },
+    "tests/widgets/test_preview_multiselect.py": {
+      "seconds": 0.105,
+      "tests": 17
+    },
+    "tests/widgets/test_preview_placeholders.py": {
+      "seconds": 0.057,
+      "tests": 17
+    },
+    "tests/widgets/test_preview_planned_sql.py": {
+      "seconds": 7.8,
+      "tests": 15
+    },
+    "tests/widgets/test_preview_precision_routes.py": {
+      "seconds": 3.893,
+      "tests": 27
+    },
+    "tests/widgets/test_preview_startup.py": {
+      "seconds": 0.789,
+      "tests": 8
+    },
+    "tests/widgets/test_run_details.py": {
+      "seconds": 2.298,
+      "tests": 69
+    },
+    "tests/widgets/test_run_list.py": {
+      "seconds": 0.207,
+      "tests": 66
+    },
+    "tests/widgets/test_themes.py": {
+      "seconds": 0.014,
+      "tests": 4
+    },
+    "tests/windows/test_accepted_display.py": {
+      "seconds": 63.036,
+      "tests": 25
+    },
+    "tests/windows/test_appearance_bulk_properties.py": {
+      "seconds": 146.64,
+      "tests": 45
+    },
+    "tests/windows/test_appearance_numeric_keyboard.py": {
+      "seconds": 41.614,
+      "tests": 15
+    },
+    "tests/windows/test_appearance_reordering.py": {
+      "seconds": 0.013,
+      "tests": 13
+    },
+    "tests/windows/test_appearance_selection.py": {
+      "seconds": 7.721,
+      "tests": 9
+    },
+    "tests/windows/test_appearance_session.py": {
+      "seconds": 184.33,
+      "tests": 63
+    },
+    "tests/windows/test_appearance_swap_cuts.py": {
+      "seconds": 40.775,
+      "tests": 10
+    },
+    "tests/windows/test_application_teardown.py": {
+      "seconds": 10.123,
+      "tests": 8
+    },
+    "tests/windows/test_auto_plot.py": {
+      "seconds": 0.309,
+      "tests": 13
+    },
+    "tests/windows/test_average_view_updates.py": {
+      "seconds": 0.098,
+      "tests": 3
+    },
+    "tests/windows/test_axis_auto_padding_overflow.py": {
+      "seconds": 50.351,
+      "tests": 16
+    },
+    "tests/windows/test_axis_edit_session.py": {
+      "seconds": 33.174,
+      "tests": 12
+    },
+    "tests/windows/test_axis_global_auto_validation.py": {
+      "seconds": 102.524,
+      "tests": 32
+    },
+    "tests/windows/test_axis_limit_overflow.py": {
+      "seconds": 151.996,
+      "tests": 46
+    },
+    "tests/windows/test_axis_limit_precision.py": {
+      "seconds": 0.158,
+      "tests": 4
+    },
+    "tests/windows/test_axis_scaling_dialog.py": {
+      "seconds": 109.955,
+      "tests": 34
+    },
+    "tests/windows/test_boolean_derivative.py": {
+      "seconds": 16.39,
+      "tests": 36
+    },
+    "tests/windows/test_bounded_shutdown.py": {
+      "seconds": 16.165,
+      "tests": 12
+    },
+    "tests/windows/test_centering_extremes.py": {
+      "seconds": 4.014,
+      "tests": 5
+    },
+    "tests/windows/test_clipped_trace_reparenting.py": {
+      "seconds": 10.713,
+      "tests": 4
+    },
+    "tests/windows/test_close_confirmation_live_plots.py": {
+      "seconds": 9.507,
+      "tests": 4
+    },
+    "tests/windows/test_color_scale_locale.py": {
+      "seconds": 3.668,
+      "tests": 99
+    },
+    "tests/windows/test_color_scale_refresh.py": {
+      "seconds": 0.827,
+      "tests": 21
+    },
+    "tests/windows/test_color_scale_symmetric.py": {
+      "seconds": 0.545,
+      "tests": 18
+    },
+    "tests/windows/test_colour_map_dialog.py": {
+      "seconds": 17.147,
+      "tests": 33
+    },
+    "tests/windows/test_colour_map_picker.py": {
+      "seconds": 4.165,
+      "tests": 63
+    },
+    "tests/windows/test_commands.py": {
+      "seconds": 0.016,
+      "tests": 8
+    },
     "tests/windows/test_complex_line_data.py": {
-      "seconds": 10.451,
+      "seconds": 14.845,
       "tests": 6
     },
     "tests/windows/test_complex_plots.py": {
-      "seconds": 84.702,
+      "seconds": 73.207,
       "tests": 23
     },
+    "tests/windows/test_complex_volume_arrays.py": {
+      "seconds": 53.958,
+      "tests": 19
+    },
     "tests/windows/test_config_transactions.py": {
-      "seconds": 0.232,
-      "tests": 9
+      "seconds": 10.662,
+      "tests": 14
+    },
+    "tests/windows/test_constant_auto_recovery.py": {
+      "seconds": 10.639,
+      "tests": 5
     },
     "tests/windows/test_csv_filenames.py": {
-      "seconds": 0.008,
-      "tests": 3
+      "seconds": 0.011,
+      "tests": 5
     },
     "tests/windows/test_csv_shared_coordinates.py": {
-      "seconds": 5.57,
+      "seconds": 8.648,
       "tests": 3
     },
     "tests/windows/test_cursor_precision_preference.py": {
-      "seconds": 2.989,
-      "tests": 19
+      "seconds": 16.275,
+      "tests": 25
     },
     "tests/windows/test_custom_color_dialog_lifecycle.py": {
-      "seconds": 13.334,
+      "seconds": 12.349,
       "tests": 7
     },
+    "tests/windows/test_cut_axis_refresh.py": {
+      "seconds": 3.675,
+      "tests": 1
+    },
     "tests/windows/test_cut_color_lifecycle.py": {
-      "seconds": 15.949,
+      "seconds": 16.139,
       "tests": 7
     },
     "tests/windows/test_cut_cursor_integration.py": {
-      "seconds": 38.81,
-      "tests": 23
+      "seconds": 77.058,
+      "tests": 30
+    },
+    "tests/windows/test_cut_operation_orientation.py": {
+      "seconds": 13.226,
+      "tests": 3
+    },
+    "tests/windows/test_cut_source_ownership.py": {
+      "seconds": 16.429,
+      "tests": 4
+    },
+    "tests/windows/test_cut_source_promotion.py": {
+      "seconds": 21.261,
+      "tests": 7
+    },
+    "tests/windows/test_database_copy_ui.py": {
+      "seconds": 51.183,
+      "tests": 33
+    },
+    "tests/windows/test_database_detail_controller.py": {
+      "seconds": 0.274,
+      "tests": 52
     },
     "tests/windows/test_database_detail_state.py": {
-      "seconds": 0.001,
-      "tests": 1
+      "seconds": 0.077,
+      "tests": 8
     },
     "tests/windows/test_database_information.py": {
-      "seconds": 16.845,
+      "seconds": 38.131,
       "tests": 11
     },
+    "tests/windows/test_database_load_controller.py": {
+      "seconds": 0.05,
+      "tests": 32
+    },
+    "tests/windows/test_database_refresh_controller.py": {
+      "seconds": 0.07,
+      "tests": 25
+    },
     "tests/windows/test_database_worker_errors.py": {
-      "seconds": 59.763,
-      "tests": 12
+      "seconds": 84.265,
+      "tests": 26
     },
     "tests/windows/test_dataset_registry.py": {
-      "seconds": 0.014,
-      "tests": 5
+      "seconds": 0.053,
+      "tests": 16
     },
     "tests/windows/test_dataset_statistics.py": {
-      "seconds": 5.155,
-      "tests": 47
+      "seconds": 25.494,
+      "tests": 57
+    },
+    "tests/windows/test_deferred_drop_ownership.py": {
+      "seconds": 41.426,
+      "tests": 18
     },
     "tests/windows/test_derivative_scale.py": {
-      "seconds": 8.591,
+      "seconds": 13.772,
       "tests": 17
     },
     "tests/windows/test_desktop_integration.py": {
-      "seconds": 0.044,
-      "tests": 5
+      "seconds": 0.505,
+      "tests": 6
     },
     "tests/windows/test_desktop_prompt.py": {
-      "seconds": 0.078,
-      "tests": 11
+      "seconds": 0.415,
+      "tests": 9
     },
     "tests/windows/test_details_copy_menu_refresh.py": {
-      "seconds": 71.451,
+      "seconds": 111.714,
       "tests": 43
     },
     "tests/windows/test_details_copy_menu_selection.py": {
-      "seconds": 27.561,
-      "tests": 10
+      "seconds": 17.935,
+      "tests": 14
+    },
+    "tests/windows/test_dialog_ux_feedback.py": {
+      "seconds": 12.832,
+      "tests": 7
     },
     "tests/windows/test_differentiation_integration.py": {
-      "seconds": 50.232,
-      "tests": 39
+      "seconds": 74.458,
+      "tests": 41
+    },
+    "tests/windows/test_early_mixed_drop.py": {
+      "seconds": 26.408,
+      "tests": 12
     },
     "tests/windows/test_error_dialog.py": {
-      "seconds": 0.032,
-      "tests": 5
+      "seconds": 0.028,
+      "tests": 6
     },
     "tests/windows/test_export_names.py": {
-      "seconds": 0.025,
+      "seconds": 0.038,
       "tests": 23
     },
     "tests/windows/test_export_paths.py": {
-      "seconds": 1.693,
-      "tests": 99
+      "seconds": 1.564,
+      "tests": 97
     },
     "tests/windows/test_export_staging.py": {
-      "seconds": 0.047,
-      "tests": 5
+      "seconds": 0.534,
+      "tests": 11
     },
     "tests/windows/test_export_tasks.py": {
-      "seconds": 4.761,
-      "tests": 10
+      "seconds": 18.874,
+      "tests": 23
     },
     "tests/windows/test_extended_clip_operation_chain.py": {
-      "seconds": 11.998,
+      "seconds": 15.264,
       "tests": 16
     },
+    "tests/windows/test_extended_float_centering.py": {
+      "seconds": 53.678,
+      "tests": 35
+    },
+    "tests/windows/test_extended_float_derivative.py": {
+      "seconds": 0.012,
+      "tests": 32
+    },
+    "tests/windows/test_extended_float_display.py": {
+      "seconds": 16.091,
+      "tests": 11
+    },
+    "tests/windows/test_extended_float_fft.py": {
+      "seconds": 10.294,
+      "tests": 35
+    },
+    "tests/windows/test_fenced_work.py": {
+      "seconds": 0.002,
+      "tests": 16
+    },
+    "tests/windows/test_fft_sampling_controls.py": {
+      "seconds": 28.032,
+      "tests": 13
+    },
     "tests/windows/test_filtered_axis_autoscale.py": {
-      "seconds": 102.445,
-      "tests": 45
+      "seconds": 179.387,
+      "tests": 48
+    },
+    "tests/windows/test_float_average_performance.py": {
+      "seconds": 4.202,
+      "tests": 14
     },
     "tests/windows/test_font_preferences.py": {
-      "seconds": 1.172,
+      "seconds": 2.783,
       "tests": 12
     },
     "tests/windows/test_free_cursor_axis_assignment.py": {
-      "seconds": 38.14,
+      "seconds": 56.637,
       "tests": 21
     },
+    "tests/windows/test_frozen_slice_csv.py": {
+      "seconds": 48.939,
+      "tests": 11
+    },
+    "tests/windows/test_generation_startup.py": {
+      "seconds": 4.337,
+      "tests": 3
+    },
     "tests/windows/test_heatmap_appearance.py": {
-      "seconds": 0.218,
+      "seconds": 0.151,
       "tests": 3
     },
     "tests/windows/test_heatmap_color_range.py": {
-      "seconds": 15.629,
+      "seconds": 21.101,
       "tests": 8
     },
-    "tests/windows/test_heatmap_layer_integration.py": {
-      "seconds": 2.114,
-      "tests": 1
+    "tests/windows/test_heatmap_csv_precision.py": {
+      "seconds": 21.936,
+      "tests": 12
     },
-    "tests/windows/test_heatmap_limit_missing_samples.py": {
-      "seconds": 23.639,
+    "tests/windows/test_heatmap_display_precision.py": {
+      "seconds": 23.698,
+      "tests": 19
+    },
+    "tests/windows/test_heatmap_display_ranges.py": {
+      "seconds": 60.38,
       "tests": 21
     },
-    "tests/windows/test_heatmap_promotion_color_lifecycle.py": {
-      "seconds": 94.38,
-      "tests": 18
+    "tests/windows/test_heatmap_layer_integration.py": {
+      "seconds": 12.548,
+      "tests": 5
     },
-    "tests/windows/test_help_menu.py": {
-      "seconds": 0.069,
+    "tests/windows/test_heatmap_limit_missing_samples.py": {
+      "seconds": 30.553,
+      "tests": 21
+    },
+    "tests/windows/test_heatmap_linked_cuts.py": {
+      "seconds": 35.744,
+      "tests": 12
+    },
+    "tests/windows/test_heatmap_promotion_color_lifecycle.py": {
+      "seconds": 49.793,
+      "tests": 14
+    },
+    "tests/windows/test_heatmap_resolution_integration.py": {
+      "seconds": 25.628,
+      "tests": 9
+    },
+    "tests/windows/test_heatmap_resolution_state.py": {
+      "seconds": 0.008,
       "tests": 8
     },
+    "tests/windows/test_heatmap_viewport.py": {
+      "seconds": 0.021,
+      "tests": 21
+    },
+    "tests/windows/test_heatmap_viewport_integration.py": {
+      "seconds": 39.115,
+      "tests": 14
+    },
+    "tests/windows/test_help_menu.py": {
+      "seconds": 0.769,
+      "tests": 17
+    },
+    "tests/windows/test_hover_axis_hit_testing.py": {
+      "seconds": 13.069,
+      "tests": 5
+    },
+    "tests/windows/test_hover_axis_warnings.py": {
+      "seconds": 9.966,
+      "tests": 11
+    },
+    "tests/windows/test_hover_warning_rendering.py": {
+      "seconds": 0.64,
+      "tests": 14
+    },
     "tests/windows/test_independent_cancellation_mean.py": {
-      "seconds": 4.389,
+      "seconds": 8.254,
       "tests": 6
     },
     "tests/windows/test_independent_native_extremes.py": {
-      "seconds": 15.156,
+      "seconds": 25.936,
       "tests": 12
     },
+    "tests/windows/test_integer_average_rounding.py": {
+      "seconds": 0.229,
+      "tests": 24
+    },
+    "tests/windows/test_integer_line_display_precision.py": {
+      "seconds": 8.329,
+      "tests": 10
+    },
     "tests/windows/test_limit_integer_integration.py": {
-      "seconds": 25.915,
+      "seconds": 38.955,
       "tests": 15
     },
-    "tests/windows/test_live_array_dtypes.py": {
-      "seconds": 10.309,
-      "tests": 8
-    },
-    "tests/windows/test_main_window.py": {
-      "seconds": 2.625,
-      "tests": 140
-    },
-    "tests/windows/test_marquee_menu_lifecycle.py": {
-      "seconds": 22.891,
-      "tests": 16
-    },
-    "tests/windows/test_marquee_statistics_accuracy.py": {
-      "seconds": 8.087,
-      "tests": 8
-    },
-    "tests/windows/test_marquee_statistics_domain.py": {
-      "seconds": 29.713,
+    "tests/windows/test_line_display_ranges.py": {
+      "seconds": 23.18,
       "tests": 20
     },
+    "tests/windows/test_live_array_dtypes.py": {
+      "seconds": 14.83,
+      "tests": 8
+    },
+    "tests/windows/test_live_heatmap_refresh.py": {
+      "seconds": 2.988,
+      "tests": 1
+    },
+    "tests/windows/test_live_scientific_publication.py": {
+      "seconds": 25.275,
+      "tests": 10
+    },
+    "tests/windows/test_main_action_availability.py": {
+      "seconds": 10.288,
+      "tests": 7
+    },
+    "tests/windows/test_main_window.py": {
+      "seconds": 2.668,
+      "tests": 151
+    },
+    "tests/windows/test_marquee_decimal_edges.py": {
+      "seconds": 6.557,
+      "tests": 2
+    },
+    "tests/windows/test_marquee_menu_lifecycle.py": {
+      "seconds": 38.913,
+      "tests": 18
+    },
+    "tests/windows/test_marquee_statistics_accuracy.py": {
+      "seconds": 18.462,
+      "tests": 9
+    },
+    "tests/windows/test_marquee_statistics_domain.py": {
+      "seconds": 41.674,
+      "tests": 20
+    },
+    "tests/windows/test_marquee_statistics_performance.py": {
+      "seconds": 18.495,
+      "tests": 10
+    },
+    "tests/windows/test_measurement_longdouble_csv.py": {
+      "seconds": 0.062,
+      "tests": 5
+    },
+    "tests/windows/test_measurement_routes.py": {
+      "seconds": 14.879,
+      "tests": 5
+    },
     "tests/windows/test_merged_trace_metadata.py": {
-      "seconds": 34.175,
+      "seconds": 36.924,
       "tests": 11
     },
+    "tests/windows/test_mixed_average_performance.py": {
+      "seconds": 0.305,
+      "tests": 7
+    },
+    "tests/windows/test_mixed_complex_heatmap.py": {
+      "seconds": 7.422,
+      "tests": 4
+    },
+    "tests/windows/test_mixed_complex_volume.py": {
+      "seconds": 5.711,
+      "tests": 2
+    },
+    "tests/windows/test_mixed_extended_clipping.py": {
+      "seconds": 19.224,
+      "tests": 15
+    },
     "tests/windows/test_mixed_plot_drops.py": {
-      "seconds": 167.202,
-      "tests": 56
+      "seconds": 315.997,
+      "tests": 88
+    },
+    "tests/windows/test_modal_watchdog.py": {
+      "seconds": 1.031,
+      "tests": 10
+    },
+    "tests/windows/test_narrow_float_clipping.py": {
+      "seconds": 20.351,
+      "tests": 16
     },
     "tests/windows/test_native_average_cancellation.py": {
-      "seconds": 0.096,
+      "seconds": 0.061,
       "tests": 5
     },
     "tests/windows/test_native_averaging.py": {
-      "seconds": 76.333,
-      "tests": 40
+      "seconds": 154.314,
+      "tests": 50
     },
     "tests/windows/test_native_boolean_derivatives.py": {
-      "seconds": 0.591,
+      "seconds": 1.52,
       "tests": 6
     },
     "tests/windows/test_native_clip_coordinates.py": {
-      "seconds": 21.396,
+      "seconds": 41.597,
       "tests": 17
     },
     "tests/windows/test_native_fft_coordinate_origin.py": {
-      "seconds": 16.113,
+      "seconds": 17.361,
       "tests": 11
     },
     "tests/windows/test_native_fft_coordinates.py": {
-      "seconds": 78.446,
-      "tests": 30
+      "seconds": 105.533,
+      "tests": 33
     },
     "tests/windows/test_native_fft_dynamic_range.py": {
-      "seconds": 11.419,
+      "seconds": 17.027,
       "tests": 30
     },
     "tests/windows/test_native_fft_float_precision.py": {
-      "seconds": 33.854,
+      "seconds": 48.937,
       "tests": 17
     },
     "tests/windows/test_native_fft_integer_precision.py": {
-      "seconds": 25.96,
-      "tests": 11
+      "seconds": 50.378,
+      "tests": 18
     },
     "tests/windows/test_native_fft_interpolation_scale.py": {
-      "seconds": 19.041,
+      "seconds": 29.585,
       "tests": 32
     },
+    "tests/windows/test_native_fft_mixed_coordinates.py": {
+      "seconds": 1.339,
+      "tests": 10
+    },
     "tests/windows/test_native_fft_rebase_precision.py": {
-      "seconds": 74.007,
+      "seconds": 101.126,
       "tests": 45
     },
     "tests/windows/test_native_float_transforms.py": {
-      "seconds": 62.791,
+      "seconds": 89.179,
       "tests": 29
     },
     "tests/windows/test_native_integer_transforms.py": {
-      "seconds": 93.947,
+      "seconds": 124.322,
       "tests": 42
     },
     "tests/windows/test_native_menu_lifecycle.py": {
-      "seconds": 33.266,
-      "tests": 19
+      "seconds": 39.002,
+      "tests": 24
     },
     "tests/windows/test_native_quit.py": {
-      "seconds": 9.188,
+      "seconds": 11.811,
       "tests": 6
     },
     "tests/windows/test_native_transform_labels.py": {
-      "seconds": 167.219,
-      "tests": 64
+      "seconds": 211.846,
+      "tests": 69
     },
     "tests/windows/test_native_transform_snapping.py": {
-      "seconds": 110.688,
-      "tests": 49
+      "seconds": 159.602,
+      "tests": 50
+    },
+    "tests/windows/test_navigation_gestures.py": {
+      "seconds": 8.802,
+      "tests": 77
     },
     "tests/windows/test_nonuniform_gradient_overflow.py": {
-      "seconds": 0.511,
+      "seconds": 0.405,
       "tests": 16
     },
     "tests/windows/test_numeric_sample_preservation.py": {
-      "seconds": 23.509,
+      "seconds": 33.238,
       "tests": 12
     },
     "tests/windows/test_numerical_stability.py": {
-      "seconds": 11.087,
-      "tests": 29
+      "seconds": 13.852,
+      "tests": 30
     },
     "tests/windows/test_offset_precision_regressions.py": {
-      "seconds": 23.751,
+      "seconds": 32.905,
       "tests": 11
     },
+    "tests/windows/test_paused_plot_manual_refresh.py": {
+      "seconds": 109.975,
+      "tests": 33
+    },
     "tests/windows/test_pending_close_all_publication.py": {
-      "seconds": 18.821,
-      "tests": 14
+      "seconds": 44.654,
+      "tests": 19
     },
     "tests/windows/test_pending_cut_marker.py": {
-      "seconds": 20.927,
+      "seconds": 21.405,
       "tests": 8
     },
     "tests/windows/test_pending_preview_drop.py": {
-      "seconds": 10.844,
+      "seconds": 11.021,
       "tests": 3
     },
+    "tests/windows/test_planned_binning_window.py": {
+      "seconds": 14.541,
+      "tests": 4
+    },
     "tests/windows/test_planned_integer_array_extent.py": {
-      "seconds": 44.18,
+      "seconds": 65.567,
       "tests": 24
     },
     "tests/windows/test_plot1d.py": {
-      "seconds": 0.876,
-      "tests": 80
+      "seconds": 0.818,
+      "tests": 82
     },
     "tests/windows/test_plot1d_snap_precision.py": {
-      "seconds": 20.05,
+      "seconds": 25.542,
       "tests": 28
     },
     "tests/windows/test_plot2d.py": {
-      "seconds": 0.519,
-      "tests": 105
+      "seconds": 2.418,
+      "tests": 113
     },
     "tests/windows/test_plot2d_layers.py": {
-      "seconds": 0.439,
-      "tests": 23
+      "seconds": 0.489,
+      "tests": 24
     },
     "tests/windows/test_plot3d.py": {
-      "seconds": 70.207,
-      "tests": 26
+      "seconds": 174.584,
+      "tests": 54
     },
     "tests/windows/test_plot_actions.py": {
-      "seconds": 0.652,
-      "tests": 9
+      "seconds": 2.054,
+      "tests": 10
     },
     "tests/windows/test_plot_annotation.py": {
-      "seconds": 13.139,
+      "seconds": 15.541,
       "tests": 9
     },
+    "tests/windows/test_plot_appearance_layout.py": {
+      "seconds": 114.893,
+      "tests": 40
+    },
+    "tests/windows/test_plot_area_size_dialog.py": {
+      "seconds": 2.074,
+      "tests": 14
+    },
     "tests/windows/test_plot_chrome.py": {
-      "seconds": 0.424,
-      "tests": 5
+      "seconds": 0.302,
+      "tests": 8
     },
     "tests/windows/test_plot_csv_modes.py": {
-      "seconds": 5.03,
-      "tests": 15
-    },
-    "tests/windows/test_plot_csv_precision.py": {
-      "seconds": 41.808,
-      "tests": 31
-    },
-    "tests/windows/test_plot_dialog_lifecycle.py": {
-      "seconds": 40.319,
+      "seconds": 13.743,
       "tests": 17
     },
-    "tests/windows/test_plot_initialization.py": {
-      "seconds": 7.451,
-      "tests": 10
+    "tests/windows/test_plot_csv_precision.py": {
+      "seconds": 57.967,
+      "tests": 34
     },
-    "tests/windows/test_plot_integration.py": {
-      "seconds": 95.037,
-      "tests": 36
+    "tests/windows/test_plot_csv_selection.py": {
+      "seconds": 104.252,
+      "tests": 39
     },
-    "tests/windows/test_plot_overlay_integration.py": {
-      "seconds": 82.206,
-      "tests": 43
+    "tests/windows/test_plot_dialog_lifecycle.py": {
+      "seconds": 50.468,
+      "tests": 20
     },
-    "tests/windows/test_plot_progress_ui.py": {
-      "seconds": 20.214,
-      "tests": 10
+    "tests/windows/test_plot_discarded_handle.py": {
+      "seconds": 23.761,
+      "tests": 6
     },
-    "tests/windows/test_plot_sidecar_binding.py": {
-      "seconds": 0.411,
+    "tests/windows/test_plot_export_layout.py": {
+      "seconds": 57.266,
+      "tests": 24
+    },
+    "tests/windows/test_plot_hover.py": {
+      "seconds": 49.364,
+      "tests": 24
+    },
+    "tests/windows/test_plot_hover_exports.py": {
+      "seconds": 1.485,
+      "tests": 45
+    },
+    "tests/windows/test_plot_hover_rendering.py": {
+      "seconds": 0.404,
       "tests": 11
     },
+    "tests/windows/test_plot_initialization.py": {
+      "seconds": 16.122,
+      "tests": 13
+    },
+    "tests/windows/test_plot_integration.py": {
+      "seconds": 102.128,
+      "tests": 36
+    },
+    "tests/windows/test_plot_launches.py": {
+      "seconds": 0.04,
+      "tests": 6
+    },
+    "tests/windows/test_plot_lifetime.py": {
+      "seconds": 11.583,
+      "tests": 6
+    },
+    "tests/windows/test_plot_overlay_integration.py": {
+      "seconds": 118.25,
+      "tests": 46
+    },
+    "tests/windows/test_plot_progress_ui.py": {
+      "seconds": 8.622,
+      "tests": 11
+    },
+    "tests/windows/test_plot_publication.py": {
+      "seconds": 0.022,
+      "tests": 19
+    },
+    "tests/windows/test_plot_publication_integration.py": {
+      "seconds": 29.463,
+      "tests": 11
+    },
+    "tests/windows/test_plot_refresh_controller.py": {
+      "seconds": 0.082,
+      "tests": 62
+    },
+    "tests/windows/test_plot_refresh_startup.py": {
+      "seconds": 38.251,
+      "tests": 16
+    },
+    "tests/windows/test_plot_sidecar_binding.py": {
+      "seconds": 1.366,
+      "tests": 13
+    },
+    "tests/windows/test_plot_start_failure_retry.py": {
+      "seconds": 113.225,
+      "tests": 35
+    },
     "tests/windows/test_plot_tiling.py": {
-      "seconds": 0.206,
+      "seconds": 0.275,
       "tests": 18
     },
     "tests/windows/test_plot_title.py": {
-      "seconds": 0.002,
-      "tests": 2
+      "seconds": 4.979,
+      "tests": 5
     },
     "tests/windows/test_plot_window.py": {
-      "seconds": 4.363,
-      "tests": 87
+      "seconds": 3.451,
+      "tests": 86
     },
     "tests/windows/test_preferences.py": {
       "seconds": 0.074,
       "tests": 8
     },
+    "tests/windows/test_preferences_colour_map.py": {
+      "seconds": 0.31,
+      "tests": 6
+    },
+    "tests/windows/test_preferences_layout.py": {
+      "seconds": 0.307,
+      "tests": 11
+    },
     "tests/windows/test_preferences_lifecycle.py": {
-      "seconds": 2.026,
-      "tests": 15
+      "seconds": 10.79,
+      "tests": 17
     },
     "tests/windows/test_preferences_value_preservation.py": {
-      "seconds": 0.214,
-      "tests": 10
+      "seconds": 0.277,
+      "tests": 11
     },
     "tests/windows/test_preview_drop_axes.py": {
-      "seconds": 39.179,
+      "seconds": 55.853,
       "tests": 25
     },
+    "tests/windows/test_promoted_cut_mapping.py": {
+      "seconds": 22.287,
+      "tests": 6
+    },
+    "tests/windows/test_range_controls.py": {
+      "seconds": 0.11,
+      "tests": 30
+    },
     "tests/windows/test_range_entry_modes.py": {
-      "seconds": 21.05,
-      "tests": 46
+      "seconds": 4.317,
+      "tests": 68
     },
     "tests/windows/test_refresh_interval_precision.py": {
-      "seconds": 14.128,
+      "seconds": 17.578,
       "tests": 11
     },
     "tests/windows/test_refresh_lifecycle.py": {
-      "seconds": 0.268,
+      "seconds": 0.201,
       "tests": 18
     },
+    "tests/windows/test_refresh_worker_ownership.py": {
+      "seconds": 1.781,
+      "tests": 7
+    },
     "tests/windows/test_run_csv_batch.py": {
-      "seconds": 9.948,
-      "tests": 11
+      "seconds": 23.62,
+      "tests": 19
     },
     "tests/windows/test_run_csv_export_race.py": {
-      "seconds": 59.8,
+      "seconds": 129.59,
       "tests": 70
     },
     "tests/windows/test_run_csv_mixed_integer_precision.py": {
-      "seconds": 30.899,
+      "seconds": 80.151,
       "tests": 36
     },
     "tests/windows/test_run_duration_wal.py": {
-      "seconds": 9.963,
+      "seconds": 11.379,
       "tests": 10
     },
     "tests/windows/test_run_menu_source_lifecycle.py": {
-      "seconds": 14.987,
+      "seconds": 17.681,
       "tests": 14
     },
     "tests/windows/test_run_preview_selection_race.py": {
-      "seconds": 30.168,
+      "seconds": 15.031,
       "tests": 5
     },
+    "tests/windows/test_run_selection.py": {
+      "seconds": 0.002,
+      "tests": 15
+    },
+    "tests/windows/test_segment_snapping.py": {
+      "seconds": 2.497,
+      "tests": 31
+    },
+    "tests/windows/test_selected_run_stale_state.py": {
+      "seconds": 7.507,
+      "tests": 3
+    },
     "tests/windows/test_settings_decoder_limits.py": {
-      "seconds": 0.356,
+      "seconds": 2.024,
       "tests": 5
     },
     "tests/windows/test_shared_refresh.py": {
-      "seconds": 4.631,
+      "seconds": 7.435,
       "tests": 6
     },
     "tests/windows/test_shutdown_coordinator.py": {
-      "seconds": 0.007,
-      "tests": 7
+      "seconds": 0.019,
+      "tests": 12
     },
     "tests/windows/test_signal_blocking.py": {
-      "seconds": 0.01,
+      "seconds": 0.009,
       "tests": 9
     },
+    "tests/windows/test_small_dialog_consistency.py": {
+      "seconds": 0.386,
+      "tests": 41
+    },
     "tests/windows/test_snap_choice_promotion.py": {
-      "seconds": 42.228,
+      "seconds": 31.686,
       "tests": 8
     },
+    "tests/windows/test_snap_radius.py": {
+      "seconds": 10.914,
+      "tests": 6
+    },
+    "tests/windows/test_snap_radius_complex.py": {
+      "seconds": 8.317,
+      "tests": 4
+    },
+    "tests/windows/test_snapshot_preview_retry.py": {
+      "seconds": 9.261,
+      "tests": 3
+    },
     "tests/windows/test_snapshot_session.py": {
-      "seconds": 0.054,
+      "seconds": 0.066,
       "tests": 15
     },
     "tests/windows/test_source_promotion_native_controls.py": {
-      "seconds": 46.964,
+      "seconds": 67.649,
+      "tests": 21
+    },
+    "tests/windows/test_source_promotion_operations.py": {
+      "seconds": 74.502,
       "tests": 16
     },
+    "tests/windows/test_source_promotion_refresh_interval.py": {
+      "seconds": 32.995,
+      "tests": 10
+    },
     "tests/windows/test_svg_export_integration.py": {
-      "seconds": 23.728,
+      "seconds": 31.135,
       "tests": 12
     },
+    "tests/windows/test_svg_export_precision.py": {
+      "seconds": 5.669,
+      "tests": 4
+    },
     "tests/windows/test_synthetic_fixture_connections.py": {
-      "seconds": 0.371,
+      "seconds": 1.125,
       "tests": 6
     },
     "tests/windows/test_testdata_gui.py": {
-      "seconds": 0.975,
-      "tests": 26
+      "seconds": 2.44,
+      "tests": 50
     },
     "tests/windows/test_thumbnail_csv_export.py": {
-      "seconds": 16.69,
-      "tests": 9
+      "seconds": 30.453,
+      "tests": 13
     },
     "tests/windows/test_tiny_tick_labels.py": {
-      "seconds": 7.395,
+      "seconds": 14.627,
       "tests": 7
     },
+    "tests/windows/test_trace_preferences.py": {
+      "seconds": 6.663,
+      "tests": 20
+    },
+    "tests/windows/test_transient_window_lifetime.py": {
+      "seconds": 6.865,
+      "tests": 4
+    },
     "tests/windows/test_trusted_derived_live_counts.py": {
-      "seconds": 1.691,
+      "seconds": 1.733,
       "tests": 2
     },
     "tests/windows/test_trusted_derived_qt.py": {
-      "seconds": 4.851,
-      "tests": 73
+      "seconds": 7.168,
+      "tests": 98
     },
     "tests/windows/test_trusted_derived_wal_grid_ui.py": {
-      "seconds": 55.625,
+      "seconds": 47.895,
       "tests": 1
     },
     "tests/windows/test_trusted_derived_wal_snapshot_ui.py": {
-      "seconds": 6.779,
-      "tests": 1
+      "seconds": 11.301,
+      "tests": 2
     },
     "tests/windows/test_trusted_derived_wal_tiers_ui.py": {
-      "seconds": 16.165,
+      "seconds": 10.356,
       "tests": 1
     },
     "tests/windows/test_trusted_derived_wal_ui.py": {
-      "seconds": 11.976,
+      "seconds": 9.601,
       "tests": 1
     },
     "tests/windows/test_trusted_live_ui.py": {
-      "seconds": 1.76,
-      "tests": 69
+      "seconds": 0.771,
+      "tests": 94
     },
     "tests/windows/test_trusted_plot_launch.py": {
-      "seconds": 34.625,
-      "tests": 24
+      "seconds": 88.015,
+      "tests": 43
     },
     "tests/windows/test_typed_run_keyboard_launch.py": {
-      "seconds": 12.423,
-      "tests": 12
+      "seconds": 41.648,
+      "tests": 20
     },
     "tests/windows/test_unloaded_database_export.py": {
-      "seconds": 103.573,
+      "seconds": 188.317,
       "tests": 67
     },
     "tests/windows/test_update_checks.py": {
-      "seconds": 0.323,
-      "tests": 15
+      "seconds": 1.605,
+      "tests": 20
     },
     "tests/windows/test_variable_array_records.py": {
-      "seconds": 22.489,
+      "seconds": 42.491,
       "tests": 22
     },
     "tests/windows/test_visual_smoke.py": {
-      "seconds": 13.09,
+      "seconds": 7.435,
       "tests": 1
     },
+    "tests/windows/test_volume_cut_csv.py": {
+      "seconds": 6.529,
+      "tests": 2
+    },
+    "tests/windows/test_volume_publication.py": {
+      "seconds": 39.452,
+      "tests": 12
+    },
     "tests/windows/test_window_controls.py": {
-      "seconds": 0.112,
+      "seconds": 0.106,
       "tests": 4
     },
     "tests/windows/test_window_menu_target_lifecycle.py": {
-      "seconds": 56.793,
+      "seconds": 34.97,
       "tests": 30
     },
-    "tests/lifecycle/test_shutdown_cancellation.py": {
-      "seconds": 17.795,
-      "tests": 46
+    "tests/workers/test_array_bin_ranges.py": {
+      "seconds": 9.246,
+      "tests": 32
     },
-    "tests/lifecycle/test_shutdown_public_api.py": {
-      "seconds": 7.35,
-      "tests": 19
+    "tests/workers/test_array_expansion_budget.py": {
+      "seconds": 7.291,
+      "tests": 20
     },
-    "tests/lifecycle/test_shutdown_supervisor.py": {
-      "seconds": 14.314,
-      "tests": 37
+    "tests/workers/test_bounded_heatmap_means.py": {
+      "seconds": 12.556,
+      "tests": 49
+    },
+    "tests/workers/test_bounded_integer_precision.py": {
+      "seconds": 4.778,
+      "tests": 17
+    },
+    "tests/workers/test_bounded_mixed_means.py": {
+      "seconds": 16.833,
+      "tests": 56
+    },
+    "tests/workers/test_complex_phase.py": {
+      "seconds": 1.35,
+      "tests": 11
+    },
+    "tests/workers/test_derivative_cancellation.py": {
+      "seconds": 0.319,
+      "tests": 3
+    },
+    "tests/workers/test_derivative_numeric_ranges.py": {
+      "seconds": 10.691,
+      "tests": 40
+    },
+    "tests/workers/test_duplicate_mean_cancellation.py": {
+      "seconds": 0.486,
+      "tests": 8
+    },
+    "tests/workers/test_extended_float_heatmap.py": {
+      "seconds": 11.72,
+      "tests": 25
+    },
+    "tests/workers/test_fill_cancellation.py": {
+      "seconds": 0.513,
+      "tests": 13
+    },
+    "tests/workers/test_heatmap_cancellation_residuals.py": {
+      "seconds": 2.34,
+      "tests": 9
+    },
+    "tests/workers/test_heatmap_cell_budget.py": {
+      "seconds": 0.067,
+      "tests": 23
+    },
+    "tests/workers/test_heatmap_float_means.py": {
+      "seconds": 3.617,
+      "tests": 12
+    },
+    "tests/workers/test_heatmap_routes.py": {
+      "seconds": 38.72,
+      "tests": 102
+    },
+    "tests/workers/test_independent_heatmap_extremes.py": {
+      "seconds": 2.684,
+      "tests": 10
+    },
+    "tests/workers/test_inferred_array_missing_cells.py": {
+      "seconds": 41.962,
+      "tests": 39
+    },
+    "tests/workers/test_integer_mean_cancellation.py": {
+      "seconds": 0.518,
+      "tests": 17
+    },
+    "tests/workers/test_longdouble_samples.py": {
+      "seconds": 0.368,
+      "tests": 5
+    },
+    "tests/workers/test_measurement_coordinate_gaps.py": {
+      "seconds": 10.084,
+      "tests": 39
+    },
+    "tests/workers/test_mixed_extended_finiteness.py": {
+      "seconds": 0.009,
+      "tests": 18
+    },
+    "tests/workers/test_object_scan_cancellation.py": {
+      "seconds": 1.964,
+      "tests": 8
+    },
+    "tests/workers/test_planned_binning_paths.py": {
+      "seconds": 3.598,
+      "tests": 11
+    },
+    "tests/workers/test_planned_binning_safety.py": {
+      "seconds": 8.349,
+      "tests": 28
+    },
+    "tests/workers/test_rounded_uniform_derivative.py": {
+      "seconds": 15.949,
+      "tests": 255
+    },
+    "tests/workers/test_safety_cancellation.py": {
+      "seconds": 3.889,
+      "tests": 5
+    },
+    "tests/workers/test_shaped_coordinate_ranges.py": {
+      "seconds": 11.424,
+      "tests": 29
+    },
+    "tests/workers/test_streamed_bin_work.py": {
+      "seconds": 0.296,
+      "tests": 4
+    },
+    "tests/workers/test_tiny_heatmap_bins.py": {
+      "seconds": 5.374,
+      "tests": 16
+    },
+    "tests/workers/test_worker_array_heatmaps.py": {
+      "seconds": 38.947,
+      "tests": 105
+    },
+    "tests/workers/test_worker_array_measurements.py": {
+      "seconds": 3.72,
+      "tests": 8
+    },
+    "tests/workers/test_worker_boolean_heatmap_missing.py": {
+      "seconds": 49.669,
+      "tests": 144
+    },
+    "tests/workers/test_worker_complex_heatmaps.py": {
+      "seconds": 22.41,
+      "tests": 72
+    },
+    "tests/workers/test_worker_complex_lines.py": {
+      "seconds": 0.056,
+      "tests": 24
+    },
+    "tests/workers/test_worker_coordinate_precision.py": {
+      "seconds": 12.359,
+      "tests": 34
+    },
+    "tests/workers/test_worker_heatmap_limits.py": {
+      "seconds": 0.489,
+      "tests": 15
+    },
+    "tests/workers/test_worker_nonfinite_sql_heatmaps.py": {
+      "seconds": 34.541,
+      "tests": 32
+    },
+    "tests/workers/test_worker_shaped_coordinate_validity.py": {
+      "seconds": 29.354,
+      "tests": 50
+    },
+    "tests/workers/test_worker_sidecar_identities.py": {
+      "seconds": 0.049,
+      "tests": 2
     }
   }
 }
