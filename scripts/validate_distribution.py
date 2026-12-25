@@ -3891,8 +3891,8 @@ def parse_args() -> argparse.Namespace:
         help="validate and smoke-test both wheels without requiring sdists",
     )
     parser.add_argument(
-        "--test-partition", choices=("1/2", "2/2"),
-        help="run one whole-file sdist test partition; CI must run both partitions",
+        "--test-partition", choices=("1/3", "2/3", "3/3"),
+        help="run one whole-file sdist test partition; CI must run all three",
     )
     args = parser.parse_args()
     if args.test_partition is not None:

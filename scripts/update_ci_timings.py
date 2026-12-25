@@ -56,7 +56,7 @@ def merge_reports(paths: list[Path]) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reports", type=Path, nargs="+", help="Include both full-suite partitions")
+    parser.add_argument("reports", type=Path, nargs="+", help="Include every full-suite partition")
     parser.add_argument(
         "--output", type=Path,
         default=Path(__file__).resolve().parents[1] / "tests/ci_timings.json",

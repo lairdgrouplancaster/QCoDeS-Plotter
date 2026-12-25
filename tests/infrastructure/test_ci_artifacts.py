@@ -1,11 +1,14 @@
 """CI must reuse current-revision wheels throughout platform validation."""
 
+import json
 import re
 import runpy
 import tomllib
 from pathlib import Path
 
 import pytest
+
+from tests._ci_scheduling import PARTITION_COUNTS
 
 pytestmark = pytest.mark.pure
 HIGHER_TIERS = (
@@ -31,6 +34,16 @@ def workflow():
 def job(text, name):
     body = text.split(f'\n  {name}:\n', 1)[1]
     return re.split(r'\n  [a-z0-9-]+:\n', body, maxsplit=1)[0]
+
+
+def matrix_partitions(text):
+    """Read a job's partitions, which strategy.job-total counts, and check that none is missing."""
+    partitions = json.loads(re.search(r'^        partition: (\[.+\])$', text, re.M)[1])
+    assert partitions == list(range(1, len(partitions) + 1))
+    assert len(partitions) in PARTITION_COUNTS
+    # Another matrix dimension would also be counted by strategy.job-total.
+    assert text.split('      matrix:\n', 1)[1].split('\n\n', 1)[0].count('\n') == 0
+    return partitions
 
 
 def test_application_wheel_is_built_once_and_consumed_by_all_jobs(workflow):
@@ -138,18 +151,28 @@ def test_reusable_workflows_keep_binary_dependency_policy_and_do_not_cancel_pare
 def test_coverage_partitions_are_required_and_their_hidden_data_is_uploaded(workflow):
     workflows, _ = workflow
     coverage = job(workflows['ci'], 'coverage')
-    assert 'partition: [1, 2]' in coverage
-    assert '--qplot-ci-partition=${{ matrix.partition }}/2' in coverage
+    partitions = matrix_partitions(coverage)
+    assert '--qplot-ci-partition=${{ matrix.partition }}/${{ strategy.job-total }}' in coverage
     assert 'fail-fast: false' in coverage
     assert 'COVERAGE_FILE: ${{ github.workspace }}/.coverage.${{ matrix.partition }}' in coverage
     assert 'include-hidden-files: true' in coverage
     assert 'if-no-files-found: error' in coverage
     report = job(workflows['ci'], 'coverage-report')
     assert 'needs: [ci-plan, coverage]' in report
-    for partition in (1, 2):
-        assert f'name: qplot-coverage-{partition}' in report
-        assert f'test -s .coverage.{partition}' in report
-    assert 'coverage combine --rcfile=.github/coverage-combine.toml .coverage.1 .coverage.2' in report
+    for partition in partitions:
+        assert f'name: qplot-coverage-{partition}\n' in report
+        assert f'test -s .coverage.{partition}\n' in report
+    data = ' '.join(f'.coverage.{partition}' for partition in partitions)
+    assert f'coverage combine --rcfile=.github/coverage-combine.toml {data}\n' in report
+
+
+def test_package_partitions_run_the_whole_suite_and_publish_one_artifact(workflow):
+    workflows, _ = workflow
+    package = job(workflows['ci'], 'package')
+    matrix_partitions(package)
+    assert '--test-partition ${{ matrix.partition }}/${{ strategy.job-total }} dist' in package
+    upload = package.split('      - name: Upload package artifacts\n', 1)[1]
+    assert 'if: matrix.partition == 1\n' in upload and 'name: qplot-distributions-linux\n' in upload
 
 
 def test_ruff_runs_before_artifact_builds_and_remains_required(workflow):
@@ -180,6 +203,12 @@ def test_all_source_suites_publish_portable_timing_reports(workflow):
         assert '--no-loadscope-reorder' in command
         if 'compatibility' in step:
             assert '@${{ matrix.test-list }}' in command
+    coverage = job(workflows['ci'], 'coverage')
+    assert '-o junit_family=xunit1 --junitxml="$RUNNER_TEMP/qplot-test-results.xml"' in coverage
+    upload = coverage.split('      - name: Upload test timings\n', 1)[1]
+    assert 'path: ${{ runner.temp }}/qplot-test-results.xml' in upload
+    assert 'name: qplot-test-timings-${{ strategy.job-index }}-' in upload
+    assert 'continue-on-error: true' in upload
     assert 'path: ${{ env.QPLOT_CI_TEST_REPORT }}' in checks
     assert 'QPLOT_CI_TEST_REPORT=$(Join-Path $standardTemp' in checks
 
@@ -230,13 +259,13 @@ def test_every_selected_platform_runs_installed_smoke_and_higher_tiers_cover_all
     assert 'matrix: ${{ fromJSON(inputs.installations) }}' in wheels
     planner = runpy.run_path(str(repository / '.github/scripts/ci_plan.py'))
     entries = planner['installation_matrix'](tier)['include']
-    # macOS runs its installation checks inside its check rows, in their own venvs.
+    # Check rows perform the other installation checks, in their own venvs.
     folded = {
-        ('macos-arm64' if row['os'] == 'macos-latest' else 'macos-intel', row['python-version'])
+        (row['native-artifact'].removeprefix('qplotter-native-'), row['python-version'])
         for row in planner['check_matrix'](tier)['include'] if row.get('installation')
     }
     separate = {'windows-x64'} | (set() if tier == 'routine' else {'linux-x86_64'})
-    assert {entry['platform'] for entry in entries} == separate
+    assert {entry['platform'] for entry in entries} == (separate if tier == 'comprehensive' else {'windows-x64'})
     assert all(entry['python-version'] in supported for entry in entries)
     selected = {(entry['platform'], entry['python-version']) for entry in entries} | folded
     macs = {'macos-arm64', 'macos-intel'}

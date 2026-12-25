@@ -84,11 +84,11 @@ EXPECTED_CHECKS = {
     },
     "intermediate": {
         (WINDOWS, "3.14", "latest", "full", 4, False),
-        (WINDOWS, "3.12", "min", "compatibility", 0, False),
-        (WINDOWS, "3.13", "latest", "compatibility", 0, False),
+        (WINDOWS, "3.12", "min", "compatibility", 0, True),
+        (WINDOWS, "3.13", "latest", "compatibility", 0, True),
         (ARM, "3.14", "latest", "compatibility", 0, True),
         (INTEL, "3.12", "latest", "compatibility", 0, True),
-        *((LINUX, version, qt, "compatibility", 0, False)
+        *((LINUX, version, qt, "compatibility", 0, qt == "min")
           for version in ALL_PYTHONS for qt in ("min", "latest")),
     },
     "comprehensive": {
@@ -168,12 +168,10 @@ def installation_pairs(tier):
     """Every (platform, Python) pair that gets a compiler-free installation check."""
     separate = {(row["platform"], row["python-version"])
                 for row in plan.installation_matrix(tier)["include"]}
-    runners = {runner: f"{'macos-arm64' if runner == 'macos-latest' else 'macos-intel'}"
-               for runner in MACOS_RUNNERS}
-    folded = [(runners[row["os"]], row["python-version"], row)
+    folded = [(row["native-artifact"].removeprefix("qplotter-native-"), row["python-version"])
               for row in plan.check_matrix(tier)["include"] if row.get("installation")]
-    assert len({(platform, version) for platform, version, _ in folded}) == len(folded)
-    return separate, {(platform, version) for platform, version, _ in folded}
+    assert len(set(folded)) == len(folded)
+    return separate, set(folded)
 
 
 @pytest.mark.parametrize("tier", TIERS)
@@ -191,22 +189,37 @@ def test_every_desktop_installation_check_still_runs_in_one_place(tier):
     }[tier]
     assert not separate & folded
     assert separate | folded == expected
-    # macOS never uses a separate installation runner; other platforms always do.
-    assert {platform for platform, _ in separate}.isdisjoint({"macos-arm64", "macos-intel"})
-    assert {platform for platform, _ in folded} <= {"macos-arm64", "macos-intel"}
+    # No compatibility row uses Windows with Python 3.14 below comprehensive.
+    assert separate == {
+        "documentation": set(),
+        "routine": {("windows-x64", "3.14")},
+        "intermediate": {("windows-x64", "3.14")},
+        "comprehensive": {(platform, version) for platform in ("windows-x64", "linux-x86_64")
+                          for version in ALL_PYTHONS},
+    }[tier]
     for row in plan.installation_matrix(tier)["include"]:
         assert set(row) == {"platform", "os-name", "os", "native-artifact", "python-version"}
         assert row["native-artifact"] == f"qplotter-native-{row['platform']}"
 
 
 @pytest.mark.parametrize("tier", TIERS)
+def test_installation_check_that_no_row_performs_gets_its_own_job(monkeypatch, tier):
+    separate, folded = installation_pairs(tier)
+    entries = [{key: value for key, value in row.items() if key != "installation"}
+               for row in plan.check_matrix(tier)["include"]]
+    monkeypatch.setattr(plan, "check_matrix", lambda tier: {"include": entries})
+    assert installation_pairs(tier) == (separate | folded, set())
+
+
+@pytest.mark.parametrize("tier", TIERS)
 def test_installation_rows_run_in_the_shared_runner_without_dropping_the_check_row(tier):
     entries = plan.check_matrix(tier)["include"]
     folded = [row for row in entries if row.get("installation")]
-    assert len(folded) == {"documentation": 0, "routine": 2, "intermediate": 2, "comprehensive": 6}[tier]
+    assert len(folded) == {"documentation": 0, "routine": 2, "intermediate": 7, "comprehensive": 6}[tier]
     assert all(row["installation"] is True and row["suite"] == "compatibility"
-               and "partition" not in row and row["os"] in MACOS_RUNNERS for row in folded)
+               and "partition" not in row for row in folded)
     if tier == "comprehensive":
+        assert {row["os"] for row in folded} == MACOS_RUNNERS
         # Attach to the minimum-Qt compatibility row, which is off the critical path.
         assert {row["qt-version"] for row in folded} == {plan.minimum_pyqt6_version()}
 
@@ -254,7 +267,7 @@ def test_runner_allocations_stay_within_the_documented_budget():
     assert {tier: runner_allocations(tier) for tier in TIERS} == {
         "documentation": {"windows-x64": 0, "macos-arm64": 0, "macos-intel": 0, "linux-x86_64": 0},
         "routine": {"windows-x64": 8, "macos-arm64": 1, "macos-intel": 1, "linux-x86_64": 1},
-        "intermediate": {"windows-x64": 10, "macos-arm64": 1, "macos-intel": 1, "linux-x86_64": 10},
+        "intermediate": {"windows-x64": 8, "macos-arm64": 1, "macos-intel": 1, "linux-x86_64": 7},
         "comprehensive": {"windows-x64": 19, "macos-arm64": 10, "macos-intel": 7, "linux-x86_64": 10},
     }
 
@@ -543,8 +556,8 @@ def test_platform_matrices_preserve_every_check_once_and_bind_matching_artifacts
     assert set(platforms) == {"linux-x86_64", "windows-x64", "macos-arm64", "macos-intel"}
     desktops = {"windows-x64", "macos-arm64", "macos-intel"}
     checked = {"documentation": set(), "routine": desktops}.get(tier, set(platforms))
-    # macOS performs its installation checks inside its check rows.
-    installed = checked & {"windows-x64", "linux-x86_64"}
+    # Check rows perform the other installation checks.
+    installed = {"documentation": set(), "comprehensive": {"windows-x64", "linux-x86_64"}}.get(tier, {"windows-x64"})
     for suite, expected in (("checks", plan.check_matrix(tier)),
                             ("installations", plan.installation_matrix(tier))):
         actual = []
@@ -636,19 +649,30 @@ def test_folded_installation_steps_keep_every_standalone_check_and_fresh_environ
     assert installation == [
         "Install packaging tools for the installation checks",
         "Validate and exercise the installed wheel",
+        "Validate the installed wheel as a standard Windows user",
         "Accept editable install and live Python edit without a compiler",
+        "Accept editable install as a standard Windows user",
         "Check wheel metadata",
     ]
-    assert "python scripts/validate_compiler_free_install.py --mode wheel dist" in steps[installation[1]]
-    assert "python scripts/validate_compiler_free_install.py --mode editable dist" in steps[installation[2]]
-    # They follow every test step, so the shared interpreter is never altered first,
-    # and they are POSIX steps: no Windows row may request them.
+    # They follow every test step, so the shared interpreter is never altered first.
     names = list(steps)
     tests = [name for name in names if name.startswith(("Run ", "Verify unprivileged"))]
     assert max(names.index(name) for name in tests) < names.index(installation[0])
-    assert all("runner.os" not in steps[name].split("run:", 1)[0] for name in installation)
-    rows = [row for tier in TIERS for row in plan.check_matrix(tier)["include"]]
-    assert all(row["os"] in MACOS_RUNNERS for row in rows if row.get("installation"))
+    # Each mode runs once on every system, and on Windows only as a standard user.
+    for mode, posix, windows in (("wheel", *installation[1:3]), ("editable", *installation[3:5])):
+        assert "matrix.installation && runner.os != 'Windows'" in steps[posix].split("run:", 1)[0]
+        assert f"python scripts/validate_compiler_free_install.py --mode {mode} dist" in steps[posix]
+        assert "matrix.installation && runner.os == 'Windows'" in steps[windows].split("run:", 1)[0]
+        command = steps[windows].split("        run: |\n", 1)[1]
+        assert f'"scripts/validate_compiler_free_install.py", "--mode", "{mode}", "dist"' in command
+        assert command.rstrip() in wheels
+        # Another launch in pytest's directory would reset permissions across its
+        # files and replace the test log that a later step publishes.
+        assert "QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation\n" in steps[windows]
+    assert all("runner.os" not in steps[name].split("run:", 1)[0] for name in (installation[0], installation[-1]))
+    diagnostics = steps["Upload Windows installation failure diagnostics"]
+    assert "if: failure() && matrix.installation && runner.os == 'Windows'" in diagnostics
+    assert diagnostics.count("${{ runner.temp }}/qplot-installation/child-std") == 2
     # The release-grade environment scrubbing remains in the validator itself.
     validator = (SCRIPT.parents[2] / "scripts/validate_compiler_free_install.py").read_text()
     assert "key.startswith('PIP_')" in validator and "venv" in validator
