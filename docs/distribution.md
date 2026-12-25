@@ -462,9 +462,9 @@ prefix checks, the maximum row/cell reply, and the near-limit snapshot.
 All other compatibility checks remain, including database protections,
 concurrent writers, shutdown and real GUI integration. The complete Python
 3.14 suite still runs these five cases on Windows on every PR that tests the
-application, and on ARM64 macOS during intermediate and comprehensive validation.
-Both of those tiers use `.github/pytest-compatibility.txt` without exclusions,
-including on Intel macOS and Linux.
+application, and on ARM64 macOS during comprehensive validation. Intermediate and
+comprehensive validation use `.github/pytest-compatibility.txt` without exclusions
+on every platform.
 
 Both full and compatibility suites start expensive files first using the
 committed timing profile and `--no-loadscope-reorder`, keeping each file on one
@@ -476,13 +476,14 @@ acceptance continues to use fresh environments without package caches.
 Windows source suites have explicit total execution budgets: fifteen minutes
 for compatibility checks and twenty-five minutes for each full-suite partition.
 Both retain two workers and a ninety-second individual-test timeout, with two
-minutes reserved for process cleanup within each thirty-minute job. Verbose
+minutes reserved for process cleanup within each thirty-minute job. Mac jobs have
+45 minutes, because half of the full suite can take 30 on a hosted runner. Verbose
 test output identifies the active test if a suite reaches its total deadline.
 
-Intermediate validation keeps the Linux coverage and package jobs and every
-installation check described below. It runs the complete Windows and ARM64 macOS
-suites on Python 3.14 only. The [tier tables](testing.md#how-github-selects-the-checks)
-list each combination.
+Intermediate validation keeps the Linux coverage and package jobs. It runs the
+complete Windows suite on Python 3.14 only, and one job on each type of Mac. The
+ARM64 macOS job is advisory below comprehensive validation. The
+[tier tables](testing.md#how-github-selects-the-checks) list each combination.
 
 Comprehensive validation runs the complete Windows and ARM64 macOS suites on every
 supported Python version (3.12–3.14), using four partitions on Windows and
@@ -506,9 +507,11 @@ part of the advertised support matrix.
 Comprehensive validation is available through **Actions → CI → Run workflow** with
 `full-validation` selected (the manual-run default). Clear that option for a routine
 run, or also select `intermediate-validation` for an intermediate run.
-Comprehensive validation is scheduled for Mondays at 04:23 UTC. The tag release workflow
+Comprehensive validation of `main` runs [every night](testing.md#nightly-validation)
+until the latest commit has passed. The tag release workflow
 explicitly passes `full-validation: true`, and release tags always require
-comprehensive validation, retaining every release gate for that exact tagged revision.
+comprehensive validation, including ARM64 macOS, retaining every release gate for
+that exact tagged revision.
 All four tiers publish the same aggregate **Required checks** status,
 which checks the jobs required by the selected mode.
 

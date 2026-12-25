@@ -176,7 +176,8 @@ use generated data.
 
 GitHub then runs the checks on Windows, macOS and Linux. If you only changed
 documentation, it skips the application tests. **Required checks** must pass before
-the change can be merged. If this is your first contribution, a maintainer may have
+the change can be merged. The Apple silicon check is usually advisory, so you need
+not wait for it. If this is your first contribution, a maintainer may have
 to start them.
 
 ## Find out more

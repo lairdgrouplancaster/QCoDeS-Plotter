@@ -1,7 +1,8 @@
 """Choose the documentation, routine, intermediate or comprehensive CI tier for one run.
 
-Each path belongs to the lowest tier whose allowlist names it, and a run uses
-the highest tier of any changed path. Unlisted paths need comprehensive CI.
+Each path belongs to one tier, and a run uses the highest tier of any changed
+path. Only native code needs comprehensive CI before merging. The nightly run
+gives every other change the same checks after it reaches main.
 """
 
 from __future__ import annotations
@@ -23,56 +24,8 @@ TIERS = ("documentation", "routine", "intermediate", "comprehensive")
 # CI still checks the README in the package metadata.
 DOCUMENTATION_FILES = frozenset({"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "mkdocs.yml"})
 
-# Application modules outside the routine allowlist that only compute, plan
-# bounded reads or present results. Modules that open databases, protect files,
-# choose writable paths or supervise processes must stay out of this list.
-# Calling the protected readers is fine: they own the boundary. The three modules
-# that use SQLite directly open only private temporary or in-memory data.
-INTERMEDIATE_MODULES = frozenset(f"src/qplot/{name}.py" for name in (
-    "_desktop_associations", "_desktop_bootstrap", "_desktop_shortcut", "_desktop_sidecars",
-    "_icons", "_macos_identity", "_macos_window", "_metadata", "_number_formatting",
-    "_testdata_samples", "_testdata_specifications", "_update_presentation", "_version", "_windows_launcher",
-    "desktop", "diagnostics", "updates",
-    "datahandling/_database_info", "datahandling/_numeric_arrays",
-    "datahandling/_trusted_cache_codec", "datahandling/_trusted_grid_sampling",
-    "datahandling/_trusted_preview_raster", "datahandling/_trusted_query_metadata",
-    "datahandling/_trusted_result_layout", "datahandling/complex_data",
-    "datahandling/csv_export", "datahandling/dimensions", "datahandling/export_data",
-    "datahandling/heatmap_reduction", "datahandling/measurement_exception",
-    "datahandling/numeric_samples", "datahandling/parameter_data",
-    "datahandling/plot_progress", "datahandling/run_metadata", "datahandling/source_activity",
-    "datahandling/trusted_array_preview", "datahandling/trusted_derived_rendering",
-    "datahandling/trusted_heatmap", "datahandling/trusted_live_queries",
-    "datahandling/trusted_plot", "datahandling/trusted_presentation", "datahandling/trusted_query_types",
-    "datahandling/trusted_snapshot", "datahandling/trusted_work_coordinator",
-    "datahandling/trusted_work_scheduler", "datahandling/volume",
-    "tools/volume_worker", "tools/worker",
-    "windows/_database_actions", "windows/_database_detail_controller",
-    "windows/_database_detail_state", "windows/_database_detail_ui",
-    "windows/_database_load_controller", "windows/_database_load_publication",
-    "windows/_database_load_state", "windows/_database_load_ui",
-    "windows/_database_refresh_controller",
-    "windows/_database_refresh_ui", "windows/_fenced_work", "windows/_run_selection",
-    "windows/_snapshot_session", "windows/_trusted_derived_qt",
-))
-# Development files whose whole effect is exercised by intermediate CI, which
-# keeps every packaging and installation check, or that no CI tier runs. The CI
-# matrix, release tools and Windows privilege scripts are deliberately absent.
-INTERMEDIATE_FILES = frozenset({
-    ".github/coverage-combine.toml", ".github/coverage-subprocess.toml",
-    ".github/pytest-compatibility.txt", ".github/pytest-compatibility-routine.txt",
-    ".github/pytest-subprocess-coverage.txt",
-    ".github/workflows/documentation.yml", ".github/workflows/extended-checks.yml",
-    ".gitattributes", ".gitignore", "MANIFEST.in",
-    ".readthedocs.yaml", "limits-mockup.html",
-    "requirements/analysis.txt", "requirements/docs.txt",
-    "requirements/images.txt", "requirements/screenshots.txt",
-    "scripts/README.md", "scripts/benchmark_metrics.py", "scripts/benchmark_plot_launch.py",
-    "scripts/capture_demo_screenshots.py", "scripts/check_typing_inventory.py",
-    "scripts/docs_hooks.py", "scripts/extended_checks.py", "scripts/render_icons.py",
-    "scripts/report_ci_runs.py", "scripts/update_ci_timings.py",
-    "scripts/validate_distribution.py", "scripts/write_build_info.py",
-})
+# Compiled for each platform, so only the whole matrix can check it.
+NATIVE_DIRECTORY = "native/"
 
 
 def minimum_pyqt6_version(project_file: Path = PROJECT_FILE) -> str:
@@ -116,20 +69,12 @@ def routine_path(path: str) -> bool:
 
 
 def path_tier(path: str) -> str:
-    """Return the lowest tier that adequately checks a change to one path."""
+    """Return the tier that a change to one path needs before it is merged."""
     if documentation_path(path):
         return "documentation"
     if routine_path(path):
         return "routine"
-    if (
-        path in INTERMEDIATE_MODULES or path in INTERMEDIATE_FILES
-        # Full suites on Windows, Apple Silicon and Linux exercise test changes.
-        or path.startswith("tests/")
-        # Repository notes such as AGENTS.md.
-        or ("/" not in path and path.endswith(".md"))
-    ):
-        return "intermediate"
-    return "comprehensive"
+    return "comprehensive" if path.startswith(NATIVE_DIRECTORY) else "intermediate"
 
 
 def git_output(*arguments: str) -> bytes | None:
@@ -139,32 +84,19 @@ def git_output(*arguments: str) -> bytes | None:
         return None
 
 
-def only_typing_lists_changed(base_sha: str) -> bool:
-    """Every new module edits the mypy lists, which all tiers check identically."""
-    remaining = []
-    for revision in (base_sha, "HEAD"):
-        text = git_output("show", f"{revision}:pyproject.toml")
-        try:
-            project = tomllib.loads((text or b"").decode("utf-8"))
-        except ValueError:
-            return False
-        if "project" not in project:
-            return False
-        # Only the two inventory entries are exempt, never mypy settings or overrides.
-        try:
-            files = project["tool"]["mypy"]["files"]
-            deferred = project["tool"]["qplot"]["typing"]["deferred"]
-        except (KeyError, TypeError):
-            return False
-        if not isinstance(files, list) or not all(isinstance(path, str) for path in files):
-            return False
-        if not isinstance(deferred, dict) or not all(isinstance(reason, str) for reason in deferred.values()):
-            return False
-        del project["tool"]["mypy"]["files"]
-        del project["tool"]["qplot"]["typing"]["deferred"]
-        # repr distinguishes values such as true and 1, which compare equal.
-        remaining.append(repr(project))
-    return remaining[0] == remaining[1]
+def merge_matches_pull_request(base_sha: str) -> bool:
+    """Whether a push only merged a branch whose files already equal the result.
+
+    The pull request run tested exactly those files. A squashed or direct push
+    has no second parent, and a merge that combined changes has a new tree.
+    """
+    revisions = git_output("rev-parse", "HEAD^1", "HEAD^{tree}", "HEAD^2^{tree}")
+    if revisions is None:
+        return False
+    match revisions.decode("ascii", "replace").split():
+        case [previous_tip, merged_tree, branch_tree]:
+            return previous_tip == base_sha and merged_tree == branch_tree
+    return False
 
 
 def diff_tier(base_sha: str) -> str:
@@ -175,19 +107,17 @@ def diff_tier(base_sha: str) -> str:
     diff = git_output("diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD", "--")
     if not diff or not diff.endswith(b"\0"):
         return "comprehensive"
-    tiers = {
-        "intermediate" if path == "pyproject.toml" and only_typing_lists_changed(base_sha)
-        else path_tier(path)
-        for path in os.fsdecode(diff[:-1]).split("\0")
-    }
-    return max(tiers, key=TIERS.index)
+    paths = os.fsdecode(diff[:-1]).split("\0")
+    if not all(paths):
+        return "comprehensive"
+    return max(map(path_tier, paths), key=TIERS.index)
 
 
 DIFF_REASONS = {
     "documentation": "Only documentation changed, so no application tests are needed.",
     "routine": "Only routine files changed.",
-    "intermediate": "Substantial changes outside the routine and comprehensive-only areas.",
-    "comprehensive": "Sensitive or unrecognised changes, or no reliable comparison.",
+    "intermediate": "Changes outside the routine and native areas.",
+    "comprehensive": "Native code changed, or there is no reliable comparison.",
 }
 
 
@@ -202,13 +132,15 @@ def validation_mode(
     if ref.startswith("refs/tags/"):
         return "comprehensive", "Release tag requires comprehensive validation."
     if event_name == "schedule":
-        return "comprehensive", "Weekly validation."
+        return "comprehensive", "Nightly validation."
     if full_validation == "true":
         return "comprehensive", "Comprehensive validation explicitly requested."
     if full_validation != "false" or intermediate_validation not in {"true", "false"}:
         return "comprehensive", "Validation override unavailable or invalid."
     intermediate_requested = intermediate_validation == "true"
     if event_name in {"push", "pull_request"}:
+        if event_name == "push" and merge_matches_pull_request(base_sha):
+            return "documentation", "This merge is identical to the pull request that was tested."
         tier = diff_tier(base_sha)
         if intermediate_requested and TIERS.index(tier) < TIERS.index("intermediate"):
             return "intermediate", "Intermediate validation explicitly requested."
@@ -226,9 +158,10 @@ def validation_mode(
 # the audited wheels, so sharing a runner does not share an environment. Other
 # platforms keep separate installation jobs.
 FOLDED_INSTALLATIONS = frozenset({"macos-arm64", "macos-intel"})
-# Routine runs build the native wheel inside the single macOS job instead of
-# waiting for a separate runner. Higher tiers have several consumers of each wheel
-# and keep the dedicated native jobs, whose artifacts release preparation consumes.
+# Routine and intermediate runs use one macOS job per architecture, which builds
+# the native wheel itself instead of waiting for a separate runner. Comprehensive
+# runs have several consumers of each wheel and keep the dedicated native jobs,
+# whose artifacts release preparation consumes.
 INLINE_NATIVE_BUILDS = {
     "macos-arm64": ("cp311-macosx_arm64", "arm64"),
     "macos-intel": ("cp311-macosx_x86_64", "x86_64"),
@@ -278,27 +211,16 @@ def check_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
     if tier == "comprehensive":
         for platform in RUNNERS:
             add_all_versions(platform)
-    elif tier == "intermediate":
-        # Contains every routine combination. The full suites run on the newest
-        # Python; Linux coverage and packaging add full suites on 3.14 and 3.12.
-        add("windows-x64", "3.14", "latest", PARTITIONS["windows-x64"])
-        add("windows-x64", "3.12", minimum)
-        add("windows-x64", "3.13", "latest")
-        add("macos-arm64", "3.14", "latest", PARTITIONS["macos-arm64"])
-        for version in PYTHON_VERSIONS:
-            add("macos-arm64", version, minimum, installation=True)
-        # Intel has no full suite, so these rows alternate the two Qt versions.
-        add("macos-intel", "3.12", "latest", installation=True)
-        add("macos-intel", "3.13", minimum, installation=True)
-        add("macos-intel", "3.14", "latest", installation=True)
-        # Linux runners are plentiful and these jobs last about three minutes.
-        add_all_versions("linux-x86_64")
-    elif tier == "routine":
+    elif tier in {"routine", "intermediate"}:
         add("windows-x64", "3.14", "latest", PARTITIONS["windows-x64"])
         add("windows-x64", "3.12", minimum)
         add("windows-x64", "3.13", "latest")
         add("macos-arm64", "3.14", "latest", inline_native=True, installation=True)
         add("macos-intel", "3.12", "latest", inline_native=True, installation=True)
+        if tier == "intermediate":
+            # Linux runners are plentiful and these jobs last about three minutes.
+            # Linux coverage and packaging add full suites on Python 3.14 and 3.12.
+            add_all_versions("linux-x86_64")
     elif tier != "documentation":  # No application checks for documentation.
         raise ValueError(f"Unknown CI tier: {tier!r}")
     return {"include": entries}

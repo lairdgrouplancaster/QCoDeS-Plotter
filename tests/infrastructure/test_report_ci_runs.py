@@ -48,6 +48,22 @@ def test_wait_for_unassigned_job_is_not_test_time():
     assert row["unassigned"] == 1
 
 
+def test_ready_time_ignores_advisory_jobs_that_outlast_the_gate():
+    gate = {
+        "name": "Required checks", "conclusion": "success", "steps": [], "runner_name": "GitHub Actions 1",
+        "created_at": "2026-12-01T10:27:00Z", "completed_at": "2026-12-01T10:28:00Z",
+    }
+    advisory = {
+        "name": "advisory-macos-arm64 / macos-latest", "conclusion": "cancelled", "steps": [], "runner_name": "",
+        "created_at": "2026-12-01T10:01:00Z", "completed_at": "2026-12-01T10:46:00Z",
+    }
+    row = report.timing(RUN, [gate, advisory])
+    assert row["ready"] == 28
+    assert row["total"] == 60 and row["wait"] == 45 and row["unassigned"] == 1
+    # A run that did not pass at the first attempt has no comparable time.
+    assert report.timing(RUN, [{**gate, "conclusion": "failure"}])["ready"] is None
+
+
 def test_full_suites_on_an_older_python_identify_comprehensive_runs():
     names = ("Coverage (1/2)", "platform-windows / windows-2025 Python 3.13 PyQt6 latest (full 1/4)")
     jobs = [{"name": name, "conclusion": "skipped"} for name in names]
@@ -71,9 +87,10 @@ def test_report_excludes_superseded_runs_and_rejects_incomplete_data(monkeypatch
     monkeypatch.setattr(report, "fetch", pages.__getitem__)
     with pytest.raises(ValueError, match="Incomplete job list"):
         list(report.recent_runs(1))
-    pages["runs/101/attempts/1/jobs?per_page=100"]["jobs"].append(
-        {"name": "platform-linux", "conclusion": "skipped"}
-    )
+    pages["runs/101/attempts/1/jobs?per_page=100"]["jobs"].append({
+        "name": "Required checks", "conclusion": "success",
+        "created_at": "2026-12-01T10:24:00Z", "completed_at": "2026-12-01T10:25:00Z",
+    })
     monkeypatch.setattr(sys, "argv", ["report_ci_runs.py", "--limit", "1"])
     report.main()
-    assert "Routine median elapsed time (n=1)  60.0 min" in capsys.readouterr().out
+    assert "Routine median time to pass Required checks (n=1)  25.0 min" in capsys.readouterr().out

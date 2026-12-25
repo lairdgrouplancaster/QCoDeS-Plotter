@@ -21,13 +21,15 @@ python scripts/report_ci_runs.py --limit 10
 ```
 
 Each row represents one completed run, including failures and excluding
-cancelled runs. A PR can have several runs. **Total** includes retries.
+cancelled runs. A PR can have several runs. **Total** includes retries and
+advisory jobs. **Ready** is the time until **Required checks** passed, if that
+happened on the first attempt.
 **Queue** is the longest wait from job creation to its first step on the
 first attempt. It includes the wait before cancellation for jobs that
 never got a runner, counted under **Unassigned**. **Test** is the longest
 individual source test step on that attempt. The two maxima can come from
 different jobs running in parallel, so do not add them together.
-Compare the median elapsed times for each validation tier separately.
+Compare the median ready times for each validation tier separately.
 
 ## `render_icons.py`
 

@@ -16,19 +16,23 @@ TIERS = ("documentation", "routine", "intermediate", "comprehensive")
 CORE_JOBS = ("ci-plan", "lint", "application-artifacts")
 # Jobs that must succeed in every tier except documentation, which skips them.
 APPLICATION_JOBS = (
-    "native-linux", "native-windows", "static-analysis", "platform-windows",
-    "platform-macos-arm64", "platform-macos-intel",
+    "native-linux", "native-windows", "static-analysis", "platform-windows", "platform-macos-intel",
 )
-# Jobs that must succeed in both higher tiers and be skipped in the lower ones. The
-# macOS native builds are inline in the routine macOS check rows.
-HIGHER_TIER_JOBS = (
-    "native-macos-arm64", "native-macos-intel", "platform-linux", "coverage",
-    "coverage-report", "package",
-)
-SKIPPED_JOBS = {"documentation": (*APPLICATION_JOBS, *HIGHER_TIER_JOBS), "routine": HIGHER_TIER_JOBS}
+# Jobs that must succeed in both higher tiers and be skipped in the lower ones.
+HIGHER_TIER_JOBS = ("platform-linux", "coverage", "coverage-report", "package")
+# Lower tiers use one Mac job per architecture, which builds its own native wheel.
+COMPREHENSIVE_JOBS = ("native-macos-arm64", "native-macos-intel", "platform-macos-arm64")
+ALL_JOBS = (*CORE_JOBS, *APPLICATION_JOBS, *HIGHER_TIER_JOBS, *COMPREHENSIVE_JOBS)
+SKIPPED_JOBS = {
+    "documentation": (*APPLICATION_JOBS, *HIGHER_TIER_JOBS, *COMPREHENSIVE_JOBS),
+    "routine": (*HIGHER_TIER_JOBS, *COMPREHENSIVE_JOBS),
+    "intermediate": COMPREHENSIVE_JOBS,
+}
+# Depending on these would make every pull request wait for a scarce runner.
+ADVISORY_JOBS = ("advisory-macos-arm64",)
 
 
-def test_gate_depends_on_every_other_job():
+def test_gate_depends_on_every_job_that_is_not_advisory():
     path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
     if not path.is_file():
         pytest.skip("Hosted workflow is not included in sdists")
@@ -36,8 +40,10 @@ def test_gate_depends_on_every_other_job():
     jobs = set(re.findall(r"^  ([a-z0-9-]+):$", body, re.M))
     gate_job = body.split("  required-checks:\n", 1)[1]
     needs = set(re.search(r"needs: \[([^]]+)\]", gate_job)[1].split(", "))
-    assert needs == jobs - {"required-checks"} == {*CORE_JOBS, *APPLICATION_JOBS, *HIGHER_TIER_JOBS}
+    assert needs == jobs - {"required-checks", *ADVISORY_JOBS} == set(ALL_JOBS)
+    assert jobs.issuperset(ADVISORY_JOBS)
     assert all(f"needs.{name}.result" in gate_job for name in needs)
+    assert not any(name in gate_job for name in ADVISORY_JOBS)
 
 
 @pytest.fixture
@@ -55,7 +61,7 @@ def gate():
     def run(tier, overrides=None):
         results = {
             f"needs.{name}.result": "skipped" if name in SKIPPED_JOBS.get(tier, ()) else "success"
-            for name in (*CORE_JOBS, *APPLICATION_JOBS, *HIGHER_TIER_JOBS)
+            for name in ALL_JOBS
         }
         results["needs.ci-plan.outputs.tier"] = tier
         results.update(overrides or {})
@@ -83,7 +89,7 @@ def test_core_checks_cannot_be_skipped_or_fail_in_any_tier(gate, tier, job, resu
 
 
 @pytest.mark.parametrize("tier", TIERS)
-@pytest.mark.parametrize("job", (*APPLICATION_JOBS, *HIGHER_TIER_JOBS))
+@pytest.mark.parametrize("job", (*APPLICATION_JOBS, *HIGHER_TIER_JOBS, *COMPREHENSIVE_JOBS))
 @pytest.mark.parametrize("result", ["failure", "cancelled", ""])
 def test_optional_checks_never_hide_a_failure(gate, tier, job, result):
     assert gate(tier, {f"needs.{job}.result": result}).returncode != 0
@@ -92,6 +98,7 @@ def test_optional_checks_never_hide_a_failure(gate, tier, job, result):
 @pytest.mark.parametrize("tier,job", [
     *((tier, job) for tier in TIERS[1:] for job in APPLICATION_JOBS),
     *((tier, job) for tier in TIERS[2:] for job in HIGHER_TIER_JOBS),
+    *(("comprehensive", job) for job in COMPREHENSIVE_JOBS),
 ])
 def test_tiers_reject_an_unexpectedly_skipped_job(gate, tier, job):
     assert gate(tier, {f"needs.{job}.result": "skipped"}).returncode != 0
