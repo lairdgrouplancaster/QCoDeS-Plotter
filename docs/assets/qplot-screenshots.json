@@ -26,7 +26,7 @@
     "packages": {
       "PyQt6": "6.11.0",
       "PyQt6-Qt6": "6.11.2",
-      "PyQt6_sip": "13.13.0",
+      "PyQt6_sip": "13.13.2",
       "PyVISA": "1.16.2",
       "PyYAML": "6.0.5",
       "Pygments": "2.21.1",
@@ -105,7 +105,7 @@
       "widgetsnbextension": "4.0.16",
       "xarray": "2026.12.0"
     },
-    "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
     "python": "3.12.16",
     "qt": "6.11.2",
     "scale": 1,
@@ -113,8 +113,8 @@
     "theme": "light",
     "timezone": "UTC"
   },
-  "generated_at": "2026-12-25T11:06:37.215331+00:00",
-  "generation_id": "51774988892/1",
+  "generated_at": "2026-12-25T23:53:48.714482+00:00",
+  "generation_id": "51866965536/1",
   "images": {
     "qplot-color-scale-dialog.png": {
       "dimensions": [
@@ -157,9 +157,9 @@
       "native/src/qplot_native/__init__.py": "6f2195c1164fcdd8635e0b78d5b046afc5f5a436abe14bc15e497926ef2d7f52",
       "native/src/qplot_native/_trusted_vfs_native.c": "4f59c8650cd1c463ef60c69a640c40e921fda668dc6eeb6e0ae225248e0636a9",
       "native/src/qplot_native/_trusted_vfs_sqlite_abi.h": "0acb65e34f681f213a7b7fd0316aa7c65374c3eb2d6bc197a94612506be04eff",
-      "pyproject.toml": "7d9f64ae069db06be552af92938a991cb1b3457c4b03c41c5194503dee1b57ce",
+      "pyproject.toml": "31ec6fff24f7a23228040e0e927293176111ac7b21a3b0a4b5df9447e8cc8b47",
       "requirements/images.txt": "7233e1654712eba39d84383d7abff5f82861d0590a4e322773c938bf432b5ef0",
-      "requirements/screenshots.txt": "fc86685c76aae0e7ef675760804a769625ab3eb45fd78e72bd7ece16566aab1e",
+      "requirements/screenshots.txt": "e3bed31d82f551e77c4add43b34e07eec457c798b3f1362ce7aeebbc20abac6e",
       "scripts/capture_demo_screenshots.py": "b54752d4ae6ae42dff62962eee7aabfca7d9ac81000c1d893b1cd138ff8c2f4e",
       "scripts/screenshot_support.py": "e69700c1f0ac394ef5b5dde3323be393610009bab11fc149bf72a0047afb79d4",
       "src/qplot/__init__.py": "3e371a21339bc2b64609ad41740546027ad11d2a741b4026d769f3544b48ab26",
@@ -434,16 +434,16 @@
       "src/qplot/windows/plot2d.py": "4fc9c18f23d1447e43a33c3f5e01426964d4f8cc604ac5726a25f9b867fab8b7",
       "src/qplot/windows/plot3d.py": "c59a4bf90dfb8d5cc6fadebbd486d90c4c5e43bb3ccd1a3cefc56231439c1fe4"
     },
-    "sha256": "c66c4a1db487a679f31d0914efd66feeb4a99bdbfebbf8268d64000cfcba5e2f"
+    "sha256": "9dc8bcaa448ecc78d7bfd1717fe7159842fad50b1913e45edb4243f2081aa30e"
   },
   "schema": 1,
-  "source_commit": "041b339b70460f3a36b93853f203fc772cb5341e",
+  "source_commit": "0c8014675d3d090d765f7954f9295ca7dd5f770f",
   "source_dirty": false,
   "workflow_run": {
     "attempt": "1",
-    "id": "51774988892",
+    "id": "51866965536",
     "repository": "lairdgrouplancaster/QCoDeS-Plotter",
-    "url": "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/51774988892",
+    "url": "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/51866965536",
     "workflow": "Prepare release documentation"
   }
 }
