@@ -756,34 +756,6 @@ class RunListTooltipTestCase(unittest.TestCase):
             "12,245.6 s",
         )
 
-    def test_setpoints_delegate_uses_normal_text_color_for_selection(self):
-        old_isfile = getattr(treeWidgets, "isfile", None)
-        treeWidgets.isfile = lambda _: False
-
-        try:
-            run_list = treeWidgets.RunList()
-            delegate = run_list.itemDelegateForColumn(run_list.cols.index("Setpoints"))
-            option = qtw.QStyleOptionViewItem()
-            option.widget = run_list
-            option.state = (
-                qtw.QStyle.StateFlag.State_Selected | qtw.QStyle.StateFlag.State_Enabled
-            )
-
-            self.assertEqual(
-                delegate._text_color(option),
-                option.palette.color(QtGui.QPalette.ColorRole.Text),
-            )
-
-            option.state |= (
-                qtw.QStyle.StateFlag.State_Active | qtw.QStyle.StateFlag.State_HasFocus
-            )
-            self.assertEqual(
-                delegate._text_color(option),
-                option.palette.color(QtGui.QPalette.ColorRole.Text),
-            )
-        finally:
-            treeWidgets.isfile = old_isfile
-
     def test_setpoints_delegate_left_aligns_shape_text(self):
         old_isfile = getattr(treeWidgets, "isfile", None)
         treeWidgets.isfile = lambda _: False

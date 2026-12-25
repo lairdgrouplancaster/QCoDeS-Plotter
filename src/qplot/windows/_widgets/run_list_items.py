@@ -3,6 +3,7 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.dimensions import MAX_VIEWER_DIMENSIONS
 
+from ._item_text_colour import item_text_colour
 from ._run_formatting import (
     one_dimensional_duplicate_point_count,
     preview_tooltip_text,
@@ -403,7 +404,7 @@ class EqualsAlignedDelegate(RunMetadataDelegate):
         if right is None and max_right_width <= 0:
             painter.save()
             painter.setFont(opt.font)
-            painter.setPen(self._text_color(opt))
+            painter.setPen(item_text_colour(opt))
             painter.drawText(
                 text_rect,
                 QtCore.Qt.AlignmentFlag.AlignRight
@@ -439,7 +440,7 @@ class EqualsAlignedDelegate(RunMetadataDelegate):
 
         painter.save()
         painter.setFont(opt.font)
-        painter.setPen(self._text_color(opt))
+        painter.setPen(item_text_colour(opt))
         painter.drawText(
             left_rect,
             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter,
@@ -506,10 +507,6 @@ class EqualsAlignedDelegate(RunMetadataDelegate):
             max_width = max(max_width, metrics.horizontalAdvance(right))
         self._right_width_cache[column] = max_width
         return max_width
-
-
-    def _text_color(self, option):
-        return option.palette.color(QtGui.QPalette.ColorRole.Text)
 
 
 class SortableTreeWidgetItem(qtw.QTreeWidgetItem):

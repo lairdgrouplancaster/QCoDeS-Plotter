@@ -31,6 +31,7 @@ from .._small_dialogs import (
     equal_button_widths,
     resize_dialog,
 )
+from ._item_text_colour import item_text_colour
 
 COPY_SELECTION_SHORTCUTS = command_spec("copy.selection").resolved_shortcuts()
 COPY_CELL_SHORTCUTS = command_spec("copy.cell").resolved_shortcuts()
@@ -129,12 +130,7 @@ class WrappedValueDelegate(qtw.QStyledItemDelegate):
         )
         painter.save()
         painter.setFont(opt.font)
-        role = (
-            QtGui.QPalette.ColorRole.HighlightedText
-            if opt.state & qtw.QStyle.StateFlag.State_Selected
-            else QtGui.QPalette.ColorRole.Text
-        )
-        painter.setPen(opt.palette.color(role))
+        painter.setPen(item_text_colour(opt))
         painter.drawText(text_rect, self.WRAP_FLAGS, text)
         painter.restore()
 
@@ -299,6 +295,7 @@ class infoTree(qtw.QTreeWidget):
         self._snapshot_session_token = ""
         self._snapshot_root_handle: TrustedSnapshotContainerHandle | None = None
         self._snapshot_pending_requests: list[SnapshotTreePageRequest] = []
+        self._hovered_row = QtCore.QPersistentModelIndex()
         self.setHeaderLabels(["Key", "Value"])
         self.setColumnCount(2)
         self.setWordWrap(True)
@@ -336,6 +333,15 @@ class infoTree(qtw.QTreeWidget):
             ]
         )
 
+    def viewportEvent(self, event: QtCore.QEvent | None) -> bool:
+        """Remember the row under the pointer, which Qt does not pass to drawBranches."""
+        if isinstance(event, QtGui.QHoverEvent):
+            index = QtCore.QModelIndex()
+            if event.type() != QtCore.QEvent.Type.HoverLeave:
+                index = self.indexAt(event.position().toPoint()).siblingAtColumn(0)
+            self._hovered_row = QtCore.QPersistentModelIndex(index)
+        return super().viewportEvent(event)
+
     def drawBranches(self, painter: QtGui.QPainter | None, rect: QtCore.QRect,
                      index: QtCore.QModelIndex) -> None:
         """Keep disclosure arrows visible even when the theme hides native branches."""
@@ -359,14 +365,16 @@ class infoTree(qtw.QTreeWidget):
             points = [(-4, -2), (4, -2), (0, 3)]
         else:
             points = [(-2, -4), (-2, 4), (3, 0)]
-        role = (
-            QtGui.QPalette.ColorRole.HighlightedText
-            if item.isSelected() else QtGui.QPalette.ColorRole.Text
-        )
+        option = qtw.QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        if item.isSelected():
+            option.state |= qtw.QStyle.StateFlag.State_Selected
+        if self._hovered_row == index.siblingAtColumn(0):
+            option.state |= qtw.QStyle.StateFlag.State_MouseOver
         painter.save()
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
-        painter.setBrush(self.palette().color(role))
+        painter.setBrush(item_text_colour(option))
         painter.drawPolygon(QtGui.QPolygonF([
             center + QtCore.QPointF(x, y) for x, y in points
         ]))
