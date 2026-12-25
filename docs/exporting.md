@@ -50,7 +50,8 @@ when its export began.
 
 Line plots export every loaded point, whatever the zoom. Heatmaps export the grid
 that is loaded at the time. For a [large heatmap](heatmaps.md#large-heatmaps),
-this can be averaged, and can cover only the region you have zoomed in to.
+this can be averaged, and can cover only the region around the part you have
+zoomed in to.
 
 **Descriptive headers** puts the run number, quantity and unit in each column
 heading. Clear it for short names.
@@ -60,7 +61,9 @@ share one. Sharing works only if all the X values match.
 
 !!! note
     A plot export contains what is in the plot, not the latest data in the
-    database. Wait for the plot to finish loading before you export.
+    database. Wait for the plot to finish loading before you export. If the plot
+    has a warning that its source stopped updating, press **F5** and check that the
+    warning has gone. The exported file does not include the warning.
 
 ## Export a figure
 

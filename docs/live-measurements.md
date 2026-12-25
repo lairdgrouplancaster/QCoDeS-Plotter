@@ -48,6 +48,21 @@ If a warning says that a source has stopped updating, the plot still shows the
 last good data. Press **F5** to try again, and check that the warning has gone
 before treating the plot as up to date.
 
+## When a measurement finishes
+
+qPlot checks the final size of the run and loads anything it has not yet shown.
+Wait for this last update, and for any warning to clear, before you export.
+
+## Leaving qPlot open for a long time
+
+The refresh interval sets how often qPlot looks for new data, not how quickly it
+can draw it. With many plots open, it can fall several seconds behind.
+
+In long tests with repeated plotting and exporting, qPlot's memory use sometimes
+kept growing. If you leave a measurement running unattended, run it in a separate
+program that does not depend on qPlot, and check how much memory qPlot is using
+from time to time.
+
 ## Will qPlot disturb my experiment?
 
 It is designed not to. qPlot only reads the measurement files, in short steps,

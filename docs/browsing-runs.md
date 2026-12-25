@@ -33,7 +33,8 @@ qPlot remembers your choice of columns and their widths.
 ### Thumbnails
 
 Use thumbnails to recognise a run, not to judge its data. They show a sample of
-the points, so a narrow peak can be missing and fine stripes can look wrong.
+the points, so a narrow peak or gap can be missing and fine stripes can look
+wrong.
 Grey areas in a heatmap thumbnail have no data. A ℂ badge marks
 [complex data](complex-data.md), and a **3D** or **4D** tile stands in for a
 measurement that is too large to preview.

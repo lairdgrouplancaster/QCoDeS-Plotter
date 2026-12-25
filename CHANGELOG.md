@@ -4,68 +4,11 @@ All notable user-facing changes are recorded here.
 
 ## Unreleased
 
-**Your settings will be reset to defaults once** when you first start this
-version, and qPlot shows a warning when this happens. Your previous settings
-file is kept as `config.invalid.json` in the `.qplot` folder in your home
-directory (or `config.invalid.1.json` and so on, if an earlier backup is
-already there). Re-enter any preferences you had changed, using the backup as
-a reference.
-
 ### Changed
 
 - Rewrite the user documentation, now published at
   [qplot.readthedocs.io](https://qplot.readthedocs.io/). The single-page user
   guide is split into a tutorial, task pages and a reference.
-- Remove the unused `runtime_settings.max_heatmap_grid_side` setting. It
-  already had no effect: the total cell budget, **Maximum heatmap grid
-  cells**, alone sets the size of an aggregated heatmap grid.
-- Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
-  file, matching the limit already enforced by Preferences and when plotting.
-- Heatmap thumbnails and previews no longer fill gaps by interpolation. Missing,
-  infinite and not-yet-measured cells now always appear in the neutral grey
-  used by live-session thumbnails, so an interrupted run no longer looks
-  complete once it passes 75 %. Scattered or read-back setpoints can look
-  speckled where no measurement falls in a cell.
-- Draw non-uniform heatmap axes, such as log-spaced sweeps, at their physical
-  widths, as in the plot. This applies to snapshot fallback and plot-derived
-  thumbnails and previews once an axis has reached its planned extent, and to
-  live-session thumbnails when every sampled row or column has a coordinate.
-  An axis that is still being swept is drawn in index order.
-- Snapshot fallback thumbnails of larger runs keep each setpoint in its own
-  cell, rather than binning nearby setpoints together, when an axis's distinct
-  values fit in the preview grid.
-- Use the same viridis colours in every heatmap thumbnail and preview. Snapshot
-  fallback and plot-derived thumbnails change colour slightly.
-- Bin clearly separated read-back coordinates using the run's planned heatmap
-  shape, including for log-spaced and incomplete sweeps. qPlot checks for
-  collisions before applying the usual display limits. The resolution report
-  identifies binning, and plot CSV export explains when it uses bin centres.
-  Small snapshot fallback previews use the same checks.
-- Use the planned heatmap shape for large snapshot thumbnails and previews
-  when read-back values jitter around distinct setpoints. This removes false
-  gaps while keeping missing measurements visible.
-
-### Fixed
-
-- Draw an interrupted heatmap whose slow (or fast) sweep runs downwards at the
-  correct end of its planned extent in snapshot fallback thumbnails and
-  previews. When a sweep's direction cannot yet be determined, the preview
-  shows only the acquired extent on that axis.
-- Keep the selected run selected when qPlot discards a cached copy of its data
-  because the database's SQLite sidecar files changed, for example when a
-  writer starts a transaction. **Plot** and **Export CSV…** no longer ask for a
-  Run ID while the run is still shown in the Run field and the run table.
-- Stop repeated **Database Load Failed** dialogs when you plot an open run
-  again or add it to another plot after the database's SQLite sidecar files
-  change. This can happen when a writer starts a transaction. As with
-  **Refresh**, qPlot closes all plots from that database and reloads it.
-  You can plot the run again once the reload finishes.
-- If a plot cannot start, qPlot shows **Plot could not start** once and waits
-  for you to retry. Use **Refresh plot** or **Refresh runs and live plots**.
-  A plot also warns you if a hidden source stops updating.
-- If qPlot cannot draw a plot, it shows **Plot display failed** once and
-  stops reloading, even while the measurement is running. Use **Refresh plot**
-  to retry.
 
 ## 1.7.0
 
@@ -83,6 +26,48 @@ wheel on supported platforms.
 **If you process plot CSVs in a script**, check the column headings. They
 now include run numbers, quantities and units by default. Clear
 **Descriptive headers** in the export dialog to keep the previous headings.
+
+**Check your preferences after upgrading.** qPlot keeps compatible settings.
+If a file contains removed settings or fails validation, qPlot backs it up
+as `~/.qplot/config.invalid.json` or a numbered copy and restores the current
+defaults. If the backup fails, qPlot starts with defaults in memory and shows
+a warning. See [settings recovery](docs/configuration.md). This affects
+preferences only.
+
+### Measurement corrections
+
+- FFT now checks individual sample intervals and accumulated timing drift.
+  It labels linearly resampled spectra in the plot and transformed CSV, and
+  rejects intervals that suggest missing or clustered samples. Check suspect
+  peaks against the recorded timestamps, especially near the Nyquist frequency.
+- **Average** matches visible traces at the same physical coordinates. It
+  also aligns an exactly reversed sweep if its coordinates are strictly
+  monotonic. Hidden or transparent traces no longer affect the curve.
+  The source strip identifies contributors. Plot CSV keeps the selected traces
+  in their original sweep orders.
+- Lines and cuts preserve recorded gaps. Reduced heatmaps respect the
+  measured extent and physical cell boundaries. Each finite grid cell
+  contributes equally to a reduced preview pixel, even when different
+  rows have missing values.
+- Cursor readings, units and cut markers stay with their source data.
+  Incompatible axis links pause. New navigation takes precedence over a pending
+  layout change, including on secondary axes.
+- A zoomed heatmap checks the final extent when a live scan ends.
+  Wait for updates to finish and clear any source warning before exporting.
+  A plot can still show the last successful reading while an update has failed.
+
+### Performance
+
+- qPlot reduces the work needed to draw large previews, align repeated
+  traces and resample long sweeps for FFT.
+- On Windows x64 with CPython 3.14, the median time to first display fell
+  from 76 to 23 seconds in two fresh launches per build. We compared a
+  completed synthetic 1,500 × 1,500 scan before and after the two reader
+  optimisations. Of 500 × 500 display cells, only 2,951 needed exact sums.
+  qPlot can now request just those readings in a second pass and check
+  common message sizes faster.
+  Results depend on the data and machine. A grid with many mixed-sign cells
+  can still require every reading again.
 
 ### Added
 
@@ -110,6 +95,33 @@ now include run numbers, quantities and units by default. Clear
 
 ### Changed
 
+- Remove the unused `runtime_settings.max_heatmap_grid_side` setting. It
+  already had no effect: the total cell budget, **Maximum heatmap grid
+  cells**, alone sets the size of an aggregated heatmap grid.
+- Limit `runtime_settings.max_heatmap_grid_cells` to 2,000,000 in the settings
+  file, matching the limit already enforced by Preferences and when plotting.
+- Heatmap thumbnails and previews no longer interpolate across gaps.
+  Pixels with no finite contribution appear grey, including the unmeasured
+  end of an interrupted sweep when its extent and direction are known.
+  Sampling and reduction can still hide narrow peaks or gaps.
+- Draw non-uniform heatmap axes, such as log-spaced sweeps, at their physical
+  widths, as in the plot. This applies to snapshot fallback and plot-derived
+  thumbnails and previews once an axis has reached its planned extent, and to
+  live-session thumbnails when every sampled row or column has a coordinate.
+  An axis that is still being swept is drawn in index order.
+- Snapshot fallback thumbnails of larger runs keep each setpoint in its own
+  cell, rather than binning nearby setpoints together, when an axis's distinct
+  values fit in the preview grid.
+- Use the same viridis colours in every heatmap thumbnail and preview. Snapshot
+  fallback and plot-derived thumbnails change colour slightly.
+- Bin clearly separated read-back coordinates using the run's planned heatmap
+  shape, including for log-spaced and incomplete sweeps. qPlot checks for
+  collisions before applying the usual display limits. The resolution report
+  identifies binning, and plot CSV export explains when it uses bin centres.
+  Small snapshot fallback previews use the same checks.
+- Use the planned heatmap shape for large snapshot thumbnails and previews
+  when read-back values jitter around distinct setpoints. This removes false
+  gaps while keeping missing measurements visible.
 - Keep cuts from zoomed heatmaps within the loaded region. Identify zoomed,
   binned and sampled cuts in the title and individual cut exports.
 - Open complex measurements faster by reading small complex values together
@@ -135,6 +147,25 @@ now include run numbers, quantities and units by default. Clear
 
 ### Fixed
 
+- Draw an interrupted heatmap whose slow (or fast) sweep runs downwards at the
+  correct end of its planned extent in snapshot fallback thumbnails and
+  previews. When a sweep's direction cannot yet be determined, the preview
+  shows only the acquired extent on that axis.
+- Keep the selected run selected when qPlot discards a cached copy of its data
+  because the database's SQLite sidecar files changed, for example when a
+  writer starts a transaction. **Plot** and **Export CSV…** no longer ask for a
+  Run ID while the run is still shown in the Run field and the run table.
+- Stop repeated **Database Load Failed** dialogs when you plot an open run
+  again or add it to another plot after the database's SQLite sidecar files
+  change. This can happen when a writer starts a transaction. As with
+  **Refresh**, qPlot closes all plots from that database and reloads it.
+  You can plot the run again once the reload finishes.
+- If a plot cannot start, qPlot shows **Plot could not start** once and waits
+  for you to retry. Use **Refresh plot** or **Refresh runs and live plots**.
+  A plot also warns you if a hidden source stops updating.
+- If qPlot cannot draw a plot, it shows **Plot display failed** once and
+  stops reloading, even while the measurement is running. Use **Refresh plot**
+  to retry.
 - Prioritise the selected run when checking large scans. Keep pending counts
   and sizes legible when hovering over a selected row.
 - Verify completed 2D spectra acquired in equal, non-overlapping bands and

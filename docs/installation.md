@@ -82,6 +82,10 @@ python -m pip install --upgrade --only-binary=:all: qplotter
 A new version occasionally resets your settings to their defaults. When this
 happens, qPlot tells you and [keeps a copy of the old file](configuration.md#if-the-settings-file-cannot-be-used).
 
+The [changelog](../CHANGELOG.md) lists what is different in each version. Check
+it before you upgrade if you use a script to read CSV files exported from plots,
+because the column headings can change.
+
 ### Replace a very old installation
 
 Early releases were installed under the name `qplot` instead of `qplotter`. The

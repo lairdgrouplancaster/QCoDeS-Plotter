@@ -92,6 +92,10 @@ was made. Each cell is usually the average of several neighbouring positions, so
 resolution. To work with every reading, [export the raw
 data](exporting.md#export-raw-measurements-as-csv).
 
+A very large scan can take tens of seconds to appear, even after the measurement
+has finished. It takes longest where positive and negative readings nearly
+cancel, because qPlot may have to read the data twice to average them accurately.
+
 ### Show more detail at once
 
 Two settings in **Preferences → Performance** control this. Raising either makes

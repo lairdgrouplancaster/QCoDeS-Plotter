@@ -153,6 +153,12 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _text_sizes(value: str, description: str, maximum: int) -> tuple[int, int]:
     """Return UTF-8 and canonical JSON-string sizes without allocating either."""
 
+    # Tags, hexadecimal reals and base64 payloads are printable ASCII.
+    # Each character then takes one byte, plus escapes for quotes and
+    # backslashes. Control characters require the general calculation.
+    if type(value) is str and len(value) <= maximum and value.isascii() and value.isprintable():
+        return len(value), 2 + len(value) + value.count('"') + value.count("\\")
+
     utf8_size = 0
     json_size = 2  # Opening and closing quotes.
     for character in value:
