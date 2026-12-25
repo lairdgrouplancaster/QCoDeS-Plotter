@@ -11,6 +11,7 @@ pytestmark = pytest.mark.pure
 HIGHER_TIERS = (
     "if: needs.ci-plan.outputs.tier == 'intermediate' || needs.ci-plan.outputs.tier == 'comprehensive'"
 )
+COMPREHENSIVE = "if: needs.ci-plan.outputs.tier == 'comprehensive'"
 
 
 @pytest.fixture
@@ -59,13 +60,11 @@ def test_each_platform_waits_only_for_its_own_native_build(workflow, name, platf
     workflows, _ = workflow
     native = job(workflows['ci'], f'native-{name}')
     assert 'uses: ./.github/workflows/ci-native.yml' in native
-    if name.startswith('macos'):
-        # Routine runs build the macOS native wheel inside the one macOS check row.
-        assert 'needs: [ci-plan]' in native
-        assert HIGHER_TIERS in native
-    else:
-        assert 'needs:' not in native
-        assert '\n    if:' not in native
+    assert 'needs: [ci-plan]' in native
+    # Lower tiers build the macOS native wheel inside the one macOS check row.
+    # Documentation runs skip every build, and with it each job that needs one.
+    condition = COMPREHENSIVE if name.startswith('macos') else "if: needs.ci-plan.outputs.tier != 'documentation'"
+    assert f'\n    {condition}\n' in native
     assert f'artifact-name: qplotter-native-{platform}' in native
     assert 'reuse-native: ${{ inputs.reuse-native || false }}' in native
     consumer = job(workflows['ci'], f'platform-{name}')
@@ -84,16 +83,35 @@ def test_each_platform_waits_only_for_its_own_native_build(workflow, name, platf
     assert 'reuse-native: ${{ inputs.reuse-native || false }}' in consumer
     if name == 'linux':
         assert HIGHER_TIERS in consumer
-    elif name.startswith('macos'):
+    elif name == 'macos-arm64':
+        assert f'\n    {COMPREHENSIVE}\n' in consumer
+    elif name == 'macos-intel':
         condition = consumer.split('\n    if: >-\n', 1)[1].split('\n    uses:', 1)[0]
         assert '!cancelled()' in condition
         assert "needs.ci-plan.result == 'success'" in condition
         assert "needs.application-artifacts.result == 'success'" in condition
         assert f"needs.native-{name}.result == 'success'" in condition
         assert "needs.ci-plan.outputs.tier == 'routine'" in condition
+        assert "needs.ci-plan.outputs.tier == 'intermediate'" in condition
         assert f"needs.native-{name}.result == 'skipped'" in condition
     else:
         assert '\n    if:' not in consumer
+
+
+def test_advisory_apple_silicon_job_runs_the_planned_checks_without_a_second_runner(workflow):
+    workflows, _ = workflow
+    required = job(workflows['ci'], 'platform-macos-arm64')
+    advisory = job(workflows['ci'], 'advisory-macos-arm64')
+    # Its single row builds the native wheel, so it must not wait for a native job.
+    assert 'needs: [ci-plan, application-artifacts]\n' in advisory
+    condition = advisory.split('\n    if: >-\n', 1)[1].split('\n    uses:', 1)[0]
+    assert condition.split() == (
+        "github.event_name != 'push' && (needs.ci-plan.outputs.tier == 'routine'"
+        " || needs.ci-plan.outputs.tier == 'intermediate')"
+    ).split()
+    # Exactly the same reusable workflow and inputs as the required job.
+    calls = [text.split('    uses:', 1)[1].split('\n\n', 1)[0].strip() for text in (required, advisory)]
+    assert calls[0] == calls[1] and "['macos-arm64'].checks" in calls[0]
 
 
 def test_linux_only_jobs_do_not_wait_for_desktop_builds(workflow):
@@ -221,12 +239,14 @@ def test_every_selected_platform_runs_installed_smoke_and_higher_tiers_cover_all
     assert {entry['platform'] for entry in entries} == separate
     assert all(entry['python-version'] in supported for entry in entries)
     selected = {(entry['platform'], entry['python-version']) for entry in entries} | folded
-    platforms = separate | {'macos-arm64', 'macos-intel'}
-    if tier != 'routine':
-        assert selected == {(platform, version) for platform in platforms for version in supported}
-    else:
-        assert selected == {('windows-x64', '3.14'), ('macos-arm64', '3.14'), ('macos-intel', '3.12')}
-    assert len(entries) + len(folded) == len(platforms) * (1 if tier == 'routine' else len(supported))
+    macs = {'macos-arm64', 'macos-intel'}
+    every_version = {'routine': set(), 'intermediate': separate, 'comprehensive': separate | macs}[tier]
+    newest_only = {('windows-x64', '3.14')} if tier == 'routine' else set()
+    one_mac_each = set() if tier == 'comprehensive' else {('macos-arm64', '3.14'), ('macos-intel', '3.12')}
+    assert selected == newest_only | one_mac_each | {
+        (platform, version) for platform in every_version for version in supported
+    }
+    assert len(entries) + len(folded) == len(selected)
     for entry in entries:
         assert entry['native-artifact'] == f"qplotter-native-{entry['platform']}"
     assert 'python-version: ${{ matrix.python-version }}' in wheels
@@ -264,12 +284,11 @@ def test_application_matrices_drop_311_but_keep_native_abi_build(workflow, tier)
     versions = {'3.12', '3.13', '3.14'}
     assert {entry['os'] for entry in entries} == platforms
     assert {entry['python-version'] for entry in entries} == versions
-    if tier != 'routine':
-        assert {(entry['os'], entry['python-version']) for entry in entries} == {
-            (platform, version) for platform in platforms for version in versions
-        }
+    every_version = {'routine': {'windows-2025'}, 'intermediate': {'windows-2025', 'ubuntu-latest'}}
+    for platform in every_version.get(tier, platforms):
+        assert {entry['python-version'] for entry in entries if entry['os'] == platform} == versions
     # Python 3.11 only hosts the stable-ABI native build: the native job and the
-    # identical inline build in routine macOS check rows.
+    # identical inline build in single macOS check rows.
     assert workflows['native'].count('python-version: "3.11"') == 1
     inline = workflows['platform'].split('- name: Set up Python 3.11 for the native build\n', 1)[1]
     assert inline.startswith('        if: matrix.native-build\n')

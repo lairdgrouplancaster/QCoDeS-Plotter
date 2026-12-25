@@ -1,184 +1,151 @@
-# Configuration
+# Settings
 
-QCoDeS-Plotter stores user settings in:
+## Change settings in qPlot
 
-```text
-~/.qplot/config.json
-```
+Choose **Settings → Preferences** on Windows, or **qPlot → Preferences** on
+macOS. You can also press **Ctrl+,** (**Cmd+,** on macOS).
 
-The schema and defaults live in
-`src/qplot/configuration/config_schema.json`. Treat that file as the source of
-truth for valid keys, value types, defaults, and validation limits.
+| Page | What you can change |
+| --- | --- |
+| **Application** | Theme, thumbnail size, refresh interval, confirmations and update checks |
+| **Plots** | Text size, axes, cursor precision, complex data, and the appearance of new traces and heatmaps |
+| **Files & export** | Default database folder, cloud download timeout, CSV filenames and copied image quality |
+| **Performance** | Heatmap resolution, worker threads and how long unused data is kept in memory |
 
-## Common Commands
+**Apply** saves your changes on all four pages and leaves the window open.
+**Reset this page** puts the defaults back, but does not save them until you
+select **Apply** or **OK**.
 
-Show available config commands:
+To reset everything, choose **Settings → Advanced → Reset all settings**. This
+also closes the database and its plots, and cancels unfinished exports.
 
-```console
-qplot-cfg -info
-```
+## Change settings from a terminal
 
-Show the installed qPlot version:
+Close qPlot first, then use `qplot-cfg` with qPlot's environment activated:
 
-```console
-qplot-cfg -version
-```
+| Command | Effect |
+| --- | --- |
+| `qplot-cfg -dump` | Shows all the settings and where they are saved |
+| `qplot-cfg -find user_preference.theme` | Shows one setting |
+| `qplot-cfg -set_value user_preference.theme dark` | Changes one setting |
+| `qplot-cfg -reset` | Resets all the settings |
+| `qplot-cfg -version` | Shows the qPlot version |
+| `qplot-cfg -info` | Lists the commands |
 
-Print the current config:
+Put quotation marks around a value that contains spaces.
 
-```console
-qplot-cfg -dump
-```
+## The settings file
 
-Find a value:
+Settings are saved in `config.json`, in the `.qplot` folder in your home folder.
+A `config.json.lock` file beside it is normal.
 
-```console
-qplot-cfg -find user_preference.theme
-```
+If you have several qPlot windows open from separate launches, each keeps the
+settings it started with. Restart qPlot to see changes made in another.
 
-Update a value:
+### If the settings file cannot be used
 
-```console
-qplot-cfg -set_value user_preference.theme dark
-```
+A settings file can be damaged, or can come from a version of qPlot with
+different settings. qPlot then renames it to `config.invalid.json`, starts again
+with the defaults and tells you. It does not convert old settings, but you can
+open the old file in a text editor and use it as a reference. If there is already
+a file with that name, qPlot adds a number.
 
-Use quotes around terminal values that contain spaces:
+If qPlot cannot read the file at all, it leaves it alone and uses the defaults
+until you restart. Check that you have permission to open the file and its
+folder.
 
-```console
-qplot-cfg -set_value file.default_load_path "C:\Users\<user>\Desktop"
-```
+## All settings
 
-Reset all settings to schema defaults:
+Most of these are in **Preferences**. qPlot maintains some of them itself, such
+as the recent files and column widths.
 
-```console
-qplot-cfg -reset
-```
+### Windows and run table
 
-Common settings can also be edited in the application with
-`Settings -> Preferences…`. On macOS this appears as
-`qPlot -> Preferences…`.
+| Setting | Purpose | Default | Allowed values |
+| --- | --- | --- | --- |
+| `GUI.plot_frame_fraction` | Size of new plot windows. At `0.5` or more, each fills its space in the window grid. Smaller values leave a gap. | `0.47` | above 0 and below 1 |
+| `GUI.main_frame_size` | Width and height of the main window when qPlot starts. | `[900, 700]` | exactly 2 items, each 1 to 16,777,215 |
+| `GUI.preview_size` | Thumbnail size, in pixels. | `200` | whole number, 50 to 1000 |
+| `GUI.run_table_column_widths` | Column widths in the run table. If empty, qPlot chooses them. | `[]` | empty or exactly 12 items, each 32 to 16,777,215 |
+| `GUI.run_table_visible_columns` | Columns shown in the run table. | `["run_id", "measurements", "setpoints", "started", "status", "duration", "size"]` | unique run-table column IDs |
 
-**Application** contains interface, live refresh, confirmation and update settings.
-**Plots** contains settings for open plots and defaults for new windows, traces
-and heatmaps. **Files & export** controls opening and export options.
-**Performance** controls worker threads, heatmap limits and dataset retention.
-**Apply** saves pending edits across all four pages. If saving fails, **Retry**
-uses the same draft. **Reset this page** stages defaults for the current page.
-The main window's **Settings → Advanced → Reset All Settings…** restores all
-settings, closes the current database and plots, and cancels their unfinished exports.
+The column widths are in the order ID, Experiment, Sample, Measurements,
+Setpoints, Name, Started, Completed, Status, Duration, Size and GUID.
 
-Python code can use the public `config` object directly:
+### Files
+
+| Setting | Purpose | Default | Allowed values |
+| --- | --- | --- | --- |
+| `file.default_load_path` | Folder first shown when you load a database. If blank, the usual one for your computer. | `""` | any string |
+| `file.last_testdata_csv_directory` | Folder last used for test-data CSV files. Kept up to date by qPlot. | `""` | any string |
+| `file.recent_file_paths` | Recently opened databases, newest first. Kept up to date by qPlot. | `[]` | at most 10 unique strings |
+
+### Appearance and behaviour
+
+| Setting | Purpose | Default | Allowed values |
+| --- | --- | --- | --- |
+| `user_preference.csv_filename_format` | Suggested CSV filenames. `current` uses the run ID and measurement, and `qcodes` uses the run ID and GUID. | `"current"` | `current` or `qcodes` |
+| `user_preference.show_source_annotation` | Show the database and run details above plots and in exported figures. | `true` | `true` or `false` |
+| `user_preference.cursor_significant_figures` | Significant figures in the cursor coordinates. | `6` | whole number, 1 to 17 |
+| `user_preference.complex_1d` | How complex line plots are first shown. | `"imag_vs_real"` | `magnitude`, `phase`, `real`, `imag`, `imag_vs_real` |
+| `user_preference.complex_nd` | How complex heatmaps and 3D measurements are first shown. | `"magnitude"` | `magnitude`, `phase`, `real`, `imag` |
+| `user_preference.font_size` | Size of the axis labels, tick numbers and colour scales in plots, in points. | `10` | whole number, 6 to 36 |
+| `user_preference.plot_tile_rows` | Rows in the grid used to arrange plot windows. | `2` | whole number, 1 to 10 |
+| `user_preference.plot_tile_columns` | Columns in that grid. | `3` | whole number, 1 to 10 |
+| `user_preference.colorbar_width` | Width of the colour bar, in pixels. | `15` | whole number, 1 to 500 |
+| `user_preference.axis_tick_width` | Line width of the axes and tick marks. | `2` | 0.5 to 10 |
+| `user_preference.axis_major_tick_count` | Approximate number of labelled ticks on each axis. | `3` | whole number, 2 to 10 |
+| `user_preference.confirm_incompatible_axes` | Warn before adding data whose axes have different names or units. | `true` | `true` or `false` |
+| `user_preference.theme` | Appearance of the program. | `"light"` | `light`, `dark`, or `pyqt` |
+| `user_preference.bar_colour` | Colour map for new heatmaps. | `"viridis"` | any string |
+| `user_preference.trace_colour` | Colour of new traces. | `"#1f77b4"` | `#RRGGBB` hex colour |
+| `user_preference.trace_line_width` | Line width of new traces, in pixels. | `2` | 0.5 to 15 |
+| `user_preference.trace_line_style` | Line style of new traces. | `"Solid"` | `Solid`, `Dash`, `Dot`, or `Dash Dot` |
+| `user_preference.bar_colour_excluded` | Colour maps to leave out of the list, by exact name. | `[]` | any strings |
+| `user_preference.bar_colour_excluded_prefixes` | Colour maps to leave out of the list, by the start of the name. | `[]` | any strings |
+| `user_preference.confirm_close` | Ask before quitting qPlot. | `false` | `true` or `false` |
+| `user_preference.confirm_close_all` | Ask before closing all plots. | `true` | `true` or `false` |
+| `user_preference.auto_plot` | Open new runs automatically as they appear. | `false` | `true` or `false` |
+| `user_preference.copy_plot_image_resolution` | Quality of plots copied as pictures. | `"screen"` | `screen`, `dpi_300`, or `svg` |
+| `user_preference.default_refresh_rate` | Time between automatic refreshes, in seconds. `0` turns them off. | `1` | 0 to 10,000 |
+
+### Performance
+
+| Setting | Purpose | Default | Allowed values |
+| --- | --- | --- | --- |
+| `runtime_settings.max_threads` | Number of tasks that can load and process data at once. | `4` | whole number, 1 to 999 |
+| `runtime_settings.max_full_heatmap_points` | Heatmaps with more points than this are loaded at reduced resolution. | `2000000` | whole number, 1 to 2,000,000,000 |
+| `runtime_settings.max_heatmap_grid_cells` | Number of cells in a heatmap loaded at reduced resolution. | `250000` | whole number, 1 to 2,000,000 |
+| `runtime_settings.del_grace_period` | Time to keep data in memory after its plot is closed, in seconds. | `10` | 0 to 300 |
+| `runtime_settings.cloud_sync_timeout` | Time to wait for a cloud file to download, in seconds. | `120` | 1 to 3600 |
+
+### Updates
+
+| Setting | Purpose | Default | Allowed values |
+| --- | --- | --- | --- |
+| `updates.check_on_launch` | Check for a new version when qPlot starts, at most once a day. | `true` | `true` or `false` |
+| `updates.include_prereleases` | Include pre-release versions in the check. | `false` | `true` or `false` |
+| `updates.last_check` | When qPlot last checked, as a Unix timestamp. Kept up to date by qPlot. | `0` | 0 to 253,402,300,799 |
+
+## Use settings from Python
 
 ```python
 from qplot import config
 
-cfg = config()
-cfg.update("user_preference.theme", "dark")
-cfg.dump()
+settings = config()
+settings.update("user_preference.theme", "dark")
+settings.dump()
 ```
 
-## Config Behaviour
+## Adding config keys
 
-On startup, QCoDeS-Plotter creates `~/.qplot/config.json` if it does not exist.
-Existing config files are validated against `config_schema.json`.
+This section is for developers. To add or change a key:
 
-Every section and setting declared by the current schema is required, and extra
-sections or settings are rejected. QCoDeS-Plotter does not migrate older or
-incomplete settings files to the current format.
+1. Update `src/qplot/configuration/config_schema.json`. It is the only
+   definition of the keys, their defaults and their limits.
+2. Update the code that reads or writes the key.
+3. Update `tests/configuration/test_config.py` and any affected window tests.
+4. Update the table on this page.
 
-If the config file is old, incomplete, invalid JSON, or otherwise fails schema
-validation, it is copied to `config.invalid.json` in `~/.qplot` and replaced
-with the exact current schema defaults. If that backup already exists,
-QCoDeS-Plotter uses the next available numbered backup, such as
-`config.invalid.1.json`.
-
-If backup or replacement fails, startup continues with defaults in memory and a
-warning that recovery could not be saved. After a failed backup, the next save
-must back up the unchanged original before replacing it. If the original has
-changed, restart qPlot to load the newer settings.
-
-If qPlot could not read your settings at startup, it leaves the file untouched
-for the entire session, including when you open a database. Check the diagnostic
-log and access permissions on the settings file and directory, then restart
-qPlot to load and save your settings.
-
-When several qPlot sessions are open, each settings update preserves unrelated
-changes already saved by another session. Restart to pick up the other session's
-changes in an open window. If qPlot detects a concurrent save during an update,
-it leaves the newer settings in place and asks you to retry. qPlot uses an
-empty `config.json.lock` beside the settings file to protect the final check
-and replacement. The file remains in place. The operating system releases
-the lock when the save finishes or the process exits.
-
-Config keys use dotted paths in code and in `qplot-cfg`, for example
-`user_preference.default_refresh_rate`.
-
-## Key Reference
-
-| Key | Type | Default | Validation | Purpose |
-| --- | --- | --- | --- | --- |
-| `GUI.plot_frame_fraction` | number | `0.47` | `0 < value < 1` | Fraction of a plot window used for the plot frame. |
-| `GUI.main_frame_size` | integer array | `[900, 700]` | exactly 2 items, each `1 <= value <= 16777215` | Initial main-window width and height. |
-| `GUI.preview_size` | integer | `200` | `50 <= value <= 1000` | Preview thumbnail size in pixels. |
-| `GUI.run_table_column_widths` | integer array | `[]` | empty or exactly 12 items, each `32 <= value <= 16777215` | Saved run-table column widths in display order; an empty array uses responsive widths. |
-| `GUI.run_table_visible_columns` | string array | `["run_id", "measurements", "setpoints", "started", "status", "duration", "size"]` | unique run-table column IDs | Columns shown in the run table, in the table's fixed display order. |
-| `file.default_load_path` | string | `""` | any string | Default folder for selecting database files. |
-| `file.last_testdata_csv_directory` | string | `""` | any string | Automatically remembered folder for test-data CSV selection and export. |
-| `file.recent_file_paths` | string array | `[]` | at most 10 unique strings | Recent database files shown by the application, newest first. |
-| `user_preference.csv_filename_format` | string | `"current"` | `current` or `qcodes` | Default CSV filename convention. |
-| `user_preference.show_source_annotation` | boolean | `true` | `true` or `false` | Show source annotations in plot windows. |
-| `user_preference.cursor_significant_figures` | integer | `6` | `1 <= value <= 17` | Significant figures in cursor readouts. |
-| `user_preference.complex_1d` | string | `"imag_vs_real"` | `magnitude`, `phase`, `real`, `imag`, `imag_vs_real` | Display projection for complex 1D measurements. Phase is in degrees. |
-| `user_preference.complex_nd` | string | `"magnitude"` | `magnitude`, `phase`, `real`, `imag` | Display projection for complex heatmaps and 3D slices; phase is in degrees. |
-| `user_preference.font_size` | integer | `10` | `6 <= value <= 36` | Application font size in points. |
-| `user_preference.plot_tile_rows` | integer | `2` | `1 <= value <= 10` | Rows in the plot tiling grid. |
-| `user_preference.plot_tile_columns` | integer | `3` | `1 <= value <= 10` | Columns in the plot tiling grid. |
-| `user_preference.colorbar_width` | integer | `15` | `1 <= value <= 500` | Heatmap colour bar width in pixels. |
-| `user_preference.axis_tick_width` | number | `2` | `0.5 <= value <= 10` | Plot axis tick width. |
-| `user_preference.axis_major_tick_count` | integer | `3` | `2 <= value <= 10` | Target major tick count for plot axes. |
-| `user_preference.confirm_incompatible_axes` | boolean | `true` | `true` or `false` | Confirm drops with incompatible axis assignments. |
-| `user_preference.theme` | string | `"light"` | `light`, `dark`, or `pyqt` | Active application theme. |
-| `user_preference.bar_colour` | string | `"viridis"` | any string | Default 2D colour map name. |
-| `user_preference.trace_colour` | string | `"#1f77b4"` | `#RRGGBB` hex colour | Initial line colour for new traces. |
-| `user_preference.trace_line_width` | number | `2` | `0.5 <= value <= 15` | Initial line width for new traces, in pixels. |
-| `user_preference.trace_line_style` | string | `"Solid"` | `Solid`, `Dash`, `Dot`, or `Dash Dot` | Initial line style for new traces. |
-| `user_preference.bar_colour_excluded` | string array | `[]` | any strings | Hide colour maps with these exact names. |
-| `user_preference.bar_colour_excluded_prefixes` | string array | `[]` | any strings | Hide colour maps with these prefixes. |
-| `user_preference.confirm_close` | boolean | `false` | `true` or `false` | Ask before closing the main window. |
-| `user_preference.confirm_close_all` | boolean | `true` | `true` or `false` | Ask before closing all plot windows. |
-| `user_preference.auto_plot` | boolean | `false` | `true` or `false` | Automatically open newly detected runs. |
-| `user_preference.copy_plot_image_resolution` | string | `"screen"` | `screen`, `dpi_300`, or `svg` | Format/resolution used by plot-window Copy plot image. |
-| `user_preference.default_refresh_rate` | number | `1` | `0 <= value <= 10000` | Shared interval for the run table and all live plots, in seconds; zero disables automatic refresh everywhere. |
-| `runtime_settings.max_threads` | integer | `4` | `1 <= value <= 999` | Maximum worker threads for background loading. |
-| `runtime_settings.max_full_heatmap_points` | integer | `2000000` | `1 <= value <= 2000000000` | Maximum estimated points loaded at full resolution before 2D plot windows use SQL spatial aggregation. |
-| `runtime_settings.max_heatmap_grid_cells` | integer | `250000` | `1 <= value <= 2000000` | Total cell budget for an aggregated heatmap, shared proportionally across its axes. |
-| `runtime_settings.del_grace_period` | number | `10` | `0 <= value <= 300` | Seconds to retain an unused plot dataset connection for quick reopening. |
-| `runtime_settings.cloud_sync_timeout` | number | `120` | `1 <= value <= 3600` | Seconds to wait for cloud storage to hydrate a database before failing. |
-| `updates.check_on_launch` | boolean | `true` | `true` or `false` | Check PyPI in the background after launch, at most once every 24 hours. |
-| `updates.include_prereleases` | boolean | `false` | `true` or `false` | Include beta, release-candidate, and development releases in update checks. |
-| `updates.last_check` | number | `0` | `0 <= value <= 253402300799` | Unix timestamp of the last attempted update check; maintained automatically. |
-
-`Preferences -> Application -> Updates` controls launch checks and pre-release notifications.
-Launch checks are enabled by default, time out after five seconds, and remain
-quiet when offline or when no newer matching release is found. The timestamp
-also records failed attempts so repeated launches do not repeatedly contact PyPI.
-`Help -> Check for updates…` always allows a manual check, even within the daily
-interval. Checks offer release notes and upgrade instructions; installation is
-performed separately after closing qPlot.
-
-The 12 stored run-table widths follow the table's display order: ID,
-Experiment, Sample, Measurements, Setpoints, Name, Started, Completed, Status,
-Duration, Size, and GUID.
-
-## Adding Config Keys
-
-When adding or changing a config key:
-
-1. Update `src/qplot/configuration/config_schema.json`.
-2. Update the relevant code that reads or writes the key.
-3. Add or update tests in `tests/configuration/test_config.py` and any affected window tests.
-4. Update this document.
-
-Keep config nesting to the existing two-level structure unless the config
-loader is updated. The current `config.get()` and `config.update()` helpers are
-designed around keys such as `section.name`.
+Keep to the existing two levels, `section.name`. The `config.get()` and
+`config.update()` helpers depend on them.

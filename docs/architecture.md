@@ -857,6 +857,10 @@ sortable tree item used by the run list.
 widgets, wrapped-value delegates, and helpers for rendering and copying nested
 metadata values in run details and statistics dialogs.
 
+`src/qplot/windows/_widgets/_item_text_colour.py` finds the colour that the
+theme gives an item's text. Use it in any delegate that paints its own text, so
+that selected and hovered rows keep the colours defined in the style sheet.
+
 `src/qplot/windows/_widgets/_run_formatting.py` contains pure run-list and
 run-detail formatting helpers. Prefer adding display formatting there so it can
 be tested without constructing Qt widgets.

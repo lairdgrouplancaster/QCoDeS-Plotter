@@ -551,7 +551,7 @@
     "test-private-write": 12
   },
   "tests/widgets/test_run_list.py": {
-    "test-private-write": 64
+    "test-private-write": 62
   },
   "tests/windows/test_appearance_bulk_properties.py": {
     "test-private-write": 1

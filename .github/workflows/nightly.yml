@@ -1,0 +1,43 @@
+name: Nightly validation
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Look for a pass on this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      needed: ${{ steps.previous.outputs.needed }}
+    steps:
+      # A night with nothing to test also succeeds, but only after a real pass on
+      # the same commit. If the query fails, the checks run.
+      - name: Skip a commit that has already passed
+        id: previous
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passes=$(curl --fail --silent --show-error --retry 3 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" \
+            | jq '.total_count') || passes=0
+          needed=true
+          if [[ "$passes" =~ ^[1-9][0-9]*$ ]]; then needed=false; fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "Previous passes on $GITHUB_SHA: $passes. Checks needed: $needed." >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    needs: changes
+    if: needs.changes.outputs.needed == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      full-validation: true

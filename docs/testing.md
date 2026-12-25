@@ -125,22 +125,38 @@ or `..\.venv\Scripts\python.exe` for a neighbouring environment. On macOS use
 `MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python` and reuse
 that cache directory for each command.
 
+The suite runs PyQt without a display. The shared Qt setup lives in
+`tests/conftest.py`. Do not set `QT_QPA_PLATFORM` or create a `QApplication` in a
+test unless it has a specific reason to override that setup. For an automated
+startup check outside pytest, set `QT_QPA_PLATFORM=offscreen` and request shutdown
+after observing startup.
+
 ### How GitHub selects the checks
 
-**Choose validation scope** reports the routine, intermediate or comprehensive
-tier in the Actions summary.
+**Choose validation scope** reports the documentation, routine, intermediate or
+comprehensive tier in the Actions summary.
 Each pull request gets one matrix. CI compares the proposed merge with the
 PR base, so a later small edit cannot hide an earlier sensitive change.
 For pushes to `main`, CI compares the pushed tree with the previous branch tip.
+If a merge leaves exactly the files that the pull request tested, CI skips the
+application tests. A merge that combines the branch with newer work on `main` is
+tested again. The nightly run would still catch a change that an administrator
+merged before its checks had passed.
+
+**Documentation validation** applies when a change touches only `docs/`,
+`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` or `mkdocs.yml`. No application
+test reads these files, so it needs no Windows or Mac runner. CI runs Ruff and
+the architecture ratchet, builds the application packages and checks the README
+in their metadata. The separate **Documentation** workflow, which runs for every
+change, builds the site in strict mode and checks the screenshots.
 
 **Routine validation** covers recognised UI, plot processing, configuration,
-asset, ordinary test and documentation changes. It also covers edits to
-`README.md`, `CONTRIBUTING.md` and `CHANGELOG.md`. Each desktop platform builds
+asset and ordinary test changes. Each desktop platform builds
 its native wheel and tests ordinary and editable installations without a compiler.
-Each Mac uses a single runner, because Mac runner availability dominates
-turnaround. That runner builds the native wheel, runs the compatibility tests and
-then runs both installation checks. The installation checks create their own
-virtual environment, clear `PIP_*`, `PYTHONPATH` and `PYTHONHOME`, and install
+Each Mac uses a single runner, because GitHub limits how many Mac jobs run at once
+and often has no Apple Silicon runner free. That runner builds the native wheel,
+runs the compatibility tests and then runs both installation checks. The
+installation checks create their own virtual environment, clear `PIP_*`, `PYTHONPATH` and `PYTHONHOME`, and install
 only the audited wheels, so the earlier test installation is not reused.
 
 | Platform | Full test suite, latest Qt | Compatibility tests | Installation checks |
@@ -151,61 +167,56 @@ only the audited wheels, so the earlier test installation is not reused.
 
 The compatibility tests include the protected reader, concurrent writers,
 shutdown, desktop integration and real Qt windows. The Windows suite runs
-under a standard user account. Every run also builds the application and Linux
-native wheel, checks Ruff and runs mypy against the installed artefacts.
+under a standard user account. Every tier from routine upwards also builds the
+application and Linux native wheel, checks Ruff and runs mypy against the
+installed artefacts.
 The Ubuntu lint job runs the architecture ratchet in every tier. A baseline
 change alone selects routine validation. When other files change alongside
 the baseline, those files determine the tier.
 
-**Intermediate validation** covers substantial changes outside that list:
-bounded query plans, decoding, rendering, loading workers, database window
-controls, desktop integration, shared and database tests, packaging inputs and
-most development scripts. It runs every check in the routine tier, and adds the
-complete Apple Silicon suite, every Python version on each platform, Linux
-tests, combined coverage and source distribution validation.
+**Intermediate validation** covers every other change outside `native/`, including
+database access, file protection, loading workers, process supervision, packaging
+inputs, dependencies, release tools and CI itself. It runs every check in the
+routine tier, and adds Linux tests, combined coverage, source distribution
+validation and the installation checks on every Python version on Windows and Linux.
 
 | Platform | Full test suite, latest Qt | Compatibility tests | Installation checks |
 | --- | --- | --- | --- |
 | Windows x64 | Python 3.14, four partitions | 3.12 minimum Qt, 3.13 latest Qt | 3.12, 3.13, 3.14 |
-| Apple Silicon | Python 3.14, two partitions | 3.12, 3.13 and 3.14 minimum Qt | 3.12, 3.13, 3.14 |
-| Intel Mac | — | 3.12 latest Qt, 3.13 minimum Qt, 3.14 latest Qt | 3.12, 3.13, 3.14 |
+| Apple Silicon | — | 3.14 latest Qt | 3.14 |
+| Intel Mac | — | 3.12 latest Qt | 3.12 |
 | Linux x86_64 | 3.14 with coverage, 3.12 from the source distributions | 3.12, 3.13 and 3.14, each with minimum and latest Qt | 3.12, 3.13, 3.14 |
+
+In both of these tiers the Apple Silicon job is **advisory**. It appears as
+`advisory-macos-arm64` and reports its result, but **Required checks** neither
+waits for it nor depends on it. Read the result if it arrives. A job that was
+never assigned a runner says nothing about your change. Pushes to `main` omit it.
 
 **Comprehensive validation** (the `full-validation` input) runs the full suite on
 every supported Python version on Windows and Apple Silicon, and compatibility
-tests with both Qt versions on every platform and Python version. It is automatic
-for the native reader, database access and protection, choosing which files qPlot
-may write, process supervision and startup, dependencies, release tools, Windows
-privilege scripts and the CI matrix itself. Changes to `ci.yml`,
-`ci-platform.yml`, `ci-native.yml` and `ci_plan.py` need it because releases reuse
-them, and a smaller run cannot exercise every job they define.
+tests with both Qt versions on every platform and Python version. All of its
+checks are required, including Apple Silicon. A pull request needs it only for
+changes to `native/`, which is compiled for each platform, or when CI cannot
+compare the change with its base. It also runs every night and for release tags.
 
 | Example change | Tier |
 | --- | --- |
-| `windows/plot3d.py`, `configuration/`, `docs/`, `tests/windows/` | Routine |
+| `docs/`, `README.md`, `CHANGELOG.md`, `mkdocs.yml` | Documentation |
+| `windows/plot3d.py`, `configuration/`, `tests/windows/` | Routine |
 | `scripts/architecture_baseline.json` | Routine |
-| `tools/worker.py`, `datahandling/trusted_live_queries.py`, `windows/_database_actions.py` | Intermediate |
-| `tests/datahandling/`, `tests/conftest.py`, `MANIFEST.in`, `validate_distribution.py` | Intermediate |
-| `pyproject.toml`, when only its mypy and deferred-typing lists change | Intermediate |
-| `pyproject.toml`, any other change | Comprehensive |
-| `scripts/check_architecture_ratchet.py` | Comprehensive |
-| `native/`, `datahandling/trusted_live.py`, `datahandling/readonly.py`, `windows/_export_paths.py` | Comprehensive |
-| `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/release.py` | Comprehensive |
-| A new module in `datahandling/`, or any other unlisted path | Comprehensive |
+| `tools/worker.py`, `datahandling/readonly.py`, `windows/_export_paths.py` | Intermediate |
+| `tests/datahandling/`, `tests/conftest.py`, `pyproject.toml` | Intermediate |
+| `.github/workflows/ci.yml`, `scripts/release.py`, or any unlisted path | Intermediate |
+| `native/` | Comprehensive |
 
-The lists are in `.github/scripts/ci_plan.py`. The highest tier of any changed
+The rules are in `.github/scripts/ci_plan.py`. The highest tier of any changed
 path applies to the whole run, and a rename counts both paths. A missing base,
 failed comparison, empty diff, unrecognised event or invalid input selects
-comprehensive validation. To move a new module to the intermediate tier, add its
-exact path to `INTERMEDIATE_MODULES`. A test rejects listed modules that open
-databases directly or control processes; review the module for the other
-comprehensive-only responsibilities as well.
+comprehensive validation.
 
-Some regressions specific to one platform and an older Python version can only
-surface in a comprehensive run. It runs every Monday at 04:23 UTC and for
-release tags. Both higher tiers use dedicated native build jobs, whose artefacts
-release preparation consumes. Each Mac installation check shares a runner with
-the compatibility tests for the same Python version.
+Comprehensive runs use dedicated native build jobs, whose artefacts release
+preparation consumes. Each Mac installation check shares a runner with the
+compatibility tests for the same Python version.
 
 To choose a tier yourself, use **Actions → CI → Run workflow**:
 
@@ -215,9 +226,61 @@ To choose a tier yourself, use **Actions → CI → Run workflow**:
 | Intermediate | cleared | selected |
 | Routine | cleared | cleared |
 
+The documentation tier is only ever selected from the changed files.
 Check the automatic selection first to avoid duplicating a run. A manual run
 does not replace the checks selected for a pull request.
+The aggregate **Required checks** job requires every selected job to succeed,
+except the advisory one. A successful pull request run does not establish release
+acceptance, which needs comprehensive validation of the exact tagged revision.
 The [distribution guide](distribution.md) describes the release checks.
+
+### Nightly validation
+
+Some regressions, such as one specific to Apple Silicon or to Windows with an
+older Python version, can surface only in a comprehensive run. The **Nightly
+validation** workflow runs one on `main` at 04:23 UTC. It skips a commit that has
+already passed, and repeats one that failed or never got all its Mac runners.
+
+**Check the nightly result.** It is the only full check between merging and
+releasing. If a job failed after it started, treat it as a defect on `main`. If
+its message says it was not acquired by a runner, wait for the next night. To
+check a sensitive change before merging it, run comprehensive validation on its
+branch as [described above](#how-github-selects-the-checks). This is worthwhile
+for changes to CI itself, because an intermediate run cannot exercise every job.
+
+### How the suite is divided
+
+CI splits the full suite into four partitions on Windows and two on Apple
+Silicon, each with two xdist workers. `tests/_ci_scheduling.py` assigns whole
+files using `tests/ci_timings.json`, then starts the expensive files first. Tests
+within a file keep their order. All partitions read the same committed profile,
+and CI does not fetch timing data while collecting tests.
+
+File costs scale with the number of collected tests. A new file uses the average
+cost per test, so it is included immediately. The costs are scheduling estimates.
+The profile's `source` field records where it was measured. The current one comes
+from a complete local run on Windows, so it does not show files that are unusually
+slow on a Mac. It excludes final worker and session teardown.
+
+To refresh the profile, download the `qplot-test-timings-*` artifacts from
+successful full-suite jobs, covering every partition. Comprehensive runs have them
+on every Python version, and other runs only on Windows with Python 3.14. You can
+supply several platforms together, because the updater keeps the slowest total for
+each file:
+
+```console
+python scripts/update_ci_timings.py /path/to/partition-1.xml /path/to/partition-2.xml
+```
+
+Review and commit the result. Do not use compatibility-only or interrupted runs,
+which omit tests. For a local measurement, add
+`-o junit_family=xunit1 --junitxml=/path/to/results.xml` to the test command. The
+updater rejects failed or malformed reports before it writes the profile.
+
+To measure turnaround after ten pull request runs, use
+[`scripts/report_ci_runs.py`](../scripts/README.md#report_ci_runspy). Compare the
+routine median with the 15–20 minute target when runners are available. Long
+queue delays call for a different response from slow test files.
 
 ## Extended scientific and interaction checks
 
@@ -278,7 +341,7 @@ file protection, cleanup and writer checkpoint progress after termination.
 
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 213 of the 237 application
+The explicit mypy targets in `pyproject.toml` cover 214 of the 238 application
 modules. The other 24 have individual reasons in `[tool.qplot.typing.deferred]`.
 `follow_imports = "silent"` allows mypy to use imported types while suppressing
 diagnostics from modules outside the explicit targets; this is partial coverage,
@@ -318,7 +381,8 @@ MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-analysis/bin/python -m my
 ```
 
 For an unpublished native dependency, include the matching locally built native
-wheel in the install command, as described in [contributing](../CONTRIBUTING.md).
+wheel in the install command, as described in
+[Using an unpublished native package](distribution.md#using-an-unpublished-native-package).
 CI installs its current-revision application/native wheels before the same
 analysis requirements. No extracted stubs or `PYTHONPATH` overrides are needed.
 Keep runtime tests in the development venv.

@@ -89,6 +89,9 @@ preferences only.
 
 ### Changed
 
+- Rewrite the user documentation, now published at
+  [qplot.readthedocs.io](https://qplot.readthedocs.io/). The single-page user
+  guide is split into a tutorial, task pages and a reference.
 - Remove the unused `runtime_settings.max_heatmap_grid_side` setting. It
   already had no effect: the total cell budget, **Maximum heatmap grid
   cells**, alone sets the size of an aggregated heatmap grid.
@@ -141,6 +144,9 @@ preferences only.
 
 ### Fixed
 
+- Keep **Setpoints**, metadata values and their expansion arrows legible in the
+  selected row. They now use the same text colour as the rest of the row,
+  including under the pointer.
 - Draw an interrupted heatmap whose slow (or fast) sweep runs downwards at the
   correct end of its planned extent in snapshot fallback thumbnails and
   previews. When a sweep's direction cannot yet be determined, the preview

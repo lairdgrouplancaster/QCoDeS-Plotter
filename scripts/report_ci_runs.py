@@ -26,9 +26,13 @@ def timing(run, jobs):
     waits = []
     tests = []
     unassigned = 0
+    ready = None
     for job in jobs:
         if job["conclusion"] == "skipped":
             continue
+        # The gate does not wait for advisory jobs, which can outlast it.
+        if job["name"] == "Required checks" and job["conclusion"] == "success":
+            ready = minutes(run["created_at"], job["completed_at"])
         steps = [s for s in job.get("steps") or () if s.get("started_at") and s["conclusion"] != "skipped"]
         # An unassigned job can have started_at == created_at even though it
         # spent its entire lifetime in the queue. Use the first actual step.
@@ -43,18 +47,24 @@ def timing(run, jobs):
 
     # Only comprehensive runs have full suites on Python 3.13. The coverage jobs
     # use literal partition numbers only in the two higher tiers: a skipped Linux
-    # matrix may retain an unexpanded name in the Actions API.
+    # matrix may retain an unexpanded name in the Actions API. Every tier but
+    # documentation builds the Linux native wheel.
     names = [job["name"] for job in jobs]
     if any("Python 3.13 PyQt6 latest (full " in name for name in names):
         scope = "comprehensive"
+    elif "Coverage (1/2)" in names:
+        scope = "intermediate"
+    elif any(job["name"].startswith("native-linux") and job["conclusion"] == "skipped" for job in jobs):
+        scope = "documentation"
     else:
-        scope = "intermediate" if "Coverage (1/2)" in names else "routine"
+        scope = "routine"
     return {
         "run": run["run_number"],
         "scope": scope,
         "result": run["conclusion"],
         "attempts": run["run_attempt"],
         "total": minutes(run["created_at"], run["updated_at"]),
+        "ready": ready,
         "wait": max(waits, default=None),
         "test": max(tests, default=None),
         "unassigned": unassigned,
@@ -83,16 +93,17 @@ def main():
         parser.exit(1, f"Could not read CI timings: {error}\n")
     if not rows:
         parser.exit(1, "No completed PR runs found.\n")
-    print("Minutes. Total includes retries. Longest queue and test step refer to attempt one.")
-    print("   Run  Scope          Result      Attempts   Total   Queue    Test  Unassigned")
+    print("Minutes. Total includes retries. Ready, longest queue and longest test step refer to attempt one.")
+    print("   Run  Scope          Result      Attempts   Total   Ready   Queue    Test  Unassigned")
     for row in rows:
-        wait, test = ("-" if row[key] is None else f"{row[key]:.1f}" for key in ("wait", "test"))
+        ready, wait, test = (
+            "-" if row[key] is None else f"{row[key]:.1f}" for key in ("ready", "wait", "test"))
         print(f"{row['run']:6}  {row['scope']:13}  {row['result']:10}  {row['attempts']:8}  {row['total']:6.1f}  "
-              f"{wait:>6}  {test:>6}  {row['unassigned']:10}")
-    for scope in ("routine", "intermediate", "comprehensive"):
-        times = [row["total"] for row in rows if row["scope"] == scope]
+              f"{ready:>6}  {wait:>6}  {test:>6}  {row['unassigned']:10}")
+    for scope in ("documentation", "routine", "intermediate", "comprehensive"):
+        times = [row["ready"] for row in rows if row["scope"] == scope and row["ready"] is not None]
         if times:
-            print(f"{scope.title()} median elapsed time (n={len(times)})  {median(times):.1f} min")
+            print(f"{scope.title()} median time to pass Required checks (n={len(times)})  {median(times):.1f} min")
 
 
 if __name__ == "__main__":

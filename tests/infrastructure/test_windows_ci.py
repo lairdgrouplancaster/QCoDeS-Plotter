@@ -32,7 +32,8 @@ def test_windows_source_suite_has_its_own_bounded_time_budget(
     assert budget is not None, f"The {suite} suite must not use the 420-second default"
     assert 600 <= int(budget[1]) <= 1500
     checks_job = workflow.split("\n  checks:\n", 1)[1]
-    job_minutes = re.search(r"timeout-minutes: (\d+)", checks_job)
+    job_minutes = re.search(
+        r"timeout-minutes: \$\{\{ startsWith\(matrix\.os, 'macos'\) && \d+ \|\| (\d+) \}\}", checks_job)
     assert job_minutes is not None
     # Reserve two minutes for bounded cleanup and three for setup/diagnostics.
     assert int(budget[1]) + 120 + 180 <= int(job_minutes[1]) * 60
@@ -60,7 +61,7 @@ def test_windows_full_matrix_runs_all_partitions_with_existing_containment(
                                     for index in range(1, 5)]
     mac_full = [(entry["python-version"], entry.get("partition", "")) for entry in entries
                 if entry["os"] == "macos-latest" and entry["suite"] == "full"]
-    assert sorted(mac_full) == [(version, f"{index}/2") for version in (() if tier == "routine" else full_versions)
+    assert sorted(mac_full) == [(version, f"{index}/2") for version in (full_versions if tier == "comprehensive" else ())
                                for index in range(1, 3)]
     assert all(not entry.get("partition") for entry in entries if entry["suite"] != "full")
     full_suite = workflow.split(
@@ -75,7 +76,8 @@ def test_windows_full_matrix_runs_all_partitions_with_existing_containment(
     assert "-n 2 --dist=loadfile" in mac_partitioned
     assert "--durations=20 -v" in mac_partitioned
     assert "-TimeoutSeconds 1500" in full_suite
-    assert "timeout-minutes: 30" in checks
+    # Half of the full suite has taken 30 minutes on a hosted Mac.
+    assert "timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 45 || 30 }}" in checks
     assert "invoke-bounded-unprivileged-windows.ps1" in full_suite
     # Every selected matrix entry remains required. Both higher tiers retain
     # the complete Linux coverage suite with explicit instrumentation.

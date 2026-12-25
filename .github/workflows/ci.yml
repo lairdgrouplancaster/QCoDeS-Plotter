@@ -5,8 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    - cron: "23 4 * * 1"
   workflow_dispatch:
     inputs:
       full-validation:
@@ -59,7 +57,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Choose routine, intermediate or comprehensive validation
+      - name: Choose the validation tier
         id: plan
         env:
           QPLOT_FULL_VALIDATION: ${{ inputs.full-validation || false }}
@@ -122,7 +120,11 @@ jobs:
           if-no-files-found: error
 
   # Explicit jobs let each platform proceed without waiting for another runner.
+  # Documentation changes skip every native build, which in turn skips the jobs that
+  # need one. Required checks confirms that exactly the expected jobs were skipped.
   native-linux:
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.tier != 'documentation'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: ubuntu-latest
@@ -133,6 +135,8 @@ jobs:
       reuse-native: ${{ inputs.reuse-native || false }}
 
   native-windows:
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.tier != 'documentation'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: windows-2025
@@ -142,10 +146,10 @@ jobs:
       artifact-name: qplotter-native-windows-x64
       reuse-native: ${{ inputs.reuse-native || false }}
 
-  # Routine runs build this wheel inside the single macos-arm64 job instead.
+  # Lower tiers build this wheel inside their single macos-arm64 job instead.
   native-macos-arm64:
     needs: [ci-plan]
-    if: needs.ci-plan.outputs.tier == 'intermediate' || needs.ci-plan.outputs.tier == 'comprehensive'
+    if: needs.ci-plan.outputs.tier == 'comprehensive'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: macos-latest
@@ -155,10 +159,10 @@ jobs:
       artifact-name: qplotter-native-macos-arm64
       reuse-native: ${{ inputs.reuse-native || false }}
 
-  # Routine runs build this wheel inside the single macos-intel job instead.
+  # Lower tiers build this wheel inside their single macos-intel job instead.
   native-macos-intel:
     needs: [ci-plan]
-    if: needs.ci-plan.outputs.tier == 'intermediate' || needs.ci-plan.outputs.tier == 'comprehensive'
+    if: needs.ci-plan.outputs.tier == 'comprehensive'
     uses: ./.github/workflows/ci-native.yml
     with:
       os: macos-15-intel
@@ -187,19 +191,25 @@ jobs:
       has-installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['windows-x64']['has-installations']) }}
       reuse-native: ${{ inputs.reuse-native || false }}
 
+  # Required, and therefore only for native changes, nightly runs and releases.
   platform-macos-arm64:
     needs: [ci-plan, application-artifacts, native-macos-arm64]
-    # Higher tiers need the dedicated native job. Routine runs skip it and the
-    # check row builds its own native wheel. Anything else, including a failed
-    # or cancelled prerequisite or an unreadable scope, skips this job and
-    # fails Required checks.
+    if: needs.ci-plan.outputs.tier == 'comprehensive'
+    uses: ./.github/workflows/ci-platform.yml
+    with:
+      checks: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-arm64'].checks) }}
+      installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-arm64'].installations) }}
+      has-installations: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-arm64']['has-installations']) }}
+      reuse-native: ${{ inputs.reuse-native || false }}
+
+  # GitHub often has no Apple silicon runner, so in the lower tiers this job reports
+  # its result without holding up Required checks, which must not depend on it.
+  # Nightly runs check main, so a push does not need it.
+  advisory-macos-arm64:
+    needs: [ci-plan, application-artifacts]
     if: >-
-      ${{ !cancelled()
-      && needs.ci-plan.result == 'success'
-      && needs.application-artifacts.result == 'success'
-      && (needs.native-macos-arm64.result == 'success'
-      || (needs.ci-plan.outputs.tier == 'routine'
-      && needs.native-macos-arm64.result == 'skipped')) }}
+      github.event_name != 'push'
+      && (needs.ci-plan.outputs.tier == 'routine' || needs.ci-plan.outputs.tier == 'intermediate')
     uses: ./.github/workflows/ci-platform.yml
     with:
       checks: ${{ toJSON(fromJSON(needs.ci-plan.outputs.platforms)['macos-arm64'].checks) }}
@@ -209,8 +219,8 @@ jobs:
 
   platform-macos-intel:
     needs: [ci-plan, application-artifacts, native-macos-intel]
-    # Higher tiers need the dedicated native job. Routine runs skip it and the
-    # check row builds its own native wheel. Anything else, including a failed
+    # Comprehensive runs need the dedicated native job. Lower tiers skip it and
+    # the check row builds its own native wheel. Anything else, including a failed
     # or cancelled prerequisite or an unreadable scope, skips this job and
     # fails Required checks.
     if: >-
@@ -218,7 +228,7 @@ jobs:
       && needs.ci-plan.result == 'success'
       && needs.application-artifacts.result == 'success'
       && (needs.native-macos-intel.result == 'success'
-      || (needs.ci-plan.outputs.tier == 'routine'
+      || ((needs.ci-plan.outputs.tier == 'routine' || needs.ci-plan.outputs.tier == 'intermediate')
       && needs.native-macos-intel.result == 'skipped')) }}
     uses: ./.github/workflows/ci-platform.yml
     with:
@@ -468,10 +478,17 @@ jobs:
     steps:
       - name: Check matrix result
         run: |
-          # These jobs run in both higher tiers; the planner sizes their matrices.
+          # Application jobs run in every tier but documentation. Higher-tier jobs run
+          # in both higher tiers; the planner sizes their matrices. The dedicated Mac
+          # builds and the required Apple silicon checks run only in comprehensive.
+          expected_application_result=success
+          expected_higher_tier_result=skipped
+          expected_comprehensive_result=skipped
           case "${{ needs.ci-plan.outputs.tier }}" in
-            intermediate|comprehensive) expected_higher_tier_result=success ;;
-            routine) expected_higher_tier_result=skipped ;;
+            comprehensive) expected_higher_tier_result=success; expected_comprehensive_result=success ;;
+            intermediate) expected_higher_tier_result=success ;;
+            routine) ;;
+            documentation) expected_application_result=skipped ;;
             *) echo "Missing or invalid validation tier."; exit 1 ;;
           esac
           if [ "${{ needs.lint.result }}" != "success" ]; then
@@ -486,36 +503,36 @@ jobs:
             echo "Required job application-artifacts did not succeed."
             exit 1
           fi
-          if [ "${{ needs.native-linux.result }}" != "success" ]; then
-            echo "Required job native-linux did not succeed."
+          if [ "${{ needs.native-linux.result }}" != "$expected_application_result" ]; then
+            echo "native-linux result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.native-windows.result }}" != "success" ]; then
-            echo "Required job native-windows did not succeed."
+          if [ "${{ needs.native-windows.result }}" != "$expected_application_result" ]; then
+            echo "native-windows result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.native-macos-arm64.result }}" != "$expected_higher_tier_result" ]; then
+          if [ "${{ needs.native-macos-arm64.result }}" != "$expected_comprehensive_result" ]; then
             echo "native-macos-arm64 result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.native-macos-intel.result }}" != "$expected_higher_tier_result" ]; then
+          if [ "${{ needs.native-macos-intel.result }}" != "$expected_comprehensive_result" ]; then
             echo "native-macos-intel result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.static-analysis.result }}" != "success" ]; then
-            echo "Required job static-analysis did not succeed."
+          if [ "${{ needs.static-analysis.result }}" != "$expected_application_result" ]; then
+            echo "static-analysis result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.platform-windows.result }}" != "success" ]; then
-            echo "Required job platform-windows did not succeed."
+          if [ "${{ needs.platform-windows.result }}" != "$expected_application_result" ]; then
+            echo "platform-windows result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.platform-macos-arm64.result }}" != "success" ]; then
-            echo "Required job platform-macos-arm64 did not succeed."
+          if [ "${{ needs.platform-macos-arm64.result }}" != "$expected_comprehensive_result" ]; then
+            echo "platform-macos-arm64 result does not match the required validation tier."
             exit 1
           fi
-          if [ "${{ needs.platform-macos-intel.result }}" != "success" ]; then
-            echo "Required job platform-macos-intel did not succeed."
+          if [ "${{ needs.platform-macos-intel.result }}" != "$expected_application_result" ]; then
+            echo "platform-macos-intel result does not match the required validation tier."
             exit 1
           fi
           if [ "${{ needs.platform-linux.result }}" != "$expected_higher_tier_result" ]; then

@@ -22,7 +22,7 @@ tools; Windows uses Windows Script Host and the Unicode IShellLinkW COM
 interface. No extra package, compiler, standalone Python bundle, or separate
 release artifact is required. File registration is opt-in and never sets a
 default handler. Windows uses the documented [OpenWithProgIds registration](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-include-an-application-on-the-open-with-dialog-box).
-See the [user guide](user-guide.md#opening-databases-from-the-file-manager).
+See [Desktop launcher](desktop-launcher.md) for the user instructions.
 
 Setup adds a desktop shortcut by default: a symbolic link to the macOS app or
 a copy of the Windows shell link. Windows resolves the current user's Desktop
@@ -132,10 +132,31 @@ python -m pip install --only-binary=:all: -e ".[dev]"
 python -m qplot
 ```
 
-Before publication, supply the exact local native wheel as an additional pip
-argument. See [CONTRIBUTING](../CONTRIBUTING.md#development-environment). Python
-edits are picked up when qPlot next starts, without reinstalling the application
-or rebuilding native code. All runtime and development dependencies are wheels.
+Python edits are picked up when qPlot next starts, without reinstalling the
+application or rebuilding native code. All runtime and development dependencies
+are wheels. See [Contributing](contributing.md#change-the-code) for the complete
+setup.
+
+### Using an unpublished native package
+
+Until the pinned native version is on PyPI, either
+[build it](#native-development) or take the wheel from a CI run of the same
+revision. On GitHub, open **Actions → CI**, choose a successful run and download
+the artifact for your platform. You must be signed in.
+
+| Platform | Artifact |
+| --- | --- |
+| Windows x64 | `qplotter-native-windows-x64` |
+| macOS ARM64 | `qplotter-native-macos-arm64` |
+| macOS Intel | `qplotter-native-macos-intel` |
+| Linux x86_64 | `qplotter-native-linux-x86_64` |
+
+Extract the wheel into `dist` and supply its exact path as an additional pip
+argument, replacing the placeholder:
+
+```console
+python -m pip install --only-binary=:all: "dist/<matching-native-wheel>.whl" -e ".[dev]"
+```
 
 ## Replacing the old distribution
 
@@ -155,9 +176,15 @@ python -c "from importlib.metadata import packages_distributions; p = packages_d
 If both names were previously installed, removing the old one can delete shared
 files; reinstalling the new packages **after both removals** repairs ownership.
 For old editable installs, uninstall first and remove the legacy generated
-metadata from the reused checkout as described in
-[Contributing](../CONTRIBUTING.md), before installing the new editable app.
-Settings and measurement
+metadata from the reused checkout before installing the new editable app:
+
+```console
+python -c "import shutil; from pathlib import Path; [shutil.rmtree(p) for p in (Path('src/qplot.egg-info'), Path('src/qcodes_plotter.egg-info'), Path('native/src/qcodes_plotter_native.egg-info')) if p.is_dir()]"
+```
+
+These ignored directories contain only generated packaging metadata, and a fresh
+checkout does not have them. Removing them prevents pip from reporting the old
+distribution alongside `qplotter`. Settings and measurement
 databases are outside pip's package files. Historical Git tags, such as `v1.5.0`
 and `v1.6.0b1`, retain their original packaging.
 
@@ -222,7 +249,9 @@ outside scope. No source-build fallback is part of ordinary installation.
 
 ## Native development
 
-Use the project venv and an explicitly installed platform C toolchain/SDK.
+Use the project venv and an explicitly installed platform C toolchain/SDK: MSVC
+Build Tools with the C++ workload and Windows SDK on Windows, Xcode Command Line
+Tools on macOS, or a C toolchain and Python development headers on Linux.
 From the root:
 
 ```console
@@ -235,10 +264,23 @@ python -m pytest --no-cov tests/datahandling/test_trusted_live.py tests/datahand
 Native source archives are built/validated in CI and retained in its
 `qplotter-native-linux-x86_64` artifact, but never uploaded to PyPI. Building an
 explicit archive path with `python -m pip install --only-binary apsw <native-sdist-path>`
-is also a developer-only source build. See
-[CONTRIBUTING](../CONTRIBUTING.md#native-development-explicit-compiler-workflow)
-for rebuild instructions. Retain the stable ABI, physical read-only main/WAL
-handles, exact-SHM protections and coordinated native/APSW/SQLite pins.
+is also a developer-only source build.
+
+An editable install of the application does not rebuild native code. After
+changing C sources, run:
+
+```console
+python -m pip install --no-deps --force-reinstall ./native
+```
+
+Remove stale `native/build/` output before switching compilers or architectures.
+The full `python -m pytest` includes all database-safety and concurrent-writer
+checks.
+
+Retain the stable ABI, physical read-only main/WAL handles, exact-SHM protections
+and coordinated native/APSW/SQLite pins. When those change, release a new native
+version and coordinate the application pin and compatibility checks. Python-only
+releases can keep the existing pin.
 
 ## Package Validation
 
@@ -393,9 +435,10 @@ Pull requests and pushes to `main` follow the
 test the full suite on Windows with Python 3.14 and compatibility on Windows
 with 3.12 and 3.13, ARM64 macOS with 3.14 and Intel macOS with 3.12.
 Compiler-free ordinary and editable installation checks run on Windows and
-ARM64 macOS with 3.14 and Intel macOS with 3.12. Every run includes Ruff,
-application and native builds and mypy against the same run's Linux native
-wheel and application artefact.
+ARM64 macOS with 3.14 and Intel macOS with 3.12. Every run includes Ruff and
+the application build. Every run except one for documentation alone also
+includes the native builds and mypy against the same run's Linux native wheel
+and application artefact.
 
 Routine source tests use the latest PyQt6 release except for Windows with
 Python 3.12, which tests the minimum declared in `pyproject.toml`
@@ -418,10 +461,10 @@ stress cases: the ten-run shape specification, two large interleaved-grid
 prefix checks, the maximum row/cell reply, and the near-limit snapshot.
 All other compatibility checks remain, including database protections,
 concurrent writers, shutdown and real GUI integration. The complete Python
-3.14 suite still runs these five cases on Windows on every PR and on ARM64
-macOS during intermediate and comprehensive validation.
-Both of those tiers use `.github/pytest-compatibility.txt` without exclusions,
-including on Intel macOS and Linux.
+3.14 suite still runs these five cases on Windows on every PR that tests the
+application, and on ARM64 macOS during comprehensive validation. Intermediate and
+comprehensive validation use `.github/pytest-compatibility.txt` without exclusions
+on every platform.
 
 Both full and compatibility suites start expensive files first using the
 committed timing profile and `--no-loadscope-reorder`, keeping each file on one
@@ -433,13 +476,14 @@ acceptance continues to use fresh environments without package caches.
 Windows source suites have explicit total execution budgets: fifteen minutes
 for compatibility checks and twenty-five minutes for each full-suite partition.
 Both retain two workers and a ninety-second individual-test timeout, with two
-minutes reserved for process cleanup within each thirty-minute job. Verbose
+minutes reserved for process cleanup within each thirty-minute job. Mac jobs have
+45 minutes, because half of the full suite can take 30 on a hosted runner. Verbose
 test output identifies the active test if a suite reaches its total deadline.
 
-Intermediate validation keeps the Linux coverage and package jobs and every
-installation check described below. It runs the complete Windows and ARM64 macOS
-suites on Python 3.14 only. The [tier tables](testing.md#how-github-selects-the-checks)
-list each combination.
+Intermediate validation keeps the Linux coverage and package jobs. It runs the
+complete Windows suite on Python 3.14 only, and one job on each type of Mac. The
+ARM64 macOS job is advisory below comprehensive validation. The
+[tier tables](testing.md#how-github-selects-the-checks) list each combination.
 
 Comprehensive validation runs the complete Windows and ARM64 macOS suites on every
 supported Python version (3.12–3.14), using four partitions on Windows and
@@ -463,10 +507,12 @@ part of the advertised support matrix.
 Comprehensive validation is available through **Actions → CI → Run workflow** with
 `full-validation` selected (the manual-run default). Clear that option for a routine
 run, or also select `intermediate-validation` for an intermediate run.
-Comprehensive validation is scheduled for Mondays at 04:23 UTC. The tag release workflow
+Comprehensive validation of `main` runs [every night](testing.md#nightly-validation)
+until the latest commit has passed. The tag release workflow
 explicitly passes `full-validation: true`, and release tags always require
-comprehensive validation, retaining every release gate for that exact tagged revision.
-All three tiers publish the same aggregate **Required checks** status,
+comprehensive validation, including ARM64 macOS, retaining every release gate for
+that exact tagged revision.
+All four tiers publish the same aggregate **Required checks** status,
 which checks the jobs required by the selected mode.
 
 The validator writes a real `if __name__ == "__main__"`-guarded smoke script
@@ -792,7 +838,7 @@ Before creating a tagged release:
 11. Confirm unprivileged Windows x64, ARM64 macOS, Intel macOS, and Linux
     installed-wheel jobs passed on Python 3.12–3.14 for the exact source, and
     use the repaired manylinux artifact for Linux publication.
-12. Run the manual GUI check from `CONTRIBUTING.md`.
+12. Start `python -m qplot`, inspect it and close it normally.
 13. Confirm README install and compatibility notes still match the release.
 14. Confirm publisher/environment settings, push the appropriate tag using the
     commands above, review both validation and PyPI verification, then announce

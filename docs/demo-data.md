@@ -1,188 +1,15 @@
-# Demo Data
+# Demo data and screenshots
 
-qPlot does not keep generated QCoDeS databases in the repository. For demos,
-screenshots, and manual live-refresh checks, use the local helper scripts from
-the repository root.
+This page is for people working on qPlot. To make test databases for your own
+use, see [Generating test data](test-data.md).
 
-## Generate a Test Database
-
-Choose **File → Test data → Generate test database…**.
-Choose **Bundled template** and select one of the installed CSVs, or choose
-**My specification CSV** and browse to your own file. Review the run and point
-counts and the estimated size for a bundled template. Browse for an **Output
-database** and select **Generate database**. If that file already exists,
-review its path before choosing **Replace file**. If qPlot detects that the file
-has changed since the prompt opened, generation stops. Check for new measurements
-and choose a different output path to keep them.
-The progress window shows the current run and offers **Cancel generation**.
-After completion, use **Open database** or **Show in folder**.
-
-To inspect the installed CSVs in your file manager, choose **File → Test data →
-Open template folder**. To write your own specification, use **Save example
-CSV template…** in the same submenu. qPlot reveals the new file
-in Finder on macOS or opens its containing folder in the platform file manager.
-The template dialogs remember the last folder across launches, independently
-of the default database folder. If that folder is unavailable, they open in
-the current database-open directory.
-
-For editable copies of the performance and scaling templates, choose
-**File → Test data → Save bundled CSV templates…**. Saving your copies
-elsewhere preserves edits when qPlot upgrades its installed templates. The ten installed
-instruction files form a cumulative series. Every file contains all the runs
-from its predecessor, followed by three larger 2D runs. Each file starts with
-five 1D traces (current, conductance, resistance, transconductance, and current
-again) with the same `V_SD` range and sampling, so trace addition, removal,
-reordering, and secondary axes can be tested even with the smallest database.
-Every file also includes a `mixed_dimensions` run containing 1D, 2D, 3D, and 4D
-quantities with shared setpoint axes. More than 90% of the samples remain in
-1D and 2D quantities. Every template also contains two standalone 3D runs,
-`magnetic_volume` and `gate_volume`, each with a 7 x 11 x 51 grid. Every template
-includes the complex-valued, dimensionless parameters `S11`, `S21`, and `S12`
-as 1D frequency sweeps (4–8 GHz, 21 points) in `complex_response`, and as 2D
-frequency sweeps across gate voltage (−1 to 1 V, 11 points) in
-`complex_gate_map`. These six complex quantities account for less than 1% of
-each template's samples. The example CSV offers the same small sweeps
-without generating a large database. Higher-dimensional quantities show `3D`,
-`4D`, etc. placeholders; their context menus offer CSV export and statistics,
-and 3D quantities can be opened as volume cuts.
-The nominal database sizes and largest grids are:
-
-| File | Approximate database size | Largest 2D run |
-| --- | ---: | ---: |
-| `qplot_test_db_01_10mb.csv` | 10 MB | 201 x 301 |
-| `qplot_test_db_02_25mb.csv` | 25 MB | 301 x 451 |
-| `qplot_test_db_03_50mb.csv` | 50 MB | 401 x 601 |
-| `qplot_test_db_04_100mb.csv` | 100 MB | 551 x 851 |
-| `qplot_test_db_05_250mb.csv` | 250 MB | 1001 x 1501 |
-| `qplot_test_db_06_500mb.csv` | 500 MB | 1251 x 1901 |
-| `qplot_test_db_07_1gb.csv` | 1 GB | 1801 x 2701 |
-| `qplot_test_db_08_5gb.csv` | 5 GB | 5001 x 7501 |
-| `qplot_test_db_09_10gb.csv` | 10 GB | 5601 x 8401 |
-| `qplot_test_db_10_30gb.csv` | 30 GB | 11001 x 17001 |
-
-Sizes are estimates calibrated against QCoDeS SQLite output and will vary with
-QCoDeS and SQLite versions. Large databases can take a long time to generate.
-Ensure the destination has comfortably more free space than the nominal size;
-overwriting an existing database temporarily requires space for both files.
-
-The installed `qplot-generate-db` command provides the same workflow from a
-terminal. Start by writing an example CSV:
-
-```console
-qplot-generate-db --write-example test-runs.csv
-```
-
-Export the complete installed collection with:
-
-```console
-qplot-generate-db --write-collection test-db-csv-series
-```
-
-Edit the CSV in a spreadsheet application, then generate the database:
-
-```console
-qplot-generate-db test-runs.csv test-runs.db
-```
-
-During generation, qPlot prints timestamped start and stop messages for the
-database and each run, including elapsed times and whether generation completed,
-was cancelled, or failed. These appear alongside QCoDeS's existing
-`Starting experimental run with id:` messages.
-
-Generation requires QCoDeS's `dataset.raw_data_backend` to be `sqlite_main_db`,
-`dataset.export_automatic` to be false, and
-`subscription.default_subscribers` to be empty. Other settings are rejected
-before creating files because they can write outside the selected output.
-qPlot leaves these global settings unchanged and uses an empty private station
-so synthetic measurements do not read parameters from an acquisition station.
-
-The CSV has these columns:
-
-```csv
-run,kind,name,label,unit,setpoints,start,stop,points,paramtype
-mixed,axis,bias,Bias,V,,-0.1,0.1,101,numeric
-mixed,axis,gate,Gate,V,,-1,1,11,numeric
-mixed,axis,field,Magnetic field,T,,0,1,3,numeric
-mixed,measurement,current,Current,nA,bias,,,,numeric
-mixed,measurement,conductance,Conductance,uS,gate;bias,,,,numeric
-mixed,measurement,signal,Signal,a.u.,field;gate;bias,,,,numeric
-complex_response,axis,frequency,Frequency,GHz,,4,8,21,numeric
-complex_response,measurement,S11,S11,,frequency,,,,complex
-complex_response,measurement,S21,S21,,frequency,,,,complex
-complex_response,measurement,S12,S12,,frequency,,,,complex
-complex_gate_map,axis,frequency,Frequency,GHz,,4,8,21,numeric
-complex_gate_map,axis,V_G,Gate voltage,V,,-1,1,11,numeric
-complex_gate_map,measurement,S11,S11,,V_G;frequency,,,,complex
-complex_gate_map,measurement,S21,S21,,V_G;frequency,,,,complex
-complex_gate_map,measurement,S12,S12,,V_G;frequency,,,,complex
-```
-
-Rows with the same `run` value belong to one QCoDeS run with that name. Runs
-and measured quantities retain their first-declaration order. An `axis` row
-declares a shared independent parameter, with finite, different endpoints and
-at least two points. Its `setpoints` cell must be blank. A `measurement` row
-lists its axes in `setpoints`, separated by semicolons, ordered from outermost
-(slowest) to innermost (fastest). Its `start`, `stop`, and `points` cells must
-be blank. Units may be blank; names and labels are required.
-`paramtype` must be `numeric` or `complex`; a blank cell means `numeric`.
-Axes must be numeric. Each complex measurement stores both its real and
-imaginary components using QCoDeS's native complex parameter type.
-
-Add as many axis rows and setpoint names as needed for higher dimensionality.
-Axis declarations may appear before or after their measurements. Names must
-be unique within a run, including across axes and measurements; each setpoint
-must refer to an axis declared in that run, and each declared axis must be used.
-Multiple quantities may share all or some axes, or use separate axes. A shared
-axis always has one definition. Each quantity records its own Cartesian grid
-once, with a sample count equal to the product of its axis point counts;
-lower-dimensional quantities are not repeated over extra axes of other
-quantities. QCoDeS stores unrelated quantities as NULL in those result rows.
-The total reported point count is the sum across measured quantities.
-
-Each real signal is the sum of two sinusoids with independently randomised
-amplitudes, phases, and frequencies along every axis. Complex signals use
-independent two-sinusoid sums for their real and imaginary components.
-Generation writes bounded
-chunks without constructing a full multidimensional grid in memory. The old
-CSV format is no longer accepted; export a new example or collection template.
-
-Existing CSV or database files are not replaced unless
-`--overwrite` is supplied. Collection export also refuses to replace existing
-collection files without `--overwrite`. Even with `--overwrite`, database
-generation refuses publication if the destination changed while generation was
-running or if a `-wal`, `-shm`, or `-journal` sidecar is present. Close the
-application using that database, or choose another output path; qPlot never
-removes or modifies those destination sidecars. Every generated test database
-carries a unique internal generation token and a bounded parent-linked nonce
-chain. Later writes to covered tables extend that chain, allowing a fresh qPlot
-process to prove that a WAL descends from the exact published main and show its
-committed values. A QCoDeS script that creates later measurements must first
-call `qplot.testdata.enable_generation_provenance_for_writer` on a quiescent
-writable connection, before creating the experiment or measurement; this
-persists coverage for each new result table before its creation transaction
-commits. A nonempty pre-existing WAL, divergent branch, missing chain, or
-exhausted proof window is refused with owner-checkpoint instructions instead of
-being silently trusted. If
-a sidecar is detected before the atomic swap completes, qPlot restores the old
-main and retains an explicit
-`.qplot-publishing` safety guard until the owning SQLite application has
-resolved the sidecars.
-
-When the GUI replaces an online-only cloud file, it first downloads the existing
-destination through qPlot's cancellable, read-only cloud-prefetch helper. The
-status bar shows sync progress, using the same cloud timeout as database loading.
-The generator checks that the destination is readable before generating the new
-data, and repeats the safety checks immediately before publication. A download
-or read timeout is reported as an access failure, with the original error and
-recovery instructions. If the provider cannot supply the old file, make it
-available offline or select a new output filename. Error dialogs can be resized
-and their complete text copied with **Copy**.
-
-Run `qplot-generate-db --help` for the complete command reference.
+qPlot does not keep generated databases in the repository. Use the scripts below,
+from the repository root and in the project's virtual environment.
 
 ## Screenshots
 
-The committed screenshots below are generated from a small synthetic database.
+These four images are the approved screenshots used throughout the
+documentation. They show a small synthetic database.
 
 ![qPlot main window with synthetic runs](assets/qplot-main-window.png)
 
@@ -192,75 +19,106 @@ The committed screenshots below are generated from a small synthetic database.
 
 ![qPlot colour scale dialog](assets/qplot-color-scale-dialog.png)
 
-## Regenerate Screenshots
+Keep all four on this page. `scripts/screenshot_support.py` checks that they are
+linked here.
 
-Run:
+### Regenerate the screenshots
+
+On macOS:
 
 ```console
 MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python scripts/capture_demo_screenshots.py
 MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python scripts/screenshot_support.py validate
 ```
 
-The script creates a temporary synthetic database under the system temp
-directory by default, starts qPlot offscreen, and overwrites the PNG files in
-`docs/assets`. Set `QPLOT_DEMO_WORKDIR` to choose a different working folder,
-or `QPLOT_DEMO_ASSET_DIR` to write screenshots somewhere other than
-`docs/assets`. The full set is staged and validated before replacement; a
-failed capture or shutdown preserves the approved files. Generation also writes
-`qplot-screenshots.json`, recording source inputs, environment and image hashes.
-Use the project venv on Windows, with `python` when activated or its explicit
-Python executable as described in the project instructions.
+On Windows, run the same scripts with `.venv\Scripts\python.exe` and without
+`MPLCONFIGDIR`.
 
-Each run uses a fresh private database directory inside the working folder and
-removes it after the plots close. Existing databases and their sidecars in the
-working folder are preserved.
+The script makes a temporary synthetic database, starts qPlot offscreen and
+replaces the files in `docs/assets`. The full set is validated before anything is
+replaced, so a failed capture leaves the approved files alone. It also writes
+`qplot-screenshots.json`, which records the source inputs, environment and image
+hashes.
 
-Every release preparation cycle requires a new generation, successful checks
-and visual review of all four images in the release preparation PR. Follow
-[the documentation release process](documentation-releases.md), including the
-final pre-tag verification command. Independent captures need not have identical
-pixels; hashes identify the exact files approved for that release.
+| Variable | Effect |
+| --- | --- |
+| `QPLOT_DEMO_WORKDIR` | Uses another working folder. |
+| `QPLOT_DEMO_ASSET_DIR` | Writes the screenshots somewhere else. |
 
-## Generate Synthetic Data
+Every release needs a new set and a visual review. Follow
+[the documentation release process](documentation-releases.md).
 
-Run:
+## Databases for manual testing
 
 ```console
 python scripts/liveplot.py
 ```
 
-The script creates a new database at:
+This creates `tests/data/qplot-demo.db`, which Git ignores. It refuses to run if
+that database, or any of its sidecars, already exists. To make another, run the
+script by its absolute path from a different folder.
 
-```text
-tests/data/qplot-demo.db
-```
+Start qPlot with `python scripts/manual_run.py` and load the database.
 
-That database is ignored by Git. The script refuses to run if the database or
-any of its WAL, SHM or rollback-journal files already exists. Use a fresh working
-directory when generating another database for screenshots or manual testing.
-From that directory, run the script using its absolute repository path instead
-of the relative command above.
-
-## Manual Demo Flow
-
-1. Start qPlot with `python scripts/manual_run.py`.
-2. Load `tests/data/qplot-demo.db`.
-3. Select a run with both line and heatmap parameters.
-4. Capture any additional workflow-specific views that are not covered by
-   `scripts/capture_demo_screenshots.py`.
-
-Keep screenshots focused on the actual application state. Avoid capturing local
-paths, personal configuration values, or unrelated desktop windows.
-
-## Refresh Testing
-
-For local performance and live-refresh checks, use:
+## Refresh timing
 
 ```console
 python scripts/time_stress.py
 ```
 
-The script creates a new timing CSV for each plot in the configured qPlot
-directory, usually `~/.qplot`, and prints its path. Later timing rows use that
-plot's file; the diagnostics remain after the plot closes. Existing files are
-preserved. Those files are local diagnostics, not source assets.
+This writes a new timing CSV file for each plot to qPlot's settings folder,
+normally `~/.qplot`, and prints its path.
+
+## Synthetic database generation
+
+The menu commands and `qplot-generate-db` share one generator. It writes in
+bounded chunks, without building a full grid in memory, and uses a private empty
+station so that synthetic runs never read instrument parameters.
+
+Real signals are the sum of two sinusoids, with random amplitudes, phases and
+frequencies along each axis. Complex signals use independent sums for their real
+and imaginary parts.
+
+The bundled templates are cumulative. Each contains the runs of the one before,
+followed by three larger heatmaps. All include five line plots with the same
+`V_SD` axis, a run that mixes one to four dimensions, two 3D runs, and complex
+line plots and heatmaps.
+
+### Replacing an existing database
+
+Even with `--overwrite`, publication is refused if the destination changed while
+data was being generated, or if it has a `-wal`, `-shm` or `-journal` sidecar.
+qPlot never removes those sidecars. If one appears just before the files are
+swapped, qPlot restores the old database and leaves a `.qplot-publishing` guard
+until the program that owns the sidecar has dealt with it.
+
+If the destination is stored only in the cloud, the application downloads it
+first, using the same cancellable helper and timeout as database loading.
+
+### Provenance for snapshot readers
+
+The [trusted live reader](trusted-live-reader.md) does not need this. It matters
+only when a database is read through a private snapshot.
+
+An SQLite WAL does not identify the database it belongs to. Generated databases
+therefore carry a unique token and a chain of linked events, so that a snapshot
+reader can prove that a WAL descends from the main file. If it cannot, it
+refuses to read. The proof covers the last 65,536 events since a checkpoint.
+
+A script that adds new runs to a generated database must extend the chain. Enable
+it on an idle, writable connection before creating the experiment or measurement:
+
+```python
+from qcodes.dataset import Measurement, load_or_create_experiment
+from qcodes.dataset.sqlite.database import connect
+from qplot.testdata import enable_generation_provenance_for_writer
+
+connection = connect(database_path)
+enable_generation_provenance_for_writer(connection)
+experiment = load_or_create_experiment("later runs", "sample", conn=connection)
+measurement = Measurement(exp=experiment)
+```
+
+The call refuses a WAL that already contains data. Checkpoint it with `TRUNCATE`
+from the program that owns it first. The viewer never makes this call.
+[Architecture](architecture.md) describes the snapshot checks in full.

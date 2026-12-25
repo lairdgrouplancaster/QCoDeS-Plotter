@@ -21,13 +21,15 @@ python scripts/report_ci_runs.py --limit 10
 ```
 
 Each row represents one completed run, including failures and excluding
-cancelled runs. A PR can have several runs. **Total** includes retries.
+cancelled runs. A PR can have several runs. **Total** includes retries and
+advisory jobs. **Ready** is the time until **Required checks** passed, if that
+happened on the first attempt.
 **Queue** is the longest wait from job creation to its first step on the
 first attempt. It includes the wait before cancellation for jobs that
 never got a runner, counted under **Unassigned**. **Test** is the longest
 individual source test step on that attempt. The two maxima can come from
 different jobs running in parallel, so do not add them together.
-Compare the median elapsed times for each validation tier separately.
+Compare the median ready times for each validation tier separately.
 
 ## `render_icons.py`
 
@@ -63,7 +65,7 @@ For a manual GUI smoke check, use `python -m qplot` instead: it propagates the
 launcher’s exit status. `manual_run.py` discards the status returned by the public
 API, so a failed child launch can still leave this script with exit status zero.
 Its repair handler runs only when the API raises an `Exception`, not when it
-returns a failure status. See [contributor checks](../CONTRIBUTING.md#manual-gui-check)
+returns a failure status. See [Contributing](../docs/contributing.md#2-set-up-python)
 for the project-venv and macOS Matplotlib cache requirements.
 
 ## `liveplot.py`
