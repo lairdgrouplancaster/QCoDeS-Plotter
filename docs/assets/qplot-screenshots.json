@@ -113,8 +113,8 @@
     "theme": "light",
     "timezone": "UTC"
   },
-  "generated_at": "2026-12-24T23:30:02.899074+00:00",
-  "generation_id": "51685624264/1",
+  "generated_at": "2026-12-25T11:06:37.215331+00:00",
+  "generation_id": "51774988892/1",
   "images": {
     "qplot-color-scale-dialog.png": {
       "dimensions": [
@@ -142,7 +142,7 @@
         1120,
         760
       ],
-      "sha256": "d9f987f1823db804d77f94c0de097a5b5beba189b37be96aaaa29b358aa71a72"
+      "sha256": "cd77290decbc36e1aebb6860f3601adf28dc25fd1fabfd2a44d3e3759c1b5f32"
     }
   },
   "inputs": {
@@ -157,7 +157,7 @@
       "native/src/qplot_native/__init__.py": "6f2195c1164fcdd8635e0b78d5b046afc5f5a436abe14bc15e497926ef2d7f52",
       "native/src/qplot_native/_trusted_vfs_native.c": "4f59c8650cd1c463ef60c69a640c40e921fda668dc6eeb6e0ae225248e0636a9",
       "native/src/qplot_native/_trusted_vfs_sqlite_abi.h": "0acb65e34f681f213a7b7fd0316aa7c65374c3eb2d6bc197a94612506be04eff",
-      "pyproject.toml": "346fea76c17ec1600c263994455595294a482c995a23e34d79ca928fe8fb5a2d",
+      "pyproject.toml": "7d9f64ae069db06be552af92938a991cb1b3457c4b03c41c5194503dee1b57ce",
       "requirements/images.txt": "7233e1654712eba39d84383d7abff5f82861d0590a4e322773c938bf432b5ef0",
       "requirements/screenshots.txt": "fc86685c76aae0e7ef675760804a769625ab3eb45fd78e72bd7ece16566aab1e",
       "scripts/capture_demo_screenshots.py": "b54752d4ae6ae42dff62962eee7aabfca7d9ac81000c1d893b1cd138ff8c2f4e",
@@ -407,7 +407,7 @@
       "src/qplot/windows/_status.py": "8ac067268e9f34515413067969df77451ebc7bbcb04bd6499f5847aaddb7d029",
       "src/qplot/windows/_subplots/__init__.py": "029f8ec05c24762cee63b80da540d87dd549a18fdd70ede4bc6228468f4bf16d",
       "src/qplot/windows/_subplots/subplot1d.py": "bcbba396c818b64958e8a5e3507eeed7329fdb5b9fa6513351eac2164aecf659",
-      "src/qplot/windows/_subplots/subplot2d.py": "ec79ea108cda1e778be8364bbd05e5d00706a9ad349823bfb189e469e69cb846",
+      "src/qplot/windows/_subplots/subplot2d.py": "220436806497bda7a68011db2c03a806c8e92369673c50b58bbbd1a4979923f4",
       "src/qplot/windows/_svg_export.py": "44993292f35bdd7036bf7e7b9dca20e48bd4721fe1a10858eed19a234f85ca6b",
       "src/qplot/windows/_test_database.py": "015e27e01f4ceafb1c555afc6510517c84a442b8e2f35bf08a8363e8d39f74a7",
       "src/qplot/windows/_trace_snap_geometry.py": "818e7621aa2fdab61966dbf52a7177f2d38edc994b1fdd5dcce79a1d1fc54e2c",
@@ -416,15 +416,16 @@
       "src/qplot/windows/_volume_cut.py": "a65f76cb409542ab9db1c5c21e218d6f58e8e4d64289511c79e632257f207c7d",
       "src/qplot/windows/_volume_publication.py": "e72419eab3bf5754cc729897282e61f2bb2d3765aa92559ceaac00479b697b73",
       "src/qplot/windows/_widgets/__init__.py": "74d471e4aacc64ed49bc71ee28517f98e6d6ddcb913c4f43de8829238c8f5281",
+      "src/qplot/windows/_widgets/_item_text_colour.py": "0e8c696fce9b796090133f51e85d06472c25f773bbbeb41be460287138ffa888",
       "src/qplot/windows/_widgets/_preview_controller.py": "f1f8c613c33cf7920a7daa0841c529aa5e31261256d266b869f00f3e815d9c57",
       "src/qplot/windows/_widgets/_preview_selection.py": "4a87af9b27302fdad363bba63aae69fb7ed722926fc3121004149c84b3a0ea3c",
       "src/qplot/windows/_widgets/_preview_ui.py": "ad85b0ddc086eb7c10a392cc612cc5a546904e04812ad927d022795d044a0c90",
       "src/qplot/windows/_widgets/_run_formatting.py": "3cc6e0f85f217faf3360e8623fdcccf67a2974fe0805fc37cc38ba7245f50400",
-      "src/qplot/windows/_widgets/details_tables.py": "298e54efaa51de538cdc1d2c338bd380a335dbb068390bf4033b67ba2a731ac9",
+      "src/qplot/windows/_widgets/details_tables.py": "2c0c337531ae372e56ebf04464d7da0a7e446389dfc2690de52882e59d66c130",
       "src/qplot/windows/_widgets/dropbox.py": "5695969605d25c10a97f20399fb70bc39c416b02b36a718d91fd54786c20050f",
       "src/qplot/windows/_widgets/operations.py": "e005b10dac14882c90899fea24a6b1e92bc44d3ad3cd10452678ee639839f537",
       "src/qplot/windows/_widgets/preview.py": "171ff5d27ab2c54f9d39526f23211b80624de5a6dec090a19364a81e8f21f37f",
-      "src/qplot/windows/_widgets/run_list_items.py": "853de0414ca39309ef36e9e6128f7bcb72fbb7a049e5affb3ceb3104d2629c3f",
+      "src/qplot/windows/_widgets/run_list_items.py": "9727eb82faf379831289d23919254653e6760c7db79cc06d72a700ac269438d4",
       "src/qplot/windows/_widgets/toolbar.py": "07e465dc6300a8ea1a0b31f47f0a85e0b9a3506fb40fd3bbff307c4ca9352a8c",
       "src/qplot/windows/_widgets/treeWidgets.py": "550b32ad56af66e81105c6075f22556d270e45d7aa80449b751a85beeb09d72f",
       "src/qplot/windows/_window_controls.py": "a125abf70804ca819be3864c35afd66b653499d856a17849c0d3d4556ad1f612",
@@ -433,16 +434,16 @@
       "src/qplot/windows/plot2d.py": "4fc9c18f23d1447e43a33c3f5e01426964d4f8cc604ac5726a25f9b867fab8b7",
       "src/qplot/windows/plot3d.py": "c59a4bf90dfb8d5cc6fadebbd486d90c4c5e43bb3ccd1a3cefc56231439c1fe4"
     },
-    "sha256": "fe8fd1cbe89a3301f34f24c9fd4a7e5bf093171f0f0927aabdf9165c5eafbe53"
+    "sha256": "c66c4a1db487a679f31d0914efd66feeb4a99bdbfebbf8268d64000cfcba5e2f"
   },
   "schema": 1,
-  "source_commit": "ad49c12cd852ab618798a37a4d1f0d291326160c",
+  "source_commit": "041b339b70460f3a36b93853f203fc772cb5341e",
   "source_dirty": false,
   "workflow_run": {
     "attempt": "1",
-    "id": "51685624264",
+    "id": "51774988892",
     "repository": "lairdgrouplancaster/QCoDeS-Plotter",
-    "url": "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/51685624264",
+    "url": "https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/51774988892",
     "workflow": "Prepare release documentation"
   }
 }
