@@ -655,7 +655,9 @@ def _place_readings(grid, indices, values, check_cancelled):
     ordered = values[order]
     # A repeated float cell needs compensated summation even for readings
     # of the same sign. A plain sum of 1e16, 1, 1 would lose both small terms.
-    packed = None if grid.dtype.kind == "O" else memoryview(ordered.astype(float, copy=False))
+    # astype(copy=False) can retain the unsupported 'g' buffer format of
+    # Windows longdouble even when it has the same width as a double.
+    packed = None if grid.dtype.kind == "O" else memoryview(np.asarray(ordered, dtype=float))
     stops = np.cumsum(counts[targets])
     start = 0
     next_check = 0

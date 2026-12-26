@@ -50,6 +50,14 @@ def test_float_grid_keeps_missing_bands_and_compensated_means_without_pandas(mon
     np.testing.assert_array_equal(values, original)
 
 
+def test_duplicate_longdouble_readings_use_a_supported_mean_buffer():
+    # Windows longdouble can have binary64 precision but a distinct buffer format.
+    values = np.array([2.25, 3.75, 5.5], dtype=np.longdouble)
+    result = _plot([5, 5, 2], [7, 7, 7], values)
+    assert result.dataGrid.tolist() == [[5.5, 3]]
+    assert data2matrix([7, 7, 7], [5, 5, 2], values).to_numpy().tolist() == [[5.5, 3]]
+
+
 @pytest.mark.parametrize("dtype", [np.int64, np.uint64, object])
 def test_integer_grid_retains_single_ticks_and_half_ticks_without_pandas(monkeypatch, dtype):
     monkeypatch.setitem(sys.modules, "pandas", None)
