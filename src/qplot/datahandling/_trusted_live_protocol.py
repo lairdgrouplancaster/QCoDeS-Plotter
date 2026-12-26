@@ -12,6 +12,7 @@ import base64
 import binascii
 import json
 import math
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, TypeAlias
@@ -37,7 +38,7 @@ from qplot.datahandling.trusted_live import (
     preflight_trusted_query_results,
 )
 
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 2
 MAX_REQUEST_BYTES: Final = 1 * 1024 * 1024
 MAX_CONTROL_BYTES: Final = 4 * 1024
 MAX_REPLY_BYTES: Final = TRUSTED_LIVE_MAX_REPLY_BYTES
@@ -63,6 +64,18 @@ _INTEGER_MAX = (1 << 63) - 1
 _IDENTITY_INTEGER_MAX = (1 << 64) - 1
 _MAX_REAL_HEX_CHARS = 32
 _MAX_BASE64_SCALAR_CHARS = 4 * ((MAX_SCALAR_BYTES + 2) // 3)
+# A numeric result is a row-major sequence of 9-byte cells. Each cell
+# occupies exactly 12 base64 characters without padding.
+_NULL: Final = 0
+_INTEGER: Final = 1
+_REAL: Final = 2
+_INTEGER_CELL = struct.Struct("<Bq")
+_REAL_CELL = struct.Struct("<Bd")
+_CELL_BYTES = _INTEGER_CELL.size
+_CELL_CHARS = 4 * (_CELL_BYTES // 3)
+# Leave small metadata and extent probes on the tagged path so one scalar
+# cannot trigger an extra result-budget pass over a large metadata batch.
+_MIN_PACKED_CELLS: Final = 256
 _MAX_BUSY_TIMEOUT_MS = (1 << 31) - 1
 _MIN_STARTUP_TIMEOUT_MS = 1
 _MIN_ORPHAN_GRACE_MS = 1
@@ -1556,6 +1569,64 @@ def _preflight_query_results(
         raise TrustedLiveProtocolValidationError(str(error)) from error
 
 
+def _pack_numeric_result(result: TrustedQueryResult) -> str | None:
+    """Pack an already budgeted result, retaining each cell's SQLite type."""
+    # Preflight counts the rows it visits. Only fixed tuples can supply
+    # trusted allocation dimensions without materialising a second copy.
+    if (type(result) is not TrustedQueryResult or type(result.rows) is not tuple
+            or type(result.columns) is not tuple):
+        return None
+    cells = len(result.rows) * len(result.columns)
+    if cells < _MIN_PACKED_CELLS:
+        return None
+    data = bytearray(cells * _CELL_BYTES)
+    offset = 0
+    for row in result.rows:
+        if type(row) is not tuple:
+            return None
+        for value in row:
+            if type(value) is int:
+                _INTEGER_CELL.pack_into(data, offset, _INTEGER, value)
+            elif type(value) is float and not math.isnan(value):
+                _REAL_CELL.pack_into(data, offset, _REAL, value)
+            elif value is not None:
+                # Includes the empty BLOB marker for unexpected plot storage.
+                # NaNs retain the single canonical tagged spelling.
+                return None
+            # The zero-initialised cell is the sole representation of NULL.
+            offset += _CELL_BYTES
+    return base64.b64encode(data).decode("ascii")
+
+
+def _unpack_numeric_rows(encoded: str, width: int, count: int) -> tuple[tuple[Any, ...], ...]:
+    """Decode only after bounding row width, count and aggregate cells."""
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise TrustedLiveProtocolValidationError("Invalid numeric result encoding.") from error
+    stride = width * _CELL_BYTES
+    if len(data) != count * stride:
+        raise TrustedLiveProtocolValidationError("A numeric result has incomplete cells.")
+    rows = []
+    for start in range(0, len(data), stride):
+        row: list[int | float | None] = []
+        for offset in range(start, start + stride, _CELL_BYTES):
+            tag = data[offset]
+            if tag == _INTEGER:
+                row.append(_INTEGER_CELL.unpack_from(data, offset)[1])
+            elif tag == _REAL:
+                value = _REAL_CELL.unpack_from(data, offset)[1]
+                if math.isnan(value):
+                    raise TrustedLiveProtocolValidationError("Non-canonical numeric NaN.")
+                row.append(value)
+            elif tag == _NULL and _INTEGER_CELL.unpack_from(data, offset)[1] == 0:
+                row.append(None)
+            else:
+                raise TrustedLiveProtocolValidationError("Invalid numeric result cell.")
+        rows.append(tuple(row))
+    return tuple(rows)
+
+
 def encode_query_results(results: Sequence[TrustedQueryResult]) -> list[JsonValue]:
     if not isinstance(results, Sequence) or isinstance(
         results, (str, bytes, bytearray, memoryview)
@@ -1573,6 +1644,10 @@ def encode_query_results(results: Sequence[TrustedQueryResult]) -> list[JsonValu
     encoded_results: list[JsonValue] = []
     for result in materialised:
         columns: list[JsonValue] = list(result.columns)
+        numeric = _pack_numeric_result(result)
+        if numeric is not None:
+            encoded_results.append({"columns": columns, "numeric": numeric})
+            continue
         rows: list[JsonValue] = []
         for row in result.rows:
             rows.append([_encode_scalar(value) for value in row])
@@ -1587,11 +1662,11 @@ def decode_query_results(encoded: object) -> tuple[TrustedQueryResult, ...]:
         )
     results: list[TrustedQueryResult] = []
     total_cells = 0
+    packed = False
     for item in encoded:
-        if not isinstance(item, dict) or set(item) != {"columns", "rows"}:
+        if not isinstance(item, dict) or set(item) not in ({"columns", "rows"}, {"columns", "numeric"}):
             raise TrustedLiveProtocolValidationError("A result has invalid fields.")
         columns = item["columns"]
-        rows = item["rows"]
         if (
             not isinstance(columns, list)
             or len(columns) > MAX_COLUMNS_PER_RESULT
@@ -1602,24 +1677,46 @@ def decode_query_results(encoded: object) -> tuple[TrustedQueryResult, ...]:
             )
         for column in columns:
             _utf8_size(column, "A result column name", MAX_BINDING_NAME_BYTES)
-        if not isinstance(rows, list) or len(rows) > MAX_ROWS_PER_RESULT:
+        width = len(columns)
+        if "numeric" in item:
+            numeric = item["numeric"]
+            if not width or not isinstance(numeric, str) or not numeric:
+                raise TrustedLiveProtocolValidationError("Invalid numeric result.")
+            count, remainder = divmod(len(numeric), _CELL_CHARS * width)
+            if remainder:
+                raise TrustedLiveProtocolValidationError("A numeric result has incomplete rows.")
+        elif isinstance(item["rows"], list):
+            count = len(item["rows"])
+        else:
+            raise TrustedLiveProtocolValidationError("Malformed result rows.")
+        if count > MAX_ROWS_PER_RESULT:
             raise TrustedLiveProtocolValidationError(
                 "Result rows are malformed or oversized."
             )
+        total_cells += count * width
+        if total_cells > MAX_CELLS_PER_REPLY:
+            raise TrustedLiveProtocolValidationError(
+                "The reply contains too many SQLite cells."
+            )
+        if "numeric" in item:
+            packed = True
+            rows = _unpack_numeric_rows(item["numeric"], width, count)
+            results.append(TrustedQueryResult(tuple(columns), rows))
+            continue
         decoded_rows: list[tuple[object, ...]] = []
-        for row in rows:
-            if not isinstance(row, list) or len(row) != len(columns):
+        for row in item["rows"]:
+            if not isinstance(row, list) or len(row) != width:
                 raise TrustedLiveProtocolValidationError(
                     "A result row has the wrong shape."
                 )
-            total_cells += len(row)
-            if total_cells > MAX_CELLS_PER_REPLY:
-                raise TrustedLiveProtocolValidationError(
-                    "The reply contains too many SQLite cells."
-                )
             decoded_rows.append(tuple(_decode_scalar(value) for value in row))
         results.append(TrustedQueryResult(tuple(columns), tuple(decoded_rows)))
-    return tuple(results)
+    batch = tuple(results)
+    if packed:
+        # A short packed frame must not admit more logical data than the
+        # original per-result and reply-wide materialisation limits allow.
+        _preflight_query_results(batch)
+    return batch
 
 
 def encode_success_reply(

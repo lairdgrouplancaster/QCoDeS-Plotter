@@ -806,7 +806,9 @@ def test_control_decoder_normalizes_json_integer_digit_limit_errors() -> None:
         frame = (
             b'{"generation":'
             + oversized_integer
-            + b',"operation":"cancel","payload":{},"protocol_version":1,'
+            + b',"operation":"cancel","payload":{},"protocol_version":'
+            + str(PROTOCOL_VERSION).encode("ascii")
+            + b','
             + b'"session":"'
             + _TEST_PROTOCOL_SESSION.encode("ascii")
             + b'"}'

@@ -410,9 +410,24 @@ Generic JSON decoding rejects duplicate object keys, more than 4,500,000
 aggregate collection items, and every untagged non-finite number. The latter
 includes exponent overflow such as `1e9999`, which Python's JSON decoder would
 otherwise produce as infinity without treating it as a non-standard JSON
-constant. SQLite real values use a separate tagged canonical `float.hex()` text
-representation, so supported finite and non-finite real round trips never rely
-on an untagged JSON number.
+constant. SQLite real values use tagged canonical `float.hex()` text or an
+explicitly typed binary64 cell. Neither relies on an untagged JSON number.
+
+Protocol version 2 can replace a result's `rows` with a `numeric` base64
+string inside the same JSON envelope. The helper chooses per result, after
+the source transaction has ended and the original result budget has passed.
+Each row-major cell has a one-byte tag and eight little-endian payload bytes.
+Tag 0 requires eight zero bytes for NULL, tag 1 encodes a signed 64-bit
+integer and tag 2 encodes an IEEE 754 double, including signed zero and
+infinities. Results with NaNs, text or BLOBs use the tagged form throughout.
+Small results also keep that form to avoid extra work on metadata batches.
+
+The receiver derives the row count from the column count and exactly 12
+base64 characters per cell. It checks the row and shared cell limits before
+unpacking each result, rejects malformed or padded data, unknown tags and
+binary NaNs, then verifies the same conservative result budget across the
+whole batch before returning it. Packing does not increase the amount a
+query may read or change any page, transaction or control-channel limit.
 
 All application startup configuration—the selected path, expected
 `DatabaseInstance`, first job generation, and finite timeouts—is encoded in a

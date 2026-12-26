@@ -1479,8 +1479,13 @@ base64, and nested values before constructing amplified payloads, followed by
 an exact final frame cap. A query-batch success is accepted only when it has one
 result for every submitted statement. Strict generic JSON decoding rejects
 duplicate keys, more than 4,500,000 aggregate collection items, and untagged
-non-finite numbers, including exponent overflow. SQLite reals instead use an
-explicit tagged canonical representation.
+non-finite numbers, including exponent overflow. SQLite reals always have
+an explicit type tag. `_trusted_live_protocol.py` owns both tagged JSON
+rows and the [packed numeric result format](trusted-live-reader.md).
+Packing happens after the read transaction, independently for each result.
+The supervisor returns the same validated `TrustedQueryResult` to every
+consumer, including plot capture, previews and wide heatmaps. The shared
+logical result budget also bounds replies whose packed frames are smaller.
 
 One persistent receiver thread per incarnation exclusively owns the raw reply
 connection and publishes only complete bounded frames or terminal failures into
