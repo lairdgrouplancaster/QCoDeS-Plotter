@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 import threading
 import time
@@ -24,6 +25,8 @@ from qplot.datahandling.trusted_live import (
     TrustedLiveResultLimitError,
     TrustedLiveSourceChangedError,
     TrustedQuery,
+    TrustedQueryResult,
+    preflight_trusted_query_results,
 )
 from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
 from tests.support.datahandling.trusted_live_supervisor import (
@@ -171,6 +174,41 @@ def test_numeric_and_mixed_rows_pay_the_same_exact_scalar_charges(
         with pytest.raises(TrustedLiveResultLimitError, match="wire budget"):
             reader.query(sql)
         _assert_reader_reusable_and_checkpointable(reader, wal_writer)
+
+
+def test_real_wire_charges_match_hex_at_every_exponent_width_change(monkeypatch):
+    # Count each value separately so errors of opposite sign cannot cancel.
+    magnitudes = [0.0, math.ulp(0.0), sys.float_info.min, sys.float_info.max, math.inf, math.nan]
+    for exponent in (-999, -99, -9, 10, 100, 1000):
+        edge = 2.0**exponent
+        magnitudes.extend((math.nextafter(edge, 0.0), edge, math.nextafter(edge, math.inf)))
+    for value in (*magnitudes, *(-v for v in magnitudes)):
+        result = TrustedQueryResult(("x",), ((value,),))
+        # Envelope, batch, result, quoted name, row, field and tagged real.
+        budget = 512 + 32 + 32 + (16 + 3) + 32 + 16 + (16 + len(value.hex()))
+        monkeypatch.setattr(trusted_live_module, "TRUSTED_LIVE_MAX_REPLY_BYTES", budget)
+        preflight_trusted_query_results((result,))
+        monkeypatch.setattr(trusted_live_module, "TRUSTED_LIVE_MAX_REPLY_BYTES", budget - 1)
+        with pytest.raises(TrustedLiveResultLimitError, match="wire budget"):
+            preflight_trusted_query_results((result,))
+
+
+def test_numeric_preflight_avoids_per_reading_hex_formatting():
+    page = TrustedQueryResult(("x", "y", "z"), ((-1.25, 1e6, 1e-9),) * 512)
+    calls = 0
+
+    def profile(frame, event, method):
+        nonlocal calls
+        if event == "c_call" and method.__qualname__ == "float.hex":
+            calls += 1
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(profile)
+        preflight_trusted_query_results((page,))
+    finally:
+        sys.setprofile(previous)
+    assert calls == 0
 
 
 @pytest.mark.timing
