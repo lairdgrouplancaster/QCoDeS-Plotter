@@ -94,6 +94,72 @@ def test_saturated_sweep_uses_the_default_grid_and_single_bin_tail():
     expected[1:, -1] = np.arange(1, 16)
     np.testing.assert_array_equal(result.grid, expected)
     assert executor.group_sizes == [keys[-1] + 1, 15]
+    assert executor.probes == 0
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+@pytest.mark.parametrize("retained", [4, 2])
+def test_sweep_reuses_only_covered_pages(monkeypatch, transpose, retained):
+    # Eight two-axis summaries, then four single-axis summaries. The slow
+    # coordinate changes exactly when DISTINCT becomes optional.
+    monkeypatch.setattr(trusted_heatmap, "SUMMARY_ROWS", 512)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2048)
+    monkeypatch.setattr(trusted_heatmap, "MAX_AXIS_VALUES", 4095)
+    monkeypatch.setattr(trusted_heatmap, "MAX_RETAINED_PAGES", retained)
+    settings = plan(x="y" if transpose else "x", y="x" if transpose else "y", max_cells=4096)
+    statements = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)",
+                       ((i, i // 4096, i if i != 5000 else np.inf) for i in range(8192)))
+        db.execute("PRAGMA query_only=ON")
+        db.set_trace_callback(statements.append)
+        executor = RecordingHeatmapExecutor(db)
+        result = finish_steps(trusted_heatmap.numeric_heatmap(
+            executor, SimpleNamespace(table_name="samples"), settings, 8192, False,
+        ))
+    # Exact rational pitch 8191/4095, padded by half a pitch at either end.
+    x = np.delete(np.arange(8192), 5000)
+    keys = (x * 8190 + 8191) * 2048 // (2 * 8191 * 4096) + (x // 4096) * 2048
+    counts = np.bincount(keys)
+    expected = np.full(4096, np.nan)
+    np.divide(np.bincount(keys, weights=x), counts, out=expected, where=counts > 0)
+    expected = expected.reshape(2, 2048)
+    np.testing.assert_array_equal(result.grid, expected.T if transpose else expected)
+    assert result.matching_count == 8191 and result.selected_count == 8192
+    assert executor.probes == 4 - retained
+    assert sum("SELECT DISTINCT" in sql for sql in statements) == 16
+    assert sum("GROUP BY gx, gy" in sql for sql in statements) == 4 - retained
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_deferred_distinct_reads_interior_values_or_cancels(monkeypatch, cancel):
+    monkeypatch.setattr(trusted_heatmap, "MAX_AXIS_VALUES", 4)
+    monkeypatch.setattr(trusted_heatmap, "SUMMARY_ROWS", 5)
+    statements = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)",
+                       ((i, y, y + 1) for i, y in enumerate([0] * 5 + [1, 3, 2])))
+        db.execute("PRAGMA query_only=ON")
+        db.set_trace_callback(statements.append)
+        executor = RecordingHeatmapExecutor(db)
+        work = trusted_heatmap.numeric_heatmap(
+            executor, SimpleNamespace(table_name="samples"), plan(x="x", y="y", max_cells=16), 8, True,
+        )
+        next(work)  # x saturates while y remains constant.
+        next(work)  # The next summary detects a change within this interval.
+        assert sum("SELECT DISTINCT" in sql for sql in statements) == 2
+        if cancel:
+            executor.cancelled = True
+            with pytest.raises(InterruptedError):
+                next(work)
+            assert sum("SELECT DISTINCT" in sql for sql in statements) == 2
+        else:
+            result = finish_steps(work)
+            assert sum("SELECT DISTINCT" in sql for sql in statements) == 3
+            np.testing.assert_array_equal(result.axes[1], [0, 1, 2, 3])
+            np.testing.assert_array_equal(np.nanmax(result.grid, axis=1), [1, 2, 3, 4])
 
 
 @pytest.mark.parametrize("shuffle", [False, True], ids=["sweep-crossing", "shuffled"])
@@ -278,7 +344,7 @@ def test_larger_aggregate_batches_preserve_weighted_means_and_reply_limits(tmp_p
 
     def record(executor, sql, bindings=None, **kwargs):
         result = original(executor, sql, bindings, **kwargs)
-        if 'GROUP BY gx, gy' in sql:
+        if 'SELECT gx, gy, TOTAL(v)' in sql:
             replies.append((bindings[-2] - bindings[-3], len(result.rows)))
         return result
 

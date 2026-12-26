@@ -1872,12 +1872,19 @@ layers reuse the source geometry, including when the axes are transposed.
 `datahandling/heatmap_reduction.py` generates a balanced SQL comparison
 tree within the same statement bounds as planned groups. For a longer axis
 the private snapshot registers a connection-local scalar lookup. The trusted
-reader checks the coordinate range of each bounded ID interval. It uses
-only the global thresholds that can separate those readings, retaining the
-global bin numbers. If the tree still exceeds the budget, it bisects the
-interval until the tree fits or every ID can fit in one group reply. Only
-then may it group by raw coordinates on that axis. The bounded page merge
+reader reuses coordinate summaries within the same append-only prefix.
+`trusted_heatmap.numeric_heatmap` includes each summary in every overlapping
+aggregation page up to its retention limit. This can widen a page's bounds.
+If those bounds are unavailable or too wide, the reader queries the finite
+readings in that interval. Either way it uses only the global thresholds that
+can separate those readings, retaining the global bin numbers. If the tree
+still exceeds the budget, it bisects the interval until the tree fits or every
+ID can fit in one group reply. Only then may it group by raw coordinates on
+that axis. The bounded page merge
 and exact replay use the same global thresholds for raw keys.
+The summary can also prove that a raw axis is constant on a page or that
+every physical row passed the location and viewport filters. In those cases
+SQL can omit a sort key or repeated filters. It always checks signal finiteness.
 Neither approach creates a source table. The reduction module identifies totals that need another
 pass over original samples and shares grouped means between snapshot plots
 and spatial previews. The trusted reader retains its bounded query pages.

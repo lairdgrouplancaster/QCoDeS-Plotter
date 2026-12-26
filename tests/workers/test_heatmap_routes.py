@@ -60,7 +60,7 @@ def _reader(path, run_id, guid, route, monkeypatch):
 
     def record_page(executor, sql, *args, **kwargs):
         result = query(executor, sql, *args, **kwargs)
-        if "GROUP BY gx, gy" in sql:
+        if "SELECT gx, gy, TOTAL(v)" in sql:
             pages.append(len(result.rows))
         return result
 

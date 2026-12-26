@@ -47,6 +47,9 @@ LARGE_SUMMARY_ROWS = 262_144
 # distinct coordinates and precision replay's raw values. Larger intervals
 # amortise helper/transaction overhead while retaining the reply split limit.
 AGGREGATE_ROWS = 262_144
+# Keep four extrema per page for at most a billion consecutive IDs. Sparse
+# IDs and longer captures must not turn the watermark into a memory budget.
+MAX_RETAINED_PAGES = 4096
 MAX_GROUPS = 32_768
 # One byte per cell, base64 on the wire. Leave room in the 1 MiB request
 # for both axis expressions, their thresholds and the remaining bindings.
@@ -111,6 +114,24 @@ class NumericHeatmap:
         )
 
 
+@dataclass(slots=True)
+class _CoordinateSummary:
+    """The union of located bounds, possibly wider than the readings used."""
+
+    bounds: tuple | None = None
+    all_located: bool = True
+
+    def include(self, bounds: tuple | None, all_located: bool) -> None:
+        self.all_located &= all_located
+        if self.bounds is None:
+            self.bounds = bounds
+        elif bounds is not None:
+            self.bounds = tuple(
+                (min(lo, other_lo), max(hi, other_hi))
+                for (lo, hi), (other_lo, other_hi) in zip(self.bounds, bounds, strict=True)
+            )
+
+
 def numeric_heatmap(executor, dataset, plan, watermark, completed):
     from .trusted_plot import identifier
 
@@ -123,8 +144,9 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             located += f' AND {name} BETWEEN ? AND ?'
             range_bindings.extend(limits)
     unique: list[set[int | float] | None] = [set(), set()]
-    lower: list[int | float | None] = [None, None]
-    upper: list[int | float | None] = [None, None]
+    coordinates = _CoordinateSummary()
+    pages: dict[int, _CoordinateSummary] = {}
+    previous = None
     row_count = selected = matching = 0
     executor.report_progress("Scanning coordinates", 0, watermark)
     start = 0
@@ -146,29 +168,50 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                          f'MAX({coordinate_rounding_sql(x, y)}) '
                          f'FROM {table} WHERE {where}', bindings),
         ]
+        distinct_queries = []
         for axis in active_axes:
             name = (x, y)[axis]
-            queries.append(TrustedQuery(
+            distinct_queries.append(TrustedQuery(
                 f'SELECT DISTINCT {name} FROM {table} WHERE {where} LIMIT ?',
                 (*bindings, MAX_AXIS_VALUES + 1),
             ))
+        # On a sweep the remaining axis is usually constant for many pages.
+        # The previous page predicts only whether to defer DISTINCT. Only the
+        # current page's extrema can prove that it may actually be omitted.
+        defer = (len(active_axes) == 1 and previous is not None
+                 and previous[active_axes[0]][0] == previous[active_axes[0]][1])
+        if not defer:
+            queries.extend(distinct_queries)
         results = executor.query_batch(tuple(queries))
-        count, count_z = results[0].rows[0]
-        row_count += count
+        physical, count_z = results[0].rows[0]
+        row_count += physical
         selected += count_z
-        count, *bounds, rounded = results[1].rows[0]
+        count, xlo, xhi, ylo, yhi, rounded = results[1].rows[0]
         if rounded:
             raise TrustedLiveQueryError(COORDINATE_PRECISION_ERROR)
         matching += count
-        if count:
-            for axis in range(2):
-                lo, hi = bounds[2 * axis:2 * axis + 2]
-                lower[axis] = lo if lower[axis] is None else min(lower[axis], lo)
-                upper[axis] = hi if upper[axis] is None else max(upper[axis], hi)
-        for axis, result in zip(active_axes, results[2:], strict=True):
+        previous = ((xlo, xhi), (ylo, yhi)) if count else None
+        coordinates.include(previous, physical == count)
+        # Summary sizes adapt independently of the aggregation pages. Include
+        # a crossing interval in both pages so neither extent can be too small.
+        for page in range(start // AGGREGATE_ROWS, min((stop - 1) // AGGREGATE_ROWS + 1, MAX_RETAINED_PAGES)):
+            pages.setdefault(page, _CoordinateSummary()).include(previous, physical == count)
+        for i, axis in enumerate(active_axes):
             values = unique[axis]
             assert values is not None
-            values.update(row[0] for row in result.rows)
+            if defer:
+                if previous is None:
+                    continue
+                lo, hi = previous[axis]
+                if lo == hi:
+                    values.add(lo)
+                else:
+                    yield
+                    executor.check_cancelled()
+                    query = distinct_queries[i]
+                    values.update(row[0] for row in executor.query(query.sql, query.bindings).rows)
+            else:
+                values.update(row[0] for row in results[2 + i].rows)
             if len(values) > MAX_AXIS_VALUES:
                 unique[axis] = None
         start = stop
@@ -180,7 +223,9 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     exact = (unique[0] is not None, unique[1] is not None)
     if not matching:
         return NumericHeatmap(row_count, selected, 0, completed, (np.array([]), np.array([])),
-                              np.empty((0, 0)), counts, exact, tuple(zip(lower, upper, strict=True)))
+                              np.empty((0, 0)), counts, exact, ((None, None), (None, None)))
+    bounds = coordinates.bounds
+    assert bounds is not None
 
     # Use the same geometry as the existing SQL heatmap renderer. Read-back
     # coordinates may be grouped to the planned shape from the distinct
@@ -212,8 +257,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     exact_keys = set()
     columns = (x, y)
     for axis, (name, size) in enumerate(zip(columns, bins, strict=True)):
-        lo, hi = lower[axis], upper[axis]
-        assert lo is not None and hi is not None
+        lo, hi = bounds[axis]
         item = axis_reduction(lo, hi, counts[axis], size, exact=exact[axis], groups=groups[axis],
                               check_cancelled=executor.check_cancelled)
         if item is None:
@@ -252,27 +296,49 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     def indices(gx, gy, raw_axes):
         return index(1, gy, raw_axes), index(0, gx, raw_axes)
 
-    readings = f'FROM {table} WHERE id>? AND id<=? AND {located} AND {finite_numeric(z)}'
+    finite = f'FROM {table} WHERE id>? AND id<=? AND {finite_numeric(z)}'
+    readings = f'{finite} AND {located}'
     extent = ", ".join(f"MIN({columns[i]}), MAX({columns[i]})" for i in wide)
 
-    def source(start, stop, keys):
+    def source(start, stop, keys, *, all_located=False):
         (gx, xb), (gy, yb) = keys
-        sql = f'SELECT {gx} AS gx, {gy} AS gy, {z} AS v {readings}'
-        return sql, (*xb, *yb, start, stop, *range_bindings)
+        sql = f'SELECT {gx} AS gx, {gy} AS gy, {z} AS v {finite if all_located else readings}'
+        return sql, (*xb, *yb, start, stop, *(() if all_located else range_bindings))
 
     def grouped_page(start, stop):
         """Return statistics and remaining raw axes, or None to bisect the interval."""
         keys = projections.copy()
         raw_axes = {}
-        if wide:
-            bounds = executor.query(f"SELECT {extent} {readings}", (start, stop, *range_bindings)).rows[0]
+        summary = pages.get(start // AGGREGATE_ROWS)
+        group_by = "gx, gy"
+        need_probe = bool(wide)
+        if summary is not None:
+            if summary.bounds is None:
+                return (), raw_axes
+            for axis, spatial in wide.items():
+                assignment = spatial_group(columns[axis], spatial, bounds=summary.bounds[axis])
+                if assignment is None:
+                    # A sweep crossing or invalid signal may widen the bounds.
+                    # Try the original finite extent before deciding to split.
+                    break
+                keys[axis] = assignment
+            else:
+                need_probe = False
+            # A constant exact setpoint need not be sorted with every sample.
+            for axis in exact_keys:
+                lo, hi = summary.bounds[axis]
+                if lo == hi:
+                    keys[axis] = ("?", (lo,))
+                    group_by = "gy" if axis == 0 else "gx"
+                    break
+        if need_probe:
+            limits = executor.query(f"SELECT {extent} {readings}", (start, stop, *range_bindings)).rows[0]
             yield
             executor.check_cancelled()
-            if bounds[0] is None:
+            if limits[0] is None:
                 return (), raw_axes
             for i, (axis, spatial) in enumerate(wide.items()):
-                limits = bounds[2 * i:2 * i + 2]
-                assignment = spatial_group(columns[axis], spatial, bounds=limits)
+                assignment = spatial_group(columns[axis], spatial, bounds=limits[2 * i:2 * i + 2])
                 if assignment is not None:
                     keys[axis] = assignment
                 elif stop - start > MAX_GROUPS:
@@ -281,11 +347,11 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                     return None
                 else:
                     raw_axes[axis] = spatial
-        sql, bindings = source(start, stop, keys)
+        sql, bindings = source(start, stop, keys, all_located=summary is not None and summary.all_located)
         rows = executor.query(
             'SELECT gx, gy, TOTAL(v), COUNT(*), MIN(v), MAX(v), '
             f"MAX(typeof(v)='integer'), MAX(v != CAST(v AS INTEGER)) "
-            f"FROM ({sql}) GROUP BY gx, gy LIMIT ?",
+            f"FROM ({sql}) GROUP BY {group_by} LIMIT ?",
             (*bindings, MAX_GROUPS + 1),
         ).rows
         return None if len(rows) > MAX_GROUPS else (rows, raw_axes)
@@ -362,6 +428,6 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     attempted = {axis: grouping.describe() for axis, grouping in zip("xy", groupings, strict=True)
                  if grouping.attempted}
     return NumericHeatmap(row_count, selected, int(samples.sum()), completed, tuple(axes), grid,
-                          counts, exact, tuple(zip(lower, upper, strict=True)),
+                          counts, exact, bounds,
                           planned_groups=tuple(None if g is None else g.count for g in groups),
                           planned_binning=attempted or None, spatial_edges=(edges[0], edges[1]))

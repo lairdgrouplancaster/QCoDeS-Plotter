@@ -49,7 +49,7 @@ class RecordingHeatmapExecutor(_SqlExecutor):
     def query(self, sql, bindings=()):
         result = super().query(sql, bindings)
         if self.phase == "Building heatmap":
-            if "GROUP BY gx, gy" in sql:
+            if "GROUP BY " in sql:
                 self.group_sizes.append(len(result.rows))
             else:
                 self.probes += 1
