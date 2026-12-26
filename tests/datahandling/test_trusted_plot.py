@@ -1,15 +1,20 @@
 import sqlite3
 import threading
 import time
+from contextlib import closing
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import qplot.tools.worker as worker_module
+from qplot.datahandling import trusted_plot
+from qplot.datahandling.trusted_live import TrustedQueryResult
 from qplot.datahandling.trusted_live_service import (
     TrustedLiveReadService,
     TrustedReadRequestCancelledError,
 )
+from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
 from tests.support.datahandling.trusted_plot import (
     make_run as make_run,
 )
@@ -22,6 +27,98 @@ from tests.support.datahandling.trusted_plot import (
 from tests.support.datahandling.trusted_plot import (
     work as work,
 )
+
+
+@pytest.mark.parametrize("unexpected", [None, "label", b"", b"abc" * 100_000],
+                         ids=["null", "text", "empty-blob", "chunked-blob"])
+def test_numeric_prefix_transfers_one_cell_per_value_and_preserves_storage(
+    tmp_path, monkeypatch, unexpected,
+):
+    path = tmp_path / "numeric.db"
+    _, guid, table = make_run(path)
+    # Give a later page a different storage class without changing its declaration.
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute(
+            f'INSERT INTO "{table}" (id,x,y,z) VALUES (20,?,?,?)',
+            (2**60 + 1, unexpected, 0.25),
+        )
+        writer.commit()
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_plot, "PAGE_ROWS", 4)
+    pages = []
+    wait = TrustedLiveReaderSupervisor.wait
+
+    def observe(supervisor, job, **kwargs):
+        result = wait(supervisor, job, **kwargs)
+        if isinstance(result, TrustedQueryResult) and result.columns[:1] == ("id",):
+            pages.append((len(result.rows), len(result.columns)))
+        return result
+
+    monkeypatch.setattr(TrustedLiveReaderSupervisor, "wait", observe)
+    service = TrustedLiveReadService(path)
+    try:
+        dataset = service.submit_plot_dataset(guid).wait()
+        prefix = service.submit_plot_prefix(dataset).wait()
+        assert (prefix.row_count, prefix.watermark) == (13, 20)
+        with closing(prefix.connect()) as connection:
+            rows = connection.execute(f'SELECT id,x,y,z FROM "{table}" ORDER BY id').fetchall()
+        assert rows == [
+            *((4*x + y + 1, x, y, 10*x + y) for x in range(3) for y in range(4)),
+            (20, 2**60 + 1, unexpected, 0.25),
+        ]
+        extra = 4 * len(unexpected) if isinstance(unexpected, str) else len(unexpected or b"")
+        assert prefix.decode_bytes == 13 * 3 * 128 + extra
+        assert pages[:3] == [(4, 4)] * 3
+        assert pages[3:] == ([(1, 4)] if unexpected is None else [(1, 4), (1, 7)])
+    finally:
+        service.close()
+    assert protected_state(path) == before
+
+
+def test_cancel_during_private_batch_keeps_the_reader_available(tmp_path, monkeypatch):
+    path = tmp_path / "cancel.db"
+    _, guid, table = make_run(path)
+    with closing(sqlite3.connect(path)) as writer:
+        writer.executemany(f'INSERT INTO "{table}" (x,y,z) VALUES (?,?,?)',
+                           ((4, y, y) for y in range(1024)))
+        writer.commit()
+    before = protected_state(path)
+    writing, resume = threading.Event(), threading.Event()
+    interrupted = []
+
+    class Spool(sqlite3.Connection):
+        def executemany(self, sql, rows):
+            writing.set()
+            assert resume.wait(10)
+            try:
+                return super().executemany(sql, rows)
+            except sqlite3.OperationalError as error:
+                interrupted.append(error.sqlite_errorcode)
+                raise
+
+    def open_spool(target):
+        assert target.name == "results.db" and not target.exists()
+        return sqlite3.connect(target, factory=Spool)
+
+    service = TrustedLiveReadService(path)
+    try:
+        dataset = service.submit_plot_dataset(guid).wait()
+        monkeypatch.setattr(trusted_plot, "sqlite3", SimpleNamespace(
+            connect=open_spool, OperationalError=sqlite3.OperationalError,
+            SQLITE_INTERRUPT=sqlite3.SQLITE_INTERRUPT,
+        ))
+        request = service.submit_plot_prefix(dataset)
+        assert writing.wait(10)
+        assert request.cancel()
+        resume.set()
+        with pytest.raises(TrustedReadRequestCancelledError):
+            request.wait()
+        assert service.submit_plot_dataset(guid).wait().guid == guid
+        assert interrupted == [sqlite3.SQLITE_INTERRUPT]
+    finally:
+        resume.set()
+        service.close()
+    assert protected_state(path) == before
 
 
 @pytest.mark.parametrize("description", [None, "{}", "empty"])

@@ -1671,6 +1671,16 @@ consumers. All address the selected GUID and exact
 behaviour. Trusted selection never creates an automatic
 fallback copy.
 
+For numeric result tables `trusted_plot.plot_prefix` requests the ID and one
+SQLite scalar per parameter, retaining the existing page bounds. A BLOB
+marker in place of unexpected text or binary storage makes the broker retry
+the unstaged page with its normal length and chunk handling for the rest of
+the capture. Integers travel intact, including those requiring exact decoding
+later. Batched private inserts have the same per-cell charge as mixed records.
+The private SQLite progress handler can interrupt insertion without retiring
+the source reader. This changes neither the helper protocol nor the wide
+heatmap aggregation path.
+
 Database switching disarms publications before the old coordinator is made
 obsolete, and old queued Qt events are harmless under the bridge's identity and
 generation checks. Appends reconcile stable run slots and source/completion

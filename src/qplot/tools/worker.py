@@ -705,8 +705,9 @@ class loader(QtCore.QRunnable):
             if self.read_data:
                 prefix = getattr(self, "_trusted_prefix", None)
                 if prefix is not None:
+                    from qplot.datahandling.trusted_plot import PLOT_CELL_BYTES
                     shape = self._parameter_shape()
-                    planned_bytes = (math.prod(shape) * len(self.param_dict) * 128
+                    planned_bytes = (math.prod(shape) * len(self.param_dict) * PLOT_CELL_BYTES
                                      if shape else 0)
                     if max(prefix.decode_bytes, planned_bytes) > MAX_TRUSTED_FULL_PLOT_DECODE_BYTES:
                         raise ValueError("Full-resolution plot data exceeds the 1 GiB decoding budget.")
