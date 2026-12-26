@@ -41,6 +41,8 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from typing import Any, Protocol
 
 import numpy as np
@@ -58,6 +60,11 @@ from qplot.tools.heatmap_geometry import (
     bounded_grid_shape,
     spatial_axis_bins,
     spatial_singleton_width,
+)
+from qplot.tools.sample_statistics import (
+    finite_mean,
+    packed_float_mean,
+    sample_fraction,
 )
 
 CancellationCheck = Callable[[], None]
@@ -549,7 +556,7 @@ class _ComplexBinMeans:
     def means(self):
         values = self.real.means().astype(self.dtype)
         values.imag = self.imag.means()
-        return project_complex(values, self.mode)
+        return values if self.mode is None else project_complex(values, self.mode)
 
 
 def bin_means(
@@ -557,12 +564,13 @@ def bin_means(
     dtype: np.dtype,
     *,
     check_cancelled: CancellationCheck = _not_cancelled,
-    complex_mode: str = "magnitude",
+    complex_mode: str | None = "magnitude",
 ) -> BinMeans:
     """Return bounded per-cell accumulators for samples of ``dtype``.
 
     Complex samples are averaged as pairs and projected with ``complex_mode``
-    only after their means are formed.
+    only after their means are formed. A DataFrame caller requests the
+    unprojected complex means with ``None``.
     """
     if dtype.kind == "c":
         return _ComplexBinMeans(shape, check_cancelled, complex_mode, dtype)
@@ -601,6 +609,71 @@ def finite_samples(
     return first[finite], second[finite], values[finite]
 
 
+_CELL_CHECK_INTERVAL = 1024
+
+
+def _object_mean(samples: np.ndarray, check_cancelled: CancellationCheck):
+    """Keep counter offsets and fractional steps, including extended singletons."""
+    total = Fraction()
+    extended = False
+    for index, value in enumerate(samples):
+        if index % _CELL_CHECK_INTERVAL == 0:
+            check_cancelled()
+        if isinstance(value, np.generic):
+            value = value.item()
+        if samples.size == 1 and not isinstance(value, np.floating):
+            return value
+        extended |= isinstance(value, np.floating)
+        total += sample_fraction(value)
+    mean = total / samples.size
+    if mean.denominator == 1 and not extended:
+        return int(mean)
+    # Decimal remains a numeric CSV cell. Use it for extended singleton
+    # readings too, as longdouble cannot compare with Decimal means.
+    with localcontext() as context:
+        context.prec = max(34, Decimal(abs(mean.numerator)).adjusted() + 18)
+        return Decimal(mean.numerator) / Decimal(mean.denominator)
+
+
+def _place_readings(grid, indices, values, check_cancelled):
+    """Place single observations directly, reducing only cells needing a mean."""
+    counts = np.bincount(indices)
+    check_cancelled()
+    if grid.dtype.kind != "O" or values.dtype.kind in "iu":
+        grid[indices] = values
+        targets = np.flatnonzero(counts > 1)
+        if not targets.size:
+            return
+        repeated = counts[indices] > 1
+        indices, values = indices[repeated], values[repeated]
+    else:
+        # Object records can contain extended floats even in singletons.
+        targets = np.flatnonzero(counts)
+    check_cancelled()
+    order = np.argsort(indices, kind="stable")
+    check_cancelled()
+    ordered = values[order]
+    # A repeated float cell needs compensated summation even for readings
+    # of the same sign. A plain sum of 1e16, 1, 1 would lose both small terms.
+    packed = None if grid.dtype.kind == "O" else memoryview(ordered.astype(float, copy=False))
+    stops = np.cumsum(counts[targets])
+    start = 0
+    next_check = 0
+    for offset in range(0, targets.size, _CELL_CHECK_INTERVAL):
+        block = slice(offset, offset + _CELL_CHECK_INTERVAL)
+        for target, stop in zip(targets[block].tolist(), stops[block].tolist(), strict=True):
+            if stop >= next_check:
+                check_cancelled()
+                next_check = stop + _CELL_CHECK_INTERVAL
+            if packed is None:
+                grid[target] = _object_mean(ordered[start:stop], check_cancelled)
+            elif stop - start <= _CELL_CHECK_INTERVAL:
+                grid[target] = packed_float_mean(packed[start:stop])
+            else:
+                grid[target] = finite_mean(ordered[start:stop], check_cancelled=check_cancelled)
+            start = stop
+
+
 def mean_grid(
     shape: tuple[int, int],
     rows: np.ndarray,
@@ -609,12 +682,13 @@ def mean_grid(
     *,
     check_cancelled: CancellationCheck = _not_cancelled,
     chunk_size: int | None = None,
-    complex_mode: str = "magnitude",
+    complex_mode: str | None = "magnitude",
     occupied_only: bool = False,
+    full_resolution: bool = False,
 ) -> np.ndarray:
     """Average the values assigned to each ``(row, column)`` cell; empty cells are NaN.
 
-    ``chunk_size`` bounds the work between cancellation checks. Cells whose
+    ``chunk_size`` bounds accumulator work between cancellation checks. Cells whose
     rounded sum could be inexact are summed exactly; when chunked, they are
     recomputed from the original samples in a second pass. ``None`` reduces
     in one pass, which needs no replay. Integer and object values keep their
@@ -624,16 +698,39 @@ def mean_grid(
     singly visited cells directly. It suits sparse real-valued grids that are
     reduced in one chunk; it returns a float grid, so it rejects complex and
     object values rather than casting them.
+
+    ``full_resolution`` places real measurements directly, reducing repeated
+    cells in cancellable blocks and using object cells for integers, mixed
+    types and extended floats. Complex plots retain their paired mean and
+    projection contract. A raw DataFrame keeps both components.
     """
     rows, columns, values = finite_samples(rows, columns, np.asarray(values))
     if occupied_only and values.dtype.kind in "cO":
         raise TypeError(f"An occupied-only mean grid needs real numeric values, not {values.dtype}.")
     options = {"check_cancelled": check_cancelled, "chunk_size": chunk_size, "complex_mode": complex_mode}
-    if not occupied_only:
+    raw_complex = values.dtype.kind == "c" and complex_mode is None and values.dtype.itemsize <= 16
+    preserve = full_resolution and (values.dtype.kind != "c" or raw_complex)
+    if not occupied_only and not preserve:
         return _reduce_means(shape, (rows, columns), values, **options)
 
-    grid = np.full(shape, np.nan)
+    check_cancelled()
     indices = np.ravel_multi_index((rows, columns), shape)
+    if preserve:
+        if raw_complex:
+            # finite_samples removes both components of every invalid pair.
+            # Use the compensated real means on views of the output buffer.
+            grid = np.full(shape, complex(np.nan, np.nan))
+            _place_readings(grid.ravel().real, indices, values.real, check_cancelled)
+            _place_readings(grid.ravel().imag, indices, values.imag, check_cancelled)
+            check_cancelled()
+            return grid
+        exact = values.dtype.kind in "iuO" or (values.dtype.kind == "f" and values.dtype.itemsize > 8)
+        grid = np.full(shape, np.nan, dtype=object if exact else float)
+        _place_readings(grid.ravel(), indices, values, check_cancelled)
+        check_cancelled()
+        return grid
+
+    grid = np.full(shape, np.nan)
     occupied, targets = np.unique(indices, return_inverse=True)
     if occupied.size == values.size:
         grid.ravel()[indices] = values
@@ -650,8 +747,9 @@ def unique_coordinate_grid(
     unique: tuple[np.ndarray, np.ndarray] | None = None,
     check_cancelled: CancellationCheck = _not_cancelled,
     chunk_size: int | None = None,
-    complex_mode: str = "magnitude",
+    complex_mode: str | None = "magnitude",
     occupied_only: bool = False,
+    full_resolution: bool = False,
 ) -> HeatmapGrid:
     """Give every distinct X and Y coordinate its own column and row.
 
@@ -669,7 +767,7 @@ def unique_coordinate_grid(
     grid = mean_grid(
         (unique_y.size, unique_x.size), rows, columns, values,
         check_cancelled=check_cancelled, chunk_size=chunk_size,
-        complex_mode=complex_mode, occupied_only=occupied_only,
+        complex_mode=complex_mode, occupied_only=occupied_only, full_resolution=full_resolution,
     )
     return HeatmapGrid(unique_x, unique_y, grid, (int(unique_x.size), int(unique_y.size)), False)
 

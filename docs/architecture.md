@@ -1820,7 +1820,7 @@ selected output. The signal may be missing. `heatmap_reduction.located_rows`
 defines this selection for SQL. Array readers and caches use the same rule
 after broadcasting and excluding unwritten padding. These pairs determine
 the coordinate extent, bin shape, allocation limit and planned grouping.
-Only finite readings enter the pivot means, `heatmap_gridding.mean_grid`,
+Only finite readings enter `heatmap_gridding.mean_grid`,
 streamed accumulators and SQL totals. A complex reading needs both components
 to be finite. The grouped snapshot query retains groups with zero finite
 readings so even an exact companion axis can have a wholly missing band.
@@ -1856,7 +1856,16 @@ when a physical plot must reject unrepresentable coordinates.
 samples held in memory. It gives each distinct coordinate its own cell,
 assigns samples to spatial bins, keeps an axis exact when its distinct count
 fits its bin count, and chooses a bounded bin shape with `bounded_grid_shape`.
-Its mean reduction wraps `FiniteBinMeans`: it accumulates in chunks with
+For full-resolution plots, `unique_coordinate_grid` reuses the sorted axes
+already checked against the cell budget. Real singletons go directly into
+their cells. Repeated floating readings use compensated means even for samples
+of the same sign. Integer, mixed and extended readings retain exact offsets
+and fractional means in object cells. `general.data2matrix` adapts this same
+grid to a DataFrame for volume slices and scripts, keeping complex components
+unprojected. Ordinary plot preparation does not import pandas.
+
+For complex plots and reduced grids the mean reduction wraps
+`FiniteBinMeans`. It accumulates in chunks with
 cancellation checks, sums exactly the cells whose rounded total could be
 inexact (replaying their original samples when the plot reduces in chunks; the
 preview's single pass needs no replay), and averages complex samples before
