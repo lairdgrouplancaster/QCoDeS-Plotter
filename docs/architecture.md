@@ -1683,8 +1683,11 @@ the unstaged page with its normal length and chunk handling for the rest of
 the capture. Integers travel intact, including those requiring exact decoding
 later. Batched private inserts have the same per-cell charge as mixed records.
 The private SQLite progress handler can interrupt insertion without retiring
-the source reader. This changes neither the helper protocol nor the wide
-heatmap aggregation path.
+the source reader. Numeric pages share one transaction in the new private
+file through final run validation. The bounded private page cache can spill
+to disk. General pages commit individually to bound deferred work for BLOBs.
+Cancellation is checked before the final commit and after closing the file,
+before cache publication. Every source transaction still ends before a yield.
 
 Database switching disarms publications before the old coordinator is made
 obsolete, and old queued Qt events are harmless under the bridge's identity and

@@ -9,7 +9,7 @@ import pytest
 
 import qplot.tools.worker as worker_module
 from qplot.datahandling import trusted_plot
-from qplot.datahandling.trusted_live import TrustedQueryResult
+from qplot.datahandling.trusted_live import TrustedLiveQueryError, TrustedQueryResult
 from qplot.datahandling.trusted_live_service import (
     TrustedLiveReadService,
     TrustedReadRequestCancelledError,
@@ -72,6 +72,85 @@ def test_numeric_prefix_transfers_one_cell_per_value_and_preserves_storage(
         assert pages[3:] == ([(1, 4)] if unexpected is None else [(1, 4), (1, 7)])
     finally:
         service.close()
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("outcome", ["numeric", "array", "invalid", "cancel"])
+def test_private_commit_boundaries_and_publication(tmp_path, monkeypatch, outcome):
+    path = tmp_path / "capture.db"
+    _, guid, table = make_run(path, arrays=outcome == "array")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_plot, "PAGE_ROWS", 1)
+    events, spools = [], []
+    closed, resume = threading.Event(), threading.Event()
+    wait = TrustedLiveReaderSupervisor.wait
+
+    def observe(supervisor, job, **kwargs):
+        result = wait(supervisor, job, **kwargs)
+        if isinstance(result, TrustedQueryResult):
+            if result.columns[:1] == ("id",):
+                events.append("page")
+            elif result.columns == ("guid", "result_table_name", "run_description"):
+                events.append("validate")
+                if outcome == "invalid":
+                    return TrustedQueryResult(result.columns, ())
+        return result
+
+    class Spool(sqlite3.Connection):
+        def close(self):
+            super().close()
+            if outcome == "cancel" and not closed.is_set():
+                closed.set()
+                assert resume.wait(10)
+
+    def trace(sql):
+        if sql in ("COMMIT", "ROLLBACK"):
+            events.append(sql)
+
+    def open_spool(target):
+        assert target.name == "results.db" and not target.exists()
+        spools.append(target)
+        connection = sqlite3.connect(target, factory=Spool)
+        connection.set_trace_callback(trace)
+        return connection
+
+    with closing(TrustedLiveReadService(path)) as service:
+        dataset = service.submit_plot_dataset(guid).wait()
+        with monkeypatch.context() as patches:
+            patches.setattr(TrustedLiveReaderSupervisor, "wait", observe)
+            patches.setattr(trusted_plot, "sqlite3", SimpleNamespace(
+                connect=open_spool, OperationalError=sqlite3.OperationalError,
+                SQLITE_INTERRUPT=sqlite3.SQLITE_INTERRUPT,
+            ))
+            request = service.submit_plot_prefix(dataset)
+            if outcome == "invalid":
+                with pytest.raises(TrustedLiveQueryError, match="identity changed"):
+                    request.wait(10)
+                assert events == ["page"] * 12 + ["validate", "ROLLBACK"]
+                assert not spools[0].parent.exists()
+            elif outcome == "cancel":
+                try:
+                    assert closed.wait(10)
+                    assert request.cancel()
+                finally:
+                    resume.set()
+                with pytest.raises(TrustedReadRequestCancelledError):
+                    request.wait(10)
+                # Cancellation during finalisation cannot leave a cached prefix.
+                retry = service.submit_plot_prefix(dataset).wait(10)
+                assert retry.row_count == 12 and len(spools) == 2
+                assert not spools[0].parent.exists()
+            else:
+                prefix = request.wait(10)
+                if outcome == "array":
+                    assert events == ["page", "COMMIT"] * 3 + ["validate"]
+                else:
+                    assert events == ["page"] * 12 + ["validate", "COMMIT"]
+        if outcome == "numeric":
+            with closing(prefix.connect()) as conn:
+                assert conn.execute(f'SELECT x,y,z FROM "{table}" ORDER BY id').fetchall() == [
+                    (x, y, 10 * x + y) for x in range(3) for y in range(4)
+                ]
     assert protected_state(path) == before
 
 

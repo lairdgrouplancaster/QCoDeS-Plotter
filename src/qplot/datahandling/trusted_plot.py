@@ -8,6 +8,7 @@ source transaction survives a page, a BLOB chunk, or time spent processing it.
 
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import Any, cast
 
@@ -290,7 +291,7 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
     # This is a newly created, private database. It contains no source metadata
     # besides the completion observation needed by the existing cache loader.
     try:
-        with sqlite3.connect(prefix.path) as target:
+        with closing(sqlite3.connect(prefix.path)) as target, target:
             def interrupted():
                 try:
                     executor.check_cancelled()
@@ -299,6 +300,11 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
                     return 1
             target.set_progress_handler(interrupted, 1000)
             target.execute("PRAGMA cache_size=-2048")
+            # Start with an empty private file, including schema creation in
+            # the transaction. Numeric pages can spill to disk through the
+            # bounded cache and commit together after the final identity read.
+            # Each source query still ends its own transaction before yielding.
+            target.execute("BEGIN")
             target.execute("CREATE TABLE runs(run_id INTEGER PRIMARY KEY, is_completed INTEGER)")
             target.execute("INSERT INTO runs VALUES (?, ?)", (dataset.run_id, completed))
             columns = ", ".join(f"{name} {spec.type}" for name, spec in zip(names, specs, strict=True))
@@ -329,8 +335,10 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
                     prefix.row_count += len(rows)
                 else:
                     yield from _write_general_page(target, prefix, executor, dataset, specs, rows)
+                    # General pages may carry large BLOBs. Keep their flushes
+                    # separate to bound the work deferred to finalisation.
+                    target.commit()
                 last_id = rows[-1][0]
-                target.commit()
                 executor.report_progress("Reading plot data", last_id, watermark)
                 if last_id < watermark:
                     yield
@@ -341,15 +349,13 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
             ).rows
             if final != (expected,):
                 raise TrustedLiveQueryError("The plot run identity changed during capture.")
-        # Context managers commit but do not close sqlite3 connections.
-        target.close()
+            executor.check_cancelled()
         prefix.disk_bytes = prefix.path.stat().st_size
+        executor.check_cancelled()
         if completed and prefix.disk_bytes <= 512 * 1024 * 1024:
             _cache_prefix(dataset.service, cache_key, prefix)
         return prefix
     except BaseException as error:
-        if "target" in locals():
-            target.close()
         prefix.directory.cleanup()
         # The private SQLite progress handler reports cancellation as a
         # generic interrupt. Restore the broker's operation-local exception
