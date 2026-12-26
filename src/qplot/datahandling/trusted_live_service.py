@@ -183,6 +183,7 @@ class _OperationState:
     supervisor_job: TrustedLiveJob[Any] | None = None
     cancel_underlying: bool = False
     force_next_transaction: bool = False
+    checked_plot_prefix: bool = False
     plot_steps: Generator[None, None, Any] | None = None
     progress: PlotProgress | None = None
 
@@ -1324,19 +1325,28 @@ class TrustedLiveReadService(TrustedDerivedReadService):
 
     def _next_higher_priority_operation_locked(
         self,
-        current_priority: int,
+        current: _OperationState,
     ) -> _OperationState | None:
-        # Captures already time-slice at the outer dispatcher. Nesting their
-        # slow pages between every transaction of a finite metadata job can
-        # consume that job's deadline and retire the shared helper. Cheap
-        # interactive metadata still preempts here; captures run between jobs.
+        # Slow plot pages can exhaust a metadata job's deadline. A background
+        # preview can admit just one initial identity and watermark check.
+        allow_check = (bool(self._plot_prefix_cache)
+                       and current.kind is TrustedReadOperation.DERIVED_SOURCE
+                       and current.priority >= TrustedReadPriority.VISIBLE_CHEAP
+                       and not current.checked_plot_prefix)
         candidates = sorted(
             (operation for operation in self._operations.values()
-             if operation.status == "queued" and operation.priority < current_priority
-             and operation.kind is not TrustedReadOperation.PLOT_PREFIX),
+             if operation.status == "queued" and operation.priority < current.priority
+             and (operation.kind is not TrustedReadOperation.PLOT_PREFIX
+                  or (allow_check and operation.plot_steps is None))),
             key=lambda operation: (operation.priority, operation.sequence),
         )
         for operation in candidates:
+            if operation.kind is TrustedReadOperation.PLOT_PREFIX:
+                from .trusted_plot import TrustedPlotDataset, plot_cache_key
+                dataset, *plan = operation.payload
+                if (not isinstance(dataset, TrustedPlotDataset)
+                        or plot_cache_key(dataset, *plan) not in self._plot_prefix_cache):
+                    continue
             if self._prepare_queued_operation_locked(
                 operation,
                 time.monotonic(),
@@ -1368,7 +1378,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         self._recompute_operation_schedule_locked(operation)
         return True
 
-    def _execute_operation(self, operation: _OperationState) -> object:
+    def _execute_operation(self, operation: _OperationState, *, nested: bool = False) -> object:
         startup_remaining = self._operation_remaining(operation)
         supervisor = self._ensure_supervisor(startup_remaining)
         with self._condition:
@@ -1407,7 +1417,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 except StopIteration as complete:
                     operation.plot_steps = None
                     return complete.value
-                if time.monotonic() >= slice_end:
+                if nested or time.monotonic() >= slice_end:
                     return _OPERATION_YIELDED
         if operation.kind is TrustedReadOperation.BOOTSTRAP:
             return adapter.bootstrap()
@@ -1528,10 +1538,10 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 operation.force_next_transaction = False
                 nested = None
             else:
-                nested = self._next_higher_priority_operation_locked(
-                    operation.priority,
-                )
+                nested = self._next_higher_priority_operation_locked(operation)
             if nested is not None:
+                if nested.kind is TrustedReadOperation.PLOT_PREFIX:
+                    operation.checked_plot_prefix = True
                 if (
                     operation.priority >= TrustedReadPriority.VISIBLE_CHEAP
                     and nested.priority < TrustedReadPriority.VISIBLE_CHEAP
@@ -1545,7 +1555,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             result: object = _NO_RESULT
             nested_error: BaseException | None = None
             try:
-                result = self._execute_operation(nested)
+                result = self._execute_operation(nested, nested=True)
             except BaseException as error:
                 nested_error = error
             with self._condition:
@@ -1592,6 +1602,9 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 operation.sequence = self._next_sequence
                 self._next_sequence += 1
                 self._compact_heap_locked()
+                # The control thread may have seen no queued deadline while
+                # this capture was active. It can now expire behind a preview.
+                self._control_wakeup.set()
                 self._condition.notify_all()
                 return
         self._retire_plot_steps_locked(operation)

@@ -13,6 +13,7 @@ from qplot.datahandling.trusted_live import TrustedLiveQueryError, TrustedQueryR
 from qplot.datahandling.trusted_live_service import (
     TrustedLiveReadService,
     TrustedReadRequestCancelledError,
+    TrustedReadRequestDeadlineError,
 )
 from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
 from tests.support.datahandling.trusted_plot import (
@@ -152,6 +153,113 @@ def test_private_commit_boundaries_and_publication(tmp_path, monkeypatch, outcom
                     (x, y, 10 * x + y) for x in range(3) for y in range(4)
                 ]
     assert protected_state(path) == before
+
+
+def test_prefix_cache_distinguishes_tables_with_the_same_watermark(tmp_path):
+    path = tmp_path / "table.db"
+    run_id, guid, table = make_run(path)
+    with closing(sqlite3.connect(path)) as writer, closing(TrustedLiveReadService(path)) as service:
+        dataset = service.submit_plot_dataset(guid).wait()
+        first = service.submit_plot_prefix(dataset).wait()
+        writer.execute(f'CREATE TABLE replacement AS SELECT id, x, y, z + 1 AS z FROM "{table}"')
+        writer.execute("UPDATE runs SET result_table_name='replacement' WHERE run_id=?", (run_id,))
+        writer.commit()
+        before = protected_state(path)
+        with pytest.raises(TrustedLiveQueryError, match="identity changed"):
+            service.submit_plot_prefix(dataset).wait()
+        current = service.submit_plot_dataset(guid).wait()
+        second = service.submit_plot_prefix(current).wait()
+        assert first.watermark == second.watermark and second is not first
+        with closing(second.connect()) as connection:
+            assert connection.execute("SELECT z FROM replacement WHERE id=1").fetchone() == (1,)
+        assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("change", ["same", "append", "identity", pytest.param("expire", marks=pytest.mark.timing)])
+def test_preview_allows_prefix_validation_but_no_data_pages(tmp_path, monkeypatch, change):
+    from qplot.datahandling import trusted_live_service
+
+    path = tmp_path / "refresh.db"
+    run_id, guid, table = make_run(path)
+    ready, resume = threading.Event(), threading.Event()
+    finish = threading.Event()
+    events = []
+
+    class Preview:
+        def __init__(self, executor, path):
+            self.bind_executor(executor)
+
+        def bind_executor(self, executor):
+            self.executor = executor
+
+        def derived_source_observation(self, run_id, **kwargs):
+            self.executor.query("SELECT 1")
+            ready.set()
+            assert resume.wait(10)
+            self.executor.query("SELECT 2")
+            if change == "expire":
+                assert finish.wait(10)
+            self.executor.query("SELECT 3")
+            events.append("preview")
+            return run_id
+
+    wait = TrustedLiveReaderSupervisor.wait
+
+    def observe(supervisor, job, **kwargs):
+        result = wait(supervisor, job, **kwargs)
+        if isinstance(result, tuple) and result[0].columns[:1] == ("guid",):
+            events.append("validate")
+            if change == "expire":
+                # Make the control thread inspect the queue while validation
+                # is active, before the stale capture regains a queued deadline.
+                other = service.submit_cheap_run(run_id, deadline=time.monotonic() - 1)
+                with pytest.raises(TrustedReadRequestDeadlineError):
+                    other.wait(1)
+        if isinstance(result, TrustedQueryResult) and result.columns[:1] == ("id",):
+            events.append("page")
+        return result
+
+    monkeypatch.setattr(trusted_live_service, "TrustedMetadataQueryAdapter", Preview)
+    with closing(sqlite3.connect(path)) as writer, closing(TrustedLiveReadService(path)) as service:
+        dataset = service.submit_plot_dataset(guid).wait()
+        prefix = service.submit_plot_prefix(dataset).wait()
+        if change in ("append", "expire"):
+            writer.execute(f'INSERT INTO "{table}" (x,y,z) VALUES (4,0,40)')
+        elif change == "identity":
+            writer.execute("UPDATE runs SET guid='replacement' WHERE run_id=?", (run_id,))
+        writer.commit()
+        before = protected_state(path)
+        monkeypatch.setattr(TrustedLiveReaderSupervisor, "wait", observe)
+        preview = service.submit_derived_source(run_id)
+        try:
+            assert ready.wait(10)
+            deadline = time.monotonic() + 0.5 if change == "expire" else None
+            refresh = service.submit_plot_prefix(dataset, deadline=deadline)
+            if change == "same":
+                # A distinct deadline prevents coalescing. The second check
+                # must wait, even though the preview has another transaction.
+                second = service.submit_plot_prefix(dataset, deadline=time.monotonic() + 20)
+        finally:
+            resume.set()
+        if change == "expire":
+            try:
+                with pytest.raises(TrustedReadRequestDeadlineError):
+                    refresh.wait(3)
+                assert not preview.done
+            finally:
+                finish.set()
+        assert preview.wait(10) == run_id
+        if change == "identity":
+            with pytest.raises(TrustedLiveQueryError, match="identity changed"):
+                refresh.wait(10)
+        elif change == "append":
+            assert refresh.wait(10).row_count == prefix.row_count + 1
+        elif change == "same":
+            assert refresh.wait(10) is prefix
+            assert second.wait(10) is prefix
+        tail = {"same": ["validate"], "append": ["page"], "identity": [], "expire": []}
+        assert events == ["validate", "preview", *tail[change]]
+        assert protected_state(path) == before
 
 
 def test_cancel_during_private_batch_keeps_the_reader_available(tmp_path, monkeypatch):

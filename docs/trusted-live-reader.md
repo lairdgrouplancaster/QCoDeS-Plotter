@@ -710,6 +710,12 @@ source requests, and only if it costs at most 10% of each remaining deadline.
 New work wakes the dispatcher. Forced fairness turns still run immediately,
 and a caller that abandons the launch cannot hold up previews indefinitely.
 
+At a transaction boundary a background preview may admit one higher-priority
+check of a completed plot's cached prefix. The broker rechecks run identity,
+completion and the current watermark together. A hit can return immediately.
+A stale entry yields to the preview before any size scan, data page or
+private staging, then continues through the ordinary capture queue.
+
 The same helper supplies `PRAGMA data_version`. If it is unchanged and the
 application has accepted every discovered page, refresh avoids redundant
 metadata queries. The application's accepted `run_id` cursor is passed back to

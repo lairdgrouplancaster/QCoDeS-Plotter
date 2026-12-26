@@ -1152,7 +1152,11 @@ work to overtake a multi-transaction background operation without replaying it.
 After returning a plot descriptor the broker gives its caller a short
 [opportunity to submit the capture](trusted-live-reader.md) before starting
 background preview extraction. It holds no source transaction during this
-wait. A plot capture cannot interrupt an active metadata job.
+wait. Each active background preview may admit the first step of one
+potential plot cache hit. Only the dispatcher changes the cache.
+`trusted_plot.plot_cache_key` identifies candidates, and `plot_prefix`
+checks the source before returning one. A stale entry yields immediately
+after validation. Capture pages never interrupt an active metadata job.
 Trusted ordinary selection renders cached basic values and loading placeholders
 immediately. The Stage 5 coordinator requests one immutable bounded detail view
 with selected metadata and applies it only after database-instance, helper,

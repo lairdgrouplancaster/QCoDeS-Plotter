@@ -225,6 +225,11 @@ def _write_general_page(target, prefix, executor, dataset, specs, rows):
         prefix.row_count += 1
 
 
+def plot_cache_key(dataset: TrustedPlotDataset, heatmap_plan=None) -> tuple:
+    """Identify a possible hit. The source transaction decides whether it is valid."""
+    return dataset.run_id, dataset.guid, dataset.table_name, dataset.description_json, heatmap_plan
+
+
 def plot_prefix(executor, dataset, heatmap_plan=None):
     """Capture a run in resumable steps, returning its immutable private spool.
 
@@ -245,10 +250,15 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
         raise TrustedLiveQueryError("The plot run identity changed.")
     completed = bool(metadata.rows[0][3])
     watermark = extent.rows[0][0] or 0
-    cache_key = (dataset.run_id, dataset.guid, dataset.description_json, heatmap_plan)
+    cache_key = plot_cache_key(dataset, heatmap_plan)
     retained = dataset.service._plot_prefix_cache.get(cache_key)
-    if completed and retained is not None and retained.watermark == watermark:
-        return retained
+    if retained is not None:
+        if completed and retained.watermark == watermark:
+            return retained
+        # A preview can admit the first step of a potential cache hit.
+        # On a stale entry give control back before any capture work.
+        yield
+        executor.check_cancelled()
     specs = dataset.get_parameters()
     names = [identifier(spec.name) for spec in specs]
     if any(spec.type not in {"numeric", "array", "complex", "text"} for spec in specs):
