@@ -255,6 +255,18 @@ check a sensitive change before merging it, run comprehensive validation on its
 branch as [described above](#how-github-selects-the-checks). This is worthwhile
 for changes to CI itself, because an intermediate run cannot exercise every job.
 
+### Reading a failure
+
+Failed tests appear as error annotations on the pull request's checks and on the
+workflow run's summary page, with the start of each error. You can read them
+without signing in to GitHub, whereas the job log needs an account. A failure in
+the packaging checks also names the command or check that failed.
+
+GitHub shows at most ten errors from one step. When more tests fail, the last
+annotation lists the remaining names. Annotations appear when the test run ends,
+so a job that reaches its time limit has none. `scripts/github_annotations.py`
+defines the format and `tests/_ci_annotations.py` reports the tests.
+
 ### How the suite is divided
 
 CI splits the full suite into four partitions on Windows, three in the Linux
