@@ -533,7 +533,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         self._control_cancel_job: TrustedLiveJob[Any] | None = None
         self._closing = False
         self._closed = False
-        self._fatal_error: BaseException | None = None
+        self._failure: tuple[BaseException, str] | None = None
         self._close_error: BaseException | None = None
 
         self._control_thread = threading.Thread(
@@ -594,10 +594,24 @@ class TrustedLiveReadService(TrustedDerivedReadService):
 
     @property
     def fatal_error(self) -> BaseException | None:
-        """Return the exact terminal dispatcher/control failure, if any."""
+        """Return the first terminal failure, including during nested work."""
 
         with self._condition:
-            return self._fatal_error
+            return self._failure[0] if self._failure else None
+
+    @property
+    def failure_summary(self) -> str | None:
+        """Operation and exception types only, safe for the log and refresh UI."""
+        with self._condition:
+            return self._failure[1] if self._failure else None
+
+    def _fail_session_locked(self, activity: str, error: BaseException) -> None:
+        self._closing = True
+        if self._failure is None:
+            summary = f"{activity}: {type(error).__name__}"
+            if error.__cause__ is not None:
+                summary += f" (caused by {type(error.__cause__).__name__})"
+            self._failure = error, summary
 
     def liveness(self) -> TrustedReadServiceLiveness:
         with self._condition:
@@ -1121,8 +1135,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                     )
         except BaseException as dispatcher_error:
             with self._condition:
-                self._fatal_error = dispatcher_error
-                self._closing = True
+                self._fail_session_locked("dispatcher", dispatcher_error)
                 self._fail_all_locked(dispatcher_error)
                 self._condition.notify_all()
         finally:
@@ -1139,6 +1152,10 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             with self._condition:
                 self._condition.notify_all()
             self._closed_event.set()
+            # Log once, outside the broker lock, even when the original
+            # subscriber was cancelled or only queued failures reached Qt.
+            if self.accepted and (summary := self.failure_summary):
+                _LOG.error("Trusted reader failed during %s", summary)
 
     def _next_operation_locked(self) -> _OperationState | None:
         while True:
@@ -1593,8 +1610,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 error=publication_error,
             )
         if error is not None and self._terminal_session_error(error):
-            self._fatal_error = error
-            self._closing = True
+            self._fail_session_locked(operation.kind.value, error)
             self._fail_queued_locked(error)
         self._condition.notify_all()
 
@@ -1676,9 +1692,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                                 and operation.supervisor_job is job
                             )
                             if still_current:
-                                if self._fatal_error is None:
-                                    self._fatal_error = error
-                                self._closing = True
+                                self._fail_session_locked("cancellation", error)
                                 self._fail_all_locked(error)
                                 self._condition.notify_all()
                     continue
@@ -1691,9 +1705,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 self._control_wakeup.wait(timeout)
         except BaseException as control_error:
             with self._condition:
-                if self._fatal_error is None:
-                    self._fatal_error = control_error
-                self._closing = True
+                self._fail_session_locked("control", control_error)
                 operation = self._active_operation
                 fatal_supervisor = self._supervisor
                 fatal_job = None if operation is None else operation.supervisor_job
@@ -1985,6 +1997,11 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         )
 
 
+def trusted_reader_unavailable(service: TrustedLiveReadService) -> bool:
+    """A retiring reader cannot accept work, even before its threads exit."""
+    return service.closing or service.closed
+
+
 __all__ = [
     "SNAPSHOT_FALLBACK_MODE",
     "TRUSTED_LIVE_MODE",
@@ -2000,4 +2017,5 @@ __all__ = [
     "TrustedReadServiceError",
     "TrustedReadServiceLiveness",
     "TrustedReadSessionFailedError",
+    "trusted_reader_unavailable",
 ]

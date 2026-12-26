@@ -273,7 +273,7 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self.empty_state_syncs = 0
         self.cancelled_detail_loads = 0
 
-    def _stop_automatic_refresh_timer(self):
+    def pause_automatic_refresh(self):
         self.monitor.stop()
 
     def _invalidate_database_runtime_state(self, source):

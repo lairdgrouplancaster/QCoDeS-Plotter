@@ -107,6 +107,13 @@ closing or replacing a session therefore invalidates its queued refresh too.
 Queued callbacks use single-shot timers parented to the window, so deleting its
 Qt object also discards callbacks that have not run yet.
 
+The run controls derive automatic refresh availability from the committed
+reader through `_database_refresh_ui.refresh_reader`. A retired trusted reader
+pauses polling without changing the interval. A coalesced retry checks again
+after the first error dialog returns. The broker retains the first terminal
+error and logs its operation and exception types without values. Plot timers
+check their own retained readers, which can outlive the main view.
+
 `_database_detail_controller.py` owns the independent basic and expensive
 snapshot metadata channels. Its typed `DatabaseDetailHost` interface is
 implemented by `_database_detail_ui.py`, which constructs and connects Qt

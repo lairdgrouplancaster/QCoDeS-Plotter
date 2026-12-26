@@ -140,7 +140,7 @@
     "foreign-private-access": 14
   },
   "src/qplot/windows/_database_refresh_ui.py": {
-    "foreign-private-access": 6
+    "foreign-private-access": 5
   },
   "src/qplot/windows/_dataset_statistics.py": {
     "cross-package-private-import": 1

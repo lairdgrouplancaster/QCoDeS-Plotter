@@ -174,6 +174,114 @@ def _wait_idle(window):
     ))
 
 
+@pytest.mark.parametrize("failure", ["other-reader", "queued-tick", "queued-worker"])
+def test_failed_trusted_session_pauses_ticks_until_reload(
+    tmp_path, error_window, monkeypatch, failure,
+):
+    window, errors, uncaught = error_window
+    path = tmp_path / "reader.db"
+    _create_database(path, "signal")
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    reader = window.committed_reader
+    assert reader.accepted
+    window.spinBox.setValue(90)
+    assert window.monitor.isActive()
+    before = _artifacts(path)
+    dismiss = ErrorDialog.exec
+
+    def nested_ticks(dialog):
+        result = dismiss(dialog)
+        if len(errors) == 1:
+            for _ in range(3):
+                window.monitor.timeout.emit()
+        return result
+
+    monkeypatch.setattr(ErrorDialog, "exec", nested_ticks)
+    entered, release = threading.Event(), threading.Event()
+
+    def fail_reader(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        raise TrustedLiveSourceIOError("private measurement") from OSError("private path")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(TrustedLiveReaderSupervisor, "submit_data_version", fail_reader)
+        if failure == "queued-tick":
+            window.monitor.timeout.emit()
+            try:
+                assert entered.wait(5)
+                window.monitor.timeout.emit()  # Coalesced before the reader fails.
+            finally:
+                release.set()
+            _process_until(lambda: errors)
+            _wait_idle(window)
+        else:
+            failed = reader.submit_refresh()
+            assert entered.wait(5)
+            if failure == "queued-worker":
+                submitted = threading.Event()
+                submit = reader.submit_refresh
+
+                def observe(*args, **kwargs):
+                    request = submit(*args, **kwargs)
+                    submitted.set()
+                    return request
+
+                fault.setattr(reader, "submit_refresh", observe)
+                window.monitor.timeout.emit()
+                assert submitted.wait(5)
+            release.set()
+            with pytest.raises(TrustedLiveSourceIOError):
+                failed.wait(5)
+            window.show_error("Plot Error", "A plot worker failed.", "Original error")
+            _wait_idle(window)
+    assert reader.wait_closed(5)
+    generation = window.database_load_generation
+    for _ in range(3):
+        window.monitor.timeout.emit()
+        QtWidgets.QApplication.processEvents()
+    assert [entry[0] for entry in errors] == ["Refresh Failed" if failure == "queued-tick" else "Plot Error"]
+    assert not window.monitor.isActive()
+    assert window.refreshStateLabel.text() == "Auto-refresh: paused"
+    assert "Load database" in window.refreshStateLabel.toolTip()
+    assert window.config.get("user_preference.default_refresh_rate") == window.spinBox.value() == 90
+    assert window.trusted_live and window.committed_reader is reader
+    assert window.database_load_generation == generation
+
+    window.refreshMain()
+    assert len(errors) == 2 and errors[-1][0] == "Trusted Refresh Unavailable"
+    assert "Load database" in errors[-1][2]
+    log = (tmp_path / "qplot.log").read_text(encoding="utf-8")
+    for diagnostic in (log, errors[-1][2], window.refreshStateLabel.toolTip()):
+        assert "TrustedLiveSourceIOError" in diagnostic and "OSError" in diagnostic
+        assert "private measurement" not in diagnostic and "private path" not in diagnostic
+    assert "Trusted reader failed during refresh" in log
+    window.spinBox.setValue(91)
+    assert not window.monitor.isActive()
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    assert window.database_load_generation > generation
+    assert window.committed_reader is not reader and window.committed_reader.accepted
+    assert window.monitor.interval() == 91_000 and window.monitor.isActive()
+    assert "TrustedLiveSourceIOError" not in window.refreshStateLabel.toolTip()
+    submitted = []
+    start = window.databaseRefreshThreadPool.start
+
+    def record_start(worker):
+        submitted.append(worker.trusted_service)
+        start(worker)
+
+    monkeypatch.setattr(window.databaseRefreshThreadPool, "start", record_start)
+    window.monitor.timeout.emit()
+    _wait_idle(window)
+    assert len(errors) == 2 and not uncaught
+    assert _artifacts(path) == before
+    window.shutdown_automatic_refresh()
+    window.monitor.timeout.emit()
+    assert not window.monitor.isActive() and submitted == [window.committed_reader]
+
+
 @pytest.mark.parametrize("prior_loaded", [False, True], ids=["initial", "switch"])
 @pytest.mark.parametrize("boundary", ["create_worker", "connect_worker", "submit_worker"])
 def test_load_startup_failure_preserves_view_and_allows_retry(

@@ -158,6 +158,11 @@ The recorded setpoints probably differ slightly on each sweep. See
 
 ### Live data does not update
 
+If **Auto-refresh** says **paused**, hover over it for the reason. If the
+trusted reader failed, use **Load database** to reopen the same file, then
+reopen affected plots. qPlot keeps your refresh interval. The diagnostic log
+records which reader operation failed and the exception types.
+
 1. Check that **Refresh every** is not `0.0 s`.
 2. Look for a warning in the main window or the plot.
 3. Press **F5** in the main window.

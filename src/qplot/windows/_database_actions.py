@@ -37,6 +37,8 @@ from qplot.datahandling.run_metadata import logical_point_count
 from qplot.datahandling.trusted_live_service import (
     SNAPSHOT_FALLBACK_MODE,
     TRUSTED_LIVE_MODE,
+    TrustedReadSessionFailedError,
+    trusted_reader_unavailable,
 )
 from qplot.diagnostics import log_event, log_exception
 from qplot.windows._database_detail_state import detail_controller
@@ -55,7 +57,7 @@ from ._database_refresh_controller import (
     RunMetadata,
     RunStatuses,
 )
-from ._database_refresh_ui import DatabaseRefreshUi
+from ._database_refresh_ui import DatabaseRefreshUi, refresh_reader
 from ._export_sources import database_observations
 from ._fenced_work import run_startup
 from ._reader_retirement import ReaderRetirement
@@ -427,11 +429,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         if not self.trusted_live:
             return None
         service = self._trusted_read_service
-        if (
-                service is None
-                or service.closing
-                or service.closed
-                ):
+        if service is None or trusted_reader_unavailable(service):
             return None
         if instance is None:
             instance = self._loaded_database_instance
@@ -828,6 +826,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 apply_refresh_interval(self._main_refresh_interval())
             return
 
+        # Coalesced ticks also come through here after a nested dialog.
+        if automatic and refresh_reader(self)[1]:
+            self.pause_automatic_refresh()
+            return
+
         if not self.fileTextbox.text():
             self.show_status("Load a database before refreshing.", 5000)
             return
@@ -840,7 +843,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             return
 
         current_instance = database_instance(database_path)
-        self._database_refresher.start(database_path, current_instance)
+        self._database_refresher.start(database_path, current_instance, automatic=automatic)
         if retry_preview and self._database_access_mode == SNAPSHOT_FALLBACK_MODE:
             self.infoBox.preview.retry_failed_current_preview()
 
@@ -986,6 +989,9 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             return
         if error is not None:
             log_exception("Main-window refresh failed", error, __name__)
+            _, issue = refresh_reader(self)
+            if issue:
+                self.pause_automatic_refresh()
             if isinstance(error, UnverifiableDatabaseWalError):
                 self.show_error(
                     "Unverifiable Database WAL",
@@ -1001,10 +1007,14 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                     and self.trusted_live
                     and self.autoPlotBox.isChecked()):
                 enqueue_auto_plot(self, [run["guid"] for run in session.staged_runs.values()])
+            if issue and session.automatic and isinstance(error, TrustedReadSessionFailedError):
+                # Another operation reported the original failure. This tick
+                # was waiting behind it, or lost the race to submit.
+                return
             self.show_error(
                 "Refresh Failed",
                 "Could not refresh the run list.",
-                str(error),
+                issue or str(error),
                 )
             return
 
@@ -1658,7 +1668,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.clear_database()
-        self._stop_automatic_refresh_timer()
+        self.pause_automatic_refresh()
         # Once consumers have been released, this is no longer a committed
         # source even though the path remains displayed while replacement
         # loading is in progress.

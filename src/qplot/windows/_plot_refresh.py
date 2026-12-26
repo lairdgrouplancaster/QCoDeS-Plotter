@@ -14,6 +14,8 @@ from qplot.datahandling.qcodes_cache import (
     update_cache_parameter_data,
 )
 from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
+from qplot.datahandling.trusted_live_service import trusted_reader_unavailable
+from qplot.datahandling.trusted_plot import TrustedPlotDataset
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_resolution import planned_binning_status
 from qplot.tools.operation_registry import OperationValidationError
@@ -65,6 +67,11 @@ if TYPE_CHECKING:
 else:
     class _PlotRefreshBase(PlotHost):
         pass
+
+
+def _retired_plot_reader(dataset: Any) -> bool:
+    # A retained plot can belong to a different reader from the run table.
+    return isinstance(dataset, TrustedPlotDataset) and trusted_reader_unavailable(dataset.service)
 
 
 def plot_refresh_required(source: Any) -> bool:
@@ -438,6 +445,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return False
         if dataset is None:
             dataset = self.ds
+        if _retired_plot_reader(dataset):
+            return False
         if getattr(dataset, "running", False):
             return True
 
@@ -569,6 +578,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
 
         if not self._refresh_controller().allows_refresh(automatic=not force):
+            return
+        if not force and _retired_plot_reader(self.ds):
+            self.show_status("Trusted reader unavailable. Reopen the database and plot.", 0)
             return
 
         retry = False
@@ -783,7 +795,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
             if dataset_length is None:
                 dataset_length = self.ds.number_of_results
             self.last_ds_len = dataset_length
-            from qplot.datahandling.trusted_plot import TrustedPlotDataset
             if isinstance(self.ds, TrustedPlotDataset):
                 self.ds.number_of_results = max(self.ds.number_of_results, dataset_length)
             overlay = self.__dict__.get("plot_state_overlay")

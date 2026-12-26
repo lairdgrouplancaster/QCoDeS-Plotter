@@ -1206,7 +1206,7 @@ def test_stale_cancel_exception_after_dispatcher_close_is_benign(
     assert harness.service.wait_closed(2.0)
     with pytest.raises(TrustedReadServiceClosedError):
         request.wait(0.0)
-    assert harness.service._fatal_error is None
+    assert harness.service.fatal_error is None
     assert harness.service.close_error is None
     liveness = harness.service.liveness()
     assert liveness.closed
