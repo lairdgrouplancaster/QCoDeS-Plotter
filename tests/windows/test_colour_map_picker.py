@@ -2,12 +2,36 @@
 
 import sys
 
+import numpy as np
+import pyqtgraph as pg
 import pytest
 from PyQt6 import QtCore, QtGui, QtTest
 
+from qplot.windows._plot2d_colorbar import Plot2DColorbarMixin
 from tests.support.windows.color_scale_locale import heatmap
 
 __all__ = ["heatmap"]
+
+
+@pytest.mark.parametrize("name", ["viridis", "plasma", "magma", "inferno", "turbo", "cividis"])
+def test_rendered_colour_stops_match_the_original_matplotlib_map(name, monkeypatch):
+    # Bypass pyqtgraph's shared name cache for both sources.
+    lookup = pg.colormap.get
+    monkeypatch.setattr(pg.colormap, "get", lambda name, source: lookup(name, source=source, skipCache=True))
+    actual = Plot2DColorbarMixin()._colorbar_colormap(name)
+    reference = lookup(name, source="matplotlib", skipCache=True)
+    np.testing.assert_array_equal(actual.pos, reference.pos)
+    np.testing.assert_array_equal(actual.color, reference.color)
+
+
+def test_initial_colour_map_honours_exclusions_before_opening_the_chooser():
+    bar = Plot2DColorbarMixin()
+    bar.config = {
+        "user_preference.bar_colour": "viridis",
+        "user_preference.bar_colour_excluded": ["viridis"],
+        "user_preference.bar_colour_excluded_prefixes": ["pla"],
+    }
+    assert bar._colorbar_colormap().name == "inferno"
 
 
 @pytest.fixture(autouse=True)

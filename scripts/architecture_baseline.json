@@ -188,7 +188,7 @@
   "src/qplot/windows/_plot2d_colorbar.py": {
     "foreign-private-access": 36,
     "self-dict-get": 17,
-    "self-getattr-default": 5
+    "self-getattr-default": 4
   },
   "src/qplot/windows/_plot2d_colorbar_dialog.py": {
     "foreign-private-access": 1,

@@ -418,6 +418,12 @@ quantity with the CSV metadata captured at publication.
 common plotting behaviour such as refresh timers, axis selection controls,
 context menus, plot-area resizing, and operation panels.
 
+`windows/_colorbar.py` resolves bundled colour maps without discovering the
+whole Matplotlib catalogue. Only equivalent local tables can stand in for
+preferred Matplotlib maps. Cividis retains its distinct Matplotlib colours.
+The plot applies the same exclusions to a single preference and to the full
+chooser, which retains the original source labels and catalogue order.
+
 `_axis_ticks.py` owns bounded tick placement, label formatting, and installation
 on plot and colour bar axes. Named candidate records make the priority of count,
 coverage, centring, and spacing explicit while preserving deterministic ties.

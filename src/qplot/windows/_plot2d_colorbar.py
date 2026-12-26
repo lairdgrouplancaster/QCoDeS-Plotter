@@ -1104,9 +1104,8 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         Return the selected colorbar color map preference.
 
         """
-        available_colormaps = self._available_colorbar_colormaps()
-        name = getattr(self, "_colorbar_colormap_name", None)
-        if name in available_colormaps:
+        name = self.colour_map_name
+        if name is not None and name in self._available_colorbar_colormaps(requested=name):
             return name
 
         name = _config_value(
@@ -1115,13 +1114,13 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
             "viridis",
         )
 
-        if name not in available_colormaps:
+        if name not in self._available_colorbar_colormaps(requested=name):
             name = self._fallback_colorbar_colormap_name()
 
         self._colorbar_colormap_name = name
         return name
 
-    def _available_colorbar_colormaps(self):
+    def _available_colorbar_colormaps(self, *, requested: str | None = None):
         """
         Return the usable catalogue, independent of the picker search filters.
 
@@ -1139,7 +1138,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         ))
 
         available = []
-        for name in _colorbar_colormaps():
+        for name in _colorbar_colormaps(requested=requested):
             if name in _DEFAULT_HIDDEN_COLORBAR_NAMES:
                 continue
             if name.startswith(_DEFAULT_HIDDEN_COLORBAR_PREFIXES):
