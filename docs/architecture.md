@@ -1884,6 +1884,12 @@ layers reuse the source geometry, including when the axes are transposed.
 tree within the same statement bounds as planned groups. For a longer axis
 the private snapshot registers a connection-local scalar lookup. The trusted
 reader reuses coordinate summaries within the same append-only prefix.
+`trusted_heatmap.numeric_heatmap` counts located rows in each integer primary
+key interval. A count equal to the interval length proves both the physical
+row count and the non-null signal count. Otherwise it obtains both from SQL.
+The two axes' extrema also prove exact binary64 representation for integers
+within ±2⁵³. Outside this range a separate bounded query checks every located
+coordinate for rounding, including interior values.
 `trusted_heatmap.numeric_heatmap` includes each summary in every overlapping
 aggregation page up to its retention limit. This can widen a page's bounds.
 If those bounds are unavailable or too wide, the reader queries the finite

@@ -111,6 +111,15 @@ Both yield between intervals and retain the five-second transaction deadline.
 Each aggregate reply holds at most 32,769 groups; dense intervals are split
 before accepting their data.
 
+Each summary counts rows with finite coordinates inside the viewport and a
+non-null signal. If the count fills the entire integer primary key interval,
+the physical and non-null counts are identical to it. A crop on the first
+interval or a short count on the previous interval prompts the reader to
+batch the separate counts with the bounds. Any unexpected short count
+triggers the same counts after yielding. When either axis extends beyond
+±2⁵³, the reader also checks the interval for inexact integer coordinates
+after yielding, even when the extrema themselves are exact.
+
 Once only one axis still needs distinct values, a constant preceding interval
 lets the reader defer its next `DISTINCT` query. Only matching extrema in the
 current interval allow it to take a single coordinate directly. A changing

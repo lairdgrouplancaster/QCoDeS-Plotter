@@ -11,7 +11,7 @@ import pytest
 import qplot.tools.worker as worker_module
 from qplot.datahandling import trusted_heatmap, trusted_plot
 from qplot.datahandling.trusted_heatmap import NumericHeatmap
-from qplot.datahandling.trusted_live import TrustedQueryResult
+from qplot.datahandling.trusted_live import TrustedLiveQueryError, TrustedQueryResult
 from qplot.datahandling.trusted_live_service import (
     TrustedLiveReadService,
     TrustedReadRequestCancelledError,
@@ -162,6 +162,99 @@ def test_deferred_distinct_reads_interior_values_or_cancels(monkeypatch, cancel)
             np.testing.assert_array_equal(np.nanmax(result.grid, axis=1), [1, 2, 3, 4])
 
 
+def test_dense_coordinate_scan_needs_only_bounds_and_distinct_values(monkeypatch):
+    monkeypatch.setattr(trusted_heatmap, "SUMMARY_ROWS", 3)
+    statements = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)", [
+            (-2**53, 0, 1), (0, 0, 2), (2**53, 0, 3),
+            (-2**53, 1, 4), (0, 1, np.inf),
+        ])
+        db.execute("PRAGMA query_only=ON")
+        db.set_trace_callback(statements.append)
+        result = finish_steps(trusted_heatmap.numeric_heatmap(
+            RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"),
+            plan(x="x", y="y", max_cells=6), 5, True,
+        ))
+    assert result.row_count == result.selected_count == 5
+    assert result.matching_count == 4
+    np.testing.assert_array_equal(result.axes[0], [-2**53, 0, 2**53])
+    np.testing.assert_array_equal(result.grid, [[1, 2, 3], [4, np.nan, np.nan]])
+    assert not any("COUNT(*), COUNT(" in sql or " AS REAL)" in sql for sql in statements)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_late_gap_batches_counts_precision_and_deferred_axis(monkeypatch, cancel):
+    monkeypatch.setattr(trusted_heatmap, "SUMMARY_ROWS", 5)
+    monkeypatch.setattr(trusted_heatmap, "LARGE_SUMMARY_ROWS", 5)
+    monkeypatch.setattr(trusted_heatmap, "MAX_AXIS_VALUES", 4)
+    batches = []
+
+    class Observe(RecordingHeatmapExecutor):
+        def query_batch(self, queries):
+            batches.append([q.sql for q in queries])
+            return super().query_batch(queries)
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples VALUES (?,?,?,?)", [
+            *((i + 1, i, 0, i + 1) for i in range(5)),
+            (6, 2**53, 1, 11), (8, 2**53 + 2, 3, 13), (9, 2**53 + 1, 5, None),
+            (10, 2**53 + 4, 2, 12), (11, np.inf, 4, 45), (12, 0, 1, np.inf), (13, 0, 3, 7),
+        ])
+        db.execute("PRAGMA query_only=ON")
+        executor = Observe(db)
+        work = trusted_heatmap.numeric_heatmap(
+            executor, SimpleNamespace(table_name="samples"), plan(x="x", y="y", max_cells=16), 13, False,
+        )
+        next(work)  # Dense page saturates x and predicts constant y.
+        next(work)  # The gap and changing y require more information.
+        assert len(batches) == 2 and len(batches[1]) == 1
+        if cancel:
+            executor.cancelled = True
+            with pytest.raises(InterruptedError):
+                next(work)
+            assert len(batches) == 2
+            return
+        result = finish_steps(work)
+    assert len(batches[2]) == 3
+    assert (result.row_count, result.selected_count, result.matching_count) == (12, 11, 9)
+    np.testing.assert_array_equal(result.axes[1], [0, 1, 2, 3])
+    expected = np.full((4, 4), np.nan)
+    expected[0, 0] = 3
+    expected[3, 0] = 7
+    expected[1:, 3] = [11, 12, 13]
+    np.testing.assert_array_equal(result.grid, expected)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("transpose", [False, True])
+def test_large_exact_extrema_do_not_hide_rounded_interior(monkeypatch, transpose, sign):
+    monkeypatch.setattr(trusted_heatmap, "SUMMARY_ROWS", 3)
+    monkeypatch.setattr(trusted_heatmap, "MAX_AXIS_VALUES", 2)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)", [
+            (0, 0, 1), (1, 0, 2), (2, 0, 3),
+            (0, 0, 4), (sign * (2**53 + 1), 1, np.inf), (sign * (2**53 + 2), 0, 5),
+        ])
+        db.execute("PRAGMA query_only=ON")
+
+        def read(y_limits):
+            ranges = (None, y_limits)
+            settings = plan(x="y" if transpose else "x", y="x" if transpose else "y",
+                            ranges=ranges[::-1] if transpose else ranges)
+            return finish_steps(trusted_heatmap.numeric_heatmap(
+                RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"), settings, 6, True,
+            ))
+
+        with pytest.raises(TrustedLiveQueryError, match="coordinates would be merged"):
+            read(None)
+        cropped = read((-1, 0))
+        assert (cropped.row_count, cropped.selected_count, cropped.matching_count) == (6, 6, 5)
+
+
 @pytest.mark.parametrize("shuffle", [False, True], ids=["sweep-crossing", "shuffled"])
 @pytest.mark.parametrize("transpose", [False, True])
 def test_wide_page_edges_gaps_crop_and_exact_replay(monkeypatch, shuffle, transpose):
@@ -257,7 +350,7 @@ def test_adaptive_summary_matches_small_batches_and_bounds_dense_replies(tmp_pat
 
     def record(executor, queries, **kwargs):
         results = original(executor, queries, **kwargs)
-        if queries[0].sql.startswith('SELECT COUNT(*), COUNT('):
+        if queries[0].sql.startswith('SELECT COUNT(*), MIN('):
             summaries.append((queries[0].bindings, [len(result.rows) for result in results]))
         return results
 
@@ -282,9 +375,9 @@ def test_adaptive_summary_matches_small_batches_and_bounds_dense_replies(tmp_pat
                 (0, 65_536), (65_536, 131_072), (131_072, 196_608),
             ]
             assert summaries[3][0] == (196_608, 327_680)
-            assert summaries[3][1] == [1, 1, 131_072 if dense_tail else 2]
+            assert summaries[3][1] == [1, 131_072 if dense_tail else 2]
             if dense_tail:
-                assert summaries[-1][1] == [1, 1]  # Bounds/counts continue after both axes saturate.
+                assert summaries[-1][1] == [1]  # Bounds/counts continue after both axes saturate.
         else:
             assert len(summaries) == (11 if dense_tail else 7)
     actual, reference = captures
@@ -569,7 +662,6 @@ def test_aggregate_capture_releases_source_and_fixes_append_watermark(tmp_path, 
 
 
 def test_numeric_aggregation_never_merges_distinct_integer_coordinates(tmp_path, monkeypatch):
-    from qplot.datahandling.trusted_live import TrustedLiveQueryError
     path = tmp_path / 'coordinates.db'
     _, guid, table = make_run(path)
     with sqlite3.connect(path) as writer:

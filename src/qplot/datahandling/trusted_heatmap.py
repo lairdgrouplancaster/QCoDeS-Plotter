@@ -132,6 +132,12 @@ class _CoordinateSummary:
             )
 
 
+def _coordinate_batch(executor, queries: dict[str | int, TrustedQuery]) -> dict[str | int, tuple]:
+    """Keep each summary or distinct axis with its rows across optional scans."""
+    results = executor.query_batch(tuple(queries.values()))
+    return {key: result.rows for key, result in zip(queries, results, strict=True)}
+
+
 def numeric_heatmap(executor, dataset, plan, watermark, completed):
     from .trusted_plot import identifier
 
@@ -147,6 +153,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     coordinates = _CoordinateSummary()
     pages: dict[int, _CoordinateSummary] = {}
     previous = None
+    expect_gaps = bool(range_bindings)
     row_count = selected = matching = 0
     executor.report_progress("Scanning coordinates", 0, watermark)
     start = 0
@@ -162,56 +169,66 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         interval = 'id>? AND id<=?'
         where = f'{interval} AND {located}'
         bindings = (start, stop, *range_bindings)
-        queries = [
-            TrustedQuery(f'SELECT COUNT(*), COUNT({z}) FROM {table} WHERE {interval}', (start, stop)),
-            TrustedQuery(f'SELECT COUNT(*), MIN({x}), MAX({x}), MIN({y}), MAX({y}), '
-                         f'MAX({coordinate_rounding_sql(x, y)}) '
-                         f'FROM {table} WHERE {where}', bindings),
-        ]
-        distinct_queries = []
-        for axis in active_axes:
-            name = (x, y)[axis]
-            distinct_queries.append(TrustedQuery(
-                f'SELECT DISTINCT {name} FROM {table} WHERE {where} LIMIT ?',
-                (*bindings, MAX_AXIS_VALUES + 1),
-            ))
-        # On a sweep the remaining axis is usually constant for many pages.
-        # The previous page predicts only whether to defer DISTINCT. Only the
-        # current page's extrema can prove that it may actually be omitted.
+        queries: dict[str | int, TrustedQuery] = {
+            "bounds": TrustedQuery(f'SELECT COUNT(*), MIN({x}), MAX({x}), MIN({y}), MAX({y}) '
+                                   f'FROM {table} WHERE {where}', bindings),
+        }
+        count_query = TrustedQuery(f'SELECT COUNT(*), COUNT({z}) FROM {table} WHERE {interval}', (start, stop))
+        if expect_gaps:
+            queries["counts"] = count_query
+        distinct_queries = {
+            axis: TrustedQuery(f'SELECT DISTINCT {(x, y)[axis]} FROM {table} WHERE {where} LIMIT ?',
+                               (*bindings, MAX_AXIS_VALUES + 1))
+            for axis in active_axes
+        }
+        # Previous pages predict which queries to batch, never their results.
         defer = (len(active_axes) == 1 and previous is not None
                  and previous[active_axes[0]][0] == previous[active_axes[0]][1])
         if not defer:
-            queries.extend(distinct_queries)
-        results = executor.query_batch(tuple(queries))
-        physical, count_z = results[0].rows[0]
+            queries.update(distinct_queries)
+        results = _coordinate_batch(executor, queries)
+        count, xlo, xhi, ylo, yhi = results["bounds"][0]
+        previous = ((xlo, xhi), (ylo, yhi)) if count else None
+
+        # One row per integer primary key is the maximum. If every ID
+        # located a reading, every row exists and has a non-NULL signal.
+        checks: dict[str | int, TrustedQuery] = {}
+        expect_gaps = count != stop - start
+        if expect_gaps and "counts" not in results:
+            checks["counts"] = count_query
+        # Binary64 represents every integer in [-2**53, 2**53]. Outside
+        # that range even exact extrema can conceal an inexact interior.
+        if count and max(map(abs, (xlo, xhi, ylo, yhi))) > 2**53:
+            checks["rounded"] = TrustedQuery(
+                f'SELECT 1 FROM {table} WHERE {where} AND ({coordinate_rounding_sql(x, y)}) LIMIT 1',
+                bindings,
+            )
+        if defer and previous is not None:
+            lo, hi = previous[active_axes[0]]
+            if lo != hi:
+                checks.update(distinct_queries)
+        if checks:
+            yield
+            executor.check_cancelled()
+            results.update(_coordinate_batch(executor, checks))
+        if results.get("rounded"):
+            raise TrustedLiveQueryError(COORDINATE_PRECISION_ERROR)
+        physical, count_z = results["counts"][0] if expect_gaps else (count, count)
         row_count += physical
         selected += count_z
-        count, xlo, xhi, ylo, yhi, rounded = results[1].rows[0]
-        if rounded:
-            raise TrustedLiveQueryError(COORDINATE_PRECISION_ERROR)
         matching += count
-        previous = ((xlo, xhi), (ylo, yhi)) if count else None
         coordinates.include(previous, physical == count)
         # Summary sizes adapt independently of the aggregation pages. Include
         # a crossing interval in both pages so neither extent can be too small.
         for page in range(start // AGGREGATE_ROWS, min((stop - 1) // AGGREGATE_ROWS + 1, MAX_RETAINED_PAGES)):
             pages.setdefault(page, _CoordinateSummary()).include(previous, physical == count)
-        for i, axis in enumerate(active_axes):
+        for axis in active_axes:
             values = unique[axis]
             assert values is not None
-            if defer:
-                if previous is None:
-                    continue
-                lo, hi = previous[axis]
-                if lo == hi:
-                    values.add(lo)
-                else:
-                    yield
-                    executor.check_cancelled()
-                    query = distinct_queries[i]
-                    values.update(row[0] for row in executor.query(query.sql, query.bindings).rows)
-            else:
-                values.update(row[0] for row in results[2 + i].rows)
+            if axis in results:
+                values.update(row[0] for row in results[axis])
+            elif previous is not None:
+                values.add(previous[axis][0])
             if len(values) > MAX_AXIS_VALUES:
                 unique[axis] = None
         start = stop
