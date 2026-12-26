@@ -427,13 +427,22 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
             [sys.executable, str(SCRIPT)], cwd=tmp_path, check=True, capture_output=True,
             env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/pull/1/merge",
                  "QPLOT_FULL_VALIDATION": override, "QPLOT_INTERMEDIATE_VALIDATION": "false",
-                 "QPLOT_BASE_SHA": base_sha, "GITHUB_OUTPUT": str(output),
+                 "QPLOT_PUSH_BASE_SHA": base_sha, "GITHUB_OUTPUT": str(output),
                  "GITHUB_STEP_SUMMARY": str(summary)},
         )
         outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
         tier = outputs["tier"]
         assert json.loads(outputs["platforms"]) == plan.platform_matrices(tier)
         assert f"CI tier: {tier}. {outputs['reason']}" in summary.read_text()
+        return tier
+
+    def pull_request_tier(base_sha, override="false"):
+        """Check out the proposed merge, as GitHub does, then return to the branch."""
+        branch = git("rev-parse", "HEAD")
+        merge = git("commit-tree", "HEAD^{tree}", "-p", base_sha, "-p", branch, "-m", "Proposed merge")
+        git("checkout", "--detach", merge)
+        tier = selected_tier("pull_request", "a" * 40, override)
+        git("checkout", "--detach", branch)
         return tier
 
     git("init")
@@ -451,10 +460,11 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     git("commit", "-m", "Application change")
 
     assert selected_tier("push", base) == "routine"
-    assert selected_tier("pull_request", base) == "routine"
-    assert selected_tier("pull_request", "0" * 40) == "comprehensive"
+    assert pull_request_tier(base) == "routine"
+    # Without a merge commit there is no reliable base.
+    assert selected_tier("pull_request", base) == "comprehensive"
     assert selected_tier("push", "a" * 40) == "comprehensive"
-    assert selected_tier("pull_request", base, "true") == "comprehensive"
+    assert pull_request_tier(base, "true") == "comprehensive"
     assert selected_tier("schedule", base) == "comprehensive"
 
     worker = tmp_path / "src/qplot/tools/worker.py"
@@ -462,11 +472,11 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     worker.write_text("value = 1\n")
     git("add", "src")
     git("commit", "-m", "Worker change")
-    assert selected_tier("pull_request", base) == "intermediate"
+    assert pull_request_tier(base) == "intermediate"
     # A later small edit does not hide the earlier one from the whole-PR comparison.
     (app / "example.py").write_text("value = 2\n")
     git("commit", "-am", "Another application change")
-    assert selected_tier("pull_request", base) == "intermediate"
+    assert pull_request_tier(base) == "intermediate"
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "routine"
 
     # A documentation commit skips the application tests only while it is alone.
@@ -476,7 +486,7 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     git("commit", "-m", "Documentation change")
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "documentation"
     assert selected_tier("push", git("rev-parse", "HEAD^"), "true") == "comprehensive"
-    assert selected_tier("pull_request", base) == "intermediate"
+    assert pull_request_tier(base) == "intermediate"
     git("mv", "src/qplot/windows/example.py", "docs/example.py")
     git("commit", "-m", "Move code into docs")
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "routine"
@@ -491,7 +501,7 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     git("rm", "native/reader.c")
     git("commit", "-m", "Delete native source")
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "comprehensive"
-    assert selected_tier("pull_request", base) == "comprehensive"
+    assert pull_request_tier(base) == "comprehensive"
 
     # Merging an up-to-date branch repeats its pull request run exactly.
     main = git("rev-parse", "HEAD")
@@ -512,6 +522,43 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     newer = git("rev-parse", "HEAD")
     git("merge", "--no-ff", "-m", "Merge topic later", "topic")
     assert selected_tier("push", newer) == "routine"
+
+
+def test_pull_request_keeps_its_tier_in_a_shallow_checkout_after_main_moves(tmp_path, monkeypatch):
+    def git(directory, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            cwd=directory, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def commit(name, content):
+        path = origin / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        git(origin, "add", name)
+        git(origin, "commit", "-m", name)
+        return git(origin, "rev-parse", "HEAD")
+
+    origin, checkout = tmp_path / "origin", tmp_path / "checkout"
+    origin.mkdir()
+    git(origin, "init", "--initial-branch=main")
+    recorded_base = commit("README.md", "Base\n")
+    git(origin, "checkout", "-b", "topic")
+    commit("src/qplot/windows/example.py", "value = 1\n")
+    git(origin, "checkout", "main")
+    # Newer work on main must not raise the tier of this pull request either.
+    commit("native/reader.c", "int value;\n")
+    git(origin, "merge", "--no-ff", "-m", "Proposed merge", "topic")
+    # actions/checkout fetches the proposed merge and its two parents only.
+    git(tmp_path, "clone", "--depth=2", origin.as_uri(), str(checkout))
+
+    monkeypatch.chdir(checkout)
+    assert plan.diff_tier(recorded_base) == "comprehensive"
+    base = plan.comparison_base("pull_request", recorded_base)
+    assert base == git(origin, "rev-parse", "HEAD^1")
+    assert plan.diff_tier(base) == "routine"
+    assert plan.comparison_base("push", recorded_base) == recorded_base
 
 
 @pytest.mark.parametrize("event_name,ref,override,intermediate,tier", [
@@ -538,7 +585,7 @@ def test_cli_emits_complete_matrices_without_git_or_event_payload(
         env={**os.environ, "PATH": "", "GITHUB_EVENT_NAME": event_name,
              "GITHUB_EVENT_PATH": str(tmp_path / "missing-event.json"),
              "GITHUB_REF": ref, "QPLOT_FULL_VALIDATION": override,
-             "QPLOT_INTERMEDIATE_VALIDATION": intermediate, "QPLOT_BASE_SHA": "a" * 40,
+             "QPLOT_INTERMEDIATE_VALIDATION": intermediate, "QPLOT_PUSH_BASE_SHA": "a" * 40,
              "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
              "GITHUB_OUTPUT": str(output)},
     )
@@ -594,7 +641,7 @@ def test_workflow_offers_explicit_full_validation_and_keeps_release_gates():
     assert "QPLOT_INTERMEDIATE_VALIDATION: ${{ inputs.intermediate-validation || false }}" in planning
     assert "fetch-depth: 0" not in planning
     assert "fetch-depth: 2" in planning
-    assert "QPLOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}" in planning
+    assert "QPLOT_PUSH_BASE_SHA: ${{ github.event.before }}" in planning
     release = (workflows / "release.yml").read_text()
     validation = release.split("  validate:\n", 1)[1].split("  prepare:\n", 1)[0]
     assert "uses: ./.github/workflows/ci.yml" in validation

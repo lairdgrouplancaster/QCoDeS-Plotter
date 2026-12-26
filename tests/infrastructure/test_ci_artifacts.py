@@ -182,10 +182,12 @@ def test_ruff_runs_before_artifact_builds_and_remains_required(workflow):
     assert 'needs:' not in lint
     assert 'python -m ruff check .' in lint
     assert 'fetch-depth: 2' in lint
-    assert 'github.event.pull_request.base.sha' in lint
-    assert 'git show "${BASE_SHA:?}:scripts/architecture_baseline.json"' in lint
+    # The event's base goes stale once main moves, and this checkout then lacks it.
+    assert 'pull_request.base.sha' not in text
+    assert 'base=$(git rev-parse --verify "HEAD^1")' in lint
+    assert 'git show "$base:scripts/architecture_baseline.json"' in lint
     assert '--compare-with "$RUNNER_TEMP/base.json"' in lint
-    assert '--base-commit "$BASE_SHA"' in lint
+    assert '--base-commit "$base"' in lint
     assert 'python scripts/check_architecture_ratchet.py "${args[@]}"' in lint
     assert 'download-artifact' not in lint
     required = text.split('  required-checks:\n', 1)[1]

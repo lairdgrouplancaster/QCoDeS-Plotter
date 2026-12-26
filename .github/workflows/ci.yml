@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # Includes the PR base or the previous main tip for a single push.
+          # Includes both parents of a PR merge, or the previous main tip for a single push.
           # If a longer push needs more history, the planner selects comprehensive CI.
           fetch-depth: 2
       - uses: actions/setup-python@v6
@@ -62,7 +62,7 @@ jobs:
         env:
           QPLOT_FULL_VALIDATION: ${{ inputs.full-validation || false }}
           QPLOT_INTERMEDIATE_VALIDATION: ${{ inputs.intermediate-validation || false }}
-          QPLOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          QPLOT_PUSH_BASE_SHA: ${{ github.event.before }}
         run: python .github/scripts/ci_plan.py
 
   lint:
@@ -81,14 +81,16 @@ jobs:
       - name: Run Ruff
         run: python -m ruff check .
       - name: Check architecture ratchet
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           args=()
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git show "${BASE_SHA:?}:scripts/architecture_baseline.json" > "$RUNNER_TEMP/base.json"
-            args=(--compare-with "$RUNNER_TEMP/base.json" --base-commit "$BASE_SHA")
+            # HEAD merges the PR into the current main, which is its first parent.
+            # The base SHA in the event can be older and missing from this checkout.
+            git rev-parse --verify --quiet "HEAD^2" > /dev/null
+            base=$(git rev-parse --verify "HEAD^1")
+            git show "$base:scripts/architecture_baseline.json" > "$RUNNER_TEMP/base.json"
+            args=(--compare-with "$RUNNER_TEMP/base.json" --base-commit "$base")
           fi
           python scripts/check_architecture_ratchet.py "${args[@]}"
 

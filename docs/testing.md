@@ -135,8 +135,9 @@ after observing startup.
 
 **Choose validation scope** reports the documentation, routine, intermediate or
 comprehensive tier in the Actions summary.
-Each pull request gets one matrix. CI compares the proposed merge with the
-PR base, so a later small edit cannot hide an earlier sensitive change.
+Each pull request gets one matrix. CI compares the proposed merge with the tip
+of `main` that it was merged with, so a later small edit cannot hide an earlier
+sensitive change, and new work on `main` does not affect the choice.
 For pushes to `main`, CI compares the pushed tree with the previous branch tip.
 If a merge leaves exactly the files that the pull request tested, CI skips the
 application tests. A merge that combines the branch with newer work on `main` is
@@ -424,7 +425,7 @@ manual `blockSignals(True)`, hand-built SQLite URIs and private imports across
 packages. A count above its baseline fails. So does a count below it, until
 `--update` records the improvement. `--update` only lowers counts and removes
 cleared files. On pull requests, lint also compares the proposed baseline with
-the baseline at the PR base commit. Any increase for a file and metric fails,
+the baseline on `main`. Any increase for a file and metric fails,
 even if the code matches the proposed count. Missing entries count as zero,
 so clear counted patterns before renaming a file. The check also rejects any import of
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
@@ -445,7 +446,7 @@ with a literal package or `__import__` level. Computed names still require revie
 Fresh-process numerical tests block application
 dependencies, including `qplot_native`, and exercise the import guard itself.
 
-On pull requests, the lint job also runs `--base-commit <base SHA>`. This
+On pull requests, the lint job also runs `--base-commit <tip of main>`. This
 compares changed Python files and new untracked Python files against base
 blobs. It counts operations by enclosing class and function, action and target.
 Moving a line is harmless. Deleting one private write cannot pay for another

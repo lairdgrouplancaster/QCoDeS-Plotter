@@ -99,6 +99,21 @@ def merge_matches_pull_request(base_sha: str) -> bool:
     return False
 
 
+def comparison_base(event_name: str, pushed_from: str) -> str:
+    """Return the commit of main that the checked-out change is compared with.
+
+    A pull request run checks out its merge with the current main, whose tip is
+    the first parent. The base that GitHub records with the pull request can be
+    older, and is then missing from the shallow checkout.
+    """
+    if event_name != "pull_request":
+        return pushed_from
+    # Only a merge has a second parent. For anything else HEAD^1 could hide
+    # earlier commits, so report no base.
+    parents = git_output("rev-parse", "HEAD^1", "HEAD^2")
+    return parents.decode("ascii", "replace").split()[0] if parents else ""
+
+
 def diff_tier(base_sha: str) -> str:
     """Require a complete, non-empty comparison before reducing coverage."""
     if not re.fullmatch(r"[0-9a-f]{40}", base_sha) or base_sha == "0" * 40:
@@ -274,7 +289,7 @@ def main() -> None:
         event,
         os.environ.get("GITHUB_REF", ""),
         os.environ.get("QPLOT_FULL_VALIDATION", ""),
-        os.environ.get("QPLOT_BASE_SHA", ""),
+        comparison_base(event, os.environ.get("QPLOT_PUSH_BASE_SHA", "")),
         os.environ.get("QPLOT_INTERMEDIATE_VALIDATION", ""),
     )
     outputs = {
