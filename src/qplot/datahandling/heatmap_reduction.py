@@ -52,9 +52,18 @@ def planned_group(column, thresholds):
     return _group_tree(column, thresholds, ">")
 
 
-def spatial_group(column: str, bins: SpatialBins) -> tuple[str, tuple] | None:
-    """Spatial thresholds are inclusive lower bounds, unlike planned splits."""
-    return _group_tree(column, bins.thresholds, ">=")
+def spatial_group(
+    column: str, bins: SpatialBins, *, bounds: tuple[float, float] | None = None,
+) -> tuple[str, tuple] | None:
+    """Use inclusive lower bounds and return global indices even for a page."""
+    thresholds = bins.thresholds
+    first = 0
+    if bounds is not None:
+        # Only cuts strictly above the minimum and at or below the maximum
+        # can separate this page. Never recompute edges from a local extent.
+        first, last = map(bins.index, bounds)
+        thresholds = thresholds[first:last]
+    return _group_tree(column, thresholds, ">=", offset=first)
 
 
 def snapshot_spatial_group(
@@ -71,7 +80,7 @@ def snapshot_spatial_group(
     return f"{name}({column})", ()
 
 
-def _group_tree(column, thresholds, comparison):
+def _group_tree(column, thresholds, comparison, *, offset=0):
     if len(thresholds) > MAX_PLANNED_GROUP_EDGES:
         return None
     edges = [float(value) for value in thresholds]
@@ -83,7 +92,7 @@ def _group_tree(column, thresholds, comparison):
 
     def tree(first, last):
         if first == last:
-            return str(first), []
+            return str(offset + first), []
         middle = (first + last + 1) // 2
         above, above_bindings = tree(middle, last)
         below, below_bindings = tree(first, middle - 1)

@@ -205,12 +205,13 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         raise TrustedLiveResultLimitError(
             "The numeric heatmap exceeds its bounded aggregation memory budget. "
             f"Reduce max_heatmap_grid_cells to at most {MAX_NUMERIC_HEATMAP_CELLS:,}.")
-    axes, groups_sql = [], []
+    axes = []
+    projections: list[tuple[str, tuple]] = []
     edges: list[np.ndarray | None] = [None, None]
     wide: dict[int, SpatialBins] = {}
     exact_keys = set()
-    group_bindings: list[int | float] = []
-    for axis, (name, size) in enumerate(zip((x, y), bins, strict=True)):
+    columns = (x, y)
+    for axis, (name, size) in enumerate(zip(columns, bins, strict=True)):
         lo, hi = lower[axis], upper[axis]
         assert lo is not None and hi is not None
         item = axis_reduction(lo, hi, counts[axis], size, exact=exact[axis], groups=groups[axis],
@@ -219,7 +220,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             centres = distinct[axis]
             assert centres is not None
             axes.append(centres)
-            groups_sql.append(name)
+            projections.append((name, ()))
             exact_keys.add(axis)
             continue
         axes.append(item.centres)
@@ -227,17 +228,13 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             edges[axis] = item.edges
             assignment = spatial_group(name, item)
             if assignment is None:
-                # Beyond the SQL expression budget, retain the original
-                # coordinate as the group key. The same bounded page merge
-                # and exact replay then combine groups in each spatial bin.
+                # Keep raw keys for exact replay and the bounded fallback.
+                # Aggregation first tries a smaller tree for each interval.
                 wide[axis] = item
-                groups_sql.append(name)
-                continue
-            expression, bindings = assignment
+                assignment = (name, ())
         else:
-            expression, bindings = expressions[axis]
-        groups_sql.append(expression)
-        group_bindings.extend(bindings)
+            assignment = expressions[axis]
+        projections.append(assignment)
     shape = (len(axes[1]), len(axes[0]))
     sums = np.zeros(shape)
     samples = np.zeros(shape, dtype=np.int64)
@@ -245,20 +242,53 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     integers = np.zeros(shape, dtype=bool)
     fractional = np.zeros(shape, dtype=bool)
 
-    def index(axis, value):
-        if axis in wide:
-            return wide[axis].index(value)
+    def index(axis, value, raw_axes):
+        if axis in raw_axes:
+            return raw_axes[axis].index(value)
         if axis in exact_keys:
             return int(np.searchsorted(axes[axis], value))
         return int(value)
 
-    def indices(gx, gy):
-        return index(1, gy), index(0, gx)
+    def indices(gx, gy, raw_axes):
+        return index(1, gy, raw_axes), index(0, gx, raw_axes)
 
-    def source(start, stop):
-        sql = (f'SELECT {groups_sql[0]} AS gx, {groups_sql[1]} AS gy, {z} AS v '
-               f'FROM {table} WHERE id>? AND id<=? AND {located} AND {finite_numeric(z)}')
-        return sql, (*group_bindings, start, stop, *range_bindings)
+    readings = f'FROM {table} WHERE id>? AND id<=? AND {located} AND {finite_numeric(z)}'
+    extent = ", ".join(f"MIN({columns[i]}), MAX({columns[i]})" for i in wide)
+
+    def source(start, stop, keys):
+        (gx, xb), (gy, yb) = keys
+        sql = f'SELECT {gx} AS gx, {gy} AS gy, {z} AS v {readings}'
+        return sql, (*xb, *yb, start, stop, *range_bindings)
+
+    def grouped_page(start, stop):
+        """Return statistics and remaining raw axes, or None to bisect the interval."""
+        keys = projections.copy()
+        raw_axes = {}
+        if wide:
+            bounds = executor.query(f"SELECT {extent} {readings}", (start, stop, *range_bindings)).rows[0]
+            yield
+            executor.check_cancelled()
+            if bounds[0] is None:
+                return (), raw_axes
+            for i, (axis, spatial) in enumerate(wide.items()):
+                limits = bounds[2 * i:2 * i + 2]
+                assignment = spatial_group(columns[axis], spatial, bounds=limits)
+                if assignment is not None:
+                    keys[axis] = assignment
+                elif stop - start > MAX_GROUPS:
+                    # Split sweep crossings before transferring any raw groups.
+                    # Even shuffled input stops splitting at one reply of IDs.
+                    return None
+                else:
+                    raw_axes[axis] = spatial
+        sql, bindings = source(start, stop, keys)
+        rows = executor.query(
+            'SELECT gx, gy, TOTAL(v), COUNT(*), MIN(v), MAX(v), '
+            f"MAX(typeof(v)='integer'), MAX(v != CAST(v AS INTEGER)) "
+            f"FROM ({sql}) GROUP BY gx, gy LIMIT ?",
+            (*bindings, MAX_GROUPS + 1),
+        ).rows
+        return None if len(rows) > MAX_GROUPS else (rows, raw_axes)
 
     # Split dense pages when necessary, keeping response size independent of
     # the configured display size and acquisition length.
@@ -273,21 +303,16 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         else:
             start, stop = next_start, min(next_start + AGGREGATE_ROWS, watermark)
             next_start = stop
-        sql, bindings = source(start, stop)
-        rows = executor.query(
-            'SELECT gx, gy, TOTAL(v), COUNT(*), MIN(v), MAX(v), '
-            f"MAX(typeof(v)='integer'), MAX(v != CAST(v AS INTEGER)) "
-            f"FROM ({sql}) GROUP BY gx, gy LIMIT ?",
-            (*bindings, MAX_GROUPS + 1),
-        ).rows
-        if len(rows) > MAX_GROUPS:
+        page = yield from grouped_page(start, stop)
+        if page is None:
             middle = (start + stop) // 2
             pending.extend(((middle, stop), (start, middle)))
         else:
+            rows, raw_axes = page
             for number, (gx, gy, total, count, lo, hi, integer, fraction) in enumerate(rows):
                 if number % 1024 == 0:
                     executor.check_cancelled()
-                key = indices(gx, gy)
+                key = indices(gx, gy, raw_axes)
                 sums[key] = float(sums[key]) + (total if total is not None else np.nan)
                 samples[key] += count
                 minima[key] = min(minima[key], lo)
@@ -315,7 +340,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             mask = risky.tobytes()
         for start in range(0, watermark, MAX_GROUPS):
             executor.check_cancelled()
-            sql, bindings = source(start, min(start + MAX_GROUPS, watermark))
+            sql, bindings = source(start, min(start + MAX_GROUPS, watermark), projections)
             if mask is not None:
                 sql = (f"SELECT gx, gy, v FROM ({sql}) "
                        f"WHERE substr(?, 1 + gy * {shape[1]} + gx, 1) != x'00'")
@@ -323,7 +348,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             for number, (gx, gy, value) in enumerate(executor.query(sql, bindings).rows):
                 if number % 1024 == 0:
                     executor.check_cancelled()
-                key = indices(gx, gy)
+                key = indices(gx, gy, wide)
                 if key in totals:
                     totals[key] += Fraction(value)
             executor.report_progress("Refining numerical precision", min(start + MAX_GROUPS, watermark), watermark, stage=2)

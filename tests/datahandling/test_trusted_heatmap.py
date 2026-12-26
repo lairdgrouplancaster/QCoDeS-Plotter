@@ -1,6 +1,9 @@
 import sqlite3
 import threading
+from contextlib import closing
 from fractions import Fraction
+from random import Random
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -8,10 +11,13 @@ import pytest
 import qplot.tools.worker as worker_module
 from qplot.datahandling import trusted_heatmap, trusted_plot
 from qplot.datahandling.trusted_heatmap import NumericHeatmap
+from qplot.datahandling.trusted_live import TrustedQueryResult
 from qplot.datahandling.trusted_live_service import (
     TrustedLiveReadService,
     TrustedReadRequestCancelledError,
 )
+from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
+from tests._generator_results import finish_steps
 from tests.support.datahandling.trusted_heatmap import (
     plan as plan,
 )
@@ -20,6 +26,145 @@ from tests.support.datahandling.trusted_plot import (
     prohibit_snapshots,
     protected_state,
 )
+from tests.support.workers.tiny_heatmap_bins import RecordingHeatmapExecutor
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+def test_wide_sweep_transfers_cell_statistics_instead_of_raw_groups(tmp_path, monkeypatch, transpose):
+    # One acquisition interval exceeds both the SQL tree and reply limits.
+    # Each of 2,048 equal cells owns exactly 32 consecutive integer positions.
+    width, visits = 2048, 32
+    length = width * visits
+    path = tmp_path / "wide-sweep.db"
+    _, guid, table = make_run(path)
+    with sqlite3.connect(path) as writer:
+        writer.execute(f'DELETE FROM "{table}"')
+        writer.executemany(f'INSERT INTO "{table}" (id,x,y,z) VALUES (?,?,0,?)',
+                           ((i + 1, i, i) for i in range(length)))
+    writer.close()
+    before = protected_state(path)
+    replies = []
+    wait = TrustedLiveReaderSupervisor.wait
+
+    def observe(supervisor, job, **kwargs):
+        result = wait(supervisor, job, **kwargs)
+        if isinstance(result, TrustedQueryResult) and result.columns[:2] == ("gx", "gy"):
+            replies.append(len(result.rows))
+        return result
+
+    monkeypatch.setattr(TrustedLiveReaderSupervisor, "wait", observe)
+    service = TrustedLiveReadService(path)
+    try:
+        dataset = service.submit_plot_dataset(guid).wait()
+        settings = plan(x="y" if transpose else "x", y="x" if transpose else "y", max_cells=width)
+        result = service.submit_plot_prefix(dataset, heatmap_plan=settings).wait()
+    finally:
+        service.close()
+    assert protected_state(path) == before
+    assert result.row_count == result.selected_count == result.matching_count == length
+    expected = np.arange(length).reshape(width, visits).mean(axis=1)
+    np.testing.assert_array_equal(result.axes[int(transpose)], expected)
+    np.testing.assert_array_equal(result.grid, expected[:, None] if transpose else expected[None, :])
+    assert 0 < sum(replies) <= width + len(replies)
+    assert len(replies) <= 4
+
+
+def test_saturated_sweep_uses_the_default_grid_and_single_bin_tail():
+    # The first page alone would require eight raw replies. The last
+    # coordinate pushes cardinality past the retained set and leaves a gap.
+    length, last = 262_144, 4_194_304
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,0,?)", ((i, i) for i in range(length)))
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)", ((last, i, i) for i in range(1, 16)))
+        db.execute("PRAGMA query_only=ON")
+        executor = RecordingHeatmapExecutor(db)
+        result = finish_steps(trusted_heatmap.numeric_heatmap(
+            executor, SimpleNamespace(table_name="samples"), plan(x="x", y="y", max_cells=250_000),
+            length + 15, True,
+        ))
+    assert result.cardinality_exact == (False, True)
+    assert result.matching_count == length + 15
+    # The nominal pitch is 16. Compare against integer arithmetic over
+    # the exact padded interval, independently of the shared edge builder.
+    x = np.arange(length, dtype=np.int64)
+    keys = (x + 8) * 15_625 // (last + 16)
+    expected = np.full((16, 15_625), np.nan)
+    expected[0, :keys[-1] + 1] = np.bincount(keys, weights=x) / np.bincount(keys)
+    expected[1:, -1] = np.arange(1, 16)
+    np.testing.assert_array_equal(result.grid, expected)
+    assert executor.group_sizes == [keys[-1] + 1, 15]
+
+
+@pytest.mark.parametrize("shuffle", [False, True], ids=["sweep-crossing", "shuffled"])
+@pytest.mark.parametrize("transpose", [False, True])
+def test_wide_page_edges_gaps_crop_and_exact_replay(monkeypatch, shuffle, transpose):
+    # The physical extent is [-0.5, 4095.5]. Put three distinct coordinates
+    # immediately below, on and above a cut well away from the first bin.
+    x = np.arange(4096, dtype=float)
+    edge = 2047.5
+    x[2047:2050] = [np.nextafter(edge, -np.inf), edge, np.nextafter(edge, np.inf)]
+    records = [(v, 1, i if i not in (20, 21) else np.inf) for i, v in enumerate(x)]
+    records += [(v, 1, 3) for v in x[:1800] if v > 21]
+    records += [(edge, 1, 1e308), (edge, 1, 1), (edge, 1, -1e308),
+                (x[-1], 1, 2**53 + 1), (x[-1], 1, 0.25)]
+    if shuffle:
+        Random(31).shuffle(records)
+    # Compute independent exact means, including visits across page boundaries.
+    cells = [[] for _ in range(2048)]
+    for value, _, signal in records:
+        if np.isfinite(signal):
+            cells[(Fraction(value) + Fraction(1, 2)) // 2].append(Fraction(signal))
+    expected = np.array([float(sum(cell) / len(cell)) if cell else np.nan for cell in cells])
+    records += [(-1, 1, 999), (4096, 1, 999), (0, 2, 999), (0, 1, None),
+                (np.inf, 1, 999), (0, -np.inf, 999)]
+    page, limit = 3072, 384
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", page)
+    monkeypatch.setattr(trusted_heatmap, "MAX_GROUPS", limit)
+
+    # Sparse IDs include a whole empty interval and a partial last page.
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples VALUES (?,?,?,?)",
+                       ((page + 1 + 2 * i, *row) for i, row in enumerate(records)))
+        watermark = db.execute("SELECT MAX(id) FROM samples").fetchone()[0]
+        db.execute("PRAGMA query_only=ON")
+        ranges = ((0, 4095), (0.5, 1.5))
+        settings = plan(x="y" if transpose else "x", y="x" if transpose else "y",
+                        max_cells=2048, ranges=ranges[::-1] if transpose else ranges)
+        executor = RecordingHeatmapExecutor(db)
+        result = finish_steps(trusted_heatmap.numeric_heatmap(
+            executor, SimpleNamespace(table_name="samples"), settings, watermark, True,
+        ))
+    progress, replay = executor.progress, executor.replay_sizes
+    assert result.row_count == len(records) and result.selected_count == len(records) - 1
+    assert result.matching_count == sum(map(len, cells)) == sum(replay)
+    np.testing.assert_array_equal(result.grid, expected[:, None] if transpose else expected[None, :])
+    np.testing.assert_array_equal(result.spatial_edges[int(transpose)], np.arange(2049) * 2 - .5)
+    assert progress[0] == 0 and progress[-1] == watermark and np.all(np.diff(progress) > 0)
+    # A full split tree has 15 nodes. A locally assignable page can
+    # still return the one overflow sentinel before it is bisected.
+    assert len(executor.group_sizes) <= executor.probes <= 15 * ((watermark + page - 1) // page)
+    assert max(executor.group_sizes) <= limit + 1 and max(replay) <= limit
+    if shuffle:
+        assert max(executor.group_sizes) <= limit  # No oversized raw replies.
+
+
+def test_wide_range_probe_yields_and_checks_cancellation_before_aggregation():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,1,2)", ((i,) for i in range(4096)))
+        db.execute("PRAGMA query_only=ON")
+        executor = RecordingHeatmapExecutor(db)
+        work = trusted_heatmap.numeric_heatmap(
+            executor, SimpleNamespace(table_name="samples"), plan(max_cells=2048), 4096, True,
+        )
+        while not executor.probes:
+            next(work)
+        executor.cancelled = True
+        with pytest.raises(InterruptedError):
+            next(work)
+        assert executor.probes == 1 and not executor.group_sizes
 
 
 @pytest.mark.parametrize('dense_tail', [False, True])
