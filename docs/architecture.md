@@ -1395,9 +1395,9 @@ transactions, publication, and cleanup.
 `src/qplot/datahandling/readonly.py` centralises the retained snapshot path.
 Use these helpers for explicitly deferred QCoDeS/dataset consumers and the
 narrow snapshot fallback so qPlot does not initialise, upgrade, or write to a
-loaded source. A quiescent rollback-format source uses direct `mode=ro` access
-so SQLite retains its normal read locks. A checkpointed WAL-format source is
-copied first and is opened with `immutable=1` only at that private path.
+loaded source. Both full viewer openers copy even a quiescent source before
+opening SQLite. The isolated access probe has separate lock-byte checks.
+Immutable access is confined to the private copy.
 
 A WAL accepted by that retained snapshot policy, or any observed rollback
 `-journal`, routes the snapshot consumer through a private copy. The main file
@@ -1408,8 +1408,19 @@ PERSIST or zero-length TRUNCATE artifact. SQLite opens the private copy
 read-write only long enough to perform any permitted WAL inspection or
 rollback-journal recovery; the source is never opened in a mode that can
 recover or change it. Ambiguous or continuously changing state fails closed,
-and every private snapshot is removed after failure or when its owning
-connection closes.
+and each private snapshot is removed after failure or when its owner closes.
+
+During one plot acquisition the worker owns a `PlotReadSnapshot`. Completion,
+point counting and acquisition may share its stable private copy when no
+journal exists and the WAL is absent or empty. Each phase closes its own
+connection. The count uses SQLite directly on the copy and the decoder
+retains QCoDeS conversion rules. Both openers still check the source signature
+before and after opening, discard stale copies on retry and reject replacement.
+Plot binding also requires the original sidecar identities. A journal or
+non-empty WAL retains per-connection preparation and recovery or provenance
+checks. The worker releases the shared copy before result publication, even
+on cancellation or failure. A refresh begins a new acquisition. Trusted
+prefixes and in-memory caches do not borrow these snapshots.
 
 The Stage 2 trusted live reader uses SQLite's real WAL index and native locking
 against the selected source without copying the database. Its native VFS keeps
