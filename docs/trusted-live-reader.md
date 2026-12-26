@@ -450,6 +450,12 @@ scalar, and that row's conservative encoded-wire contribution. One aggregate
 cell-count budget and one 32 MiB wire budget are shared by every statement in a
 `query_batch()`.
 
+The cursor checks cancellation and the deadline before each row. A short
+numeric tuple can be retained as returned by APSW after validating every
+cell and charging the whole row together. Wider rows and variable-size
+values keep per-cell checks and normalisation. Both routes charge the same
+tagged sizes for numbers and NULLs, independently of the IPC representation.
+
 The live cursor has a separate pre-yield row-materialisation bound. At the start
 of an operation, the reader installs and verifies an operation-wide
 `SQLITE_LIMIT_LENGTH` baseline equal to the smaller of SQLite's prior value and
