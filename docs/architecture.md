@@ -2043,7 +2043,15 @@ and the cut loader owns the mapping from physical inputs to displayed axes.
 
 `datahandling/numeric_samples.py` shares precision-preserving dtype selection,
 concatenation, and missing-value classification without importing QCoDeS.
-`parameter_data.py` retains acquisition-record decoding and database integration.
+`parameter_data.py` owns acquisition-record decoding for plot caches and raw
+export. Its storage scan identifies both exact integer columns and trees
+eligible for batched conversion. Only scalar numeric trees containing SQLite
+integers below the exactness threshold, floats and missing fields qualify.
+Their record count and column dtype supply the projected layout directly to
+the same materialisation check used for expanded records. Conversion checks
+cancellation between bounded slices of each column. Array broadcasts, mixed
+storage classes requiring conversion and exact integers retain the general
+decoder. Record selection and incremental cache offsets are unchanged.
 
 ### Heatmap preview semantics
 
