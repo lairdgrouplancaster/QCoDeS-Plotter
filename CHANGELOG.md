@@ -144,6 +144,8 @@ preferences only.
 
 ### Fixed
 
+- Require PyQt6-sip 13.13.2 or later to fix a small memory leak when
+  drawing heatmaps on Windows.
 - Keep **Setpoints**, metadata values and their expansion arrows legible in the
   selected row. They now use the same text colour as the rest of the row,
   including under the pointer.

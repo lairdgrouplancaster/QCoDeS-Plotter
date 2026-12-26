@@ -36,6 +36,9 @@ dependencies = [
     # QCoDeS and Matplotlib allow older Pillow versions to remain installed.
     "pillow>=13.0.0",
     "PyQt6>=6.9.0",
+    # PyQt6 permits older SIP builds that retain an exception when pyqtgraph
+    # constructs a QImage from an integer address on Windows.
+    "PyQt6-sip>=13.13.2",
     "pyqtgraph>=0.14.0",
     "qcodes>=0.53.0",
 ]
