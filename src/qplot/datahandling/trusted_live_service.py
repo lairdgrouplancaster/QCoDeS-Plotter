@@ -67,6 +67,10 @@ _MAX_REQUEST_TIMEOUT_SECONDS = 300.0
 _PLOT_CAPTURE_TIMEOUT_SECONDS = 3600.0
 _DEFAULT_QUEUE_CAPACITY = 512
 _MAX_FOREGROUND_DISPATCH_BURST = 8
+# Allow the caller to turn a fresh plot descriptor into a capture request
+# before starting a multi-transaction background preview.
+_PLOT_HANDOFF_SECONDS = 0.15
+_MAX_HANDOFF_DEADLINE_FRACTION = 0.1
 
 TRUSTED_LIVE_MODE = "trusted_live"
 SNAPSHOT_FALLBACK_MODE = "snapshot_fallback"
@@ -529,6 +533,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         self._next_operation_id = 1
         self._next_sequence = 1
         self._foreground_dispatch_burst = 0
+        self._plot_handoff_until = 0.0
         self._active_operation: _OperationState | None = None
         self._control_cancel_job: TrustedLiveJob[Any] | None = None
         self._closing = False
@@ -1177,6 +1182,18 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             if fairness_forced:
                 operation = background
             else:
+                # An active metadata job cannot safely nest plot pages. Wait
+                # only if every queued job is a background preview and the
+                # wait consumes at most a tenth of its remaining budget.
+                handoff = self._plot_handoff_until - now
+                if (background is not None and handoff > 0
+                        and all(op.kind is TrustedReadOperation.DERIVED_SOURCE
+                                and op.priority >= TrustedReadPriority.VISIBLE_CHEAP
+                                and handoff <= (op.deadline - now) * _MAX_HANDOFF_DEADLINE_FRACTION
+                                for op in self._operations.values())):
+                    if not self._condition.wait(timeout=handoff):
+                        self._plot_handoff_until = 0.0
+                    continue
                 operation = self._pop_priority_operation_locked()
             if operation is None:
                 self._foreground_dispatch_burst = 0
@@ -1193,6 +1210,8 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             else:
                 self._foreground_dispatch_burst = 0
             operation.force_next_transaction = fairness_forced
+            if operation.kind is TrustedReadOperation.PLOT_PREFIX:
+                self._plot_handoff_until = 0.0
             return operation
 
     def _pop_priority_operation_locked(self) -> _OperationState | None:
@@ -1581,6 +1600,9 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             self._coalesced.pop(operation.coalesce_key, None)
         self._operations.pop(operation.operation_id, None)
         now = time.monotonic()
+        if (operation.kind is TrustedReadOperation.PLOT_DATASET and error is None
+                and not operation.cancel_underlying and now < operation.deadline):
+            self._plot_handoff_until = now + _PLOT_HANDOFF_SECONDS
         if (
             operation.kind is TrustedReadOperation.REFRESH
             and error is None

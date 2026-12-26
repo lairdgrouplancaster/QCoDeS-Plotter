@@ -701,6 +701,15 @@ supervisor transaction. Between transactions, a multi-query background adapter
 call may cooperatively run one strictly higher-priority queued operation on the
 same dispatcher, then resumes its original stack without replay.
 
+Plot captures run between metadata jobs because inserting a slow plot page
+before every metadata transaction can exhaust the active job's deadline.
+After a successful plot descriptor request, the broker allows up to 150 ms
+for the caller to prepare its capture before starting background previews.
+This wait applies only to a queue consisting entirely of background derived
+source requests, and only if it costs at most 10% of each remaining deadline.
+New work wakes the dispatcher. Forced fairness turns still run immediately,
+and a caller that abandons the launch cannot hold up previews indefinitely.
+
 The same helper supplies `PRAGMA data_version`. If it is unchanged and the
 application has accepted every discovered page, refresh avoids redundant
 metadata queries. The application's accepted `run_id` cursor is passed back to
