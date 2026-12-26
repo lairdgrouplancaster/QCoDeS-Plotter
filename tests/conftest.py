@@ -12,7 +12,7 @@ import pytest
 # Shared assertions need the same detailed failure output as collected tests.
 pytest.register_assert_rewrite("tests.support")
 
-pytest_plugins = ["tests._ci_scheduling"]
+pytest_plugins = ["tests._ci_scheduling", "tests._ci_annotations"]
 
 _TEST_LOG_DIRECTORY = pytest.StashKey[tuple[Path, object, pytest.MonkeyPatch]]()
 

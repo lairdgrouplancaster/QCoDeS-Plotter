@@ -25,7 +25,7 @@ def test_first_attempt_wait_excludes_dependencies_and_setup():
              "started_at": "2026-12-01T10:10:00Z", "completed_at": "2026-12-01T10:24:30Z"},
         ],
     }
-    skipped = {"name": "Coverage (${{ matrix.partition }}/2)", "conclusion": "skipped"}
+    skipped = {"name": "Coverage (${{ matrix.partition }}/${{ strategy.job-total }})", "conclusion": "skipped"}
     row = report.timing(RUN, [job, skipped])
     assert row["scope"] == "routine"
     assert row["attempts"] == 2
@@ -35,9 +35,10 @@ def test_first_attempt_wait_excludes_dependencies_and_setup():
     assert row["unassigned"] == 0
 
 
-def test_wait_for_unassigned_job_is_not_test_time():
+@pytest.mark.parametrize("coverage", ["Coverage (1/2)", "Coverage (1/3)"])  # Older runs had two.
+def test_wait_for_unassigned_job_is_not_test_time(coverage):
     job = {
-        "name": "Coverage (1/2)", "conclusion": "cancelled", "steps": [], "runner_name": "",
+        "name": coverage, "conclusion": "cancelled", "steps": [], "runner_name": "",
         "created_at": "2026-12-01T10:05:00Z", "started_at": "2026-12-01T10:05:00Z",
         "completed_at": "2026-12-01T10:35:00Z",
     }
@@ -65,7 +66,7 @@ def test_ready_time_ignores_advisory_jobs_that_outlast_the_gate():
 
 
 def test_full_suites_on_an_older_python_identify_comprehensive_runs():
-    names = ("Coverage (1/2)", "platform-windows / windows-2025 Python 3.13 PyQt6 latest (full 1/4)")
+    names = ("Coverage (1/3)", "platform-windows / windows-2025 Python 3.13 PyQt6 latest (full 1/4)")
     jobs = [{"name": name, "conclusion": "skipped"} for name in names]
     assert report.timing(RUN, jobs)["scope"] == "comprehensive"
 

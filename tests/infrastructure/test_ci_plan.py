@@ -84,11 +84,11 @@ EXPECTED_CHECKS = {
     },
     "intermediate": {
         (WINDOWS, "3.14", "latest", "full", 4, False),
-        (WINDOWS, "3.12", "min", "compatibility", 0, False),
-        (WINDOWS, "3.13", "latest", "compatibility", 0, False),
+        (WINDOWS, "3.12", "min", "compatibility", 0, True),
+        (WINDOWS, "3.13", "latest", "compatibility", 0, True),
         (ARM, "3.14", "latest", "compatibility", 0, True),
         (INTEL, "3.12", "latest", "compatibility", 0, True),
-        *((LINUX, version, qt, "compatibility", 0, False)
+        *((LINUX, version, qt, "compatibility", 0, qt == "min")
           for version in ALL_PYTHONS for qt in ("min", "latest")),
     },
     "comprehensive": {
@@ -168,12 +168,10 @@ def installation_pairs(tier):
     """Every (platform, Python) pair that gets a compiler-free installation check."""
     separate = {(row["platform"], row["python-version"])
                 for row in plan.installation_matrix(tier)["include"]}
-    runners = {runner: f"{'macos-arm64' if runner == 'macos-latest' else 'macos-intel'}"
-               for runner in MACOS_RUNNERS}
-    folded = [(runners[row["os"]], row["python-version"], row)
+    folded = [(row["native-artifact"].removeprefix("qplotter-native-"), row["python-version"])
               for row in plan.check_matrix(tier)["include"] if row.get("installation")]
-    assert len({(platform, version) for platform, version, _ in folded}) == len(folded)
-    return separate, {(platform, version) for platform, version, _ in folded}
+    assert len(set(folded)) == len(folded)
+    return separate, set(folded)
 
 
 @pytest.mark.parametrize("tier", TIERS)
@@ -191,22 +189,37 @@ def test_every_desktop_installation_check_still_runs_in_one_place(tier):
     }[tier]
     assert not separate & folded
     assert separate | folded == expected
-    # macOS never uses a separate installation runner; other platforms always do.
-    assert {platform for platform, _ in separate}.isdisjoint({"macos-arm64", "macos-intel"})
-    assert {platform for platform, _ in folded} <= {"macos-arm64", "macos-intel"}
+    # No compatibility row uses Windows with Python 3.14 below comprehensive.
+    assert separate == {
+        "documentation": set(),
+        "routine": {("windows-x64", "3.14")},
+        "intermediate": {("windows-x64", "3.14")},
+        "comprehensive": {(platform, version) for platform in ("windows-x64", "linux-x86_64")
+                          for version in ALL_PYTHONS},
+    }[tier]
     for row in plan.installation_matrix(tier)["include"]:
         assert set(row) == {"platform", "os-name", "os", "native-artifact", "python-version"}
         assert row["native-artifact"] == f"qplotter-native-{row['platform']}"
 
 
 @pytest.mark.parametrize("tier", TIERS)
+def test_installation_check_that_no_row_performs_gets_its_own_job(monkeypatch, tier):
+    separate, folded = installation_pairs(tier)
+    entries = [{key: value for key, value in row.items() if key != "installation"}
+               for row in plan.check_matrix(tier)["include"]]
+    monkeypatch.setattr(plan, "check_matrix", lambda tier: {"include": entries})
+    assert installation_pairs(tier) == (separate | folded, set())
+
+
+@pytest.mark.parametrize("tier", TIERS)
 def test_installation_rows_run_in_the_shared_runner_without_dropping_the_check_row(tier):
     entries = plan.check_matrix(tier)["include"]
     folded = [row for row in entries if row.get("installation")]
-    assert len(folded) == {"documentation": 0, "routine": 2, "intermediate": 2, "comprehensive": 6}[tier]
+    assert len(folded) == {"documentation": 0, "routine": 2, "intermediate": 7, "comprehensive": 6}[tier]
     assert all(row["installation"] is True and row["suite"] == "compatibility"
-               and "partition" not in row and row["os"] in MACOS_RUNNERS for row in folded)
+               and "partition" not in row for row in folded)
     if tier == "comprehensive":
+        assert {row["os"] for row in folded} == MACOS_RUNNERS
         # Attach to the minimum-Qt compatibility row, which is off the critical path.
         assert {row["qt-version"] for row in folded} == {plan.minimum_pyqt6_version()}
 
@@ -254,7 +267,7 @@ def test_runner_allocations_stay_within_the_documented_budget():
     assert {tier: runner_allocations(tier) for tier in TIERS} == {
         "documentation": {"windows-x64": 0, "macos-arm64": 0, "macos-intel": 0, "linux-x86_64": 0},
         "routine": {"windows-x64": 8, "macos-arm64": 1, "macos-intel": 1, "linux-x86_64": 1},
-        "intermediate": {"windows-x64": 10, "macos-arm64": 1, "macos-intel": 1, "linux-x86_64": 10},
+        "intermediate": {"windows-x64": 8, "macos-arm64": 1, "macos-intel": 1, "linux-x86_64": 7},
         "comprehensive": {"windows-x64": 19, "macos-arm64": 10, "macos-intel": 7, "linux-x86_64": 10},
     }
 
@@ -414,13 +427,22 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
             [sys.executable, str(SCRIPT)], cwd=tmp_path, check=True, capture_output=True,
             env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/pull/1/merge",
                  "QPLOT_FULL_VALIDATION": override, "QPLOT_INTERMEDIATE_VALIDATION": "false",
-                 "QPLOT_BASE_SHA": base_sha, "GITHUB_OUTPUT": str(output),
+                 "QPLOT_PUSH_BASE_SHA": base_sha, "GITHUB_OUTPUT": str(output),
                  "GITHUB_STEP_SUMMARY": str(summary)},
         )
         outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
         tier = outputs["tier"]
         assert json.loads(outputs["platforms"]) == plan.platform_matrices(tier)
         assert f"CI tier: {tier}. {outputs['reason']}" in summary.read_text()
+        return tier
+
+    def pull_request_tier(base_sha, override="false"):
+        """Check out the proposed merge, as GitHub does, then return to the branch."""
+        branch = git("rev-parse", "HEAD")
+        merge = git("commit-tree", "HEAD^{tree}", "-p", base_sha, "-p", branch, "-m", "Proposed merge")
+        git("checkout", "--detach", merge)
+        tier = selected_tier("pull_request", "a" * 40, override)
+        git("checkout", "--detach", branch)
         return tier
 
     git("init")
@@ -438,10 +460,11 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     git("commit", "-m", "Application change")
 
     assert selected_tier("push", base) == "routine"
-    assert selected_tier("pull_request", base) == "routine"
-    assert selected_tier("pull_request", "0" * 40) == "comprehensive"
+    assert pull_request_tier(base) == "routine"
+    # Without a merge commit there is no reliable base.
+    assert selected_tier("pull_request", base) == "comprehensive"
     assert selected_tier("push", "a" * 40) == "comprehensive"
-    assert selected_tier("pull_request", base, "true") == "comprehensive"
+    assert pull_request_tier(base, "true") == "comprehensive"
     assert selected_tier("schedule", base) == "comprehensive"
 
     worker = tmp_path / "src/qplot/tools/worker.py"
@@ -449,11 +472,11 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     worker.write_text("value = 1\n")
     git("add", "src")
     git("commit", "-m", "Worker change")
-    assert selected_tier("pull_request", base) == "intermediate"
+    assert pull_request_tier(base) == "intermediate"
     # A later small edit does not hide the earlier one from the whole-PR comparison.
     (app / "example.py").write_text("value = 2\n")
     git("commit", "-am", "Another application change")
-    assert selected_tier("pull_request", base) == "intermediate"
+    assert pull_request_tier(base) == "intermediate"
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "routine"
 
     # A documentation commit skips the application tests only while it is alone.
@@ -463,7 +486,7 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     git("commit", "-m", "Documentation change")
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "documentation"
     assert selected_tier("push", git("rev-parse", "HEAD^"), "true") == "comprehensive"
-    assert selected_tier("pull_request", base) == "intermediate"
+    assert pull_request_tier(base) == "intermediate"
     git("mv", "src/qplot/windows/example.py", "docs/example.py")
     git("commit", "-m", "Move code into docs")
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "routine"
@@ -478,7 +501,7 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     git("rm", "native/reader.c")
     git("commit", "-m", "Delete native source")
     assert selected_tier("push", git("rev-parse", "HEAD^")) == "comprehensive"
-    assert selected_tier("pull_request", base) == "comprehensive"
+    assert pull_request_tier(base) == "comprehensive"
 
     # Merging an up-to-date branch repeats its pull request run exactly.
     main = git("rev-parse", "HEAD")
@@ -499,6 +522,43 @@ def test_cli_uses_whole_pr_and_classifies_moves_and_deletions_by_their_old_path(
     newer = git("rev-parse", "HEAD")
     git("merge", "--no-ff", "-m", "Merge topic later", "topic")
     assert selected_tier("push", newer) == "routine"
+
+
+def test_pull_request_keeps_its_tier_in_a_shallow_checkout_after_main_moves(tmp_path, monkeypatch):
+    def git(directory, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            cwd=directory, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def commit(name, content):
+        path = origin / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        git(origin, "add", name)
+        git(origin, "commit", "-m", name)
+        return git(origin, "rev-parse", "HEAD")
+
+    origin, checkout = tmp_path / "origin", tmp_path / "checkout"
+    origin.mkdir()
+    git(origin, "init", "--initial-branch=main")
+    recorded_base = commit("README.md", "Base\n")
+    git(origin, "checkout", "-b", "topic")
+    commit("src/qplot/windows/example.py", "value = 1\n")
+    git(origin, "checkout", "main")
+    # Newer work on main must not raise the tier of this pull request either.
+    commit("native/reader.c", "int value;\n")
+    git(origin, "merge", "--no-ff", "-m", "Proposed merge", "topic")
+    # actions/checkout fetches the proposed merge and its two parents only.
+    git(tmp_path, "clone", "--depth=2", origin.as_uri(), str(checkout))
+
+    monkeypatch.chdir(checkout)
+    assert plan.diff_tier(recorded_base) == "comprehensive"
+    base = plan.comparison_base("pull_request", recorded_base)
+    assert base == git(origin, "rev-parse", "HEAD^1")
+    assert plan.diff_tier(base) == "routine"
+    assert plan.comparison_base("push", recorded_base) == recorded_base
 
 
 @pytest.mark.parametrize("event_name,ref,override,intermediate,tier", [
@@ -525,7 +585,7 @@ def test_cli_emits_complete_matrices_without_git_or_event_payload(
         env={**os.environ, "PATH": "", "GITHUB_EVENT_NAME": event_name,
              "GITHUB_EVENT_PATH": str(tmp_path / "missing-event.json"),
              "GITHUB_REF": ref, "QPLOT_FULL_VALIDATION": override,
-             "QPLOT_INTERMEDIATE_VALIDATION": intermediate, "QPLOT_BASE_SHA": "a" * 40,
+             "QPLOT_INTERMEDIATE_VALIDATION": intermediate, "QPLOT_PUSH_BASE_SHA": "a" * 40,
              "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
              "GITHUB_OUTPUT": str(output)},
     )
@@ -543,8 +603,8 @@ def test_platform_matrices_preserve_every_check_once_and_bind_matching_artifacts
     assert set(platforms) == {"linux-x86_64", "windows-x64", "macos-arm64", "macos-intel"}
     desktops = {"windows-x64", "macos-arm64", "macos-intel"}
     checked = {"documentation": set(), "routine": desktops}.get(tier, set(platforms))
-    # macOS performs its installation checks inside its check rows.
-    installed = checked & {"windows-x64", "linux-x86_64"}
+    # Check rows perform the other installation checks.
+    installed = {"documentation": set(), "comprehensive": {"windows-x64", "linux-x86_64"}}.get(tier, {"windows-x64"})
     for suite, expected in (("checks", plan.check_matrix(tier)),
                             ("installations", plan.installation_matrix(tier))):
         actual = []
@@ -581,7 +641,7 @@ def test_workflow_offers_explicit_full_validation_and_keeps_release_gates():
     assert "QPLOT_INTERMEDIATE_VALIDATION: ${{ inputs.intermediate-validation || false }}" in planning
     assert "fetch-depth: 0" not in planning
     assert "fetch-depth: 2" in planning
-    assert "QPLOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}" in planning
+    assert "QPLOT_PUSH_BASE_SHA: ${{ github.event.before }}" in planning
     release = (workflows / "release.yml").read_text()
     validation = release.split("  validate:\n", 1)[1].split("  prepare:\n", 1)[0]
     assert "uses: ./.github/workflows/ci.yml" in validation
@@ -636,19 +696,30 @@ def test_folded_installation_steps_keep_every_standalone_check_and_fresh_environ
     assert installation == [
         "Install packaging tools for the installation checks",
         "Validate and exercise the installed wheel",
+        "Validate the installed wheel as a standard Windows user",
         "Accept editable install and live Python edit without a compiler",
+        "Accept editable install as a standard Windows user",
         "Check wheel metadata",
     ]
-    assert "python scripts/validate_compiler_free_install.py --mode wheel dist" in steps[installation[1]]
-    assert "python scripts/validate_compiler_free_install.py --mode editable dist" in steps[installation[2]]
-    # They follow every test step, so the shared interpreter is never altered first,
-    # and they are POSIX steps: no Windows row may request them.
+    # They follow every test step, so the shared interpreter is never altered first.
     names = list(steps)
     tests = [name for name in names if name.startswith(("Run ", "Verify unprivileged"))]
     assert max(names.index(name) for name in tests) < names.index(installation[0])
-    assert all("runner.os" not in steps[name].split("run:", 1)[0] for name in installation)
-    rows = [row for tier in TIERS for row in plan.check_matrix(tier)["include"]]
-    assert all(row["os"] in MACOS_RUNNERS for row in rows if row.get("installation"))
+    # Each mode runs once on every system, and on Windows only as a standard user.
+    for mode, posix, windows in (("wheel", *installation[1:3]), ("editable", *installation[3:5])):
+        assert "matrix.installation && runner.os != 'Windows'" in steps[posix].split("run:", 1)[0]
+        assert f"python scripts/validate_compiler_free_install.py --mode {mode} dist" in steps[posix]
+        assert "matrix.installation && runner.os == 'Windows'" in steps[windows].split("run:", 1)[0]
+        command = steps[windows].split("        run: |\n", 1)[1]
+        assert f'"scripts/validate_compiler_free_install.py", "--mode", "{mode}", "dist"' in command
+        assert command.rstrip() in wheels
+        # Another launch in pytest's directory would reset permissions across its
+        # files and replace the test log that a later step publishes.
+        assert "QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation\n" in steps[windows]
+    assert all("runner.os" not in steps[name].split("run:", 1)[0] for name in (installation[0], installation[-1]))
+    diagnostics = steps["Upload Windows installation failure diagnostics"]
+    assert "if: failure() && matrix.installation && runner.os == 'Windows'" in diagnostics
+    assert diagnostics.count("${{ runner.temp }}/qplot-installation/child-std") == 2
     # The release-grade environment scrubbing remains in the validator itself.
     validator = (SCRIPT.parents[2] / "scripts/validate_compiler_free_install.py").read_text()
     assert "key.startswith('PIP_')" in validator and "venv" in validator

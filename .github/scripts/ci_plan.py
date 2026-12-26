@@ -99,6 +99,21 @@ def merge_matches_pull_request(base_sha: str) -> bool:
     return False
 
 
+def comparison_base(event_name: str, pushed_from: str) -> str:
+    """Return the commit of main that the checked-out change is compared with.
+
+    A pull request run checks out its merge with the current main, whose tip is
+    the first parent. The base that GitHub records with the pull request can be
+    older, and is then missing from the shallow checkout.
+    """
+    if event_name != "pull_request":
+        return pushed_from
+    # Only a merge has a second parent. For anything else HEAD^1 could hide
+    # earlier commits, so report no base.
+    parents = git_output("rev-parse", "HEAD^1", "HEAD^2")
+    return parents.decode("ascii", "replace").split()[0] if parents else ""
+
+
 def diff_tier(base_sha: str) -> str:
     """Require a complete, non-empty comparison before reducing coverage."""
     if not re.fullmatch(r"[0-9a-f]{40}", base_sha) or base_sha == "0" * 40:
@@ -152,12 +167,6 @@ def validation_mode(
     return "comprehensive", "Unknown event requires comprehensive validation."
 
 
-# macOS runners are the scarce resource, so each macOS runner also performs the
-# compiler-free installation checks for its Python version. Those checks create
-# their own virtual environment, scrub PIP_*/PYTHON* variables and install only
-# the audited wheels, so sharing a runner does not share an environment. Other
-# platforms keep separate installation jobs.
-FOLDED_INSTALLATIONS = frozenset({"macos-arm64", "macos-intel"})
 # Routine and intermediate runs use one macOS job per architecture, which builds
 # the native wheel itself instead of waiting for a separate runner. Comprehensive
 # runs have several consumers of each wheel and keep the dedicated native jobs,
@@ -173,7 +182,20 @@ RUNNERS = {
     "linux-x86_64": ("ubuntu-latest", "Linux x86_64"),
 }
 PARTITIONS = {"windows-x64": 4, "macos-arm64": 2}
-ROUTINE_INSTALLATIONS = {"windows-x64": ("3.14",)}
+# The Python versions whose compiler-free installation each tier must check. Rows
+# of check_matrix marked "installation" check theirs on the same runner, after the
+# tests, because GitHub limits how many jobs run at once and has few macOS runners.
+# The checks create their own virtual environment, scrub PIP_*/PYTHON* variables
+# and install only the audited wheels, so sharing a runner does not share an
+# environment. installation_matrix gives every pair that no row took its own job.
+ONE_INSTALLATION_PER_MAC = {"macos-arm64": ("3.14",), "macos-intel": ("3.12",)}
+INSTALLATION_CHECKS = {
+    "documentation": {},
+    "routine": {"windows-x64": ("3.14",), **ONE_INSTALLATION_PER_MAC},
+    "intermediate": {"windows-x64": PYTHON_VERSIONS, "linux-x86_64": PYTHON_VERSIONS,
+                     **ONE_INSTALLATION_PER_MAC},
+    "comprehensive": dict.fromkeys(RUNNERS, PYTHON_VERSIONS),
+}
 
 
 def check_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
@@ -182,8 +204,8 @@ def check_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
 
     def add(platform: str, version: str, qt: str, partitions: int = 0, *,
             inline_native: bool = False, installation: bool = False) -> None:
-        assert not (inline_native or installation) or platform in FOLDED_INSTALLATIONS
         assert not installation or not partitions
+        assert not installation or version in INSTALLATION_CHECKS[tier][platform]
         row = {
             "os": RUNNERS[platform][0],
             "python-version": version,
@@ -202,45 +224,45 @@ def check_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
             test_list = "pytest-compatibility-routine.txt" if tier == "routine" else "pytest-compatibility.txt"
             entries.append({**row, "suite": "compatibility", "test-list": f".github/{test_list}"})
 
-    def add_all_versions(platform: str) -> None:
+    def add_all_versions(platform: str, *, installation: bool) -> None:
         for version in PYTHON_VERSIONS:
             add(platform, version, "latest", PARTITIONS.get(platform, 0))
         for version in PYTHON_VERSIONS:
-            add(platform, version, minimum, installation=platform in FOLDED_INSTALLATIONS)
+            add(platform, version, minimum, installation=installation)
 
     if tier == "comprehensive":
         for platform in RUNNERS:
-            add_all_versions(platform)
+            add_all_versions(platform, installation=platform.startswith("macos"))
     elif tier in {"routine", "intermediate"}:
         add("windows-x64", "3.14", "latest", PARTITIONS["windows-x64"])
-        add("windows-x64", "3.12", minimum)
-        add("windows-x64", "3.13", "latest")
+        add("windows-x64", "3.12", minimum, installation=tier == "intermediate")
+        add("windows-x64", "3.13", "latest", installation=tier == "intermediate")
         add("macos-arm64", "3.14", "latest", inline_native=True, installation=True)
         add("macos-intel", "3.12", "latest", inline_native=True, installation=True)
         if tier == "intermediate":
-            # Linux runners are plentiful and these jobs last about three minutes.
-            # Linux coverage and packaging add full suites on Python 3.14 and 3.12.
-            add_all_versions("linux-x86_64")
+            # These jobs last a few minutes. Linux coverage and packaging add full
+            # suites on Python 3.14 and 3.12.
+            add_all_versions("linux-x86_64", installation=True)
     elif tier != "documentation":  # No application checks for documentation.
         raise ValueError(f"Unknown CI tier: {tier!r}")
     return {"include": entries}
 
 
 def installation_matrix(tier: str) -> dict[str, list[dict[str, str]]]:
+    """Give each installation check that no compatibility row performs its own job."""
+    shared = {(row["native-artifact"], row["python-version"])
+              for row in check_matrix(tier)["include"] if row.get("installation")}
     entries = []
-    if tier == "documentation":
-        return {"include": entries}
-    for platform, (runner, name) in RUNNERS.items():
-        if platform in FOLDED_INSTALLATIONS:
-            continue  # Performed by that platform's check rows marked "installation".
-        versions = ROUTINE_INSTALLATIONS.get(platform, ()) if tier == "routine" else PYTHON_VERSIONS
+    for platform, versions in INSTALLATION_CHECKS[tier].items():
+        runner, name = RUNNERS[platform]
+        artifact = f"qplotter-native-{platform}"
         entries.extend({
             "platform": platform,
             "os-name": name,
             "os": runner,
-            "native-artifact": f"qplotter-native-{platform}",
+            "native-artifact": artifact,
             "python-version": version,
-        } for version in versions)
+        } for version in versions if (artifact, version) not in shared)
     return {"include": entries}
 
 
@@ -267,7 +289,7 @@ def main() -> None:
         event,
         os.environ.get("GITHUB_REF", ""),
         os.environ.get("QPLOT_FULL_VALIDATION", ""),
-        os.environ.get("QPLOT_BASE_SHA", ""),
+        comparison_base(event, os.environ.get("QPLOT_PUSH_BASE_SHA", "")),
         os.environ.get("QPLOT_INTERMEDIATE_VALIDATION", ""),
     )
     outputs = {

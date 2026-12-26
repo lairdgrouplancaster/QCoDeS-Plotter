@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # Includes the PR base or the previous main tip for a single push.
+          # Includes both parents of a PR merge, or the previous main tip for a single push.
           # If a longer push needs more history, the planner selects comprehensive CI.
           fetch-depth: 2
       - uses: actions/setup-python@v6
@@ -62,7 +62,7 @@ jobs:
         env:
           QPLOT_FULL_VALIDATION: ${{ inputs.full-validation || false }}
           QPLOT_INTERMEDIATE_VALIDATION: ${{ inputs.intermediate-validation || false }}
-          QPLOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          QPLOT_PUSH_BASE_SHA: ${{ github.event.before }}
         run: python .github/scripts/ci_plan.py
 
   lint:
@@ -81,14 +81,16 @@ jobs:
       - name: Run Ruff
         run: python -m ruff check .
       - name: Check architecture ratchet
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           args=()
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git show "${BASE_SHA:?}:scripts/architecture_baseline.json" > "$RUNNER_TEMP/base.json"
-            args=(--compare-with "$RUNNER_TEMP/base.json" --base-commit "$BASE_SHA")
+            # HEAD merges the PR into the current main, which is its first parent.
+            # The base SHA in the event can be older and missing from this checkout.
+            git rev-parse --verify --quiet "HEAD^2" > /dev/null
+            base=$(git rev-parse --verify "HEAD^1")
+            git show "$base:scripts/architecture_baseline.json" > "$RUNNER_TEMP/base.json"
+            args=(--compare-with "$RUNNER_TEMP/base.json" --base-commit "$base")
           fi
           python scripts/check_architecture_ratchet.py "${args[@]}"
 
@@ -279,13 +281,13 @@ jobs:
   coverage:
     needs: [ci-plan, application-artifacts, native-linux]
     if: needs.ci-plan.outputs.tier == 'intermediate' || needs.ci-plan.outputs.tier == 'comprehensive'
-    name: Coverage (${{ matrix.partition }}/2)
+    name: Coverage (${{ matrix.partition }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2]
+        partition: [1, 2, 3]
 
     env:
       COVERAGE_FILE: ${{ github.workspace }}/.coverage.${{ matrix.partition }}
@@ -337,8 +339,9 @@ jobs:
           MPLCONFIGDIR: ${{ runner.temp }}/matplotlib
         run: >-
           python -m pytest -o pythonpath= -n 2 --dist=loadfile --no-loadscope-reorder
-          --qplot-ci-partition=${{ matrix.partition }}/2
+          --qplot-ci-partition=${{ matrix.partition }}/${{ strategy.job-total }}
           --cov=qplot --cov-report=
+          -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/qplot-test-results.xml"
 
       # Measure normal child exits separately: do not install coverage signal
       # handlers or exit patches in the deadline/forced-termination tests.
@@ -362,6 +365,16 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+      - name: Upload test timings
+        if: ${{ !cancelled() }}
+        # As in ci-platform.yml, a failed upload must not fail passing tests.
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: qplot-test-timings-${{ strategy.job-index }}-ubuntu-latest-3.14-coverage
+          path: ${{ runner.temp }}/qplot-test-results.xml
+          if-no-files-found: ignore
+
   coverage-report:
     name: Combined coverage
     needs: [ci-plan, coverage]
@@ -383,11 +396,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: qplot-coverage-2
-      - name: Combine both complete partitions
+      - name: Download third coverage partition
+        uses: actions/download-artifact@v4
+        with:
+          name: qplot-coverage-3
+      - name: Combine all complete partitions
         run: |
           test -s .coverage.1
           test -s .coverage.2
-          python -m coverage combine --rcfile=.github/coverage-combine.toml .coverage.1 .coverage.2
+          test -s .coverage.3
+          python -m coverage combine --rcfile=.github/coverage-combine.toml .coverage.1 .coverage.2 .coverage.3
           python -m coverage report --skip-covered
           python -m coverage xml
       - name: Upload combined coverage report
@@ -400,13 +418,13 @@ jobs:
   package:
     needs: [ci-plan, application-artifacts, native-linux]
     if: needs.ci-plan.outputs.tier == 'intermediate' || needs.ci-plan.outputs.tier == 'comprehensive'
-    name: Linux source and installed manylinux validation (${{ matrix.partition }}/2)
+    name: Linux source and installed manylinux validation (${{ matrix.partition }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2]
+        partition: [1, 2, 3]
 
     env:
       QT_QPA_PLATFORM: offscreen
@@ -457,7 +475,7 @@ jobs:
       - name: Validate artifact contents and testability
         env:
           MPLCONFIGDIR: ${{ runner.temp }}/matplotlib
-        run: python scripts/validate_distribution.py --test-partition ${{ matrix.partition }}/2 dist
+        run: python scripts/validate_distribution.py --test-partition ${{ matrix.partition }}/${{ strategy.job-total }} dist
 
       - name: Check package metadata
         run: python -m twine check dist/*
