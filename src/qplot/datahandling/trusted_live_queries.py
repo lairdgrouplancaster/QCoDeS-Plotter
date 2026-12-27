@@ -610,12 +610,9 @@ class TrustedMetadataQueryAdapter:
         self._unavailable_run_fields[run_id] = public_fields
         return public_fields
 
-    def cheap_run(self, run_id: int) -> TrustedRunRecord:
-        """Refresh only run-table/experiment fields; never touch result tables."""
-
-        self._require_cached_run(run_id)
+    def _basic_run_columns(self) -> tuple[str, ...]:
         run_columns = self._ensure_current_schema()
-        selected = tuple(
+        return tuple(
             name
             for name in (
                 *_BASIC_RUN_COLUMNS,
@@ -624,12 +621,30 @@ class TrustedMetadataQueryAdapter:
             )
             if name in run_columns
         )
-        loaded = self._single_run_columns(run_id, selected)
+
+    def cheap_run(self, run_id: int) -> TrustedRunRecord:
+        """Refresh only run-table/experiment fields; never touch result tables."""
+
+        self._require_cached_run(run_id)
+        loaded = self._single_run_columns(run_id, self._basic_run_columns())
         if loaded is None:
             raise TrustedMetadataQueryError(
                 f"Run {run_id} disappeared during trusted metadata loading."
             )
-        refreshed = dict(loaded.fields)
+        observed = self._accept_basic_run(
+            run_id, loaded.fields, loaded.unavailable_fields, preserve_observation=True,
+        )
+        return _bounded_run_record(run_id, observed, self._unavailable_run_fields[run_id])
+
+    def _accept_basic_run(
+        self,
+        run_id: int,
+        fields: dict[str, Any],
+        unavailable: tuple[str, ...],
+        *,
+        preserve_observation: bool,
+    ) -> dict[str, Any]:
+        refreshed = dict(fields)
         refreshed.pop("run_id", None)
         # The broker may run a higher-priority selected/expensive operation at
         # a transaction boundary inside `_single_run_columns`.  Merge this
@@ -642,18 +657,15 @@ class TrustedMetadataQueryAdapter:
         merged["database_modified_timestamp"] = source_activity_timestamp(
             self._database_path
         )
-        observed = _materialize_refreshed_basic_fields(merged, latest)
+        # Only a standalone cheap refresh keeps the old observed dimensions.
+        # A fresh layout check starts from the declared shape, as in expensive_run.
+        observed = (
+            _materialize_refreshed_basic_fields(merged, latest)
+            if preserve_observation else materialize_run_basic_fields(merged)
+        )
         self._runs[run_id] = _bounded_public_run_fields(observed)
-        unavailable_fields = self._cache_unavailable_fields(
-            run_id,
-            loaded.unavailable_fields,
-            observed_fields=tuple(loaded.fields),
-        )
-        return _bounded_run_record(
-            run_id,
-            observed,
-            unavailable_fields,
-        )
+        self._cache_unavailable_fields(run_id, unavailable, observed_fields=tuple(fields))
+        return observed
 
     def expensive_run(self, run_id: int) -> TrustedRunRecord:
         """Read counts, shapes, summaries, and storage without a long scan.
@@ -668,9 +680,11 @@ class TrustedMetadataQueryAdapter:
         """
 
         metadata = dict(self._require_cached_run(run_id))
-        if "raw_data_db_path" in self._ensure_current_schema():
+        run_columns = self._ensure_current_schema()
+        storage_column = self._storage_column()
+        if storage_column:
             storage = self._executor.query(
-                "SELECT raw_data_db_path IS NOT NULL FROM runs WHERE run_id=? LIMIT 1",
+                f"SELECT {storage_column} FROM runs WHERE run_id=? LIMIT 1",
                 (run_id,),
             ).rows
             if storage and storage[0][0]:
@@ -679,7 +693,7 @@ class TrustedMetadataQueryAdapter:
             selected = tuple(
                 name
                 for name in (*_DEFERRED_BASIC_RUN_COLUMNS, *_OPTIONAL_BASIC_RUN_COLUMNS)
-                if name in self._ensure_current_schema()
+                if name in run_columns
             )
             loaded = self._single_run_columns(run_id, selected)
             if loaded is None:
@@ -698,6 +712,10 @@ class TrustedMetadataQueryAdapter:
                 loaded.unavailable_fields,
                 observed_fields=tuple(loaded.fields),
             )
+        observed = self._observe_result(run_id, metadata)
+        return _bounded_run_record(run_id, observed, self._unavailable_run_fields.get(run_id, ()))
+
+    def _observe_result(self, run_id: int, metadata: dict[str, Any]) -> dict[str, Any]:
         table_name = self._result_table_name(run_id, metadata)
         result_columns = self._ensure_result_columns(table_name)
         measure_parameters = tuple(metadata.get("measure_parameters") or ())
@@ -853,11 +871,46 @@ class TrustedMetadataQueryAdapter:
         # basic shape fields; retaining an older proof would misdescribe the
         # newly observed watermark. Planned shapes remain separate evidence.
         self._runs[run_id] = _bounded_public_run_fields(observed)
-        return _bounded_run_record(
-            run_id,
-            observed,
-            self._unavailable_run_fields.get(run_id, ()),
-        )
+        return observed
+
+    def refresh_derived_metadata(self, run_id: int) -> None:
+        """Update one verification page without retaining its raw run fields."""
+        self._require_cached_run(run_id)
+        names = self._basic_run_columns()
+        columns = tuple(f'runs.{quote_sqlite_identifier(name)}' for name in names)
+        storage_column = self._storage_column()
+        projection = (*columns, storage_column) if storage_column else columns
+        # Guard every field in the same statement that returns it. A row
+        # outside the shared statement budget uses the original individual
+        # preflights, separate large values and explicit omission handling.
+        if len(projection) <= _TRUSTED_SINGLE_RUN_GROUP_MAX_COLUMNS:
+            limit = min(
+                _TRUSTED_SINGLE_RUN_GROUP_MAX_SHARED_VALUE_BYTES,
+                _TRUSTED_SINGLE_RUN_GROUP_MAX_RAW_BYTES // len(projection),
+                _TRUSTED_SINGLE_RUN_MAX_NON_SNAPSHOT_RAW_BYTES // len(names),
+            )
+            guards = " AND ".join(
+                f"coalesce(octet_length({column}), 0) <= ?" for column in columns
+            )
+            fields = _one_row_mapping(self._executor.query(
+                f'SELECT {", ".join(projection)} '
+                f'FROM "runs" AS runs WHERE runs.run_id = ? AND {guards}',
+                (run_id,) + (limit,) * len(names),
+            ))
+            if fields is not None:
+                if fields.pop("has_external_data", False):
+                    raise TrustedLiveQueryError(SEPARATE_RAW_DATA_STORAGE_MESSAGE)
+                metadata = self._accept_basic_run(run_id, fields, (), preserve_observation=False)
+                self._observe_result(run_id, metadata)
+                return
+        self.cheap_run(run_id)
+        self.expensive_run(run_id)
+
+    def _storage_column(self) -> str:
+        """Check the storage mode without ever fetching the external path."""
+        if self._run_columns is not None and "raw_data_db_path" in self._run_columns:
+            return "raw_data_db_path IS NOT NULL AS has_external_data"
+        return ""
 
     def derived_source_observation(
         self,
@@ -886,8 +939,7 @@ class TrustedMetadataQueryAdapter:
         # a separately scheduled Stage 4 enrichment. Refresh mutable run-table
         # fields first, then reuse the existing bounded expensive plan for
         # dimensions, setpoint summaries, count and storage observations.
-        self.cheap_run(run_id)
-        self.expensive_run(run_id)
+        self.refresh_derived_metadata(run_id)
         cached = dict(self._require_cached_run(run_id))
         table_name = self._result_table_name(run_id, cached)
         result_columns = self._ensure_result_columns(table_name)
@@ -1089,6 +1141,7 @@ class TrustedMetadataQueryAdapter:
 
         incarnation = self._executor.incarnation
         data_version = self._executor.data_version()
+        storage_column = self._storage_column()
         identity_sql = (
             'SELECT "run_id", '
             f'CASE WHEN octet_length("guid") <= {_TRUSTED_BASIC_TEXT_MAX_BYTES} '
@@ -1101,7 +1154,8 @@ class TrustedMetadataQueryAdapter:
             'ELSE NULL END AS "parameters", '
             f'CASE WHEN octet_length("run_description") '
             f'<= {TRUSTED_DERIVED_RUN_TEXT_MAX_BYTES} THEN "run_description" '
-            'ELSE NULL END AS "run_description" '
+            'ELSE NULL END AS "run_description"'
+            f'{", " + storage_column if storage_column else ""} '
             'FROM "runs" WHERE "run_id" = ?'
         )
         schema_sql = (
@@ -1133,6 +1187,8 @@ class TrustedMetadataQueryAdapter:
             raise TrustedMetadataQueryError(
                 f"Run {run_id} disappeared during derived extraction."
             )
+        if identity.get("has_external_data"):
+            raise TrustedLiveQueryError(SEPARATE_RAW_DATA_STORAGE_MESSAGE)
         guid = identity.get("guid")
         observed_table = identity.get("result_table_name")
         if not isinstance(guid, str) or not guid:

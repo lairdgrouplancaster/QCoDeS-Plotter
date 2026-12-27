@@ -2,16 +2,22 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from qplot.datahandling.file_identity import DatabaseInstance
-from qplot.datahandling.trusted_live import TrustedQuery, TrustedQueryResult
+from qplot.datahandling.file_identity import DatabaseInstance, database_instance
+from qplot.datahandling.trusted_live import (
+    TrustedLiveQueryError,
+    TrustedQuery,
+    TrustedQueryResult,
+)
 from qplot.datahandling.trusted_live_queries import (
     TrustedMetadataQueryAdapter,
+    quote_sqlite_identifier,
 )
 from qplot.datahandling.trusted_query_types import (
     TRUSTED_DERIVED_MAX_SAMPLE_ROWS,
@@ -19,6 +25,131 @@ from qplot.datahandling.trusted_query_types import (
     TrustedSourceRevisionNamespace,
     trusted_derived_source_revision,
 )
+from tests.support.datahandling.qcodes_measurement_layouts import (
+    _load_basic_runs,
+    _ReadOnlySqliteExecutor,
+)
+from tests.support.datahandling.trusted_plot import protected_state
+from tests.support.workers.measurement_routes import write_scan
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_verification_reads_bounded_run_fields_once_per_page(tmp_path, large):
+    path = tmp_path / "progress.db"
+    run, guid = write_scan(path, [(y, x, x + y) for y in range(3) for x in range(2000)],
+                           "scalar", live=False)
+    if large:
+        with closing(sqlite3.connect(path)) as writer, writer:
+            writer.execute("UPDATE runs SET run_description=run_description || printf('%140000s','')")
+    before = protected_state(path)
+    with closing(_ReadOnlySqliteExecutor(path)) as executor:
+        adapter = TrustedMetadataQueryAdapter(executor, path)
+        _load_basic_runs(adapter)
+        namespace = TrustedSourceRevisionNamespace.create()
+        for pending in (True, False):
+            start = len(executor.queries)
+            observation = adapter.derived_source_observation(
+                run, database_instance=database_instance(path), namespace=namespace,
+            )
+            assert observation.progressive_layout_pending == pending
+            assert bool(observation.sample_rows) == (not pending)
+            assert observation.run_guid == guid
+            assert "run_description" not in dict(observation.run_fields)
+            # One run-field projection and a separate identity check with
+            # the watermark. Oversized fields retain the guarded preflight.
+            statements = [q.sql for q in executor.queries[start:]
+                          if 'FROM "runs"' in q.sql and '"run_description"' in q.sql]
+            assert any("AS sql_bytes" in q.sql for q in executor.queries[start:])
+            if large:
+                assert any('AS "value_bytes"' in sql for sql in statements)
+            else:
+                assert len(statements) == 2
+        assert dict(observation.run_fields)["read_setpoint_count"] == 6000
+    assert protected_state(path) == before
+
+
+def test_unsampled_page_stays_pending_when_nested_read_finishes_verification(tmp_path):
+    path = tmp_path / "nested.db"
+    run, _ = write_scan(path, [(y, x, x + y) for y in range(3) for x in range(2000)],
+                        "scalar", live=False)
+    before = protected_state(path)
+
+    class NestedExecutor(_ReadOnlySqliteExecutor):
+        advanced = False
+
+        def query_batch(self, queries, **kwargs):
+            if not self.advanced and any("AS result_watermark" in query.sql for query in queries):
+                self.advanced = True
+                adapter.expensive_run(run)
+            return super().query_batch(queries, **kwargs)
+
+    with closing(NestedExecutor(path)) as executor:
+        adapter = TrustedMetadataQueryAdapter(executor, path)
+        _load_basic_runs(adapter)
+        namespace = TrustedSourceRevisionNamespace.create()
+        first = adapter.derived_source_observation(
+            run, database_instance=database_instance(path), namespace=namespace,
+        )
+        assert executor.advanced
+        assert first.progressive_layout_pending and not first.sample_rows
+        final = adapter.derived_source_observation(
+            run, database_instance=database_instance(path), namespace=namespace,
+        )
+        assert not final.progressive_layout_pending and final.sample_rows
+        assert dict(final.run_fields)["read_setpoint_count"] == 6000
+    assert protected_state(path) == before
+
+
+def test_derived_capture_uses_grown_unplanned_shape_immediately(tmp_path):
+    path = tmp_path / "growing.db"
+    run, _ = write_scan(path, [(y, x, x + y) for y in range(2) for x in range(3)],
+                        "scalar", live=True)
+    with closing(sqlite3.connect(path)) as writer, closing(_ReadOnlySqliteExecutor(path)) as executor:
+        with writer:
+            writer.execute("UPDATE runs SET is_completed=0, completed_timestamp=NULL")
+        table = quote_sqlite_identifier(writer.execute("SELECT result_table_name FROM runs").fetchone()[0])
+        adapter = TrustedMetadataQueryAdapter(executor, path)
+        _load_basic_runs(adapter)
+        namespace = TrustedSourceRevisionNamespace.create()
+        for rows in (2, 3):
+            if rows == 3:
+                with writer:
+                    writer.executemany(
+                        f'INSERT INTO {table} (slow,fast,signal) VALUES (2,?,?)',
+                        [(x, x + 2) for x in range(3)],
+                    )
+            before = protected_state(path)
+            observation = adapter.derived_source_observation(
+                run, database_instance=database_instance(path), namespace=namespace,
+            )
+            assert protected_state(path) == before
+            assert [layout.shape for layout in observation.validated_2d_layouts] == [(rows, 3)]
+            assert dict(observation.run_fields)["read_setpoint_count"] == rows * 3
+
+
+def test_derived_capture_rechecks_split_storage_after_layout_queries(tmp_path):
+    path = tmp_path / "split-change.db"
+    run, _ = write_scan(path, [(y, x, x + y) for y in range(2) for x in range(3)],
+                        "scalar", live=False)
+    with closing(sqlite3.connect(path)) as writer:
+        if "raw_data_db_path" not in {row[1] for row in writer.execute("PRAGMA table_info(runs)")}:
+            writer.execute("ALTER TABLE runs ADD COLUMN raw_data_db_path TEXT")
+
+        class SwitchingExecutor(_ReadOnlySqliteExecutor):
+            def query_batch(self, queries, **kwargs):
+                if any("AS result_watermark" in query.sql for query in queries):
+                    with writer:
+                        writer.execute("UPDATE runs SET raw_data_db_path='elsewhere.db'")
+                return super().query_batch(queries, **kwargs)
+
+        with closing(SwitchingExecutor(path)) as executor:
+            adapter = TrustedMetadataQueryAdapter(executor, path)
+            _load_basic_runs(adapter)
+            with pytest.raises(TrustedLiveQueryError, match="sqlite_per_dataset_db"):
+                adapter.derived_source_observation(
+                    run, database_instance=database_instance(path), namespace=TrustedSourceRevisionNamespace.create(),
+                )
+    assert not (tmp_path / "elsewhere.db").exists()
 
 
 def _description() -> str:
@@ -103,16 +234,8 @@ class _DerivedAdapter(TrustedMetadataQueryAdapter):
     Real integration tests exercise the actual cheap/expensive metadata plans.
     """
 
-    def cheap_run(self, run_id: int):  # type: ignore[no-untyped-def]
-        return None
-
-    def expensive_run(self, run_id: int):  # type: ignore[no-untyped-def]
-        metadata = self._runs[run_id]  # type: ignore[attr-defined]
-        metadata.setdefault("point_shape", (1_000_000_000,))
-        metadata.setdefault("setpoint_shape", (1_000_000_000,))
-        metadata.setdefault("setpoint_count", 1_000_000_000)
-        metadata.setdefault("read_setpoint_count", 1_000_000_000)
-        return None
+    def refresh_derived_metadata(self, run_id: int) -> None:
+        pass
 
 
 def test_derived_extraction_is_indexed_bounded_and_prefix_consistent(

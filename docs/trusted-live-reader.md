@@ -648,6 +648,14 @@ plain view's `unavailable_fields` instead of triggering a result-limit replay.
 Result-table rows are never fetched merely to calculate metadata, counts,
 shapes, storage, or small setpoint summaries.
 
+For each page of progressive verification, the adapter reads the current run
+fields together when each fits the 128 KiB shared value limit and the group
+fits the statement and detail budgets. SQLite checks those limits in the
+statement that returns the row. Larger fields follow the individual preflight
+path. The final batch still checks run identity, storage mode, schema and
+result watermark together. A new verification starts from the declared shape
+so an earlier observed size cannot constrain a growing run.
+
 Expensive metadata uses the current QCoDeS result-table contract: an append-only
 `id INTEGER PRIMARY KEY`. An indexed `MAX(id)` captures a stable physical
 result-row prefix without scanning its payload. Physical rows and scientific
