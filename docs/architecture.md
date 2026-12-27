@@ -1179,7 +1179,11 @@ Trusted selection is owned by the derived-work bridge. Its detail publication
 rechecks selection and source identity after each widget update. A per-attempt
 token prevents an older reentrant callback from discarding a newer publication
 or snapshot session; bounded restoration repairs rows, detail tabs, and preview
-selection from the current accepted state.
+selection from the current accepted state. The coordinator retains the identity
+of an accepted detail across intermediate verification pages. A cursor advance
+alone does not trigger another detail read. Once verification finishes, the
+claim for the final revision reads fresh detail if needed. Selection, source
+and reader changes still invalidate the earlier identity.
 
 Trusted Auto-plot owns a deduplicated queue independently of selected-detail
 and refresh requests. It submits one bounded plot-metadata request at a time,

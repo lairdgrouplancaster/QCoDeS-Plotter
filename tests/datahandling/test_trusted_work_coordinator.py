@@ -23,14 +23,18 @@ from qplot.datahandling.trusted_live_service import (
     TrustedDerivedReadService,
     TrustedReadQueueFullError,
 )
+from qplot.datahandling.trusted_presentation import build_selected_run_presentation
 from qplot.datahandling.trusted_query_types import (
     Trusted2DGridLayout,
     TrustedDerivedSourceObservation,
     TrustedParameterView,
+    TrustedRunRecord,
+    TrustedSelectedRunDetail,
     TrustedSourceRevision,
     TrustedSourceRevisionNamespace,
     trusted_derived_source_revision,
 )
+from qplot.datahandling.trusted_snapshot import normalize_trusted_snapshot
 from qplot.datahandling.trusted_work_scheduler import (
     RenderingOptions,
     TrustedWorkKind,
@@ -2179,64 +2183,106 @@ def test_warm_cached_selected_metadata_without_observation_protects_images(
         coordinator.close()
 
 
-def test_terminal_metadata_revision_replays_one_fresh_selected_detail(
+@pytest.mark.parametrize(
+    ("event", "expected_reads", "expected_details"),
+    [
+        ("unchanged", [1, 6], [1, 6]),
+        ("first-error", [1, 2, 6], [2, 6]),
+        ("final-error", [1, 6], [1]),
+        ("reselect", [1, 3, 6], [1, 3, 6]),
+        ("reselect-before-publication", [1, 2, 6], [2, 6]),
+        ("reselect-before-terminal", [1, 6], [1, 6]),
+        ("source-change", [1, 3, 6], [1, 3, 6]),
+        ("helper-restart", [1, 3, 6], [1, 3, 6]),
+    ],
+)
+def test_progressive_selection_reads_detail_once_until_terminal_revision(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    event: str,
+    expected_reads: list[int],
+    expected_details: list[int],
 ) -> None:
-    """Refresh detail once at the terminal revision, not on progressive pages."""
-
+    """Each progress cursor changes the source revision for the same selection."""
+    now = 100.0
+    monkeypatch.setattr(coordinator_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(coordinator_module, "ThreadPoolExecutor", _ImmediateExecutor)
+    monkeypatch.setattr(coordinator_module, "render_trusted_derived_payload", _render_empty_retry_payload)
     instance = _instance(71)
-    observation = _observation(1, instance)
-    final_revision = trusted_derived_source_revision(observation)
+    pages = [_progressive_observation(1, instance, page=i) for i in range(1, 6)]
+    pages.append(replace(pages[-1], progressive_layout_pending=False, progressive_layout_cursor=0))
+    reads = []
+    details = []
+    publications = []
+
+    class SelectedService(_Service):
+        def submit_derived_source(self, run_id, **_kwargs):
+            self.submissions.append(run_id)
+            return _Request(pages[len(self.submissions) - 1])
+
+        def submit_selected_run(self, run_id, *, deadline=None):
+            page = len(self.submissions)
+            reads.append(page)
+            if (event, page) in {("first-error", 1), ("final-error", 6)}:
+                raise RuntimeError("Detail unavailable")
+            run = TrustedRunRecord(run_id, (("guid", "guid-1"), ("page", page)))
+            detail = TrustedSelectedRunDetail(
+                run=run,
+                parameters=(),
+                metadata=(),
+                snapshot=normalize_trusted_snapshot(None),
+                setpoint_summaries=(),
+                presentation=build_selected_run_presentation(
+                    run_fields=run.as_dict(), metadata_fields={}, parameters=(),
+                    snapshot_summary={}, setpoint_summaries=(), unavailable_fields=(),
+                ),
+            )
+            return SimpleNamespace(done=True, wait=lambda timeout: detail)
+
+    service = SelectedService(instance, {1: pages[0]})
     coordinator = coordinator_module.TrustedWorkCoordinator(
         instance,
-        _runs({1: observation}),
-        _Service(instance, {1: observation}),
+        _runs(service.observations),
+        service,
         cache=TrustedDerivedDiskCache(tmp_path / "disabled", enabled=False),
+        on_selected_detail=details.append,
+        on_publish=publications.append,
     )
     try:
-        coordinator.scheduler.select_run(0)
-        coordinator._selected_index = 0
-        coordinator._selection_generation = 7
-        accepted = (
-            7,
-            0,
-            0,
-            1,
-            "guid-1",
-            TrustedSourceRevision(b"accepted-progressive-page"),
-        )
-        coordinator._accepted_selected_detail = accepted
-
-        metadata = coordinator.scheduler.claim_next()
-        assert metadata is not None
-        assert metadata.run_index == 0
-        assert metadata.key.kind is TrustedWorkKind.METADATA
-        # A newer progressive claim must not trigger another Snapshot read.
-        assert (
-            coordinator._selected_detail_attempt_for(metadata, coordinator.runs[0])
-            is None
-        )
-        terminal_result: Any = SimpleNamespace(
-            work=metadata,
-            selected_detail_attempt=None,
-        )
-        coordinator._replay_selected_metadata_for_detail(terminal_result)
-        assert coordinator._accepted_selected_detail == accepted
-
-        coordinator.scheduler.complete(metadata, {"preseeded": "metadata"})
-        coordinator._replay_selected_metadata_for_detail(terminal_result)
-        assert coordinator._accepted_selected_detail is None
-
-        replay = coordinator.scheduler.claim_next()
-        assert replay is not None
-        assert replay.run_index == 0
-        assert replay.key.kind is TrustedWorkKind.METADATA
-        attempt = coordinator._selected_detail_attempt_for(
-            replay,
-            coordinator.runs[0],
-        )
-        assert attempt is not None
-        assert attempt.source_revision == final_revision
+        coordinator.select_run(0)
+        if event == "reselect-before-publication":
+            # The first worker has already returned, but its detail is stale.
+            coordinator.select_run(None)
+            coordinator.select_run(0)
+        for page in range(1, 6):
+            now += 1.0
+            _poll_completed_claims(coordinator, 1)
+            assert coordinator.scheduler.metadata_is_progressively_parked(0)
+            assert not publications
+            if page == 2:
+                if event == "reselect":
+                    coordinator.select_run(None)
+                    coordinator.select_run(0)
+                elif event == "source-change":
+                    coordinator.source_changed(0)
+                elif event == "helper-restart":
+                    coordinator.helper_restarted()
+        if event == "reselect-before-terminal":
+            # The terminal observation refines the key before it can publish.
+            coordinator.select_run(None)
+            coordinator.select_run(0)
+        now += 1.0
+        # Refinement, exact metadata, thumbnail, preview.
+        _poll_completed_claims(coordinator, 4)
+        assert coordinator.scheduler.metadata_is_conclusive(0)
+        assert not coordinator.active and not coordinator.snapshot().pending_count
+        assert service.submissions == [1] * len(pages)
+        assert reads == expected_reads
+        assert [item.detail.run.as_dict()["page"] for item in details] == expected_details
+        assert [item.key.source_revision for item in details] == [
+            trusted_derived_source_revision(pages[page - 1]) for page in expected_details
+        ]
+        assert [item.key.kind for item in publications] == list(TrustedWorkKind)
     finally:
         coordinator.close()
 

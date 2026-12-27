@@ -475,7 +475,7 @@
   "tests/datahandling/test_trusted_work_coordinator.py": {
     "test-private-default-lookup": 2,
     "test-private-monkeypatch": 11,
-    "test-private-write": 30
+    "test-private-write": 27
   },
   "tests/desktop/test_desktop.py": {
     "test-private-monkeypatch": 7

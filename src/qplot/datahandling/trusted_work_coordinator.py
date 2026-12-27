@@ -1268,7 +1268,11 @@ class TrustedWorkCoordinator:
                 *,
                 cache_hit: bool,
             ) -> _ExecutionResult:
-                effective_attempt, selected_detail = selected_detail_for(key)
+                # A refined claim only supplies the in-memory payload. Its
+                # exact-key replacement owns publication and the detail read.
+                effective_attempt, selected_detail = (
+                    selected_detail_for(key) if key == work.key else (None, None)
+                )
                 return _ExecutionResult(
                     work,
                     key,
@@ -1466,7 +1470,13 @@ class TrustedWorkCoordinator:
         )
         accepted = self._accepted_selected_detail
         if accepted is not None and marker == accepted[:5]:
-            return None
+            # The verifier cursor changes the revision on every parked page.
+            # Revalidate on the first exact claim after the proof finishes.
+            if (
+                accepted[5] == run.source_revision
+                or self._scheduler.metadata_is_progressively_parked(work.run_index)
+            ):
+                return None
         return _SelectedDetailAttempt(
             work.key.database_instance,
             work.generation,
@@ -1585,7 +1595,6 @@ class TrustedWorkCoordinator:
         )
         self._publish_selected_detail(result)
         self._process_deferred(result.work, disposition, terminal=False)
-        self._replay_selected_metadata_for_detail(result)
 
     def _handle_success(self, result: _ExecutionResult) -> None:
         slot = (result.work.key.run_guid, result.work.key.kind)
@@ -1637,15 +1646,18 @@ class TrustedWorkCoordinator:
 
     def _replay_selected_metadata_for_detail(
         self,
-        result: _SuccessfulResult,
+        result: _ExecutionResult,
     ) -> None:
-        """Replay metadata for a missing or terminally stale selected detail."""
+        """Replay conclusive metadata if selection changed during its claim."""
 
         run_index = result.work.run_index
         if (
             result.work.key.kind is not TrustedWorkKind.METADATA
             or run_index != self._selected_index
             or not 0 <= run_index < len(self._runs)
+            or not self._scheduler.metadata_is_conclusive(run_index)
+            or self._scheduler.state_for(run_index, TrustedWorkKind.METADATA)
+            is not TrustedWorkState.COMPLETED
         ):
             return
         run = self._runs[run_index]
@@ -1656,21 +1668,8 @@ class TrustedWorkCoordinator:
             run.run_id,
             run.run_guid,
         )
-        accepted = self._accepted_selected_detail
-        if accepted is not None and marker == accepted[:5]:
-            if accepted[5] == run.source_revision:
-                return
-            # Progressive metadata pages refine their revision independently,
-            # but must not amplify selected-run Snapshot reads. Once metadata
-            # is terminal, release the older accepted identity and replay the
-            # completed payload exactly once to obtain detail fenced to the
-            # final revision.
-            if (
-                self._scheduler.state_for(run_index, TrustedWorkKind.METADATA)
-                is not TrustedWorkState.COMPLETED
-            ):
-                return
-            self._accepted_selected_detail = None
+        if self._accepted_selected_detail == (*marker, run.source_revision):
+            return
         attempt = result.selected_detail_attempt
         if (
             attempt is not None
@@ -1683,11 +1682,6 @@ class TrustedWorkCoordinator:
                 attempt.run_id,
                 attempt.run_guid,
             )
-        ):
-            return
-        if (
-            self._scheduler.state_for(run_index, TrustedWorkKind.METADATA)
-            is not TrustedWorkState.COMPLETED
         ):
             return
         self._scheduler.request_completed_work(
