@@ -941,6 +941,10 @@ selected detail or preview; selected detail itself is ephemeral.
 
 Progressive full-prefix verification consumes at most one page per owner
 turn, then the coordinator re-evaluates priority at the page boundary.
+While any regular, independent or higher-dimensional layout check is pending,
+the reader validates the run identity, schema and result watermark without
+requesting preview samples. The conclusive observation captures the grid or
+window samples in the same transaction as these checks.
 Ordinary pages project up to 4,096 rows. For a completed, dense, single-signal
 2D sweep, the first reversal inside a sweep can suggest equal-width bands.
 The verifier checks strict ordering within each band, strict separation from

@@ -715,7 +715,9 @@ def test_real_qcodes_same_tuple_shares_scan_budget_and_preserves_cancellation(
             assert not executor._connection.in_transaction
         assert observations[0].progressive_layout_cursor == 4096
         assert observations[0].progressive_layout_pending
+        assert not observations[0].sample_rows
         assert not observations[1].progressive_layout_pending
+        assert observations[1].sample_rows
         assert trusted_derived_source_revision(
             observations[0]
         ) != trusted_derived_source_revision(observations[1])
@@ -836,6 +838,7 @@ def test_real_qcodes_mixed_progressive_scan_shares_read_budget(
             cursors.append(observation.progressive_layout_cursor)
             if not observation.progressive_layout_pending:
                 break
+            assert not observation.sample_rows and not samples
             assert not observation.validated_2d_layouts
         else:
             pytest.fail("Mixed progressive verification did not complete")

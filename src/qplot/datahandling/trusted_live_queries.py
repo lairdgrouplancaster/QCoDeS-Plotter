@@ -959,7 +959,10 @@ class TrustedMetadataQueryAdapter:
             # Bound grid BLOBs before they cross the trusted helper boundary.
             grid_budget = min(grid_budget, (TRUSTED_DERIVED_MAX_ARRAY_BYTES * 3 // 4)
                               // (len(complex_columns) * TRUSTED_DERIVED_MAX_COMPLEX_CELL_BYTES))
-        grid_sample_plans = tuple(
+        # The coordinator parks all image work until every verifier finishes.
+        # Keep the identity, schema and watermark batch on every page.
+        cursor = self._layouts.pending_cursor(run_id)
+        grid_sample_plans = () if cursor else tuple(
             plan
             for proof in layout_proofs
             for plan in _trusted_2d_sample_plans(
@@ -1027,15 +1030,7 @@ class TrustedMetadataQueryAdapter:
             ]
         else:
             sample_queries = []
-        pending = self._layouts.pending_state(run_id)
-        # While validating a banded scalar sweep the coordinator cannot use
-        # or cache any images. Keep the identity and watermark checks below,
-        # but avoid re-reading the same signal windows on every page.
-        verifying_bands = (
-            pending is not None and pending.observation.proof_2d is not None
-            and pending.observation.proof_2d.band_size != 0
-        )
-        if not verifying_bands and (not grid_sample_plans or needs_other_samples or array_columns):
+        if not cursor and (not grid_sample_plans or needs_other_samples or array_columns):
             window_rows = (
                 TRUSTED_DERIVED_ROWS_PER_WINDOW // (TRUSTED_DERIVED_SAMPLE_WINDOWS + 1)
                 if grid_sample_plans
@@ -1343,22 +1338,9 @@ class TrustedMetadataQueryAdapter:
                     layouts.append(layout)
             validated_layouts = tuple(layouts)
 
-        progress = self._layouts.pending_state(run_id)
-        progressive_layout_cursor = progress.after_row_id if progress is not None else 0
-        independent_pending = (
-            independent is not None
-            and independent.after_row_id < independent.result_watermark
-        )
-        if independent_pending:
-            assert independent is not None
-            progressive_layout_cursor = independent.after_row_id
-        nd_counts = self._layouts.nd_state(run_id)
-        nd_pending = (
-            nd_counts is not None and nd_counts.after_row_id < nd_counts.result_watermark
-        )
-        if nd_pending:
-            assert nd_counts is not None
-            progressive_layout_cursor = nd_counts.after_row_id
+        # A nested operation may have advanced a proof at a query boundary.
+        # A page that skipped sampling still needs a final capture of its own.
+        cursor = self._layouts.pending_cursor(run_id) or cursor
 
         return TrustedDerivedSourceObservation(
             format_version=1,
@@ -1381,10 +1363,8 @@ class TrustedMetadataQueryAdapter:
             unsupported_reason=unsupported_reason,
             run_fields=_freeze_fields(bounded_run),
             validated_2d_layouts=validated_layouts,
-            progressive_layout_pending=(
-                progress is not None or independent_pending or nd_pending
-            ),
-            progressive_layout_cursor=progressive_layout_cursor,
+            progressive_layout_pending=bool(cursor),
+            progressive_layout_cursor=cursor,
         )
 
     def selected_run_detail(self, run_id: int) -> TrustedSelectedRunDetail:
