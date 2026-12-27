@@ -64,6 +64,8 @@ TRUSTED_DERIVED_SAME_TIER_PROGRESSIVE_CLAIM_BOUND = 3
 # Leave room for visible runs before the eight-claim background deadline.
 _SELECTED_PAGE_BURST = 6
 TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS = 0.01
+# Leave the reader to the plot between occasional automatic verification pages.
+TRUSTED_DERIVED_HEATMAP_INTERVAL_SECONDS = 3.0
 _PROGRESSIVE_ACTIVE_BIT = 1
 _PROGRESSIVE_SERVED_BIT = 2
 _RETRY_KIND_COUNT = len(TrustedWorkKind)
@@ -80,12 +82,16 @@ class _ContinuationState:
     round_epoch: bool = False
     active_count: int = 0
     remaining_cursor: int = 0
-    restart_deferred: bool = False
     not_before: float = 0.0
+    heatmap_not_before: float = 0.0
     foreground_claims_since_background_metadata: int = 0
     age_background_next: bool = True
     ordinary_claims_since_page: int = 0
     consecutive_selected_pages: int = 0
+
+    @property
+    def restart_deferred(self) -> bool:
+        return self.not_before != 0.0
 
     def append_runs(self, run_count: int) -> None:
         self.ready.extend(b"\0" * (run_count - len(self.ready)))
@@ -457,7 +463,7 @@ class TrustedWorkCoordinator:
         if run_index is not None and self._progressive_is_active(run_index):
             # An explicit new selection gets a page at the next boundary even
             # if this run already consumed its current round quantum.  This is
-            # the sole interaction-driven escape from autonomous 10 ms pacing.
+            # independent of the interval used for automatic verification.
             self._mark_progressive_unserved(run_index)
             self._clear_progressive_pacing()
         if (
@@ -911,8 +917,7 @@ class TrustedWorkCoordinator:
 
         work: ScheduledWork | None = None
         if progressive_precedes:
-            if not allow_progressive_restart or now < self._continuations.not_before:
-                self._defer_progressive_restart(now)
+            if self._defer_progressive_restart(now, allow_progressive_restart):
                 return
             assert progressive_index is not None
             run = self._runs[progressive_index]
@@ -937,9 +942,7 @@ class TrustedWorkCoordinator:
                 ):
                     self._discard_progressive_guid(run.run_guid)
                 return
-            self._continuations.restart_deferred = False
-            self._continuations.not_before = 0.0
-            self._progressive_notifier.cancel()
+            self._clear_progressive_pacing()
         if work is None and age_ordinary_metadata:
             assert ordinary_remaining_index is not None
             work = self._scheduler.claim_pending(
@@ -968,6 +971,11 @@ class TrustedWorkCoordinator:
         )
         if progressive_refresh:
             self._mark_progressive_served(work.run_index, snapshot)
+        # Start the longer interval at admission. An interaction during the
+        # claim can then clear it before the next owner turn. Intervening
+        # ordinary work must not postpone an already scheduled page.
+        if not self._continuations.restart_deferred:
+            self._continuations.heatmap_not_before = now + TRUSTED_DERIVED_HEATMAP_INTERVAL_SECONDS
         self._record_claim_admission(work)
         memory_payload = None
         observation = None
@@ -1000,17 +1008,24 @@ class TrustedWorkCoordinator:
         )
         future.add_done_callback(self._worker_done)
 
-    def _defer_progressive_restart(self, now: float) -> None:
-        self._continuations.restart_deferred = True
-        if self._continuations.not_before <= now:
-            self._continuations.not_before = (
-                now + TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS
-            )
-        self._progressive_notifier.schedule(self._continuations.not_before)
+    def _defer_progressive_restart(self, now: float, allow_restart: bool) -> bool:
+        # Delay admission, never a running request or its deadline. A new
+        # selection or viewport promotion clears the delay before pumping.
+        if allow_restart and not self._continuations.restart_deferred:
+            return False
+        if not allow_restart and self._continuations.not_before <= now:
+            self._continuations.not_before = now + TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS
+        deadline = self._continuations.not_before
+        if self._service.reducing_heatmap:
+            deadline = max(deadline, self._continuations.heatmap_not_before)
+        if now >= deadline:
+            return False
+        self._progressive_notifier.schedule(deadline)
+        return True
 
     def _clear_progressive_pacing(self) -> None:
-        self._continuations.restart_deferred = False
         self._continuations.not_before = 0.0
+        self._continuations.heatmap_not_before = 0.0
         self._progressive_notifier.cancel()
 
     def _record_claim_admission(self, work: ScheduledWork) -> None:

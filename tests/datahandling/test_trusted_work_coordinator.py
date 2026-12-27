@@ -979,6 +979,74 @@ def test_newly_progressive_selected_guid_enters_existing_round_next(
         coordinator.close()
 
 
+def test_heatmap_paces_automatic_continuations_before_their_deadlines_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(coordinator_module, "ThreadPoolExecutor", _ImmediateExecutor)
+    monkeypatch.setattr(coordinator_module, "render_trusted_derived_payload", _render_empty_retry_payload)
+    now, notifiers = _install_progressive_test_clock(monkeypatch)
+    instance = _instance(59)
+    observations = {1: _progressive_observation(1, instance)}
+    reducing = threading.Event()
+    reducing.set()
+    deadlines: list[float | None] = []
+
+    class Service(_Service):
+        @property
+        def reducing_heatmap(self) -> bool:
+            return reducing.is_set()
+
+        def submit_derived_source(self, run_id, *, deadline=None):
+            deadlines.append(deadline)
+            observation = _progressive_observation(run_id, instance, page=len(deadlines))
+            if len(deadlines) == 4:
+                observation = replace(observation, progressive_layout_pending=False, progressive_layout_cursor=0)
+            return _Request(observation)
+
+    publications = []
+    coordinator = coordinator_module.TrustedWorkCoordinator(
+        instance, _runs(observations), Service(instance, observations),
+        cache=TrustedDerivedDiskCache(tmp_path / "disabled", enabled=False),
+        deadline_seconds=1,
+        on_publish=publications.append,
+    )
+    try:
+        coordinator.start()
+        assert coordinator.poll() == 1
+        assert deadlines == [101.0]
+        # No claim and no ageing request while a plot owns the reader.
+        now[0] += 1.5
+        coordinator.poll()
+        assert deadlines == [101.0] and not coordinator.active
+        assert len(notifiers) == 1
+        assert len(notifiers[0].created_deadlines) == 1
+        # Continuing plots must still allow periodic background progress.
+        now[0] = notifiers[0].deadline
+        notifiers[0].fire_due()
+        coordinator.poll()
+        assert deadlines == [101.0, now[0] + 1]
+        # A viewport promotion during that claim must take effect at the
+        # next owner turn, even while the heatmap is still running.
+        coordinator.set_visible_indices((0,))
+        assert coordinator.poll() == 1
+        now[0] += coordinator_module.TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS
+        coordinator.poll()
+        assert len(deadlines) == 3
+        assert coordinator.poll() == 1
+        assert notifiers[0].deadline > now[0] + 1
+        reducing.clear()
+        now[0] += 0.5
+        coordinator.poll()
+        assert deadlines[-1] == now[0] + 1 and len(deadlines) == 4
+        assert not publications
+        _drain(coordinator)
+        assert [item.key.kind for item in publications] == list(TrustedWorkKind)
+        assert not coordinator.active and coordinator.snapshot().pending_count == 0
+    finally:
+        coordinator.close()
+    assert notifiers[0].deadline is None
+
+
 def test_newly_visible_active_progressive_run_is_next_at_page_boundary(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

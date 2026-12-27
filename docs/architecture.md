@@ -1226,9 +1226,14 @@ sequence) before one paced continuation page is aged in. The selected run gets
 extra pages while the other runs retain their turns in the rotation.
 Newly selected work pre-empts at the next boundary. Without a ready selected
 image, bounded aging admits a remaining-run metadata claim within eight
-foreground claims. A
-dedicated 10 ms coalesced wakeup paces continuation progress without zero-delay
-polling, and the schedule fully drains. An inconclusive page is parked as
+foreground claims. A coalesced wakeup leaves at least 10 ms before automatic
+continuations. The broker reports whether a subscribed heatmap reduction is
+in progress, including between query pages. Only then does the coordinator
+space automatic restarts at least three seconds from the preceding claim.
+The wait precedes admission and consumes no request deadline. A new selection
+or viewport promotion clears the extra delay even during an active claim.
+Ordinary pacing resumes on the next owner turn after the last reduction
+finishes or loses its last subscriber. An inconclusive page is parked as
 metadata-only work: it produces no derived render, publication, or cache write,
 and blocks only that run's image kinds. Once verification is conclusive, the
 normal metadata claim renders, publishes, and attempts its cache write once;

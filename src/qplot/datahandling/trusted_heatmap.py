@@ -155,7 +155,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     previous = None
     expect_gaps = bool(range_bindings)
     row_count = selected = matching = 0
-    executor.report_progress("Scanning coordinates", 0, watermark)
+    executor.report_progress("Scanning coordinates", 0, watermark, reducing_heatmap=True)
     start = 0
     while start < watermark:
         executor.check_cancelled()

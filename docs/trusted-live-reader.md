@@ -958,9 +958,14 @@ metadata/thumbnail/preview sequence) before one paced continuation page is aged
 in. Each eligible run retains its turn in the rotation. The selected run can
 also take extra pages until it has received six consecutive continuation
 pages. A new selection takes priority at the next page boundary. When no selected image is ready, bounded aging admits a remaining-run
-metadata claim within eight foreground claims. A dedicated 10 ms coalesced
-continuation wakeup prevents
-zero-delay polling while preserving full drain. An inconclusive page is parked
+metadata claim within eight foreground claims. A coalesced wakeup normally
+paces automatic continuation pages at 10 ms. During a large numeric heatmap
+reduction, the coordinator waits up to three seconds before admitting the
+next automatic page. This gives the plot more reader time. Verification
+and previews waiting behind it can take longer. Selecting or scrolling to
+a run can advance its pending page immediately. After completion or
+cancellation, the next wakeup restores ordinary pacing within three seconds.
+An inconclusive page is parked
 as metadata-only work and causes no render, payload publication, or cache write;
 only that run's image kinds remain blocked. Once verification is conclusive,
 the normal metadata, thumbnail, and preview claims each render, publish, and

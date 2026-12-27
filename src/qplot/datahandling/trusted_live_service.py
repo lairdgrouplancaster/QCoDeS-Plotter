@@ -184,6 +184,7 @@ class _OperationState:
     cancel_underlying: bool = False
     force_next_transaction: bool = False
     checked_plot_prefix: bool = False
+    reducing_heatmap: bool = False
     plot_steps: Generator[None, None, Any] | None = None
     progress: PlotProgress | None = None
 
@@ -307,9 +308,12 @@ class _BrokerQueryExecutor:
                 raise TrustedReadRequestCancelledError("Plot capture cancelled.")
         self._service._operation_remaining(self._operation)
 
-    def report_progress(self, phase, completed=0, total=None, *, unit="scan", stage=1):
+    def report_progress(
+        self, phase, completed=0, total=None, *, unit="scan", stage=1, reducing_heatmap=False,
+    ):
         progress = PlotProgress(phase, completed, total, unit, stage)
         with self._service._condition:
+            self._operation.reducing_heatmap |= reducing_heatmap
             self._operation.progress = progress
             for request_id in self._operation.subscribers:
                 state = self._service._requests.get(request_id)
@@ -436,6 +440,11 @@ class TrustedDerivedReadService(ABC):
     """
 
     @property
+    def reducing_heatmap(self) -> bool:
+        """Derived-only services have no competing plot captures."""
+        return False
+
+    @property
     @abstractmethod
     def database_instance(self) -> DatabaseInstance:
         raise NotImplementedError
@@ -559,6 +568,12 @@ class TrustedLiveReadService(TrustedDerivedReadService):
     def database_instance(self) -> DatabaseInstance:
         with self._condition:
             return self._accepted_database_instance or self._database_instance
+
+    @property
+    def reducing_heatmap(self) -> bool:
+        """Count a reduction across page yields until its last subscriber leaves."""
+        with self._condition:
+            return any(op.reducing_heatmap and op.subscribers for op in self._operations.values())
 
     @property
     def session_generation(self) -> int:

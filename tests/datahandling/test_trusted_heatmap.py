@@ -570,8 +570,13 @@ def test_large_summary_yield_allows_writer_checkpoint_append_and_cancel(tmp_path
     try:
         dataset = service.submit_plot_dataset(guid).wait()
         settings = plan(x='x', y='y', max_cells=8)
+        assert not service.reducing_heatmap
         request = service.submit_plot_prefix(dataset, heatmap_plan=settings)
         assert reached.wait(10)
+        assert service.reducing_heatmap
+        duplicate = service.submit_plot_prefix(dataset, heatmap_plan=settings)
+        assert duplicate.cancel()
+        assert service.reducing_heatmap
         assert request.progress.phase == "Scanning coordinates"
         assert (request.progress.completed, request.progress.total) == (12, 48)
         assert writer.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0] == 0
@@ -591,8 +596,10 @@ def test_large_summary_yield_allows_writer_checkpoint_append_and_cancel(tmp_path
             assert not result.completed and result.row_count == 48
             assert result.bounds == ((0, 47), (0, 0))
             np.testing.assert_array_equal(result.grid, np.full((1, 4), 7.))
+        assert not service.reducing_heatmap
         refreshed = service.submit_plot_prefix(dataset, heatmap_plan=settings).wait()
         assert refreshed.completed and refreshed.row_count == 52
+        assert not service.reducing_heatmap
         assert refreshed.bounds == ((0, 51), (0, 0))
         np.testing.assert_array_equal(refreshed.grid, np.full((1, 4), 7.))
         assert protected_state(path) == before
@@ -676,6 +683,7 @@ def test_numeric_aggregation_never_merges_distinct_integer_coordinates(tmp_path,
         dataset = service.submit_plot_dataset(guid).wait()
         with pytest.raises(TrustedLiveQueryError, match='coordinates would be merged'):
             service.submit_plot_prefix(dataset, heatmap_plan=plan(full_limit=1)).wait()
+        assert not service.reducing_heatmap
         assert service.submit_plot_dataset(guid).wait().guid == guid
         assert protected_state(path) == before
     finally:
