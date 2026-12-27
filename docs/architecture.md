@@ -1230,7 +1230,7 @@ sequence) before one paced continuation page is aged in. The selected run gets
 extra pages while the other runs retain their turns in the rotation.
 Newly selected work pre-empts at the next boundary. Without a ready selected
 image, bounded aging admits a remaining-run metadata claim within eight
-foreground claims. A coalesced wakeup leaves at least 10 ms before automatic
+foreground claims. A coalesced wakeup leaves at least 1 ms before automatic
 continuations. The broker reports whether a subscribed heatmap reduction is
 in progress, including between query pages. Only then does the coordinator
 space automatic restarts at least three seconds from the preceding claim.

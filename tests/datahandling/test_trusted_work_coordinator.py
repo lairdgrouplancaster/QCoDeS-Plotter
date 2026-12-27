@@ -1024,6 +1024,7 @@ def test_heatmap_paces_automatic_continuations_before_their_deadlines_start(
         assert deadlines == [101.0] and not coordinator.active
         assert len(notifiers) == 1
         assert len(notifiers[0].created_deadlines) == 1
+        assert notifiers[0].deadline == pytest.approx(103.0)
         # Continuing plots must still allow periodic background progress.
         now[0] = notifiers[0].deadline
         notifiers[0].fire_due()
@@ -3140,12 +3141,6 @@ def test_immediate_progressive_pages_have_bounded_owner_work_and_wakeups(
         _RecordingProgressiveNotifier,
         raising=False,
     )
-    minimum_interval = getattr(
-        coordinator_module,
-        "TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS",
-        0.01,
-    )
-    assert type(minimum_interval) is float and 0.0 < minimum_interval <= 0.1
     instance = _instance(44)
     first_pages = {
         run_id: _progressive_observation(run_id, instance) for run_id in range(1, 6)
@@ -3182,7 +3177,7 @@ def test_immediate_progressive_pages_have_bounded_owner_work_and_wakeups(
         assert service.submissions == [1, 2, 3, 4, 5]
         assert len(_RecordingProgressiveNotifier.instances) == 1
         notifier = _RecordingProgressiveNotifier.instances[0]
-        expected_deadline = now[0] + minimum_interval
+        expected_deadline = now[0] + 0.001
         assert notifier.created_deadlines == [expected_deadline]
         assert coordinator._continuations.not_before == expected_deadline
 
@@ -3207,10 +3202,6 @@ def test_immediate_progressive_pages_have_bounded_owner_work_and_wakeups(
         assert len(service.submissions) == 6
         assert coordinator.scheduler.allocated_work_count == 1
         assert coordinator._completions.qsize() == 1
-        assert (
-            coordinator_module.TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS
-            == minimum_interval
-        )
     finally:
         coordinator.close()
 
@@ -4541,15 +4532,16 @@ def test_immediate_source_change_preserves_parked_retry_and_admits_peer(
         coordinator.start()
         assert service.submission_times == [(1, 100.0)]
 
-        # Page one parks A.  Its continuation fails at the 10 ms pacing
+        # Page one parks A. Its continuation fails at the ordinary pacing
         # boundary and acquires the exact first transient-pressure deadline.
         assert coordinator.poll() == 1
-        now[0] = 100.01
+        restart = now[0] + coordinator_module.TRUSTED_DERIVED_PROGRESSIVE_MIN_INTERVAL_SECONDS
+        now[0] = restart
         assert coordinator.poll() == 0
-        assert service.submission_times == [(1, 100.0), (1, 100.01)]
+        assert service.submission_times == [(1, 100.0), (1, restart)]
         assert coordinator.poll() == 1
         retry_deadline = coordinator._retry_not_before
-        assert retry_deadline == pytest.approx(100.035)
+        assert retry_deadline == pytest.approx(restart + 0.025)
         assert retry_notifiers[0].deadline == pytest.approx(retry_deadline)
         assert not coordinator.active
 
@@ -4558,7 +4550,7 @@ def test_immediate_source_change_preserves_parked_retry_and_admits_peer(
         coordinator.source_changed(0)
         assert coordinator._retry_not_before == pytest.approx(retry_deadline)
         assert retry_notifiers[0].deadline == pytest.approx(retry_deadline)
-        assert service.submission_times == [(1, 100.0), (1, 100.01)]
+        assert service.submission_times == [(1, 100.0), (1, restart)]
         assert not coordinator.active
 
         # An independent ready slot remains admissible during A's retained
@@ -4570,14 +4562,14 @@ def test_immediate_source_change_preserves_parked_retry_and_admits_peer(
             generation=coordinator.scheduler.generation,
             run_guid="guid-2",
         )
-        assert service.submission_times[-1] == (2, 100.01)
+        assert service.submission_times[-1] == (2, restart)
         assert coordinator.snapshot().running[0].run_index == 1
         assert coordinator.poll() == 1
         assert not coordinator.active
 
         now[0] = retry_deadline - 0.001
         assert coordinator.poll() == 0
-        assert service.submission_times[-1] == (2, 100.01)
+        assert service.submission_times[-1] == (2, restart)
         now[0] = retry_deadline
         assert coordinator.poll() == 0
         assert service.submission_times[-1] == (1, retry_deadline)

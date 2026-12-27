@@ -976,7 +976,7 @@ in. Each eligible run retains its turn in the rotation. The selected run can
 also take extra pages until it has received six consecutive continuation
 pages. A new selection takes priority at the next page boundary. When no selected image is ready, bounded aging admits a remaining-run
 metadata claim within eight foreground claims. A coalesced wakeup normally
-paces automatic continuation pages at 10 ms. During a large numeric heatmap
+paces automatic continuation pages at 1 ms. During a large numeric heatmap
 reduction, the coordinator waits up to three seconds before admitting the
 next automatic page. This gives the plot more reader time. Verification
 and previews waiting behind it can take longer. Selecting or scrolling to
