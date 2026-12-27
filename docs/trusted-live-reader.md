@@ -139,6 +139,12 @@ These heatmaps use the existing spatial bin geometry and configured display
 limits. Page sums and counts produce weighted means over every valid sample,
 never means of page means or sampled preview images. Mixed-sign, large-integer,
 and near-overflow bins replay original values with exact rational sums.
+The trusted numeric reader counts integer storage and fractional values in
+one SQLite integer sum per bin. An integer contributes one. A value that
+differs from its integer cast contributes the page's ID span plus one.
+Division and remainder recover the two counts because at most one reading
+can occupy each ID. The reader checks the worst-case sum against SQLite's
+signed 64-bit range before each query, including after a page split.
 Precision replay visits at most 32,768 row IDs per transaction. When both
 grouping expressions return cell indices and a byte per cell fits in 256 KiB,
 a bound mask restricts the original samples returned to cells that need

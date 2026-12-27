@@ -349,7 +349,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         sql = f'SELECT {gx} AS gx, {gy} AS gy, {z} AS v {finite if all_located else readings}'
         return sql, (*xb, *yb, start, stop, *(() if all_located else range_bindings))
 
-    def grouped_page(start, stop):
+    def grouped_page(start, stop, radix):
         """Return statistics and remaining raw axes, or None to bisect the interval."""
         keys = projections.copy()
         raw_axes = {}
@@ -394,9 +394,9 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         sql, bindings = source(start, stop, keys, all_located=summary is not None and summary.all_located)
         rows = executor.query(
             'SELECT gx, gy, TOTAL(v), COUNT(*), MIN(v), MAX(v), '
-            f"MAX(typeof(v)='integer'), MAX(v != CAST(v AS INTEGER)) "
+            "SUM(CASE WHEN v != CAST(v AS INTEGER) THEN ? ELSE typeof(v)='integer' END) AS precision_counts "
             f"FROM ({sql}) GROUP BY {group_by} LIMIT ?",
-            (*bindings, MAX_GROUPS + 1),
+            (radix, *bindings, MAX_GROUPS + 1),
         ).rows
         return None if len(rows) > MAX_GROUPS else (rows, raw_axes)
 
@@ -413,15 +413,24 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         else:
             start, stop = next_start, min(next_start + AGGREGATE_ROWS, watermark)
             next_start = stop
-        page = yield from grouped_page(start, stop)
+        # One reading per ID at most. A fractional reading adds the radix,
+        # an INTEGER adds one and an integral REAL within range adds zero.
+        # The integer count cannot carry into the fractional count.
+        span = stop - start
+        radix = span + 1
+        if span * radix >= 2**63:
+            raise TrustedLiveResultLimitError(
+                "Heatmap precision counts could exceed SQLite's signed 64-bit integer range.")
+        page = yield from grouped_page(start, stop, radix)
         if page is None:
             middle = (start + stop) // 2
             pending.extend(((middle, stop), (start, middle)))
         else:
             rows, raw_axes = page
-            for number, (gx, gy, total, count, lo, hi, integer, fraction) in enumerate(rows):
+            for number, (gx, gy, total, count, lo, hi, precision_counts) in enumerate(rows):
                 if number % 1024 == 0:
                     executor.check_cancelled()
+                fraction, integer = divmod(precision_counts, radix)
                 key = indices(gx, gy, raw_axes)
                 sums[key] = float(sums[key]) + (total if total is not None else np.nan)
                 samples[key] += count
@@ -429,7 +438,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                 maxima[key] = max(maxima[key], hi)
                 integers[key] |= bool(integer)
                 fractional[key] |= bool(fraction)
-            aggregated_extent += stop - start
+            aggregated_extent += span
             executor.report_progress("Building heatmap", aggregated_extent, watermark, stage=2)
         yield
 
