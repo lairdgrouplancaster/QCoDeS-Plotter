@@ -137,6 +137,7 @@ _BASIC_RUN_COLUMNS = (
     "result_table_name",
 )
 _DEFERRED_BASIC_RUN_COLUMNS = ("parameters", "run_description")
+_EXTERNAL_STORAGE_SQL = "raw_data_db_path IS NOT NULL"
 # Placeholder metadata keeps the same small reply budget for every run. For
 # moderately larger descriptions, project just the dependencies inside SQLite
 # so mixed-dimensional runs need not wait for their full metadata observation.
@@ -235,11 +236,20 @@ def _single_integer(result: TrustedQueryResult, description: str) -> int:
     value = result.rows[0][0]
     if value is None:
         return 0
+    return _nonnegative_integer(value, description)
+
+
+def _nonnegative_integer(value: object, description: str) -> int:
     if type(value) is not int or value < 0:
         raise TrustedMetadataQueryError(
             f"The trusted {description} query returned an invalid integer."
         )
     return value
+
+
+def _needs_source_text(value: object) -> bool:
+    """An omitted or shortened display value cannot identify a source."""
+    return value is None or (isinstance(value, str) and value.endswith("..."))
 
 
 def _one_row_mapping(result: TrustedQueryResult) -> dict[str, Any] | None:
@@ -715,7 +725,9 @@ class TrustedMetadataQueryAdapter:
         observed = self._observe_result(run_id, metadata)
         return _bounded_run_record(run_id, observed, self._unavailable_run_fields.get(run_id, ()))
 
-    def _observe_result(self, run_id: int, metadata: dict[str, Any]) -> dict[str, Any]:
+    def _observe_result(
+        self, run_id: int, metadata: dict[str, Any], *, result_watermark: int | None = None,
+    ) -> dict[str, Any]:
         table_name = self._result_table_name(run_id, metadata)
         result_columns = self._ensure_result_columns(table_name)
         measure_parameters = tuple(metadata.get("measure_parameters") or ())
@@ -742,7 +754,8 @@ class TrustedMetadataQueryAdapter:
             result_columns,
         )
 
-        result_watermark = self._result_id_watermark(table_name)
+        if result_watermark is None:
+            result_watermark = self._result_id_watermark(table_name)
         layout = self._layouts.observe_run(
             run_id, table_name, metadata, run_description, result_columns,
             result_watermark, dependency_sets, has_array_records,
@@ -873,6 +886,17 @@ class TrustedMetadataQueryAdapter:
         self._runs[run_id] = _bounded_public_run_fields(observed)
         return observed
 
+    def _cached_result_identity(self, run_id: int) -> tuple[str, str] | None:
+        """Return the cached GUID and table only when both are unabridged."""
+        cached = self._require_cached_run(run_id)
+        guid, table = cached.get("guid"), cached.get("result_table_name")
+        if (
+            isinstance(guid, str) and guid and not _needs_source_text(guid)
+            and isinstance(table, str) and table and not _needs_source_text(table)
+        ):
+            return guid, table
+        return None
+
     def refresh_derived_metadata(self, run_id: int) -> None:
         """Update one verification page without retaining its raw run fields."""
         self._require_cached_run(run_id)
@@ -880,6 +904,21 @@ class TrustedMetadataQueryAdapter:
         columns = tuple(f'runs.{quote_sqlite_identifier(name)}' for name in names)
         storage_column = self._storage_column()
         projection = (*columns, storage_column) if storage_column else columns
+        identity = self._cached_result_identity(run_id)
+        if identity is not None and identity[1] not in self._result_columns:
+            # Prove the integer primary key before embedding a table name.
+            identity = None
+        if identity is not None:
+            # CASE must guard the result-table read itself, including when a
+            # higher-priority operation runs just before this transaction.
+            table = quote_sqlite_identifier(identity[1])
+            local = f" AND NOT ({_EXTERNAL_STORAGE_SQL})" if storage_column else ""
+            projection += (
+                f'CASE WHEN runs.guid COLLATE BINARY = ? AND '
+                f'runs.result_table_name COLLATE BINARY = ?{local} THEN '
+                f'(SELECT COALESCE(MAX(result."id"), 0) FROM {table} AS result) '
+                'END AS initial_watermark',
+            )
         # Guard every field in the same statement that returns it. A row
         # outside the shared statement budget uses the original individual
         # preflights, separate large values and explicit omission handling.
@@ -895,13 +934,27 @@ class TrustedMetadataQueryAdapter:
             fields = _one_row_mapping(self._executor.query(
                 f'SELECT {", ".join(projection)} '
                 f'FROM "runs" AS runs WHERE runs.run_id = ? AND {guards}',
-                (run_id,) + (limit,) * len(names),
+                (*(identity or ()), run_id) + (limit,) * len(names),
             ))
-            if fields is not None:
+            if fields is not None and storage_column == self._storage_column():
                 if fields.pop("has_external_data", False):
                     raise TrustedLiveQueryError(SEPARATE_RAW_DATA_STORAGE_MESSAGE)
+                watermark = None
+                if identity is not None:
+                    if (
+                        (fields.get("guid"), fields.get("result_table_name")) != identity
+                        or self._cached_result_identity(run_id) != identity
+                    ):
+                        raise TrustedMetadataQueryError(
+                            "The accepted run identity changed during derived extraction."
+                        )
+                    value = fields.pop("initial_watermark")
+                    # A nested refresh can invalidate the schema without
+                    # changing this run. Recheck its key and MAX separately.
+                    if identity[1] in self._result_columns:
+                        watermark = _nonnegative_integer(value, "result-count watermark")
                 metadata = self._accept_basic_run(run_id, fields, (), preserve_observation=False)
-                self._observe_result(run_id, metadata)
+                self._observe_result(run_id, metadata, result_watermark=watermark)
                 return
         self.cheap_run(run_id)
         self.expensive_run(run_id)
@@ -909,7 +962,7 @@ class TrustedMetadataQueryAdapter:
     def _storage_column(self) -> str:
         """Check the storage mode without ever fetching the external path."""
         if self._run_columns is not None and "raw_data_db_path" in self._run_columns:
-            return "raw_data_db_path IS NOT NULL AS has_external_data"
+            return f"{_EXTERNAL_STORAGE_SQL} AS has_external_data"
         return ""
 
     def derived_source_observation(
@@ -2039,9 +2092,7 @@ class TrustedMetadataQueryAdapter:
         # value through the existing payload-preflighted selected-column plan,
         # without replacing the display value. A genuine ellipsis spelling is
         # re-read too, so no display marker is interpreted as source identity.
-        if table_name is None or (
-            isinstance(table_name, str) and table_name.endswith("...")
-        ):
+        if _needs_source_text(table_name):
             loaded = self._single_run_columns(run_id, ("result_table_name",))
             table_name = (
                 loaded.fields.get("result_table_name") if loaded is not None else None

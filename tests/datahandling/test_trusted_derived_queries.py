@@ -22,6 +22,7 @@ from qplot.datahandling.trusted_live_queries import (
 from qplot.datahandling.trusted_query_types import (
     TRUSTED_DERIVED_MAX_SAMPLE_ROWS,
     Trusted2DGridLayout,
+    TrustedMetadataQueryError,
     TrustedSourceRevisionNamespace,
     trusted_derived_source_revision,
 )
@@ -30,7 +31,7 @@ from tests.support.datahandling.qcodes_measurement_layouts import (
     _ReadOnlySqliteExecutor,
 )
 from tests.support.datahandling.trusted_plot import protected_state
-from tests.support.workers.measurement_routes import write_scan
+from tests.support.workers.measurement_routes import write_records, write_scan
 
 
 @pytest.mark.parametrize("large", [False, True])
@@ -60,12 +61,136 @@ def test_verification_reads_bounded_run_fields_once_per_page(tmp_path, large):
             statements = [q.sql for q in executor.queries[start:]
                           if 'FROM "runs"' in q.sql and '"run_description"' in q.sql]
             assert any("AS sql_bytes" in q.sql for q in executor.queries[start:])
+            # Only the initial watermark can share a transaction with the
+            # fields. The last one still fences the schema and samples.
+            assert any("AS result_watermark" in q.sql for q in executor.queries[start:])
+            separate = [q for q in executor.queries[start:] if "AS result_count" in q.sql]
+            assert len(separate) == int(large or pending)
             if large:
                 assert any('AS "value_bytes"' in sql for sql in statements)
             else:
                 assert len(statements) == 2
+                assert ("MAX(" in statements[0]) == (not pending)
         assert dict(observation.run_fields)["read_setpoint_count"] == 6000
     assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("change", ["guid", "result_table_name", "raw_data_db_path"])
+def test_warm_verification_rechecks_identity_and_storage_before_reading_results(tmp_path, change):
+    path = tmp_path / "changed.db"
+    run, _ = write_scan(path, [(y, x, x + y) for y in range(3) for x in range(2000)],
+                        "scalar", live=False)
+    with closing(sqlite3.connect(path)) as writer:
+        if "raw_data_db_path" not in {row[1] for row in writer.execute("PRAGMA table_info(runs)")}:
+            writer.execute("ALTER TABLE runs ADD COLUMN raw_data_db_path TEXT")
+        if change == "result_table_name":
+            # Another table with the same high ID cannot inherit a partial proof.
+            writer.execute("CREATE TABLE replacement(id INTEGER PRIMARY KEY, slow, fast, signal)")
+            writer.execute("INSERT INTO replacement VALUES(6000,0,0,1)")
+            writer.commit()
+
+        class ChangingExecutor(_ReadOnlySqliteExecutor):
+            armed = False
+
+            def query(self, sql, *args, **kwargs):
+                if self.armed:
+                    self.armed = False
+                    with writer:
+                        writer.execute(f"UPDATE runs SET {quote_sqlite_identifier(change)}='replacement'")
+                return super().query(sql, *args, **kwargs)
+
+        with closing(ChangingExecutor(path)) as executor:
+            adapter = TrustedMetadataQueryAdapter(executor, path)
+            _load_basic_runs(adapter)
+            adapter.refresh_derived_metadata(run)
+            start = len(executor.queries)
+            executor.armed = True
+            error = TrustedLiveQueryError if change == "raw_data_db_path" else TrustedMetadataQueryError
+            with pytest.raises(error, match="identity changed|sqlite_per_dataset_db"):
+                adapter.refresh_derived_metadata(run)
+            assert len(executor.queries[start:]) == 1
+
+
+@pytest.mark.parametrize("name", ['quote"inside', "genuine...", "long" * 180])
+def test_warm_verification_uses_only_exact_result_identifiers(tmp_path, name):
+    path = tmp_path / "identifier.db"
+    run, _ = write_scan(path, [(y, x, x + y) for y in range(2) for x in range(3)],
+                        "scalar", live=False)
+    with closing(sqlite3.connect(path)) as writer, writer:
+        old = writer.execute("SELECT result_table_name FROM runs").fetchone()[0]
+        writer.execute(
+            f"ALTER TABLE {quote_sqlite_identifier(old)} RENAME TO {quote_sqlite_identifier(name)}"
+        )
+        writer.execute("UPDATE runs SET result_table_name=?", (name,))
+    before = protected_state(path)
+    with closing(_ReadOnlySqliteExecutor(path)) as executor:
+        adapter = TrustedMetadataQueryAdapter(executor, path)
+        _load_basic_runs(adapter)
+        adapter.refresh_derived_metadata(run)
+        start = len(executor.queries)
+        observation = adapter.derived_source_observation(
+            run, database_instance=database_instance(path), namespace=TrustedSourceRevisionNamespace.create(),
+        )
+        assert observation.result_table_name == name
+        assert observation.result_watermark == len(observation.sample_rows) == 6
+        combined = any("AS initial_watermark" in q.sql for q in executor.queries[start:])
+        assert combined == (name == 'quote"inside')
+    assert protected_state(path) == before
+
+
+def test_empty_verified_table_has_a_zero_watermark_without_an_extra_query(tmp_path):
+    path = tmp_path / "empty.db"
+    run, _ = write_records(path, [], "scalar", live=False)
+    before = protected_state(path)
+    with closing(_ReadOnlySqliteExecutor(path)) as executor:
+        adapter = TrustedMetadataQueryAdapter(executor, path)
+        _load_basic_runs(adapter)
+        adapter.refresh_derived_metadata(run)
+        start = len(executor.queries)
+        observation = adapter.derived_source_observation(
+            run, database_instance=database_instance(path), namespace=TrustedSourceRevisionNamespace.create(),
+        )
+        assert observation.result_watermark == 0 and not observation.sample_rows
+        assert any("AS initial_watermark" in q.sql for q in executor.queries[start:])
+        assert not any("AS result_count" in q.sql for q in executor.queries[start:])
+    assert protected_state(path) == before
+
+
+def test_nested_refresh_revalidates_schema_without_losing_the_run(tmp_path):
+    path = tmp_path / "refresh.db"
+    run, guid = write_scan(path, [(y, x, x + y) for y in range(2) for x in range(3)],
+                           "scalar", live=True)
+
+    class RefreshingExecutor(_ReadOnlySqliteExecutor):
+        armed = False
+
+        def query(self, sql, *args, **kwargs):
+            if self.armed:
+                self.armed = False
+                # The broker can admit a refresh just before the submitted
+                # statement runs. Only the schema cache has become invalid.
+                adapter.refresh_new_runs()
+            return super().query(sql, *args, **kwargs)
+
+    with closing(RefreshingExecutor(path)) as executor:
+        adapter = TrustedMetadataQueryAdapter(executor, path)
+        _load_basic_runs(adapter)
+        adapter.refresh_derived_metadata(run)
+        with closing(sqlite3.connect(path)) as writer, writer:
+            writer.execute("UPDATE runs SET name='renamed'")
+        before = protected_state(path)
+        start = len(executor.queries)
+        executor.armed = True
+        observation = adapter.derived_source_observation(
+            run, database_instance=database_instance(path), namespace=TrustedSourceRevisionNamespace.create(),
+        )
+        assert observation.run_guid == guid
+        assert observation.result_watermark == len(observation.sample_rows) == 6
+        assert dict(observation.run_fields)["name"] == "renamed"
+        queries = executor.queries[start:]
+        assert any("AS initial_watermark" in q.sql for q in queries)
+        assert any("AS result_count" in q.sql for q in queries)
+        assert protected_state(path) == before
 
 
 def test_unsampled_page_stays_pending_when_nested_read_finishes_verification(tmp_path):
@@ -100,11 +225,28 @@ def test_unsampled_page_stays_pending_when_nested_read_finishes_verification(tmp
     assert protected_state(path) == before
 
 
-def test_derived_capture_uses_grown_unplanned_shape_immediately(tmp_path):
+@pytest.mark.parametrize("during_capture", [False, True])
+def test_derived_capture_uses_grown_unplanned_shape_immediately(tmp_path, during_capture):
     path = tmp_path / "growing.db"
     run, _ = write_scan(path, [(y, x, x + y) for y in range(2) for x in range(3)],
                         "scalar", live=True)
-    with closing(sqlite3.connect(path)) as writer, closing(_ReadOnlySqliteExecutor(path)) as executor:
+    def append_row():
+        with writer:
+            writer.executemany(
+                f'INSERT INTO {table} (slow,fast,signal) VALUES (2,?,?)',
+                [(x, x + 2) for x in range(3)],
+            )
+
+    class AppendingExecutor(_ReadOnlySqliteExecutor):
+        armed = False
+
+        def query_batch(self, queries, **kwargs):
+            if self.armed and any("AS result_watermark" in query.sql for query in queries):
+                self.armed = False
+                append_row()
+            return super().query_batch(queries, **kwargs)
+
+    with closing(sqlite3.connect(path)) as writer, closing(AppendingExecutor(path)) as executor:
         with writer:
             writer.execute("UPDATE runs SET is_completed=0, completed_timestamp=NULL")
         table = quote_sqlite_identifier(writer.execute("SELECT result_table_name FROM runs").fetchone()[0])
@@ -113,11 +255,15 @@ def test_derived_capture_uses_grown_unplanned_shape_immediately(tmp_path):
         namespace = TrustedSourceRevisionNamespace.create()
         for rows in (2, 3):
             if rows == 3:
-                with writer:
-                    writer.executemany(
-                        f'INSERT INTO {table} (slow,fast,signal) VALUES (2,?,?)',
-                        [(x, x + 2) for x in range(3)],
+                if during_capture:
+                    executor.armed = True
+                    growing = adapter.derived_source_observation(
+                        run, database_instance=database_instance(path), namespace=namespace,
                     )
+                    assert growing.result_watermark == 9
+                    assert not growing.validated_2d_layouts
+                else:
+                    append_row()
             before = protected_state(path)
             observation = adapter.derived_source_observation(
                 run, database_instance=database_instance(path), namespace=namespace,

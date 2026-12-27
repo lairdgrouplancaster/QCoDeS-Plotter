@@ -663,9 +663,17 @@ For each page of progressive verification, the adapter reads the current run
 fields together when each fits the 128 KiB shared value limit and the group
 fits the statement and detail budgets. SQLite checks those limits in the
 statement that returns the row. Larger fields follow the individual preflight
-path. The final batch still checks run identity, storage mode, schema and
-result watermark together. A new verification starts from the declared shape
-so an earlier observed size cannot constrain a growing run.
+path. A new verification starts from the declared shape so an earlier observed
+size cannot constrain a growing run.
+
+Once the reader has verified the result table's integer primary key, it can
+read the initial `MAX(id)` in the same statement as those fields. This requires
+an exact cached GUID and table name. SQLite checks both values and local
+storage before reading the table. A changed identity stops verification.
+Shortened identifiers and an invalidated schema require the separate
+watermark query after the reader resolves the exact table and checks its key.
+The final batch still reads the identity, storage mode, schema, watermark
+and any preview samples together.
 
 Expensive metadata uses the current QCoDeS result-table contract: an append-only
 `id INTEGER PRIMARY KEY`. An indexed `MAX(id)` captures a stable physical
