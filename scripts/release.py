@@ -76,7 +76,14 @@ def native_platform(filename: str, version: str) -> str:
     raise AssertionError(f"unsupported publication platform: {filename}")
 
 
+def application_filenames(version: str) -> set[str]:
+    return {f"qplotter-{version}-py3-none-any.whl", f"qplotter-{version}.tar.gz"}
+
+
 def check_metadata(path: Path, project: dict) -> None:
+    # Receipt verification in the publishing jobs needs only the standard library.
+    from packaging.requirements import Requirement
+
     if path.suffix == ".whl":
         with zipfile.ZipFile(path) as archive:
             names = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
@@ -96,8 +103,10 @@ def check_metadata(path: Path, project: dict) -> None:
     assert metadata["Name"] == project["name"]
     assert metadata["Version"] == project["version"]
     assert metadata["Requires-Python"] == project["requires-python"]
-    requirements = metadata.get_all("Requires-Dist", [])
-    assert all(requirement in requirements for requirement in project["dependencies"])
+    # Compare parsed requirements without evaluating markers on the build host.
+    requirements = {Requirement(value) for value in metadata.get_all("Requires-Dist", [])}
+    missing = [value for value in project["dependencies"] if Requirement(value) not in requirements]
+    assert not missing, f"{path.name}: missing or changed Requires-Dist: {missing}"
 
 
 def stage(repository: Path, artifacts: Path, output: Path, *, ref: str,
@@ -109,10 +118,7 @@ def stage(repository: Path, artifacts: Path, output: Path, *, ref: str,
     application_version = metadata["application"]["version"]
     native_version = metadata["native"]["version"]
     files = list(artifacts.iterdir())
-    expected_application = {
-        f"qplotter-{application_version}-py3-none-any.whl",
-        f"qplotter-{application_version}.tar.gz",
-    }
+    expected_application = application_filenames(application_version)
     native_sdist = f"qplotter_native-{native_version}.tar.gz"
     grouped = {"application": [], "native": []}
     platforms = set()
@@ -171,10 +177,7 @@ def verify_bundle(bundle: Path, *, revision: str, ref: str, run_id: str) -> dict
         assert {native_platform(name, receipt["version"]) for name in receipt["files"]} == set(PLATFORMS)
         assert len(receipt["files"]) == len(PLATFORMS)
     else:
-        version = receipt["version"]
-        assert set(receipt["files"]) == {
-            f"qplotter-{version}-py3-none-any.whl", f"qplotter-{version}.tar.gz",
-        }
+        assert set(receipt["files"]) == application_filenames(receipt["version"])
     return receipt
 
 
@@ -292,6 +295,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("preflight")
+    application_parser = commands.add_parser("check-application")
+    application_parser.add_argument("artifacts", type=Path)
     stage_parser = commands.add_parser("stage")
     stage_parser.add_argument("--artifacts", type=Path, required=True)
     stage_parser.add_argument("--outdir", type=Path, required=True)
@@ -317,6 +322,10 @@ def main() -> None:
             with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
                 stream.write(f"publish-native={str(paired).lower()}\n")
         print("Paired release" if paired else "Application-only release with published native wheels")
+    elif args.command == "check-application":
+        application = projects(repository)["application"]
+        for name in sorted(application_filenames(application["version"])):
+            check_metadata(args.artifacts / name, application)
     elif args.command == "fetch-native":
         fetch_native(repository, args.platform, args.outdir, from_index=args.from_index)
     else:

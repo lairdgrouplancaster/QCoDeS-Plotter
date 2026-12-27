@@ -34,6 +34,7 @@ def artifact_set(tmp_path, monkeypatch):
         dependencies = [f"apsw=={release.validator.PINNED_APSW_VERSION}"]
         if not native:
             dependencies.append(f"qplotter-native=={release.validator.PINNED_NATIVE_VERSION}")
+            dependencies.append("distlib==0.4.4; sys_platform == 'win32'")
         path.write_text(f'[project]\nname = "{package}"\nversion = "{version}"\n'
                         f'requires-python = ">={"3.11" if native else "3.12"}"\n'
                         f'dependencies = {json.dumps(dependencies)}\n')
@@ -50,6 +51,8 @@ def artifact_set(tmp_path, monkeypatch):
         info = (f"Name: {project['name']}\nVersion: {version}\n"
                 f"Requires-Python: {project['requires-python']}\n"
                 + "".join(f"Requires-Dist: {dep}\n" for dep in project["dependencies"]))
+        # Setuptools serialises marker literals with double quotes in both archives.
+        info = info.replace("'win32'", '"win32"')
         for tag in tags:
             abi = "cp311-abi3" if native else "py3-none"
             with zipfile.ZipFile(artifacts / f"{name}-{version}-{abi}-{tag}.whl", "w") as archive:
@@ -67,6 +70,23 @@ def artifact_set(tmp_path, monkeypatch):
             item.size = len(data)
             archive.addfile(item, BytesIO(data))
     return repository, artifacts, tmp_path / "release"
+
+
+@pytest.mark.parametrize("suffix", ["py3-none-any.whl", ".tar.gz"])
+def test_application_metadata_compares_the_whole_requirement(artifact_set, suffix):
+    repository, artifacts, _ = artifact_set
+    project = release.projects(repository)["application"]
+    archive = next(artifacts.glob(f"qplotter-*{suffix}"))
+    release.check_metadata(archive, project)
+    for changed in (
+        "distlib==0.4.5; sys_platform == 'win32'",
+        "distlib==0.4.4; sys_platform == 'linux'",
+        "distlib==0.4.4",
+        "missing-package>=1",
+    ):
+        with pytest.raises(AssertionError, match="missing or changed Requires-Dist") as error:
+            release.check_metadata(archive, {**project, "dependencies": [changed]})
+        assert archive.name in str(error.value) and changed in str(error.value)
 
 
 def test_stage_has_exact_upload_sets_and_binds_each_to_validated_run(artifact_set):
@@ -340,6 +360,10 @@ def test_workflow_gates_uploads_and_verifies_native_before_application():
     assert "needs.verify-native.result == 'success'" in text
     ci = (REPOSITORY / ".github/workflows/ci.yml").read_text()
     assert "workflow_call:" in ci
+    build = ci.split("  application-artifacts:\n", 1)[1].split("\n  native-linux:\n", 1)[0]
+    assert (build.index("python -m build --outdir dist")
+            < build.index("python scripts/release.py check-application dist")
+            < build.index("actions/upload-artifact"))
     native = (REPOSITORY / ".github/workflows/ci-native.yml").read_text()
     assert "if: ${{ !inputs.reuse-native }}" in native
     assert "if: inputs.reuse-native" in native
@@ -351,6 +375,11 @@ def test_workflow_gates_uploads_and_verifies_native_before_application():
     # Four required platforms and the advisory Apple silicon job.
     assert ci.split("\n  platform-linux:\n", 1)[1].count(line) == 5
     platform = (REPOSITORY / ".github/workflows/ci-platform.yml").read_text()
+    prepare = text.split("  prepare:\n", 1)[1].split("\n  publish-native:\n", 1)[0]
+    for job, command in ((build, "check-application"), (prepare, "stage"),
+                         (native, "fetch-native"), (platform, "fetch-native"),
+                         (verification, "fetch-native")):
+        assert job.index("-r requirements/release.txt") < job.index(f"scripts/release.py {command}")
     assert "if: matrix.native-build && inputs.reuse-native" in platform
     assert "if: matrix.native-build && !inputs.reuse-native" in platform
     public = text.split('  public-installations:\n', 1)[1]
