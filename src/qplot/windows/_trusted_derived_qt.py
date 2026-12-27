@@ -912,16 +912,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             or coordinator.snapshot().selected_index != publication.run_index
         ):
             return False
-        if not self._publication_is_current(
-            WorkPublication(
-                publication.generation,
-                publication.key,
-                None,
-                True,
-            )
-        ):
-            return False
-        return True
+        return self._publication_is_current(publication)
 
     def _publish_selected_detail(
         self,
@@ -1201,7 +1192,9 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             merged["measurement_exception"] = current["measurement_exception"]
         return merged
 
-    def _publication_is_current(self, publication: WorkPublication) -> bool:
+    def _publication_is_current(
+        self, publication: WorkPublication | TrustedSelectedDetailPublication,
+    ) -> bool:
         if (
             self._shutting_down
             or not self._accepting_publications
@@ -1237,11 +1230,13 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         if index is None:
             return False
         runs = self._coordinator.runs
-        if (
-            index >= len(runs)
-            or runs[index].run_guid != publication.key.run_guid
-            or runs[index].source_revision != publication.key.source_revision
-        ):
+        if index >= len(runs) or runs[index].run_guid != publication.key.run_guid:
+            return False
+        revision = runs[index].source_revision
+        if publication is self._selected_detail_publication:
+            if not revision.same_detail_source(publication.key.source_revision):
+                return False
+        elif revision != publication.key.source_revision:
             return False
         try:
             item_run_id = int(window.RunList.run_id_for_guid(publication.key.run_guid))
@@ -1416,14 +1411,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             return False
         if selected_index != fence.run_index:
             return False
-        return self._publication_is_current(
-            WorkPublication(
-                fence.coordinator_generation,
-                publication.key,
-                None,
-                True,
-            )
-        )
+        return self._publication_is_current(publication)
 
     def _reject_snapshot_request(self, request: object) -> None:
         reject = getattr(self._window.infoBox, "reject_snapshot_request", None)

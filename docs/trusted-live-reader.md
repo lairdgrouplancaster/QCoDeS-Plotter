@@ -830,6 +830,12 @@ switching or same-path replacement, helper restart, revision change, timeout,
 and shutdown therefore reject late pages and dialogs. All widget mutation and
 image or dialog creation remains on the GUI thread.
 
+While layout verification is in progress, the accepted detail and its lazy
+Snapshot session remain current when only the verification cursor advances.
+The underlying source must still match, including the helper, data version,
+run fields, schema and result watermark. New publications, including the
+final verified result, require their full work revision.
+
 The initial source fetch is still a short, bounded, cancellable transaction
 through the pinned trusted reader. Lazy browsing performs no further database
 access: main, WAL, and rollback-journal handles remain physically read-only, no

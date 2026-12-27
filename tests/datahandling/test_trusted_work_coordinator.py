@@ -2194,6 +2194,7 @@ def test_warm_cached_selected_metadata_without_observation_protects_images(
         ("reselect-before-publication", [1, 2, 6], [2, 6]),
         ("reselect-before-terminal", [1, 6], [1, 6]),
         ("source-change", [1, 3, 6], [1, 3, 6]),
+        ("observed-change", [1, 3, 6], [1, 3, 6]),
         ("helper-restart", [1, 3, 6], [1, 3, 6]),
     ],
 )
@@ -2211,6 +2212,9 @@ def test_progressive_selection_reads_detail_once_until_terminal_revision(
     monkeypatch.setattr(coordinator_module, "render_trusted_derived_payload", _render_empty_retry_payload)
     instance = _instance(71)
     pages = [_progressive_observation(1, instance, page=i) for i in range(1, 6)]
+    if event == "observed-change":
+        # The verifier can observe a commit before the refresh notification.
+        pages[1:] = [replace(page, data_version=page.data_version + 1) for page in pages[1:]]
     pages.append(replace(pages[-1], progressive_layout_pending=False, progressive_layout_cursor=0))
     reads = []
     details = []

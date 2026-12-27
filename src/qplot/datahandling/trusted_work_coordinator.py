@@ -1469,14 +1469,12 @@ class TrustedWorkCoordinator:
             run.run_guid,
         )
         accepted = self._accepted_selected_detail
-        if accepted is not None and marker == accepted[:5]:
-            # The verifier cursor changes the revision on every parked page.
-            # Revalidate on the first exact claim after the proof finishes.
-            if (
-                accepted[5] == run.source_revision
-                or self._scheduler.metadata_is_progressively_parked(work.run_index)
-            ):
-                return None
+        if (
+            accepted is not None
+            and marker == accepted[:5]
+            and accepted[5].same_detail_source(run.source_revision)
+        ):
+            return None
         return _SelectedDetailAttempt(
             work.key.database_instance,
             work.generation,

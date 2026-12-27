@@ -1180,8 +1180,11 @@ rechecks selection and source identity after each widget update. A per-attempt
 token prevents an older reentrant callback from discarding a newer publication
 or snapshot session; bounded restoration repairs rows, detail tabs, and preview
 selection from the current accepted state. The coordinator retains the identity
-of an accepted detail across intermediate verification pages. A cursor advance
-alone does not trigger another detail read. Once verification finishes, the
+of an accepted detail across intermediate verification pages.
+`TrustedSourceRevision.same_detail_source` lets the coordinator and Qt bridge
+recognise a cursor advance with every other source field unchanged. This keeps
+lazy Snapshot requests usable without rereading the detail. Work and cache
+keys still include the cursor. Once verification finishes, the
 claim for the final revision reads fresh detail if needed. Selection, source
 and reader changes still invalidate the earlier identity.
 
