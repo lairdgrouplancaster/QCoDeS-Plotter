@@ -184,11 +184,126 @@ def test_dense_coordinate_scan_needs_only_bounds_and_distinct_values(monkeypatch
     assert not any("COUNT(*), COUNT(" in sql or " AS REAL)" in sql for sql in statements)
 
 
-@pytest.mark.parametrize("cancel", [False, True])
-def test_late_gap_batches_counts_precision_and_deferred_axis(monkeypatch, cancel):
+@pytest.fixture
+def short_sweep_pages(monkeypatch):
     monkeypatch.setattr(trusted_heatmap, "SUMMARY_ROWS", 5)
     monkeypatch.setattr(trusted_heatmap, "LARGE_SUMMARY_ROWS", 5)
     monkeypatch.setattr(trusted_heatmap, "MAX_AXIS_VALUES", 4)
+
+
+def _coordinate_scans(statements):
+    return [s for s in statements if s.startswith("SELECT COUNT(*), MIN(")]
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+@pytest.mark.parametrize("setting", [-0., 2**53 + 2])
+def test_stable_sweep_scans_only_the_varying_extrema(short_sweep_pages, transpose, setting):
+    statements = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)", (
+            (i, setting if i < 10 else abs(setting), i if i != 19 else np.inf) for i in range(20)
+        ))
+        db.execute("PRAGMA query_only=ON")
+        db.set_trace_callback(statements.append)
+        settings = plan(x="y" if transpose else "x", y="x" if transpose else "y", max_cells=5)
+        result = finish_steps(trusted_heatmap.numeric_heatmap(
+            RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"), settings, 20, True,
+        ))
+    # Each interval is read once. After two full spans at the same setting
+    # only the varying axis needs extrema, even across a change in zero sign.
+    scans = _coordinate_scans(statements)
+    assert [s.count("MIN(") for s in scans] == [2, 2, 1, 1]
+    assert all('MIN("x")' in s and 'MAX("x")' in s for s in scans)
+    assert (result.row_count, result.selected_count, result.matching_count) == (20, 20, 19)
+    assert result.bounds[int(transpose)] == (0, 19)
+    slow = result.axes[int(not transpose)]
+    np.testing.assert_array_equal(slow, [setting])
+    assert np.signbit(slow[0]) == np.signbit(setting)
+    # Five nominal positions across [0, 19] give pitch 19/4.
+    np.testing.assert_array_equal(result.spatial_edges[int(transpose)], (38 * np.arange(6) - 19) / 8)
+    x = np.arange(19)
+    keys = (8 * x + 19) // 38
+    expected = np.bincount(keys, weights=x) / np.bincount(keys)
+    np.testing.assert_array_equal(result.grid, expected[:, None] if transpose else expected[None, :])
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_changed_sweep_discards_partial_summary_before_retry(short_sweep_pages, cancel):
+    statements = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)", (
+            (i, y, y + 1) for i, y in enumerate([0] * 10 + [0, 3, 2, 1, 0])
+        ))
+        db.execute("PRAGMA query_only=ON")
+        db.set_trace_callback(statements.append)
+        executor = RecordingHeatmapExecutor(db)
+        work = trusted_heatmap.numeric_heatmap(
+            executor, SimpleNamespace(table_name="samples"), plan(x="x", y="y", max_cells=16), 15, True,
+        )
+        next(work)
+        next(work)
+        next(work)  # Partial match. No data from this page may be used.
+        assert statements[-1].count("MIN(") == 1
+        if cancel:
+            executor.cancelled = True
+            before = len(statements)
+            with pytest.raises(InterruptedError):
+                next(work)
+            assert len(statements) == before
+            return
+        next(work)  # Both extrema are needed before the deferred DISTINCT.
+        assert statements[-1].count("MIN(") == 2
+        result = finish_steps(work)
+    assert result.row_count == result.selected_count == result.matching_count == 15
+    np.testing.assert_array_equal(result.axes[1], [0, 1, 2, 3])
+    np.testing.assert_array_equal(np.nanmax(result.grid, axis=1), [1, 2, 3, 4])
+
+
+@pytest.mark.parametrize("case", ["sparse", "crop", "changing", "late-gap"])
+def test_sweep_prediction_requires_dense_stable_pages_without_crop(short_sweep_pages, case):
+    rows = [(i + 1, i, i // 5 if case == "changing" else 0, i) for i in range(20)
+            if not (case == "sparse" and i % 5 == 1 or case == "late-gap" and i == 12)]
+    statements = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples VALUES (?,?,?,?)", rows)
+        db.execute("PRAGMA query_only=ON")
+        db.set_trace_callback(statements.append)
+        settings = plan(x="x", y="y", max_cells=16, ranges=((0, 15) if case == "crop" else None, None))
+        result = finish_steps(trusted_heatmap.numeric_heatmap(
+            RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"), settings, 20, False,
+        ))
+    scans = [s.count("MIN(") for s in _coordinate_scans(statements)]
+    assert scans == ([2, 2, 1, 2, 2] if case == "late-gap" else [2] * 4)
+    assert result.row_count == result.selected_count == len(rows)
+    assert result.matching_count == (16 if case == "crop" else len(rows))
+
+
+@pytest.mark.parametrize("fixed_axis", [False, True])
+def test_sweep_prediction_rejects_rounded_integer_on_either_axis(short_sweep_pages, fixed_axis):
+    rows = [(i, 2**53, 1) for i in range(15)]
+    rows[12] = (12, 2**53 + 1, np.inf) if fixed_axis else (2**53 + 1, 2**53, np.inf)
+    rows[13] = (2**53 + 2, 2**53, 1)
+    statements = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x NUMERIC, y NUMERIC, z NUMERIC)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)", rows)
+        db.execute("PRAGMA query_only=ON")
+        db.set_trace_callback(statements.append)
+        with pytest.raises(TrustedLiveQueryError, match="coordinates would be merged"):
+            finish_steps(trusted_heatmap.numeric_heatmap(
+                RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"), plan(), 15, True,
+            ))
+    # A changed setting forces an unrestricted rescan. A large interior
+    # reading on the varying axis must still be checked after a full match.
+    scans = [s.count("MIN(") for s in _coordinate_scans(statements)]
+    assert scans == ([2, 2, 1, 2] if fixed_axis else [2, 2, 1])
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_late_gap_batches_counts_precision_and_deferred_axis(short_sweep_pages, cancel):
     batches = []
 
     class Observe(RecordingHeatmapExecutor):

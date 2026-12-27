@@ -121,9 +121,14 @@ triggers the same counts after yielding. When either axis extends beyond
 after yielding, even when the extrema themselves are exact.
 
 Once only one axis still needs distinct values, a constant preceding interval
-lets the reader defer its next `DISTINCT` query. Only matching extrema in the
-current interval allow it to take a single coordinate directly. A changing
-setpoint triggers the full bounded distinct query, including interior values.
+lets the reader defer its next `DISTINCT` query. After two consecutive full
+intervals at the same setting in an uncropped scan, SQLite tests each row
+against that setting and calculates extrema only for the varying axis.
+The reader accepts this result only if the count fills the current ID
+interval. Otherwise it yields, checks for cancellation and repeats the
+ordinary bounds query for both axes. Different extrema trigger the full
+bounded distinct query, including interior values.
+
 The reader retains coordinate bounds for the first 4,096 aggregation pages
 of this capture. Later pages and sweep crossings that exceed the SQL tree
 budget still use the independent finite-reading range query on wide axes.

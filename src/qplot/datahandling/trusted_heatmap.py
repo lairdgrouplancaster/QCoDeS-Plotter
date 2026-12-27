@@ -153,6 +153,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     coordinates = _CoordinateSummary()
     pages: dict[int, _CoordinateSummary] = {}
     previous = None
+    repeated_setting = False
     expect_gaps = bool(range_bindings)
     row_count = selected = matching = 0
     executor.report_progress("Scanning coordinates", 0, watermark, reducing_heatmap=True)
@@ -181,19 +182,45 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                                (*bindings, MAX_AXIS_VALUES + 1))
             for axis in active_axes
         }
-        # Previous pages predict which queries to batch, never their results.
-        defer = (len(active_axes) == 1 and previous is not None
-                 and previous[active_axes[0]][0] == previous[active_axes[0]][1])
-        if not defer:
+        # A constant companion axis lets us defer its DISTINCT query.
+        setting = None
+        if len(active_axes) == 1 and previous is not None:
+            lo, hi = previous[active_axes[0]]
+            if lo == hi:
+                setting = lo
+        if setting is None:
             queries.update(distinct_queries)
-        results = _coordinate_batch(executor, queries)
-        count, xlo, xhi, ylo, yhi = results["bounds"][0]
-        previous = ((xlo, xhi), (ylo, yhi)) if count else None
 
+        # After two full intervals at the same setting, ask SQLite to test
+        # that exact value instead of tracking two more extrema per reading.
+        # Only a full ID span proves the restriction dropped nothing.
+        summary = None
+        results = {}
+        if repeated_setting and setting is not None:
+            axis = active_axes[0]
+            fixed, varying = (x, y)[axis], (y, x)[axis]
+            count, lo, hi = executor.query(
+                f'SELECT COUNT(*), MIN({varying}), MAX({varying}) FROM {table} '
+                f'WHERE {fixed}=? AND {where}', (setting, *bindings),
+            ).rows[0]
+            if count == stop - start:
+                summary = (count, setting, setting, lo, hi) if axis == 0 else (count, lo, hi, setting, setting)
+            else:
+                yield
+                executor.check_cancelled()
+        if summary is None:
+            results = _coordinate_batch(executor, queries)
+            summary = results["bounds"][0]
+        count, xlo, xhi, ylo, yhi = summary
         # One row per integer primary key is the maximum. If every ID
         # located a reading, every row exists and has a non-NULL signal.
+        dense = count == stop - start
+        extrema = ((xlo, xhi), (ylo, yhi))
+        repeated_setting = (setting is not None and not range_bindings and not expect_gaps
+                            and dense and extrema[active_axes[0]] == (setting, setting))
+        previous = extrema if count else None
         checks: dict[str | int, TrustedQuery] = {}
-        expect_gaps = count != stop - start
+        expect_gaps = not dense
         if expect_gaps and "counts" not in results:
             checks["counts"] = count_query
         # Binary64 represents every integer in [-2**53, 2**53]. Outside
@@ -203,7 +230,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                 f'SELECT 1 FROM {table} WHERE {where} AND ({coordinate_rounding_sql(x, y)}) LIMIT 1',
                 bindings,
             )
-        if defer and previous is not None:
+        if setting is not None and previous is not None:
             lo, hi = previous[active_axes[0]]
             if lo != hi:
                 checks.update(distinct_queries)
