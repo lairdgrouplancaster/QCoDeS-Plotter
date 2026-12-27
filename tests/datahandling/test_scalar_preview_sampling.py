@@ -95,8 +95,17 @@ def test_dense_noise_preview_covers_each_trace_without_artificial_gaps(
         service = TrustedLiveReadService(path)
         service.submit_bootstrap().wait()
         service.submit_basic_page(0, dataset.run_id).wait()
-        observation = service.submit_derived_source(dataset.run_id).wait()
-        assert observation.result_watermark == count * output_count
+        # Follow the coordinator through verification. Only the conclusive
+        # page supplies samples for rendering the noise envelope.
+        for _ in range(32):
+            observation = service.submit_derived_source(dataset.run_id).wait()
+            assert observation.result_watermark == count * output_count
+            if not observation.progressive_layout_pending:
+                break
+            assert 0 < observation.progressive_layout_cursor <= observation.result_watermark
+            assert not observation.sample_rows
+        else:
+            pytest.fail("Scalar preview verification did not finish")
         assert len(observation.sample_rows) <= TRUSTED_DERIVED_MAX_SAMPLE_ROWS
         assert observation.sample_rows[0][0] == 1
         assert observation.sample_rows[-1][0] == observation.result_watermark
