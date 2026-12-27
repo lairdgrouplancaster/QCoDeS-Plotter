@@ -295,6 +295,17 @@ class ResultLayoutQueries:
     def nd_state(self, run_id: int) -> _NDRunCounts | None:
         return self._nd_counts.get(run_id)
 
+    def pending_cursor(self, run_id: int) -> int:
+        """Return the verification cursor blocking images, or zero when ready."""
+        counts = self.nd_state(run_id)
+        if counts is not None and counts.after_row_id < counts.result_watermark:
+            return counts.after_row_id
+        independent = self.independent_state(run_id)
+        if independent is not None and independent.after_row_id < independent.result_watermark:
+            return independent.after_row_id
+        progress = self.pending_state(run_id)
+        return progress.after_row_id if progress is not None else 0
+
     def observe_run(
         self,
         run_id: int,

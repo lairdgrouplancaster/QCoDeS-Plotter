@@ -64,7 +64,8 @@ class Host:
     def can_refresh(self, path):
         return self.allowed
 
-    def refresh(self):
+    def refresh(self, *, automatic):
+        self.last_automatic = automatic
         self.refreshes += 1
 
     def reload(self, path):
@@ -155,6 +156,16 @@ def test_repeated_requests_schedule_only_one_refresh(refresh):
     assert len(refresh.scheduled) == 1
     refresh.scheduled.pop()()
     assert refresh.host.refreshes == 1
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_coalesced_tick_preserves_manual_priority(refresh, manual):
+    assert refresh.start()
+    for automatic in (True, not manual, True):
+        assert not refresh.controller.start("refresh.db", refresh.instance, automatic=automatic)
+    refresh.finish()
+    refresh.scheduled.pop()()
+    assert refresh.host.last_automatic is not manual
 
 
 @pytest.mark.parametrize("change", ["cancel", "replace", "shutdown"])

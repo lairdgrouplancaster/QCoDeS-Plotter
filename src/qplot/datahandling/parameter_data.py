@@ -28,25 +28,51 @@ from qplot.datahandling.numeric_samples import (
     numeric_isnan as numeric_isnan,
 )
 
+_NUMERIC_BATCH_SIZE = 1024
+_NUMERIC_DTYPE = np.dtype(np.float64)
+
 
 def _check_noop():
     pass
 
 
-def _large_integer_columns(records, specs, check_cancelled):
-    """Keep the usual float64 representation unless a column needs exact integers."""
-    numeric = [i for i, spec in enumerate(specs) if spec.type == "numeric"]
+def _numeric_batches(records, check_cancelled):
+    for start in range(0, len(records), _NUMERIC_BATCH_SIZE):
+        check_cancelled()
+        yield start, records[start:start + _NUMERIC_BATCH_SIZE]
+
+
+def _numeric_storage(records, specs, check_cancelled) -> tuple[set[str], bool]:
+    """Identify exact integer columns and trees safe to convert as scalar batches."""
     exact = set()
-    if not numeric:
-        return exact
-    for row, record in enumerate(records):
-        if row % 1024 == 0:
-            check_cancelled()
-        for index in numeric:
-            value = record[index]
-            if isinstance(value, int) and abs(value) >= 2**53:
-                exact.add(specs[index].name)
-    return exact
+    scalar = True
+    for index, spec in enumerate(specs):
+        if spec.type != "numeric":
+            scalar = False
+            continue
+        for _, batch in _numeric_batches(records, check_cancelled):
+            for record in batch:
+                value = record[index]
+                if isinstance(value, int):
+                    if abs(value) >= 2**53:
+                        exact.add(spec.name)
+                elif value is not None and not isinstance(value, float):
+                    # SQLite storage classes can differ from declared types.
+                    scalar = False
+    return exact, scalar and not exact
+
+
+def _numeric_columns(records, names, check_cancelled):
+    """Convert bounded slices directly into dense columns. SQL NULL becomes NaN."""
+    data = {}
+    for index, name in enumerate(names):
+        check_cancelled()
+        column = np.empty(len(records), dtype=_NUMERIC_DTYPE)
+        for start, batch in _numeric_batches(records, check_cancelled):
+            column[start:start + len(batch)] = [record[index] for record in batch]
+        data[name] = column
+    check_cancelled()
+    return data
 
 
 def _record_column(values, dtype, check_cancelled, *, preserve_integers=True):
@@ -103,7 +129,7 @@ def _project_record_expansion(record, specs, check_cancelled, exact_columns):
         if value is None:
             continue
         if spec.type == "numeric" and not (spec.name in exact_columns and isinstance(value, int)):
-            value = np.float64(value)
+            value = _NUMERIC_DTYPE.type(value)
         present.append((value, spec))
     array_shapes = [np.shape(value) for value, spec in present if spec.type == "array"]
     if not array_shapes:
@@ -185,7 +211,7 @@ def _cached_column_parts(column):
 
 def _check_materialization_budget(
     records, specs, rundescriber, output_param, existing_data, written_count,
-    max_decode_bytes, check_cancelled,
+    max_decode_bytes, check_cancelled, *, scalar_numeric,
 ):
     """Bound the expanded tree and its eventual incremental cache allocation."""
     if max_decode_bytes is None:
@@ -196,9 +222,13 @@ def _check_materialization_budget(
     projected_bytes = 0
     for index, spec in enumerate(specs):
         check_cancelled()
-        count, dtypes, text_bytes = _column_layout(
-            (record[index] for record in records), check_cancelled,
-        )
+        if scalar_numeric:
+            count, text_bytes = len(records), 0
+            dtypes = {_NUMERIC_DTYPE} if records else set()
+        else:
+            count, dtypes, text_bytes = _column_layout(
+                (record[index] for record in records), check_cancelled,
+            )
         previous = existing_data.get(spec.name)
         prior_count = 0
         if previous is not None and previous.size:
@@ -271,21 +301,26 @@ def get_parameter_data_for_one_paramtree(
     # Scalar text and one-element arrays can expand far beyond their stored
     # size. Check the complete projected tree before QCoDeS allocates any of
     # those broadcasts, including retained cache data and planned padding.
-    exact_columns = _large_integer_columns(records, specs, check_cancelled)
+    exact_columns, scalar_numeric = _numeric_storage(records, specs, check_cancelled)
     if max_decode_bytes is not None or exact_columns:
-        projected = []
-        for record in records:
-            check_cancelled()
-            projected.append(_project_record_expansion(record, specs, check_cancelled, exact_columns))
+        projected = records
+        if not scalar_numeric:
+            projected = []
+            for record in records:
+                check_cancelled()
+                projected.append(_project_record_expansion(record, specs, check_cancelled, exact_columns))
         _check_materialization_budget(
             projected, specs, rundescriber, output_param, existing_data, written_count,
-            max_decode_bytes, check_cancelled,
+            max_decode_bytes, check_cancelled, scalar_numeric=scalar_numeric,
         )
         if exact_columns:
             # QCoDeS expands scalars through float64. These views already
             # implement its broadcast rules without rounding integer cells.
             records = projected
         del projected
+
+    if scalar_numeric:
+        return _numeric_columns(records, names, check_cancelled), len(records)
 
     # Expand within each acquisition record, never across record boundaries.
     if not exact_columns:
@@ -297,7 +332,7 @@ def get_parameter_data_for_one_paramtree(
     for index, spec in enumerate(specs):
         check_cancelled()
         values = [record[index] for record in records]
-        dtype = np.float64 if spec.type == "numeric" and spec.name not in exact_columns else None
+        dtype = _NUMERIC_DTYPE if spec.type == "numeric" and spec.name not in exact_columns else None
         data[spec.name] = _record_column(
             values, dtype, check_cancelled, preserve_integers=preserve_integers,
         )

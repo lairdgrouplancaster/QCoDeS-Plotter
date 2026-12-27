@@ -45,7 +45,6 @@ def test_diagonal_scan_never_allocates_cartesian_grid(worker, shaped, operations
         return worker.processing.for_unshaped_2d(data, np.isfinite(coordinates), coordinates)
 
     with (
-        patch.object(processing_module, "data2matrix") as pivot,
         patch.object(processing_module, "unique_coordinate_grid") as exact_grid,
         patch.object(worker.processing, "_shaped_data_grid") as shaped_grid,
     ):
@@ -65,7 +64,6 @@ def test_diagonal_scan_never_allocates_cartesian_grid(worker, shaped, operations
             assert info["source_grid_cell_count"] == 4_000_000
             assert info["source_row_count"] == 2000
             assert info["grid_binned"]
-        pivot.assert_not_called()
         exact_grid.assert_not_called()
         shaped_grid.assert_not_called()
 
@@ -83,12 +81,14 @@ def test_cartesian_count_keeps_located_samples_and_excludes_unwritten_ones(worke
     if shaped:
         x, y, z, valid = (values.reshape(2, 5) for values in (x, y, z, valid))
 
-    with patch.object(processing_module, "data2matrix", wraps=processing_module.data2matrix) as pivot:
+    with patch.object(
+        processing_module, "unique_coordinate_grid", wraps=processing_module.unique_coordinate_grid,
+    ) as exact_grid:
         if shaped:
             axes, _params, grid = worker.processing.for_shaped_2d({"x": x, "y": y}, z, acquired=valid)
         else:
             axes, _params, grid = worker.processing.for_unshaped_2d({"x": x, "y": y}, valid, z)
-        pivot.assert_called_once()
+        exact_grid.assert_called_once()
 
     np.testing.assert_array_equal(axes["x"], [0, 1, 2])
     np.testing.assert_array_equal(axes["y"], [0, 1, 2])
@@ -118,11 +118,11 @@ def test_bounded_grid_averages_duplicate_samples_and_skips_missing_values(worker
     x = np.array([0, 0, 1, 2, 3, np.nan, 99], dtype=float)
     y = np.array([0, 0, 1, 2, 3, 99, np.nan], dtype=float)
     z = np.array([2, 4, 6, 8, 10, 100, 100], dtype=float)
-    with patch.object(processing_module, "data2matrix") as pivot:
+    with patch.object(processing_module, "unique_coordinate_grid") as exact_grid:
         _axes, _params, grid = worker.processing.for_unshaped_2d(
             {"x": x, "y": y}, np.isfinite(z), z,
         )
-        pivot.assert_not_called()
+        exact_grid.assert_not_called()
     np.testing.assert_array_equal(grid, [[4, np.nan], [np.nan, 9]])
     assert worker.heatmap_downsample_info["source_row_count"] == 5
 
@@ -166,7 +166,7 @@ def test_cancellation_during_cardinality_check_prevents_gridding(worker):
 
     with (
         patch.object(worker_module.np, "unique", side_effect=cancel_after_unique),
-        patch.object(processing_module, "data2matrix") as pivot,
+        patch.object(processing_module, "unique_coordinate_grid") as exact_grid,
         patch.object(worker.processing, "grid_heatmap") as bounded_grid,
     ):
         with pytest.raises(worker_module.PlotWorkCancelled):
@@ -174,7 +174,7 @@ def test_cancellation_during_cardinality_check_prevents_gridding(worker):
                 {"x": coordinates, "y": coordinates},
                 np.isfinite(coordinates), coordinates,
             )
-        pivot.assert_not_called()
+        exact_grid.assert_not_called()
         bounded_grid.assert_not_called()
 
 
@@ -204,9 +204,9 @@ def test_diagonal_qcodes_heatmap_is_bounded_on_initial_and_cached_load(tmp_path)
             finished, errors = [], []
             worker.emitter.finished.connect(finished.append)
             worker.emitter.errorOccurred.connect(errors.append)
-            with patch.object(processing_module, "data2matrix") as pivot:
+            with patch.object(processing_module, "unique_coordinate_grid") as exact_grid:
                 worker.run()
-                pivot.assert_not_called()
+                exact_grid.assert_not_called()
             if operations:
                 assert finished == [False]
                 assert len(errors) == 1

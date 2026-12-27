@@ -143,6 +143,22 @@ def _live_mixed_plot(tmp_path, monkeypatch, host_heatmap, source_heatmap, *, vis
         experiment.conn.close()
 
 
+def test_retained_plots_do_not_poll_a_retired_trusted_reader(tmp_path, monkeypatch):
+    with _live_mixed_plot(tmp_path, monkeypatch, False, False) as (window, plot, layer, _):
+        sources = (plot, layer.from_win)
+        window.spinBox.setValue(60)
+        reader = window.committed_reader
+        assert all(source.ds.service is reader and source.monitor.isActive() for source in sources)
+        reader.close(timeout=5)
+        attempts = []
+        monkeypatch.setattr(reader, "submit_plot_prefix", lambda *a, **kw: attempts.append(True))
+        for source in sources:
+            source.monitor.timeout.emit()
+        window.spinBox.setValue(61)
+        assert not attempts
+        assert not any(source.monitor.isActive() for source in sources)
+
+
 @pytest.mark.parametrize("stage", ["broker", "pool"])
 def test_trusted_submission_failure_waits_for_database_refresh(tmp_path, monkeypatch, stage):
     with _live_mixed_plot(tmp_path, monkeypatch, False, False) as (window, plot, layer, append):

@@ -140,7 +140,7 @@
     "foreign-private-access": 14
   },
   "src/qplot/windows/_database_refresh_ui.py": {
-    "foreign-private-access": 6
+    "foreign-private-access": 5
   },
   "src/qplot/windows/_dataset_statistics.py": {
     "cross-package-private-import": 1
@@ -188,7 +188,7 @@
   "src/qplot/windows/_plot2d_colorbar.py": {
     "foreign-private-access": 36,
     "self-dict-get": 17,
-    "self-getattr-default": 5
+    "self-getattr-default": 4
   },
   "src/qplot/windows/_plot2d_colorbar_dialog.py": {
     "foreign-private-access": 1,
@@ -475,7 +475,7 @@
   "tests/datahandling/test_trusted_work_coordinator.py": {
     "test-private-default-lookup": 2,
     "test-private-monkeypatch": 11,
-    "test-private-write": 30
+    "test-private-write": 27
   },
   "tests/desktop/test_desktop.py": {
     "test-private-monkeypatch": 7

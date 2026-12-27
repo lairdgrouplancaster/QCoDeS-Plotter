@@ -8,6 +8,7 @@ source transaction survives a page, a BLOB chunk, or time spent processing it.
 
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import Any, cast
 
@@ -26,6 +27,7 @@ BLOB_CHUNK_BYTES = 256 * 1024
 INLINE_COMPLEX_BYTES = 256
 RECORD_PROGRESS_UNITS = 1_000_000
 MAX_PARAMETERS = 256
+PLOT_CELL_BYTES = 128
 
 
 class PlotMetadataUnavailableError(TrustedLiveQueryError):
@@ -158,6 +160,76 @@ def _page_projection(names, specs):
     return ", ".join(columns), page_size
 
 
+def _numeric_projection(names, specs) -> str | None:
+    """Transfer only scalar cells, without a redundant BLOB length per field.
+
+    Numeric affinity permits text and BLOBs. An empty BLOB cannot be confused
+    with a number or NULL, so it can request the general projection without
+    materialising an unexpected payload in the helper.
+    """
+    if not all(spec.type == "numeric" for spec in specs):
+        return None
+    return ", ".join(
+        f"CASE WHEN typeof({name}) IN ('blob','text') THEN X'' ELSE {name} END AS v{index}"
+        for index, name in enumerate(names)
+    )
+
+
+def _write_general_page(target, prefix, executor, dataset, specs, rows):
+    """Write mixed storage, yielding between BLOB chunks as in the source reader."""
+    table = identifier(dataset.table_name)
+    watermark = prefix.watermark
+    for row in rows:
+        executor.check_cancelled()
+        row_id = row[0]
+        expressions = ["?"]
+        bindings = [row_id]
+        for index in range(len(specs)):
+            value, size = row[1 + 2 * index:3 + 2 * index]
+            expressions.append("?" if size is None else "zeroblob(?)")
+            bindings.append(value if size is None else size)
+            prefix.decode_bytes += PLOT_CELL_BYTES + (size or 0)
+            if isinstance(value, bytes):
+                prefix.decode_bytes += len(value)
+            elif isinstance(value, str):
+                prefix.decode_bytes += 4 * len(value)
+        target.execute(
+            f"INSERT INTO {table} VALUES ({','.join(expressions)})", bindings,
+        )
+        record_bytes = sum(row[2 + 2 * index] or 0 for index in range(len(specs)))
+        copied_bytes = 0
+
+        for index in range(len(specs)):
+            size = row[2 + 2 * index]
+            if size is None:
+                continue
+            with target.blobopen(dataset.table_name, specs[index].name, row_id) as blob:
+                array_phase = f"Reading array {specs[index].name} (record {prefix.row_count + 1:,})"
+                _report_array_progress(
+                    executor, array_phase, row_id, watermark, copied_bytes, record_bytes,
+                )
+                for offset in range(0, size, BLOB_CHUNK_BYTES):
+                    chunk = executor.query(
+                        "SELECT qplot_read_blob(?, ?, ?, ?, ?)",
+                        (dataset.table_name, specs[index].name, row_id,
+                         offset, min(BLOB_CHUNK_BYTES, size - offset)),
+                    ).rows
+                    if len(chunk) != 1 or len(chunk[0][0]) != min(BLOB_CHUNK_BYTES, size - offset):
+                        raise TrustedLiveQueryError("A captured array record changed.")
+                    blob.write(chunk[0][0])
+                    copied_bytes += len(chunk[0][0])
+                    _report_array_progress(
+                        executor, array_phase, row_id, watermark, copied_bytes, record_bytes,
+                    )
+                    yield
+        prefix.row_count += 1
+
+
+def plot_cache_key(dataset: TrustedPlotDataset, heatmap_plan=None) -> tuple:
+    """Identify a possible hit. The source transaction decides whether it is valid."""
+    return dataset.run_id, dataset.guid, dataset.table_name, dataset.description_json, heatmap_plan
+
+
 def plot_prefix(executor, dataset, heatmap_plan=None):
     """Capture a run in resumable steps, returning its immutable private spool.
 
@@ -178,10 +250,15 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
         raise TrustedLiveQueryError("The plot run identity changed.")
     completed = bool(metadata.rows[0][3])
     watermark = extent.rows[0][0] or 0
-    cache_key = (dataset.run_id, dataset.guid, dataset.description_json, heatmap_plan)
+    cache_key = plot_cache_key(dataset, heatmap_plan)
     retained = dataset.service._plot_prefix_cache.get(cache_key)
-    if completed and retained is not None and retained.watermark == watermark:
-        return retained
+    if retained is not None:
+        if completed and retained.watermark == watermark:
+            return retained
+        # A preview can admit the first step of a potential cache hit.
+        # On a stale entry give control back before any capture work.
+        yield
+        executor.check_cancelled()
     specs = dataset.get_parameters()
     names = [identifier(spec.name) for spec in specs]
     if any(spec.type not in {"numeric", "array", "complex", "text"} for spec in specs):
@@ -224,7 +301,7 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
     # This is a newly created, private database. It contains no source metadata
     # besides the completion observation needed by the existing cache loader.
     try:
-        with sqlite3.connect(prefix.path) as target:
+        with closing(sqlite3.connect(prefix.path)) as target, target:
             def interrupted():
                 try:
                     executor.check_cancelled()
@@ -233,66 +310,45 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
                     return 1
             target.set_progress_handler(interrupted, 1000)
             target.execute("PRAGMA cache_size=-2048")
+            # Start with an empty private file, including schema creation in
+            # the transaction. Numeric pages can spill to disk through the
+            # bounded cache and commit together after the final identity read.
+            # Each source query still ends its own transaction before yielding.
+            target.execute("BEGIN")
             target.execute("CREATE TABLE runs(run_id INTEGER PRIMARY KEY, is_completed INTEGER)")
             target.execute("INSERT INTO runs VALUES (?, ?)", (dataset.run_id, completed))
             columns = ", ".join(f"{name} {spec.type}" for name, spec in zip(names, specs, strict=True))
             target.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, {columns})")
             values_sql, page_size = _page_projection(names, specs)
+            numeric_sql = _numeric_projection(names, specs)
+            insert = f"INSERT INTO {table} VALUES ({','.join(['?'] * (len(names) + 1))})"
             last_id = 0
             while last_id < watermark:
                 rows = executor.query(
-                    f"SELECT id, {values_sql} FROM {table} "
+                    f"SELECT id, {numeric_sql or values_sql} FROM {table} "
                     "WHERE id>? AND id<=? ORDER BY id LIMIT ?",
                     (last_id, watermark, page_size),
                 ).rows
                 if not rows:
                     break
-                for row in rows:
+                if numeric_sql is not None:
                     executor.check_cancelled()
-                    row_id = row[0]
-                    expressions = ["?"]
-                    bindings = [row_id]
-                    for index in range(len(names)):
-                        value, size = row[1 + 2 * index:3 + 2 * index]
-                        expressions.append("?" if size is None else "zeroblob(?)")
-                        bindings.append(value if size is None else size)
-                        prefix.decode_bytes += 128 + (size or 0)
-                        if isinstance(value, bytes):
-                            prefix.decode_bytes += len(value)
-                        elif isinstance(value, str):
-                            prefix.decode_bytes += 4 * len(value)
-                    target.execute(
-                        f"INSERT INTO {table} VALUES ({','.join(expressions)})", bindings,
-                    )
-                    record_bytes = sum(row[2 + 2 * index] or 0 for index in range(len(names)))
-                    copied_bytes = 0
-
-                    for index in range(len(names)):
-                        size = row[2 + 2 * index]
-                        if size is None:
-                            continue
-                        with target.blobopen(dataset.table_name, specs[index].name, row_id) as blob:
-                            array_phase = f"Reading array {specs[index].name} (record {prefix.row_count + 1:,})"
-                            _report_array_progress(
-                                executor, array_phase, row_id, watermark, copied_bytes, record_bytes,
-                            )
-                            for offset in range(0, size, BLOB_CHUNK_BYTES):
-                                chunk = executor.query(
-                                    "SELECT qplot_read_blob(?, ?, ?, ?, ?)",
-                                    (dataset.table_name, specs[index].name, row_id,
-                                     offset, min(BLOB_CHUNK_BYTES, size - offset)),
-                                ).rows
-                                if len(chunk) != 1 or len(chunk[0][0]) != min(BLOB_CHUNK_BYTES, size - offset):
-                                    raise TrustedLiveQueryError("A captured array record changed.")
-                                blob.write(chunk[0][0])
-                                copied_bytes += len(chunk[0][0])
-                                _report_array_progress(
-                                    executor, array_phase, row_id, watermark, copied_bytes, record_bytes,
-                                )
-                                yield
-                    prefix.row_count += 1
+                    if any(b"" in row for row in rows):
+                        # No row from this page has been staged. Retry from
+                        # the same ID once and keep the general projection.
+                        numeric_sql = None
+                        yield
+                        continue
+                    target.executemany(insert, rows)
+                    executor.check_cancelled()
+                    prefix.decode_bytes += len(rows) * len(names) * PLOT_CELL_BYTES
+                    prefix.row_count += len(rows)
+                else:
+                    yield from _write_general_page(target, prefix, executor, dataset, specs, rows)
+                    # General pages may carry large BLOBs. Keep their flushes
+                    # separate to bound the work deferred to finalisation.
+                    target.commit()
                 last_id = rows[-1][0]
-                target.commit()
                 executor.report_progress("Reading plot data", last_id, watermark)
                 if last_id < watermark:
                     yield
@@ -303,16 +359,20 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
             ).rows
             if final != (expected,):
                 raise TrustedLiveQueryError("The plot run identity changed during capture.")
-        # Context managers commit but do not close sqlite3 connections.
-        target.close()
+            executor.check_cancelled()
         prefix.disk_bytes = prefix.path.stat().st_size
+        executor.check_cancelled()
         if completed and prefix.disk_bytes <= 512 * 1024 * 1024:
             _cache_prefix(dataset.service, cache_key, prefix)
         return prefix
-    except BaseException:
-        if "target" in locals():
-            target.close()
+    except BaseException as error:
         prefix.directory.cleanup()
+        # The private SQLite progress handler reports cancellation as a
+        # generic interrupt. Restore the broker's operation-local exception
+        # so a cancelled write cannot retire a healthy source reader.
+        if (isinstance(error, sqlite3.OperationalError)
+                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT):
+            executor.check_cancelled()
         raise
 
 

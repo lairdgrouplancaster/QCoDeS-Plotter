@@ -18,6 +18,7 @@ from qplot.datahandling.file_identity import DatabaseInstance, database_instance
 from qplot.datahandling.trusted_live_service import TrustedDerivedReadService
 from qplot.datahandling.trusted_presentation import build_selected_run_presentation
 from qplot.datahandling.trusted_query_types import (
+    TrustedDerivedSourceObservation,
     TrustedParameterView,
     TrustedRunRecord,
     TrustedSelectedRunDetail,
@@ -552,6 +553,78 @@ def _shutdown_real_bridge(window: _Window, bridge: TrustedDerivedQtBridge) -> No
     _process_until(lambda: not bridge.background_active())
     window.hide()
     window.deleteLater()
+
+
+def test_snapshot_browsing_survives_only_cursor_progress(monkeypatch, tmp_path) -> None:
+    """The visible Snapshot must still accept Load more while proof pages advance."""
+    monkeypatch.setattr(bridge_module, "TrustedWorkCoordinator", _RealTrustedWorkCoordinator)
+    path = tmp_path / "progressive-source"
+    path.write_bytes(b"synthetic")
+    instance = database_instance(path)
+    detail = replace(
+        _rich_selected_detail(1, "guid-1"),
+        snapshot=normalize_trusted_snapshot(json.dumps({f"key{i}": i for i in range(500)})),
+    )
+    gates = [threading.Event() for _ in range(4)]
+
+    class ProgressiveService(_SelectedService):
+        page = 0
+
+        def submit_derived_source(self, run_id: int, *, deadline=None):
+            self.page += 1
+            page = self.page
+            assert gates[page - 1].wait(5)
+            observation = TrustedDerivedSourceObservation(
+                1, instance, run_id, "guid-1", self.source_revision_namespace.nonce,
+                1, 1, "results", ("id", "x", "signal"), b"schema",
+                20_000 if page < 3 else 21_000, detail.parameters, ("signal",),
+                (21_000,), ("id", "x", "signal"), (),
+                progressive_layout_pending=page < 4,
+                progressive_layout_cursor=4096 * page if page < 4 else 0,
+            )
+            return SimpleNamespace(done=True, wait=lambda timeout: observation)
+
+    class BrowsingInfo(_TrackingSnapshotInfoBox):
+        rejections = 0
+
+        def reject_snapshot_request(self, request):
+            self.rejections += 1
+            return super().reject_snapshot_request(request)
+
+    service = ProgressiveService(instance, {1: detail})
+    runs = {1: detail.run.as_dict()}
+    window = _Window(instance, service, runs)
+    seed_run_selection(window, guid="guid-1")
+    info = BrowsingInfo(window)
+    window.infoBox = info
+    window.layout().addWidget(info)
+    bridge = TrustedDerivedQtBridge(window)
+    try:
+        bridge.bind_database(instance, runs, service)
+        gates[0].set()
+        _process_until(lambda: service.page == 2)
+        tree = info.snapshot
+        first = tree.topLevelItemCount()
+        more = tree.topLevelItem(first - 1)
+        assert more.text(0) == TRUSTED_SNAPSHOT_LOAD_MORE_TEXT
+        gates[1].set()
+        _process_until(lambda: service.page == 3)
+        tree.itemActivated.emit(more, 0)
+        _process_until(lambda: info.rejections or tree.topLevelItemCount() > first)
+        assert tree.topLevelItemCount() > first
+        assert len(service.selected_submissions) == 1
+        # A new result watermark is a real revision even if still inconclusive.
+        gates[2].set()
+        _process_until(lambda: service.page == 4)
+        previous = tree.topLevelItemCount()
+        tree.itemActivated.emit(tree.topLevelItem(previous - 1), 0)
+        _process_until(lambda: info.rejections or tree.topLevelItemCount() != previous)
+        assert info.rejections == 1
+        assert tree.topLevelItemCount() == previous
+    finally:
+        for gate in gates:
+            gate.set()
+        _shutdown_real_bridge(window, bridge)
 
 
 def _install_snapshot_session(

@@ -78,6 +78,8 @@ from qplot.datahandling.trusted_live_service import (
     TrustedReadPriority,
     TrustedReadRequest,
     TrustedReadRequestCancelledError,
+    TrustedReadServiceClosedError,
+    TrustedReadSessionFailedError,
 )
 from qplot.datahandling.trusted_presentation import (
     bounded_presentation_error,
@@ -751,7 +753,12 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
                 error = err
         new_runs = _bounded_runs_publication(new_runs)
         statuses = _bounded_runs_publication(statuses)
-        error = _bounded_worker_error(error)
+        if isinstance(error, (TrustedReadServiceClosedError, TrustedReadSessionFailedError)):
+            # Preserve a secondary failure's classification across Qt without
+            # sending the original exception, traceback or chain.
+            error = TrustedReadSessionFailedError(bounded_presentation_error(error))
+        else:
+            error = _bounded_worker_error(error)
         with self._publication_lock:
             if self._cancelled.is_set():
                 return

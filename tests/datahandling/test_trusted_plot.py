@@ -1,15 +1,21 @@
 import sqlite3
 import threading
 import time
+from contextlib import closing
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import qplot.tools.worker as worker_module
+from qplot.datahandling import trusted_plot
+from qplot.datahandling.trusted_live import TrustedLiveQueryError, TrustedQueryResult
 from qplot.datahandling.trusted_live_service import (
     TrustedLiveReadService,
     TrustedReadRequestCancelledError,
+    TrustedReadRequestDeadlineError,
 )
+from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
 from tests.support.datahandling.trusted_plot import (
     make_run as make_run,
 )
@@ -22,6 +28,284 @@ from tests.support.datahandling.trusted_plot import (
 from tests.support.datahandling.trusted_plot import (
     work as work,
 )
+
+
+@pytest.mark.parametrize("unexpected", [None, "label", b"", b"abc" * 100_000],
+                         ids=["null", "text", "empty-blob", "chunked-blob"])
+def test_numeric_prefix_transfers_one_cell_per_value_and_preserves_storage(
+    tmp_path, monkeypatch, unexpected,
+):
+    path = tmp_path / "numeric.db"
+    _, guid, table = make_run(path)
+    # Give a later page a different storage class without changing its declaration.
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute(
+            f'INSERT INTO "{table}" (id,x,y,z) VALUES (20,?,?,?)',
+            (2**60 + 1, unexpected, 0.25),
+        )
+        writer.commit()
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_plot, "PAGE_ROWS", 4)
+    pages = []
+    wait = TrustedLiveReaderSupervisor.wait
+
+    def observe(supervisor, job, **kwargs):
+        result = wait(supervisor, job, **kwargs)
+        if isinstance(result, TrustedQueryResult) and result.columns[:1] == ("id",):
+            pages.append((len(result.rows), len(result.columns)))
+        return result
+
+    monkeypatch.setattr(TrustedLiveReaderSupervisor, "wait", observe)
+    service = TrustedLiveReadService(path)
+    try:
+        dataset = service.submit_plot_dataset(guid).wait()
+        prefix = service.submit_plot_prefix(dataset).wait()
+        assert (prefix.row_count, prefix.watermark) == (13, 20)
+        with closing(prefix.connect()) as connection:
+            rows = connection.execute(f'SELECT id,x,y,z FROM "{table}" ORDER BY id').fetchall()
+        assert rows == [
+            *((4*x + y + 1, x, y, 10*x + y) for x in range(3) for y in range(4)),
+            (20, 2**60 + 1, unexpected, 0.25),
+        ]
+        extra = 4 * len(unexpected) if isinstance(unexpected, str) else len(unexpected or b"")
+        assert prefix.decode_bytes == 13 * 3 * 128 + extra
+        assert pages[:3] == [(4, 4)] * 3
+        assert pages[3:] == ([(1, 4)] if unexpected is None else [(1, 4), (1, 7)])
+    finally:
+        service.close()
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("outcome", ["numeric", "array", "invalid", "cancel"])
+def test_private_commit_boundaries_and_publication(tmp_path, monkeypatch, outcome):
+    path = tmp_path / "capture.db"
+    _, guid, table = make_run(path, arrays=outcome == "array")
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_plot, "PAGE_ROWS", 1)
+    events, spools = [], []
+    closed, resume = threading.Event(), threading.Event()
+    wait = TrustedLiveReaderSupervisor.wait
+
+    def observe(supervisor, job, **kwargs):
+        result = wait(supervisor, job, **kwargs)
+        if isinstance(result, TrustedQueryResult):
+            if result.columns[:1] == ("id",):
+                events.append("page")
+            elif result.columns == ("guid", "result_table_name", "run_description"):
+                events.append("validate")
+                if outcome == "invalid":
+                    return TrustedQueryResult(result.columns, ())
+        return result
+
+    class Spool(sqlite3.Connection):
+        def close(self):
+            super().close()
+            if outcome == "cancel" and not closed.is_set():
+                closed.set()
+                assert resume.wait(10)
+
+    def trace(sql):
+        if sql in ("COMMIT", "ROLLBACK"):
+            events.append(sql)
+
+    def open_spool(target):
+        assert target.name == "results.db" and not target.exists()
+        spools.append(target)
+        connection = sqlite3.connect(target, factory=Spool)
+        connection.set_trace_callback(trace)
+        return connection
+
+    with closing(TrustedLiveReadService(path)) as service:
+        dataset = service.submit_plot_dataset(guid).wait()
+        with monkeypatch.context() as patches:
+            patches.setattr(TrustedLiveReaderSupervisor, "wait", observe)
+            patches.setattr(trusted_plot, "sqlite3", SimpleNamespace(
+                connect=open_spool, OperationalError=sqlite3.OperationalError,
+                SQLITE_INTERRUPT=sqlite3.SQLITE_INTERRUPT,
+            ))
+            request = service.submit_plot_prefix(dataset)
+            if outcome == "invalid":
+                with pytest.raises(TrustedLiveQueryError, match="identity changed"):
+                    request.wait(10)
+                assert events == ["page"] * 12 + ["validate", "ROLLBACK"]
+                assert not spools[0].parent.exists()
+            elif outcome == "cancel":
+                try:
+                    assert closed.wait(10)
+                    assert request.cancel()
+                finally:
+                    resume.set()
+                with pytest.raises(TrustedReadRequestCancelledError):
+                    request.wait(10)
+                # Cancellation during finalisation cannot leave a cached prefix.
+                retry = service.submit_plot_prefix(dataset).wait(10)
+                assert retry.row_count == 12 and len(spools) == 2
+                assert not spools[0].parent.exists()
+            else:
+                prefix = request.wait(10)
+                if outcome == "array":
+                    assert events == ["page", "COMMIT"] * 3 + ["validate"]
+                else:
+                    assert events == ["page"] * 12 + ["validate", "COMMIT"]
+        if outcome == "numeric":
+            with closing(prefix.connect()) as conn:
+                assert conn.execute(f'SELECT x,y,z FROM "{table}" ORDER BY id').fetchall() == [
+                    (x, y, 10 * x + y) for x in range(3) for y in range(4)
+                ]
+    assert protected_state(path) == before
+
+
+def test_prefix_cache_distinguishes_tables_with_the_same_watermark(tmp_path):
+    path = tmp_path / "table.db"
+    run_id, guid, table = make_run(path)
+    with closing(sqlite3.connect(path)) as writer, closing(TrustedLiveReadService(path)) as service:
+        dataset = service.submit_plot_dataset(guid).wait()
+        first = service.submit_plot_prefix(dataset).wait()
+        writer.execute(f'CREATE TABLE replacement AS SELECT id, x, y, z + 1 AS z FROM "{table}"')
+        writer.execute("UPDATE runs SET result_table_name='replacement' WHERE run_id=?", (run_id,))
+        writer.commit()
+        before = protected_state(path)
+        with pytest.raises(TrustedLiveQueryError, match="identity changed"):
+            service.submit_plot_prefix(dataset).wait()
+        current = service.submit_plot_dataset(guid).wait()
+        second = service.submit_plot_prefix(current).wait()
+        assert first.watermark == second.watermark and second is not first
+        with closing(second.connect()) as connection:
+            assert connection.execute("SELECT z FROM replacement WHERE id=1").fetchone() == (1,)
+        assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("change", ["same", "append", "identity", pytest.param("expire", marks=pytest.mark.timing)])
+def test_preview_allows_prefix_validation_but_no_data_pages(tmp_path, monkeypatch, change):
+    from qplot.datahandling import trusted_live_service
+
+    path = tmp_path / "refresh.db"
+    run_id, guid, table = make_run(path)
+    ready, resume = threading.Event(), threading.Event()
+    finish = threading.Event()
+    events = []
+
+    class Preview:
+        def __init__(self, executor, path):
+            self.bind_executor(executor)
+
+        def bind_executor(self, executor):
+            self.executor = executor
+
+        def derived_source_observation(self, run_id, **kwargs):
+            self.executor.query("SELECT 1")
+            ready.set()
+            assert resume.wait(10)
+            self.executor.query("SELECT 2")
+            if change == "expire":
+                assert finish.wait(10)
+            self.executor.query("SELECT 3")
+            events.append("preview")
+            return run_id
+
+    wait = TrustedLiveReaderSupervisor.wait
+
+    def observe(supervisor, job, **kwargs):
+        result = wait(supervisor, job, **kwargs)
+        if isinstance(result, tuple) and result[0].columns[:1] == ("guid",):
+            events.append("validate")
+            if change == "expire":
+                # Make the control thread inspect the queue while validation
+                # is active, before the stale capture regains a queued deadline.
+                other = service.submit_cheap_run(run_id, deadline=time.monotonic() - 1)
+                with pytest.raises(TrustedReadRequestDeadlineError):
+                    other.wait(1)
+        if isinstance(result, TrustedQueryResult) and result.columns[:1] == ("id",):
+            events.append("page")
+        return result
+
+    monkeypatch.setattr(trusted_live_service, "TrustedMetadataQueryAdapter", Preview)
+    with closing(sqlite3.connect(path)) as writer, closing(TrustedLiveReadService(path)) as service:
+        dataset = service.submit_plot_dataset(guid).wait()
+        prefix = service.submit_plot_prefix(dataset).wait()
+        if change in ("append", "expire"):
+            writer.execute(f'INSERT INTO "{table}" (x,y,z) VALUES (4,0,40)')
+        elif change == "identity":
+            writer.execute("UPDATE runs SET guid='replacement' WHERE run_id=?", (run_id,))
+        writer.commit()
+        before = protected_state(path)
+        monkeypatch.setattr(TrustedLiveReaderSupervisor, "wait", observe)
+        preview = service.submit_derived_source(run_id)
+        try:
+            assert ready.wait(10)
+            deadline = time.monotonic() + 0.5 if change == "expire" else None
+            refresh = service.submit_plot_prefix(dataset, deadline=deadline)
+            if change == "same":
+                # A distinct deadline prevents coalescing. The second check
+                # must wait, even though the preview has another transaction.
+                second = service.submit_plot_prefix(dataset, deadline=time.monotonic() + 20)
+        finally:
+            resume.set()
+        if change == "expire":
+            try:
+                with pytest.raises(TrustedReadRequestDeadlineError):
+                    refresh.wait(3)
+                assert not preview.done
+            finally:
+                finish.set()
+        assert preview.wait(10) == run_id
+        if change == "identity":
+            with pytest.raises(TrustedLiveQueryError, match="identity changed"):
+                refresh.wait(10)
+        elif change == "append":
+            assert refresh.wait(10).row_count == prefix.row_count + 1
+        elif change == "same":
+            assert refresh.wait(10) is prefix
+            assert second.wait(10) is prefix
+        tail = {"same": ["validate"], "append": ["page"], "identity": [], "expire": []}
+        assert events == ["validate", "preview", *tail[change]]
+        assert protected_state(path) == before
+
+
+def test_cancel_during_private_batch_keeps_the_reader_available(tmp_path, monkeypatch):
+    path = tmp_path / "cancel.db"
+    _, guid, table = make_run(path)
+    with closing(sqlite3.connect(path)) as writer:
+        writer.executemany(f'INSERT INTO "{table}" (x,y,z) VALUES (?,?,?)',
+                           ((4, y, y) for y in range(1024)))
+        writer.commit()
+    before = protected_state(path)
+    writing, resume = threading.Event(), threading.Event()
+    interrupted = []
+
+    class Spool(sqlite3.Connection):
+        def executemany(self, sql, rows):
+            writing.set()
+            assert resume.wait(10)
+            try:
+                return super().executemany(sql, rows)
+            except sqlite3.OperationalError as error:
+                interrupted.append(error.sqlite_errorcode)
+                raise
+
+    def open_spool(target):
+        assert target.name == "results.db" and not target.exists()
+        return sqlite3.connect(target, factory=Spool)
+
+    service = TrustedLiveReadService(path)
+    try:
+        dataset = service.submit_plot_dataset(guid).wait()
+        monkeypatch.setattr(trusted_plot, "sqlite3", SimpleNamespace(
+            connect=open_spool, OperationalError=sqlite3.OperationalError,
+            SQLITE_INTERRUPT=sqlite3.SQLITE_INTERRUPT,
+        ))
+        request = service.submit_plot_prefix(dataset)
+        assert writing.wait(10)
+        assert request.cancel()
+        resume.set()
+        with pytest.raises(TrustedReadRequestCancelledError):
+            request.wait()
+        assert service.submit_plot_dataset(guid).wait().guid == guid
+        assert interrupted == [sqlite3.SQLITE_INTERRUPT]
+    finally:
+        resume.set()
+        service.close()
+    assert protected_state(path) == before
 
 
 @pytest.mark.parametrize("description", [None, "{}", "empty"])

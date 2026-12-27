@@ -2959,7 +2959,6 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         _current_refresh_interval = main_window.MainWindow._current_refresh_interval
         _apply_refresh_interval = main_window.MainWindow._apply_refresh_interval
         _update_automatic_refresh_timer = main_window.MainWindow._update_automatic_refresh_timer
-        _stop_automatic_refresh_timer = main_window.MainWindow._stop_automatic_refresh_timer
         _update_refresh_state_label = main_window.MainWindow._update_refresh_state_label
         _committed_refresh_database_instance = main_window.MainWindow._committed_refresh_database_instance
         _automatic_refresh_should_run = main_window.MainWindow._automatic_refresh_should_run
@@ -3009,7 +3008,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             self.detail_loads = []
             self.invalidated = []
 
-        def _stop_automatic_refresh_timer(self):
+        def pause_automatic_refresh(self):
             self.monitor.stop()
 
         def _invalidate_database_runtime_state(self, source):

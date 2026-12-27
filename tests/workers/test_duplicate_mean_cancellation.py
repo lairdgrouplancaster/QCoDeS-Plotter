@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import qplot.tools.general as general
+import qplot.tools.heatmap_gridding as gridding
 from tests.support.workers.worker_array_heatmaps import heatmap_dataset, make_worker
 
 
@@ -20,7 +21,7 @@ def test_duplicate_mean_cancellation_bounds_consumed_samples(monkeypatch, kind):
         values[1] = Decimal("0.125")
     original = values.copy()
     consumed = 0
-    original_fraction = general.sample_fraction
+    original_fraction = gridding.sample_fraction
 
     def convert(value):
         nonlocal consumed
@@ -31,7 +32,7 @@ def test_duplicate_mean_cancellation_bounds_consumed_samples(monkeypatch, kind):
         if consumed >= 1024:
             raise InterruptedError("cancelled")
 
-    monkeypatch.setattr(general, "sample_fraction", convert)
+    monkeypatch.setattr(gridding, "sample_fraction", convert)
     with pytest.raises(InterruptedError, match="cancelled"):
         general.data2matrix(np.zeros(values.size), np.zeros(values.size), values,
                             check_cancelled=cancel)
@@ -70,7 +71,7 @@ def test_real_worker_duplicate_mean_cancel_does_not_publish(tmp_path, monkeypatc
                          records=[(0, np.zeros(values.size), values)]) as dataset:
         worker = make_worker(dataset)
         consumed = 0
-        original_fraction = general.sample_fraction
+        original_fraction = gridding.sample_fraction
 
         def convert(value):
             nonlocal consumed
@@ -79,7 +80,7 @@ def test_real_worker_duplicate_mean_cancel_does_not_publish(tmp_path, monkeypatc
                 worker.cancel()
             return original_fraction(value)
 
-        monkeypatch.setattr(general, "sample_fraction", convert)
+        monkeypatch.setattr(gridding, "sample_fraction", convert)
         finished, errors = [], []
         worker.emitter.finished.connect(finished.append)
         worker.emitter.errorOccurred.connect(errors.append)

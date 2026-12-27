@@ -26,7 +26,6 @@ from qplot.datahandling.numeric_samples import (
     integer_preserving_dtype,
     numeric_isfinite,
 )
-from qplot.tools.general import data2matrix
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
     MAX_AGGREGATED_HEATMAP_CELLS,
@@ -1402,27 +1401,12 @@ class PlotProcessor:
                 (x_data, y_data, z_data), (unique_x, unique_y), groups, axis_param,
             )
 
-        if np.iscomplexobj(z_data):
-            grid = unique_coordinate_grid(
-                x_data, y_data, z_data, unique=(unique_x, unique_y), **self._gridding_options(),
-            )
-            return {"x": grid.x, "y": grid.y}, axis_param, grid.values
-
-        dataGrid = data2matrix(
-            y_data,
-            x_data,
-            z_data,
-            check_cancelled=self._check_cancelled,
+        grid = unique_coordinate_grid(
+            x_data, y_data, z_data, unique=(unique_x, unique_y),
+            full_resolution=True, **self._gridding_options(),
         )
         self._check_cancelled()
-
-        # remove duplicates
-        axis_data["y"] = dataGrid.index.to_numpy(float)
-        axis_data["x"] = dataGrid.columns.to_numpy(float)
-
-        dataGrid = dataGrid.to_numpy()
-
-        return axis_data, axis_param, dataGrid
+        return {"x": grid.x, "y": grid.y}, axis_param, grid.values
 
     def _planned_binned_grid(self, arrays, unique, groups, axis_param):
         """Give each planned setpoint group one cell; other axes stay exact."""

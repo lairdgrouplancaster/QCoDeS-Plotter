@@ -30,14 +30,17 @@ def _observe(path, points):
         _load_basic_runs(adapter)
         namespace = TrustedSourceRevisionNamespace(b"banded-grid")
         for _ in range(32):
+            start = len(executor.queries)
             observation = adapter.derived_source_observation(
                 run, database_instance=database_instance(path), namespace=namespace,
             )
+            reads = executor.queries[start:]
+            assert any("AS result_watermark" in query.sql for query in reads)
             if not observation.progressive_layout_pending:
+                assert observation.sample_rows
                 break
-            progress = adapter._layouts.pending_state(run)
-            if progress.observation.proof_2d.band_size:
-                assert not observation.sample_rows
+            assert not observation.sample_rows
+            assert not any("WITH extent(last_id)" in query.sql for query in reads)
         else:
             pytest.fail("Banded verification did not finish")
         for query in executor.queries:

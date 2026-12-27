@@ -24,6 +24,7 @@ from ._config_persistence import (
     persist_config_value,
     set_widget_value_without_signals,
 )
+from ._database_refresh_ui import refresh_reader
 from ._help import show_quick_start
 from ._refresh_interval import (
     DEFAULT_REFRESH_RATE_KEY,
@@ -640,14 +641,15 @@ class RunControlsMixin(_RunControlsBase):
         """Whether the main refresh timer is presently allowed to run."""
         if interval <= 0 or self._committed_refresh_database_instance() is None:
             return False
-        return not self._automatic_refresh_shutdown and self.run_action_allowed(notify=False)
+        return (not self._automatic_refresh_shutdown and self.run_action_allowed(notify=False)
+                and refresh_reader(self)[1] is None)
 
     def shutdown_automatic_refresh(self) -> None:
         """Prevent queued timeouts or database teardown from restarting the timer."""
         self._automatic_refresh_shutdown = True
-        self._stop_automatic_refresh_timer()
+        self.pause_automatic_refresh()
 
-    def _stop_automatic_refresh_timer(self):
+    def pause_automatic_refresh(self) -> None:
         """Stop the timer and invalidate timeout events already queued."""
         self._automatic_refresh_load_generation = None
         self._automatic_refresh_instance = None
@@ -667,6 +669,9 @@ class RunControlsMixin(_RunControlsBase):
         elif self._current_refresh_interval() <= 0:
             state = "off"
             explanation = "Automatic refresh is disabled. Use Refresh to check manually."
+        elif issue := refresh_reader(self)[1]:
+            state = "paused"
+            explanation = issue
         else:
             state = "paused"
             explanation = (
@@ -685,7 +690,7 @@ class RunControlsMixin(_RunControlsBase):
         except (TypeError, ValueError):
             interval = 0.0
 
-        self._stop_automatic_refresh_timer()
+        self.pause_automatic_refresh()
         if not self._automatic_refresh_should_run(interval):
             return False
 
@@ -709,7 +714,7 @@ class RunControlsMixin(_RunControlsBase):
                 or self._automatic_refresh_load_generation
                 != self.database_load_generation
                 ):
-            self._stop_automatic_refresh_timer()
+            self.pause_automatic_refresh()
             return
 
         # A file can disappear or be atomically replaced between timer ticks.
@@ -724,7 +729,7 @@ class RunControlsMixin(_RunControlsBase):
                 expected_instance,
                 current_instance,
                 ):
-            self._stop_automatic_refresh_timer()
+            self.pause_automatic_refresh()
             reload_database = getattr(self, "_reload_replaced_database", None)
             if callable(reload_database):
                 reload_database(database_path)

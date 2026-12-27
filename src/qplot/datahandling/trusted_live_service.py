@@ -67,6 +67,10 @@ _MAX_REQUEST_TIMEOUT_SECONDS = 300.0
 _PLOT_CAPTURE_TIMEOUT_SECONDS = 3600.0
 _DEFAULT_QUEUE_CAPACITY = 512
 _MAX_FOREGROUND_DISPATCH_BURST = 8
+# Allow the caller to turn a fresh plot descriptor into a capture request
+# before starting a multi-transaction background preview.
+_PLOT_HANDOFF_SECONDS = 0.15
+_MAX_HANDOFF_DEADLINE_FRACTION = 0.1
 
 TRUSTED_LIVE_MODE = "trusted_live"
 SNAPSHOT_FALLBACK_MODE = "snapshot_fallback"
@@ -179,6 +183,8 @@ class _OperationState:
     supervisor_job: TrustedLiveJob[Any] | None = None
     cancel_underlying: bool = False
     force_next_transaction: bool = False
+    checked_plot_prefix: bool = False
+    reducing_heatmap: bool = False
     plot_steps: Generator[None, None, Any] | None = None
     progress: PlotProgress | None = None
 
@@ -302,9 +308,12 @@ class _BrokerQueryExecutor:
                 raise TrustedReadRequestCancelledError("Plot capture cancelled.")
         self._service._operation_remaining(self._operation)
 
-    def report_progress(self, phase, completed=0, total=None, *, unit="scan", stage=1):
+    def report_progress(
+        self, phase, completed=0, total=None, *, unit="scan", stage=1, reducing_heatmap=False,
+    ):
         progress = PlotProgress(phase, completed, total, unit, stage)
         with self._service._condition:
+            self._operation.reducing_heatmap |= reducing_heatmap
             self._operation.progress = progress
             for request_id in self._operation.subscribers:
                 state = self._service._requests.get(request_id)
@@ -431,6 +440,11 @@ class TrustedDerivedReadService(ABC):
     """
 
     @property
+    def reducing_heatmap(self) -> bool:
+        """Derived-only services have no competing plot captures."""
+        return False
+
+    @property
     @abstractmethod
     def database_instance(self) -> DatabaseInstance:
         raise NotImplementedError
@@ -529,11 +543,12 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         self._next_operation_id = 1
         self._next_sequence = 1
         self._foreground_dispatch_burst = 0
+        self._plot_handoff_until = 0.0
         self._active_operation: _OperationState | None = None
         self._control_cancel_job: TrustedLiveJob[Any] | None = None
         self._closing = False
         self._closed = False
-        self._fatal_error: BaseException | None = None
+        self._failure: tuple[BaseException, str] | None = None
         self._close_error: BaseException | None = None
 
         self._control_thread = threading.Thread(
@@ -553,6 +568,12 @@ class TrustedLiveReadService(TrustedDerivedReadService):
     def database_instance(self) -> DatabaseInstance:
         with self._condition:
             return self._accepted_database_instance or self._database_instance
+
+    @property
+    def reducing_heatmap(self) -> bool:
+        """Count a reduction across page yields until its last subscriber leaves."""
+        with self._condition:
+            return any(op.reducing_heatmap and op.subscribers for op in self._operations.values())
 
     @property
     def session_generation(self) -> int:
@@ -594,10 +615,24 @@ class TrustedLiveReadService(TrustedDerivedReadService):
 
     @property
     def fatal_error(self) -> BaseException | None:
-        """Return the exact terminal dispatcher/control failure, if any."""
+        """Return the first terminal failure, including during nested work."""
 
         with self._condition:
-            return self._fatal_error
+            return self._failure[0] if self._failure else None
+
+    @property
+    def failure_summary(self) -> str | None:
+        """Operation and exception types only, safe for the log and refresh UI."""
+        with self._condition:
+            return self._failure[1] if self._failure else None
+
+    def _fail_session_locked(self, activity: str, error: BaseException) -> None:
+        self._closing = True
+        if self._failure is None:
+            summary = f"{activity}: {type(error).__name__}"
+            if error.__cause__ is not None:
+                summary += f" (caused by {type(error.__cause__).__name__})"
+            self._failure = error, summary
 
     def liveness(self) -> TrustedReadServiceLiveness:
         with self._condition:
@@ -1121,8 +1156,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                     )
         except BaseException as dispatcher_error:
             with self._condition:
-                self._fatal_error = dispatcher_error
-                self._closing = True
+                self._fail_session_locked("dispatcher", dispatcher_error)
                 self._fail_all_locked(dispatcher_error)
                 self._condition.notify_all()
         finally:
@@ -1139,6 +1173,10 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             with self._condition:
                 self._condition.notify_all()
             self._closed_event.set()
+            # Log once, outside the broker lock, even when the original
+            # subscriber was cancelled or only queued failures reached Qt.
+            if self.accepted and (summary := self.failure_summary):
+                _LOG.error("Trusted reader failed during %s", summary)
 
     def _next_operation_locked(self) -> _OperationState | None:
         while True:
@@ -1160,6 +1198,18 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             if fairness_forced:
                 operation = background
             else:
+                # An active metadata job cannot safely nest plot pages. Wait
+                # only if every queued job is a background preview and the
+                # wait consumes at most a tenth of its remaining budget.
+                handoff = self._plot_handoff_until - now
+                if (background is not None and handoff > 0
+                        and all(op.kind is TrustedReadOperation.DERIVED_SOURCE
+                                and op.priority >= TrustedReadPriority.VISIBLE_CHEAP
+                                and handoff <= (op.deadline - now) * _MAX_HANDOFF_DEADLINE_FRACTION
+                                for op in self._operations.values())):
+                    if not self._condition.wait(timeout=handoff):
+                        self._plot_handoff_until = 0.0
+                    continue
                 operation = self._pop_priority_operation_locked()
             if operation is None:
                 self._foreground_dispatch_burst = 0
@@ -1176,6 +1226,8 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             else:
                 self._foreground_dispatch_burst = 0
             operation.force_next_transaction = fairness_forced
+            if operation.kind is TrustedReadOperation.PLOT_PREFIX:
+                self._plot_handoff_until = 0.0
             return operation
 
     def _pop_priority_operation_locked(self) -> _OperationState | None:
@@ -1288,19 +1340,28 @@ class TrustedLiveReadService(TrustedDerivedReadService):
 
     def _next_higher_priority_operation_locked(
         self,
-        current_priority: int,
+        current: _OperationState,
     ) -> _OperationState | None:
-        # Captures already time-slice at the outer dispatcher. Nesting their
-        # slow pages between every transaction of a finite metadata job can
-        # consume that job's deadline and retire the shared helper. Cheap
-        # interactive metadata still preempts here; captures run between jobs.
+        # Slow plot pages can exhaust a metadata job's deadline. A background
+        # preview can admit just one initial identity and watermark check.
+        allow_check = (bool(self._plot_prefix_cache)
+                       and current.kind is TrustedReadOperation.DERIVED_SOURCE
+                       and current.priority >= TrustedReadPriority.VISIBLE_CHEAP
+                       and not current.checked_plot_prefix)
         candidates = sorted(
             (operation for operation in self._operations.values()
-             if operation.status == "queued" and operation.priority < current_priority
-             and operation.kind is not TrustedReadOperation.PLOT_PREFIX),
+             if operation.status == "queued" and operation.priority < current.priority
+             and (operation.kind is not TrustedReadOperation.PLOT_PREFIX
+                  or (allow_check and operation.plot_steps is None))),
             key=lambda operation: (operation.priority, operation.sequence),
         )
         for operation in candidates:
+            if operation.kind is TrustedReadOperation.PLOT_PREFIX:
+                from .trusted_plot import TrustedPlotDataset, plot_cache_key
+                dataset, *plan = operation.payload
+                if (not isinstance(dataset, TrustedPlotDataset)
+                        or plot_cache_key(dataset, *plan) not in self._plot_prefix_cache):
+                    continue
             if self._prepare_queued_operation_locked(
                 operation,
                 time.monotonic(),
@@ -1332,7 +1393,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         self._recompute_operation_schedule_locked(operation)
         return True
 
-    def _execute_operation(self, operation: _OperationState) -> object:
+    def _execute_operation(self, operation: _OperationState, *, nested: bool = False) -> object:
         startup_remaining = self._operation_remaining(operation)
         supervisor = self._ensure_supervisor(startup_remaining)
         with self._condition:
@@ -1371,7 +1432,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 except StopIteration as complete:
                     operation.plot_steps = None
                     return complete.value
-                if time.monotonic() >= slice_end:
+                if nested or time.monotonic() >= slice_end:
                     return _OPERATION_YIELDED
         if operation.kind is TrustedReadOperation.BOOTSTRAP:
             return adapter.bootstrap()
@@ -1492,10 +1553,10 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 operation.force_next_transaction = False
                 nested = None
             else:
-                nested = self._next_higher_priority_operation_locked(
-                    operation.priority,
-                )
+                nested = self._next_higher_priority_operation_locked(operation)
             if nested is not None:
+                if nested.kind is TrustedReadOperation.PLOT_PREFIX:
+                    operation.checked_plot_prefix = True
                 if (
                     operation.priority >= TrustedReadPriority.VISIBLE_CHEAP
                     and nested.priority < TrustedReadPriority.VISIBLE_CHEAP
@@ -1509,7 +1570,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             result: object = _NO_RESULT
             nested_error: BaseException | None = None
             try:
-                result = self._execute_operation(nested)
+                result = self._execute_operation(nested, nested=True)
             except BaseException as error:
                 nested_error = error
             with self._condition:
@@ -1556,6 +1617,9 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 operation.sequence = self._next_sequence
                 self._next_sequence += 1
                 self._compact_heap_locked()
+                # The control thread may have seen no queued deadline while
+                # this capture was active. It can now expire behind a preview.
+                self._control_wakeup.set()
                 self._condition.notify_all()
                 return
         self._retire_plot_steps_locked(operation)
@@ -1564,6 +1628,9 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             self._coalesced.pop(operation.coalesce_key, None)
         self._operations.pop(operation.operation_id, None)
         now = time.monotonic()
+        if (operation.kind is TrustedReadOperation.PLOT_DATASET and error is None
+                and not operation.cancel_underlying and now < operation.deadline):
+            self._plot_handoff_until = now + _PLOT_HANDOFF_SECONDS
         if (
             operation.kind is TrustedReadOperation.REFRESH
             and error is None
@@ -1593,8 +1660,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 error=publication_error,
             )
         if error is not None and self._terminal_session_error(error):
-            self._fatal_error = error
-            self._closing = True
+            self._fail_session_locked(operation.kind.value, error)
             self._fail_queued_locked(error)
         self._condition.notify_all()
 
@@ -1676,9 +1742,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                                 and operation.supervisor_job is job
                             )
                             if still_current:
-                                if self._fatal_error is None:
-                                    self._fatal_error = error
-                                self._closing = True
+                                self._fail_session_locked("cancellation", error)
                                 self._fail_all_locked(error)
                                 self._condition.notify_all()
                     continue
@@ -1691,9 +1755,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 self._control_wakeup.wait(timeout)
         except BaseException as control_error:
             with self._condition:
-                if self._fatal_error is None:
-                    self._fatal_error = control_error
-                self._closing = True
+                self._fail_session_locked("control", control_error)
                 operation = self._active_operation
                 fatal_supervisor = self._supervisor
                 fatal_job = None if operation is None else operation.supervisor_job
@@ -1985,6 +2047,11 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         )
 
 
+def trusted_reader_unavailable(service: TrustedLiveReadService) -> bool:
+    """A retiring reader cannot accept work, even before its threads exit."""
+    return service.closing or service.closed
+
+
 __all__ = [
     "SNAPSHOT_FALLBACK_MODE",
     "TRUSTED_LIVE_MODE",
@@ -2000,4 +2067,5 @@ __all__ = [
     "TrustedReadServiceError",
     "TrustedReadServiceLiveness",
     "TrustedReadSessionFailedError",
+    "trusted_reader_unavailable",
 ]

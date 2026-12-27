@@ -75,6 +75,11 @@ _PROGRESS_HANDLER_STEPS = 1_000
 _RESULT_FRAME_ENVELOPE_RESERVE_BYTES = 512
 _RESULT_WIRE_CONTAINER_BUDGET_BYTES = 32
 _RESULT_WIRE_FIELD_BUDGET_BYTES = 16
+_RESULT_SCALAR_TAG_BYTES = 16
+_SINGLE_DIGIT_REAL_BYTES = _RESULT_SCALAR_TAG_BYTES + len(1.0.hex())
+# The cursor checks cancellation before every row. Only short, fixed-size
+# numeric rows may rely on that check for the entire row.
+_NUMERIC_ROW_CHECK_CELLS = 64
 _SQLITE_INTEGER_MIN = -(1 << 63)
 _SQLITE_INTEGER_MAX = (1 << 63) - 1
 _PROCESS_SESSION_MUTEX = threading.Lock()
@@ -371,11 +376,22 @@ class _TrustedResultBudget:
                 f"{TRUSTED_LIVE_MAX_CELLS_PER_REPLY} result cells."
             )
 
-        self.consume(
-            _RESULT_WIRE_CONTAINER_BUDGET_BYTES
-            + (_RESULT_WIRE_FIELD_BUDGET_BYTES * column_count),
-            "Query result rows",
-        )
+        row_bytes = _RESULT_WIRE_CONTAINER_BUDGET_BYTES + _RESULT_WIRE_FIELD_BUDGET_BYTES * column_count
+        if type(row) is tuple and column_count <= _NUMERIC_ROW_CHECK_CELLS:
+            numeric_bytes = 0
+            for value in row:
+                size = _numeric_wire_size(value)
+                if size is None:
+                    break
+                numeric_bytes += size
+            else:
+                # APSW has already produced an immutable tuple. Charge the
+                # complete row before retaining it, without rebuilding it.
+                self.consume(row_bytes + numeric_bytes, "Query result rows")
+                self.total_cells += column_count
+                return row
+
+        self.consume(row_bytes, "Query result rows")
         retained_values: list[Any] = []
         for value in row:
             if self.abort_check is not None:
@@ -431,6 +447,37 @@ def _trusted_text_sizes(
     return utf8_bytes, json_bytes
 
 
+def _numeric_wire_size(value: Any) -> int | None:
+    """Charge the original tagged size even when transport packs the result."""
+    if value is None:
+        return 8
+    if isinstance(value, int):
+        if type(value) is bool:
+            return _RESULT_SCALAR_TAG_BYTES
+        if value < _SQLITE_INTEGER_MIN or value > _SQLITE_INTEGER_MAX:
+            raise TrustedLiveQueryError(
+                "SQLite returned an integer outside its signed 64-bit range."
+            )
+        return _RESULT_SCALAR_TAG_BYTES + len(str(value))
+    if type(value) is float:
+        # Every non-zero finite binary64 has a fixed-width hex significand.
+        # Count the exponent digits at exact powers of two. Subnormals
+        # all have the four-digit exponent -1022.
+        magnitude = abs(value)
+        if 0.0 < magnitude < math.inf:
+            size = _SINGLE_DIGIT_REAL_BYTES + (value < 0.0)
+            if 2.0**-9 <= magnitude < 2.0**10:
+                return size
+            if 2.0**-99 <= magnitude < 2.0**100:
+                return size + 1
+            if 2.0**-999 <= magnitude < 2.0**1000:
+                return size + 2
+            return size + 3
+    if isinstance(value, float):
+        return _RESULT_SCALAR_TAG_BYTES + len(value.hex())
+    return None
+
+
 def _trusted_result_scalar(
     value: Any,
     *,
@@ -438,21 +485,9 @@ def _trusted_result_scalar(
 ) -> tuple[Any, int]:
     """Validate, normalise, and conservatively size one live SQLite scalar."""
 
-    if value is None:
-        return None, 8
-    if isinstance(value, bool):
-        return value, 16
-    if isinstance(value, int):
-        if value < _SQLITE_INTEGER_MIN or value > _SQLITE_INTEGER_MAX:
-            raise TrustedLiveQueryError(
-                "SQLite returned an integer outside its signed 64-bit range."
-            )
-        return value, 16 + len(str(value))
-    if isinstance(value, float):
-        # SQLite can deliberately return infinities.  They are represented by
-        # a canonical tagged hexadecimal string at the IPC layer rather than
-        # as a non-finite JSON number.
-        return value, 16 + len(value.hex())
+    numeric_bytes = _numeric_wire_size(value)
+    if numeric_bytes is not None:
+        return value, numeric_bytes
     if isinstance(value, str):
         _utf8_bytes, json_bytes = _trusted_text_sizes(
             value,
@@ -460,7 +495,7 @@ def _trusted_result_scalar(
             maximum_utf8_bytes=TRUSTED_LIVE_MAX_SCALAR_BYTES,
             abort_check=abort_check,
         )
-        return value, 16 + json_bytes
+        return value, _RESULT_SCALAR_TAG_BYTES + json_bytes
     if isinstance(value, memoryview):
         blob_size = value.nbytes
     elif isinstance(value, (bytes, bytearray)):
@@ -477,7 +512,7 @@ def _trusted_result_scalar(
         )
     blob = value if isinstance(value, bytes) else bytes(value)
     base64_bytes = 4 * ((blob_size + 2) // 3)
-    return blob, 16 + base64_bytes
+    return blob, _RESULT_SCALAR_TAG_BYTES + base64_bytes
 
 
 def preflight_trusted_query_results(

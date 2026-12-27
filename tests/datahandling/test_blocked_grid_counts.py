@@ -88,10 +88,18 @@ def test_large_complex_grid_capture_retains_all_parameters_within_blob_budget(tm
     with closing(_ReadOnlySqliteExecutor(database)) as executor:
         adapter = TrustedMetadataQueryAdapter(executor, database)
         _load_basic_runs(adapter)
-        observation = adapter.derived_source_observation(
-            1, database_instance=database_instance(database), namespace=TrustedSourceRevisionNamespace.create(),
-        )
-        assert observation.result_watermark == 3 * 31 * 301
+        instance = database_instance(database)
+        namespace = TrustedSourceRevisionNamespace.create()
+        for _ in range(32):
+            observation = adapter.derived_source_observation(
+                1, database_instance=instance, namespace=namespace,
+            )
+            assert observation.result_watermark == 3 * 31 * 301
+            if not observation.progressive_layout_pending:
+                break
+            assert not observation.sample_rows
+        else:
+            pytest.fail("Complex grid verification did not finish")
         assert len(observation.sample_rows) < observation.result_watermark
         retained_bytes = sum(len(value) for row in observation.sample_rows for value in row
                              if isinstance(value, bytes))

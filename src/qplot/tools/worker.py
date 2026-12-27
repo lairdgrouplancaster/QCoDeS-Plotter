@@ -47,6 +47,7 @@ from qplot.datahandling.qcodes_cache import (
 )
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
+    PlotReadSnapshot,
     qcodes_read_only_connection,
     sqlite_read_only_connection,
 )
@@ -117,6 +118,7 @@ class loader(QtCore.QRunnable):
     
     """
     _trusted_wait_timer: QtCore.QTimer | None
+    _plot_snapshot: PlotReadSnapshot | None = None
 
     def __init__(self,
                  cache : "qcodes.dataset.data_set_cache.DataSetCacheWithDBBackend",
@@ -639,7 +641,11 @@ class loader(QtCore.QRunnable):
         if isinstance(getattr(self.cache, "_dataset", None), TrustedPlotDataset):
             raise RuntimeError("The trusted plot prefix is unavailable; reopen the plot.")
         factory = qcodes_read_only_connection if decode_arrays else sqlite_read_only_connection
-        return factory(cache_database_path(self.cache), **self._read_only_open_kwargs())
+        return factory(
+            cache_database_path(self.cache),
+            plot_snapshot=self._plot_snapshot,
+            **self._read_only_open_kwargs(),
+        )
 
     def run(self):
         self.result = None
@@ -654,24 +660,13 @@ class loader(QtCore.QRunnable):
                 self._trusted_request = None
             self._trusted_prefix = None
 
-    def _run(self):
+    def _acquire_plot(self) -> PlotProcessingInput | None:
+        """Scope private files to one acquisition, with a fresh connection per phase."""
+        cache = self.cache
+        cache_live = cache_is_live(cache)
+        snapshot = PlotReadSnapshot()
+        self._plot_snapshot = snapshot
         try:
-            self._check_cancelled()
-            self._require_expected_source_current()
-            ensure_supported_plot_dimensions(
-                getattr(self.param, "name", "Measurement"),
-                getattr(self.param, "depends_on_", ()),
-            )
-            self.processing.validate_coordinate_types()
-            self._prepare_trusted_prefix()
-            self._progress = PlotProgress("Processing plot data", stage=2)
-            cache = self.cache
-            cache_live = cache_is_live(cache)
-            from qplot.datahandling.trusted_heatmap import NumericHeatmap
-            trusted_heatmap = isinstance(getattr(self, '_trusted_prefix', None), NumericHeatmap)
-            if trusted_heatmap:
-                self._load_trusted_numeric_heatmap(self._trusted_prefix)
-
             # Completion checks and cache preparation can query SQLite, so do
             # them here rather than on the GUI thread. In-memory live caches
             # are already authoritative and should never be read via SQLite.
@@ -705,57 +700,76 @@ class loader(QtCore.QRunnable):
                 )
             if use_sql_heatmap:
                 self._load_large_heatmap_from_sql()
+                return None
 
-            elif not trusted_heatmap:
-                if self.read_data:
-                    prefix = getattr(self, "_trusted_prefix", None)
-                    if prefix is not None:
-                        shape = self._parameter_shape()
-                        planned_bytes = (math.prod(shape) * len(self.param_dict) * 128
-                                         if shape else 0)
-                        if max(prefix.decode_bytes, planned_bytes) > MAX_TRUSTED_FULL_PLOT_DECODE_BYTES:
-                            raise ValueError("Full-resolution plot data exceeds the 1 GiB decoding budget.")
-                    write_status, read_status, existing_data = (
-                        snapshot_cache_parameter_state(cache, self.param.name)
-                        )
-                    conn = self._plot_connection(decode_arrays=True)
-                    self._set_sql_connection(conn)
-                    try:
-                        self._check_cancelled()
-                        (
-                            self.updated_read_status,
-                            self.updated_write_status,
-                            self.cache_data
-                        ) = load_param_data_from_db(
-                            conn,
-                            self.table_name,
-                            cache_rundescriber(cache),
-                            self.param.name,
-                            write_status,
-                            read_status,
-                            existing_data,
-                            check_cancelled=self._check_cancelled,
-                            max_decode_bytes=MAX_TRUSTED_FULL_PLOT_DECODE_BYTES,
-                        )
-                    finally:
-                        self._close_sql_connection(conn)
-
+            if self.read_data:
+                prefix = getattr(self, "_trusted_prefix", None)
+                if prefix is not None:
+                    from qplot.datahandling.trusted_plot import PLOT_CELL_BYTES
+                    shape = self._parameter_shape()
+                    planned_bytes = (math.prod(shape) * len(self.param_dict) * PLOT_CELL_BYTES
+                                     if shape else 0)
+                    if max(prefix.decode_bytes, planned_bytes) > MAX_TRUSTED_FULL_PLOT_DECODE_BYTES:
+                        raise ValueError("Full-resolution plot data exceeds the 1 GiB decoding budget.")
+                write_status, read_status, existing_data = snapshot_cache_parameter_state(
+                    cache, self.param.name,
+                )
+                conn = self._plot_connection(decode_arrays=True)
+                self._set_sql_connection(conn)
+                try:
                     self._check_cancelled()
-                    data = self.cache_data[self.param.name]
-                    write_status = self.updated_write_status
-
-                else:
-                    # Capture the acquired extent with its arrays, including
-                    # cache-only processing after a run's final publication.
-                    write_status, _, cached_data = snapshot_cache_parameter_state(
-                        cache, self.param.name,
+                    (
+                        self.updated_read_status,
+                        self.updated_write_status,
+                        self.cache_data
+                    ) = load_param_data_from_db(
+                        conn,
+                        self.table_name,
+                        cache_rundescriber(cache),
+                        self.param.name,
+                        write_status,
+                        read_status,
+                        existing_data,
+                        check_cancelled=self._check_cancelled,
+                        max_decode_bytes=MAX_TRUSTED_FULL_PLOT_DECODE_BYTES,
                     )
-                    data = cached_data[self.param.name]
+                finally:
+                    self._close_sql_connection(conn)
 
                 self._check_cancelled()
-                self.processing.prepare(PlotProcessingInput(
-                    data, write_status, self._parameter_shape(),
-                ))
+                data = self.cache_data[self.param.name]
+                write_status = self.updated_write_status
+            else:
+                # Capture the acquired extent with its arrays, including
+                # cache-only processing after a run's final publication.
+                write_status, _, cached_data = snapshot_cache_parameter_state(
+                    cache, self.param.name,
+                )
+                data = cached_data[self.param.name]
+            return PlotProcessingInput(data, write_status, self._parameter_shape())
+        finally:
+            self._plot_snapshot = None
+            snapshot.cleanup()
+
+    def _run(self):
+        try:
+            self._check_cancelled()
+            self._require_expected_source_current()
+            ensure_supported_plot_dimensions(
+                getattr(self.param, "name", "Measurement"),
+                getattr(self.param, "depends_on_", ()),
+            )
+            self.processing.validate_coordinate_types()
+            self._prepare_trusted_prefix()
+            self._progress = PlotProgress("Processing plot data", stage=2)
+            from qplot.datahandling.trusted_heatmap import NumericHeatmap
+            if isinstance(getattr(self, '_trusted_prefix', None), NumericHeatmap):
+                self._load_trusted_numeric_heatmap(self._trusted_prefix)
+            else:
+                acquired = self._acquire_plot()
+                self._check_cancelled()
+                if acquired is not None:
+                    self.processing.prepare(acquired)
 
         except PlotWorkCancelled:
             self._finish_cancelled()

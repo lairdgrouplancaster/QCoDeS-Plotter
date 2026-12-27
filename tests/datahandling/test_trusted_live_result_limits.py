@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,11 +19,14 @@ from qplot.datahandling.trusted_live import (
     TRUSTED_LIVE_MAX_SCALAR_BYTES,
     TRUSTED_LIVE_MAX_TRANSIENT_PYTHON_ROW_BYTES,
     TRUSTED_LIVE_MAX_TRANSIENT_RAW_ROW_BYTES,
+    TrustedLiveCancelledError,
     TrustedLiveCleanupError,
     TrustedLiveReader,
     TrustedLiveResultLimitError,
     TrustedLiveSourceChangedError,
     TrustedQuery,
+    TrustedQueryResult,
+    preflight_trusted_query_results,
 )
 from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
 from tests.support.datahandling.trusted_live_supervisor import (
@@ -124,6 +129,86 @@ def _one_blob_result_wire_bytes(blob_bytes: int, column: str = "payload") -> int
         + 16
         + base64_bytes  # Tagged blob scalar.
     )
+
+
+def test_numeric_cancellation_is_checked_per_row_and_remains_reusable(wal_writer):
+    class CountingEvent(threading.Event):
+        def __init__(self, cancel_after=None):
+            super().__init__()
+            self.checks = 0
+            self.cancel_after = cancel_after
+
+        def is_set(self):
+            self.checks += 1
+            if self.checks == self.cancel_after:
+                self.set()
+            return super().is_set()
+
+    count = 4096
+    sql = _recursive_rows_sql("n, -n, n / 2.0, NULL")
+    with TrustedLiveReader.open(wal_writer.database_path) as reader:
+        event = CountingEvent()
+        result = reader.query(sql, (count,), cancel_event=event)
+        assert result.rows == tuple((n, -n, n / 2, None) for n in range(1, count + 1))
+        # Allow statement, progress handler and cleanup checks as well.
+        assert count <= event.checks < 2 * count
+        with pytest.raises(TrustedLiveCancelledError):
+            reader.query(sql, (count,), cancel_event=CountingEvent(count // 2))
+        _assert_reader_reusable_and_checkpointable(reader, wal_writer)
+
+
+@pytest.mark.parametrize("projection, row, scalar_bytes", [
+    ("-9223372036854775808, 0.5, NULL", (-(2**63), 0.5, None), 16 + 20 + 16 + len(0.5.hex()) + 8),
+    ("-9223372036854775808, 0.5, 'a'", (-(2**63), 0.5, "a"), 16 + 20 + 16 + len(0.5.hex()) + 16 + 3),
+])
+def test_numeric_and_mixed_rows_pay_the_same_exact_scalar_charges(
+    wal_writer, monkeypatch, projection, row, scalar_bytes,
+):
+    sql = f"WITH samples(a,b,c) AS (SELECT {projection}) SELECT * FROM samples"
+    # Envelope, batch, result, three column names, row, fields and scalars.
+    budget = 512 + 32 + 32 + 3 * (16 + 3) + 32 + 3 * 16 + scalar_bytes
+    with TrustedLiveReader.open(wal_writer.database_path) as reader:
+        monkeypatch.setattr(trusted_live_module, "TRUSTED_LIVE_MAX_REPLY_BYTES", budget)
+        assert reader.query(sql).rows == (row,)
+        monkeypatch.setattr(trusted_live_module, "TRUSTED_LIVE_MAX_REPLY_BYTES", budget - 1)
+        with pytest.raises(TrustedLiveResultLimitError, match="wire budget"):
+            reader.query(sql)
+        _assert_reader_reusable_and_checkpointable(reader, wal_writer)
+
+
+def test_real_wire_charges_match_hex_at_every_exponent_width_change(monkeypatch):
+    # Count each value separately so errors of opposite sign cannot cancel.
+    magnitudes = [0.0, math.ulp(0.0), sys.float_info.min, sys.float_info.max, math.inf, math.nan]
+    for exponent in (-999, -99, -9, 10, 100, 1000):
+        edge = 2.0**exponent
+        magnitudes.extend((math.nextafter(edge, 0.0), edge, math.nextafter(edge, math.inf)))
+    for value in (*magnitudes, *(-v for v in magnitudes)):
+        result = TrustedQueryResult(("x",), ((value,),))
+        # Envelope, batch, result, quoted name, row, field and tagged real.
+        budget = 512 + 32 + 32 + (16 + 3) + 32 + 16 + (16 + len(value.hex()))
+        monkeypatch.setattr(trusted_live_module, "TRUSTED_LIVE_MAX_REPLY_BYTES", budget)
+        preflight_trusted_query_results((result,))
+        monkeypatch.setattr(trusted_live_module, "TRUSTED_LIVE_MAX_REPLY_BYTES", budget - 1)
+        with pytest.raises(TrustedLiveResultLimitError, match="wire budget"):
+            preflight_trusted_query_results((result,))
+
+
+def test_numeric_preflight_avoids_per_reading_hex_formatting():
+    page = TrustedQueryResult(("x", "y", "z"), ((-1.25, 1e6, 1e-9),) * 512)
+    calls = 0
+
+    def profile(frame, event, method):
+        nonlocal calls
+        if event == "c_call" and method.__qualname__ == "float.hex":
+            calls += 1
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(profile)
+        preflight_trusted_query_results((page,))
+    finally:
+        sys.setprofile(previous)
+    assert calls == 0
 
 
 @pytest.mark.timing
