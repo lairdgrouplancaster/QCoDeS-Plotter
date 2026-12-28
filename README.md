@@ -38,7 +38,7 @@ qPlot runs on 64-bit Windows and on macOS, with Python 3.12, 3.13 or 3.14. In a
 new virtual environment, run:
 
 ```console
-python -m pip install qplotter
+python -m pip install --only-binary=:all: qplotter
 ```
 
 The package is called `qplotter`, and the program is called `qplot`. The
