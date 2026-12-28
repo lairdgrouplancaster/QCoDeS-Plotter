@@ -76,8 +76,19 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Install Ruff
-        run: python -m pip install "ruff>=0.8"
+      - name: Install lint tools
+        run: python -m pip install "ruff>=0.8" "PyYAML>=6.0.2"
+      - name: Parse workflow YAML
+        shell: python
+        run: |
+          from pathlib import Path
+
+          import yaml
+
+          for path in sorted(Path(".github/workflows").iterdir()):
+              if path.suffix in {".yml", ".yaml"}:
+                  with path.open(encoding="utf-8") as stream:
+                      yaml.safe_load(stream)
       - name: Run Ruff
         run: python -m ruff check .
       - name: Check architecture ratchet
