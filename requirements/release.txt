@@ -1,0 +1,2 @@
+# Parse built package requirements in CI and release validation.
+packaging==26.3
