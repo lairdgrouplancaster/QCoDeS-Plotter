@@ -741,10 +741,9 @@ Use the activated project venv for Python; on macOS set
 `MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache` for Python commands that may
 import Matplotlib. The tag push is the publication trigger. Review its hosted
 CI results before approving `pypi-native`. Confirm verification of the published
-native wheels succeeds before approving `pypi-application`. The final PyPI
-verification and all `public-installations` jobs must succeed before announcing the release. No GitHub Release
-object is needed to trigger publication; use the connected GitHub app for any
-subsequent release/PR operations if supported, never `gh`.
+native wheels succeeds before approving `pypi-application`. After the tag
+workflow succeeds, follow the
+[release checklist](#release-checklist) to publish and verify the GitHub Release.
 
 ### Later Python-only releases
 
@@ -827,7 +826,7 @@ uses application 1.7.1 and the unpublished native reader 1.0.2.
 
 ## Release checklist
 
-Before creating a tagged release:
+Complete these steps for both application-only and paired releases.
 
 1. Update the version in `pyproject.toml`. For prereleases, use the PEP 440
    package form, such as `1.6.0b1`, with a matching Git tag prefixed by `v`,
@@ -852,10 +851,25 @@ Before creating a tagged release:
     use the repaired manylinux artifact for Linux publication.
 12. Start `python -m qplot`, inspect it and close it normally.
 13. Confirm README install and compatibility notes still match the release.
-14. Confirm publisher/environment settings, push the appropriate tag using the
-    commands above, review both validation and PyPI verification, then announce
-    user-facing changes. GitHub release creation is optional and uses the
-    connected GitHub app when available.
+14. Confirm the publisher and environment settings. With approval, push the
+    appropriate tag using the commands above. This starts PyPI publication.
+15. Wait for the release workflow on that tag to succeed, including final PyPI
+    verification and all `public-installations` jobs. Confirm the published
+    application version matches the tag.
+16. With approval, publish a GitHub Release using the **existing tag**. Check
+    that it points to the validated commit. Use the connected GitHub app for
+    release and pull request operations. Never use `gh`.
+    If it cannot publish releases, ask the maintainer for direction. If a
+    release already exists for the tag, verify it before taking further action.
+    Use `qPlot <version>` as the title and copy only that version’s approved
+    notes from the tagged `CHANGELOG.md`. Select **Latest** for the new stable
+    version or **Pre-release** for a prerelease.
+17. Check the public [Releases page](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/releases)
+    for the correct tag, title, notes and label. For a new stable release,
+    verify that [Latest](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/releases/latest)
+    opens that version. Record the release URL before declaring the release
+    complete. If the GitHub entry is missing or incorrect, report the remaining
+    work and resume at step 16. Keep the published packages and tag unchanged.
 
 Before step 14, require a successful **Prepare release documentation** run for
 this cycle and **Documentation and image checks** on the release PR. Review
