@@ -135,8 +135,9 @@ after observing startup.
 
 **Choose validation scope** reports the documentation, routine, intermediate or
 comprehensive tier in the Actions summary.
-Each pull request gets one matrix. CI compares the proposed merge with the
-PR base, so a later small edit cannot hide an earlier sensitive change.
+Each pull request gets one matrix. CI compares the proposed merge with the tip
+of `main` that it was merged with, so a later small edit cannot hide an earlier
+sensitive change, and new work on `main` does not affect the choice.
 For pushes to `main`, CI compares the pushed tree with the previous branch tip.
 If a merge leaves exactly the files that the pull request tested, CI skips the
 application tests. A merge that combines the branch with newer work on `main` is
@@ -158,6 +159,12 @@ and often has no Apple Silicon runner free. That runner builds the native wheel,
 runs the compatibility tests and then runs both installation checks. The
 installation checks create their own virtual environment, clear `PIP_*`, `PYTHONPATH` and `PYTHONHOME`, and install
 only the audited wheels, so the earlier test installation is not reused.
+
+GitHub also limits how many jobs of every kind run at once. On the free plan the
+limit is 20, and long test jobs then wait for short ones to finish. Intermediate
+runs therefore put the installation checks into the compatibility jobs for the
+same Python version on Windows and Linux too. Windows with Python 3.14 has no
+compatibility job, so its installation check keeps its own.
 
 | Platform | Full test suite, latest Qt | Compatibility tests | Installation checks |
 | --- | --- | --- | --- |
@@ -185,7 +192,7 @@ validation and the installation checks on every Python version on Windows and Li
 | Windows x64 | Python 3.14, four partitions | 3.12 minimum Qt, 3.13 latest Qt | 3.12, 3.13, 3.14 |
 | Apple Silicon | — | 3.14 latest Qt | 3.14 |
 | Intel Mac | — | 3.12 latest Qt | 3.12 |
-| Linux x86_64 | 3.14 with coverage, 3.12 from the source distributions | 3.12, 3.13 and 3.14, each with minimum and latest Qt | 3.12, 3.13, 3.14 |
+| Linux x86_64 | 3.14 with coverage, 3.12 from the source distributions, three partitions each | 3.12, 3.13 and 3.14, each with minimum and latest Qt | 3.12, 3.13, 3.14 |
 
 In both of these tiers the Apple Silicon job is **advisory**. It appears as
 `advisory-macos-arm64` and reports its result, but **Required checks** neither
@@ -216,7 +223,8 @@ comprehensive validation.
 
 Comprehensive runs use dedicated native build jobs, whose artefacts release
 preparation consumes. Each Mac installation check shares a runner with the
-compatibility tests for the same Python version.
+compatibility tests for the same Python version. Windows and Linux installation
+checks have their own jobs.
 
 To choose a tier yourself, use **Actions → CI → Run workflow**:
 
@@ -248,13 +256,31 @@ check a sensitive change before merging it, run comprehensive validation on its
 branch as [described above](#how-github-selects-the-checks). This is worthwhile
 for changes to CI itself, because an intermediate run cannot exercise every job.
 
+### Reading a failure
+
+Failed tests appear as error annotations on the pull request's checks and on the
+workflow run's summary page, with the start of each error. You can read them
+without signing in to GitHub, whereas the job log needs an account. A failure in
+the packaging checks also names the command or check that failed.
+
+GitHub shows at most ten errors from one step. When more tests fail, the last
+annotation lists the remaining names. Annotations appear when the test run ends,
+so a job that reaches its time limit has none. `scripts/github_annotations.py`
+defines the format and `tests/_ci_annotations.py` reports the tests.
+
 ### How the suite is divided
 
-CI splits the full suite into four partitions on Windows and two on Apple
-Silicon, each with two xdist workers. `tests/_ci_scheduling.py` assigns whole
-files using `tests/ci_timings.json`, then starts the expensive files first. Tests
-within a file keep their order. All partitions read the same committed profile,
-and CI does not fetch timing data while collecting tests.
+CI splits the full suite into four partitions on Windows, three in the Linux
+coverage and package jobs, and two on Apple Silicon. Each has two xdist workers.
+`tests/_ci_scheduling.py` assigns whole files using `tests/ci_timings.json`, then
+starts the expensive files first. Tests within a file keep their order. All
+partitions read the same committed profile, and CI does not fetch timing data
+while collecting tests.
+
+Hosted runners differ in speed. The same Windows partition has taken 8 minutes on
+one run and 12 on another, so expect the slowest partition to exceed the average
+by about a fifth even with a perfect profile. Compare several runs before
+refreshing the profile to correct an imbalance.
 
 File costs scale with the number of collected tests. A new file uses the average
 cost per test, so it is included immediately. The costs are scheduling estimates.
@@ -262,11 +288,12 @@ The profile's `source` field records where it was measured. The current one come
 from a complete local run on Windows, so it does not show files that are unusually
 slow on a Mac. It excludes final worker and session teardown.
 
-To refresh the profile, download the `qplot-test-timings-*` artifacts from
-successful full-suite jobs, covering every partition. Comprehensive runs have them
-on every Python version, and other runs only on Windows with Python 3.14. You can
-supply several platforms together, because the updater keeps the slowest total for
-each file:
+To refresh the profile, download the `qplot-test-timings-*` artifacts whose names
+end in `-full` or `-coverage` from successful jobs, covering every partition. Every
+run that tests the application has them for Windows with Python 3.14. Intermediate
+and comprehensive runs add Linux coverage, and comprehensive runs add Apple Silicon
+and the other Python versions. You can supply several platforms together, because
+the updater keeps the slowest total for each file:
 
 ```console
 python scripts/update_ci_timings.py /path/to/partition-1.xml /path/to/partition-2.xml
@@ -398,7 +425,7 @@ manual `blockSignals(True)`, hand-built SQLite URIs and private imports across
 packages. A count above its baseline fails. So does a count below it, until
 `--update` records the improvement. `--update` only lowers counts and removes
 cleared files. On pull requests, lint also compares the proposed baseline with
-the baseline at the PR base commit. Any increase for a file and metric fails,
+the baseline on `main`. Any increase for a file and metric fails,
 even if the code matches the proposed count. Missing entries count as zero,
 so clear counted patterns before renaming a file. The check also rejects any import of
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
@@ -419,7 +446,7 @@ with a literal package or `__import__` level. Computed names still require revie
 Fresh-process numerical tests block application
 dependencies, including `qplot_native`, and exercise the import guard itself.
 
-On pull requests, the lint job also runs `--base-commit <base SHA>`. This
+On pull requests, the lint job also runs `--base-commit <tip of main>`. This
 compares changed Python files and new untracked Python files against base
 blobs. It counts operations by enclosing class and function, action and target.
 Moving a line is harmless. Deleting one private write cannot pay for another

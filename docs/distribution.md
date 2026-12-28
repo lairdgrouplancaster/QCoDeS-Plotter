@@ -477,8 +477,10 @@ Windows source suites have explicit total execution budgets: fifteen minutes
 for compatibility checks and twenty-five minutes for each full-suite partition.
 Both retain two workers and a ninety-second individual-test timeout, with two
 minutes reserved for process cleanup within each thirty-minute job. Mac jobs have
-45 minutes, because half of the full suite can take 30 on a hosted runner. Verbose
-test output identifies the active test if a suite reaches its total deadline.
+45 minutes, because half of the full suite can take 30 on a hosted runner. So do
+compatibility jobs that also check installations, because the ordinary and editable
+checks add a seven-minute deadline each on Windows. Verbose test output identifies
+the active test if a suite reaches its total deadline.
 
 Intermediate validation keeps the Linux coverage and package jobs. It runs the
 complete Windows suite on Python 3.14 only, and one job on each type of Mac. The
@@ -491,11 +493,11 @@ two on ARM64 macOS. It runs compatibility checks on Intel macOS and Linux
 and compiler-free installation checks on all four platforms for every Python
 version (macOS checks run within the minimum-Qt compatibility jobs). It also includes the complete Linux coverage suite and package job.
 The package job compares both sdists and wheels with the source inventory,
-runs the extracted sdists' complete test suite across two disjoint whole-file
+runs the extracted sdists' complete test suite across three disjoint whole-file
 partitions, each in an isolated venv, and exercises the installed wheel pair in
-another venv. Both package partitions retain the artifact inventory checks and
-installed-wheel smoke. Linux coverage also uses two whole-file partitions;
-both must pass and publish their data before the combined coverage report can
+another venv. Every package partition retains the artifact inventory checks and
+installed-wheel smoke. Linux coverage also uses three whole-file partitions;
+all must pass and publish their data before the combined coverage report can
 pass. Installed-wheel coverage paths map back to the matching checkout for
 reporting. Every partition retains two pytest workers. The committed timing
 profile balances files using measured setup, call and teardown times; refresh

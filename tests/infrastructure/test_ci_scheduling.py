@@ -11,7 +11,12 @@ from pathlib import Path
 import pytest
 
 from scripts.update_ci_timings import merge_reports
-from tests._ci_scheduling import _file_costs, _file_partitions, read_timings
+from tests._ci_scheduling import (
+    PARTITION_COUNTS,
+    _file_costs,
+    _file_partitions,
+    read_timings,
+)
 
 
 def _create_suite(tmp_path: Path) -> dict[str, list[str]]:
@@ -147,7 +152,7 @@ def test_loadfile_preserves_tests_and_starts_the_expected_files(
 
 
 @pytest.mark.parametrize("prioritize_slow_files", [False, True])
-@pytest.mark.parametrize("partition_count", [2, 4])
+@pytest.mark.parametrize("partition_count", PARTITION_COUNTS)
 def test_partitions_run_every_test_once_without_splitting_files(
     tmp_path: Path, prioritize_slow_files: bool, partition_count: int,
 ) -> None:
@@ -175,7 +180,8 @@ def test_partitions_run_every_test_once_without_splitting_files(
         assert sorted(counts) == [9, 10]
 
 
-@pytest.mark.parametrize("partition", ["1/2", "2/2", "1/4", "2/4", "3/4", "4/4"])
+@pytest.mark.parametrize("partition", [
+    f"{index}/{count}" for count in PARTITION_COUNTS for index in range(1, count + 1)])
 def test_partition_membership_is_independent_of_collection_order(
     tmp_path: Path, partition: str,
 ) -> None:
@@ -191,7 +197,7 @@ def test_partition_membership_is_independent_of_collection_order(
     assert results[0] == results[1]
 
 
-@pytest.mark.parametrize("partition", ["0/2", "3/2", "1/3", "x/y", "1"])
+@pytest.mark.parametrize("partition", ["0/2", "3/2", "4/3", "1/5", "x/y", "1"])
 def test_invalid_partition_cannot_silently_omit_tests(tmp_path: Path, partition: str) -> None:
     _create_suite(tmp_path)
     environment = os.environ.copy()

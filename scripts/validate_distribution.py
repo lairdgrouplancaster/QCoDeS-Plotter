@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -15,6 +16,11 @@ import venv
 import zipfile
 from email.parser import Parser
 from pathlib import Path, PurePosixPath
+
+if __package__:
+    from . import github_annotations
+else:
+    import github_annotations
 
 IGNORED_DIRECTORY_NAMES = {
     ".mypy_cache",
@@ -456,7 +462,8 @@ def test_extracted_sdist(
 
 def wheel_smoke_code() -> str:
     """Return isolated-Python checks run after installing the wheel."""
-    return """
+    # An isolated interpreter cannot import the helper, so include its source.
+    return inspect.getsource(github_annotations) + """
 import ctypes
 import importlib
 import json
@@ -3718,7 +3725,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with annotate_failure("Installed wheel smoke test failed"):
+        main()
 """
 
 
@@ -3891,8 +3899,8 @@ def parse_args() -> argparse.Namespace:
         help="validate and smoke-test both wheels without requiring sdists",
     )
     parser.add_argument(
-        "--test-partition", choices=("1/2", "2/2"),
-        help="run one whole-file sdist test partition; CI must run both partitions",
+        "--test-partition", choices=("1/3", "2/3", "3/3"),
+        help="run one whole-file sdist test partition; CI must run all three",
     )
     args = parser.parse_args()
     if args.test_partition is not None:
@@ -3953,4 +3961,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with github_annotations.annotate_failure("Distribution validation failed"):
+        raise SystemExit(main())

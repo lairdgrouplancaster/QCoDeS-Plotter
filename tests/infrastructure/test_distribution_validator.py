@@ -621,7 +621,7 @@ def test_install_pair_cannot_fall_back_to_an_index(tmp_path, monkeypatch):
 
 
 @pytest.mark.pure
-@pytest.mark.parametrize("partition", [None, "1/2", "2/2"])
+@pytest.mark.parametrize("partition", [None, "1/3", "2/3", "3/3"])
 def test_sdist_partition_preserves_installed_source_isolation(tmp_path, monkeypatch, partition):
     app = tmp_path / "qplotter.tar.gz"
     native = tmp_path / "qplotter_native.tar.gz"
@@ -656,7 +656,7 @@ def test_sdist_partition_preserves_installed_source_isolation(tmp_path, monkeypa
 
 
 @pytest.mark.pure
-@pytest.mark.parametrize("partition", [None, "1/2", "2/2"])
+@pytest.mark.parametrize("partition", [None, "1/3", "2/3", "3/3"])
 def test_sdist_partition_retains_all_artifact_checks_and_wheel_smoke(
     tmp_path, monkeypatch, partition,
 ):
@@ -706,11 +706,11 @@ def test_sdist_partition_retains_all_artifact_checks_and_wheel_smoke(
 
 @pytest.mark.pure
 @pytest.mark.parametrize("arguments", [
-    ["--test-partition", "0/2", "dist"],
-    ["--test-partition", "1/3", "dist"],
-    ["--test-partition", "1/2", "--wheel-only", "dist"],
-    ["--test-partition", "2/2", "--install-only", "dist"],
-    ["--test-partition", "1/2", "--check-clean"],
+    ["--test-partition", "0/3", "dist"],
+    ["--test-partition", "1/2", "dist"],
+    ["--test-partition", "1/3", "--wheel-only", "dist"],
+    ["--test-partition", "2/3", "--install-only", "dist"],
+    ["--test-partition", "1/3", "--check-clean"],
 ])
 def test_sdist_partition_rejects_missing_or_incompatible_validation(monkeypatch, arguments):
     monkeypatch.setattr(sys, "argv", ["validate_distribution.py", *arguments])

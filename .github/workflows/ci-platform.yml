@@ -28,8 +28,9 @@ jobs:
   checks:
     name: ${{ matrix.os }} Python ${{ matrix.python-version }} PyQt6 ${{ matrix.qt-version }} (${{ matrix.suite }}${{ matrix.partition && format(' {0}', matrix.partition) || '' }}${{ matrix.installation && ' + installation' || '' }})
     runs-on: ${{ matrix.os }}
-    # Each half of the full suite takes up to 30 minutes on a hosted Mac.
-    timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 45 || 30 }}
+    # Each half of the full suite takes up to 30 minutes on a hosted Mac. Rows
+    # that also check installations have two more deadlines of their own to fit.
+    timeout-minutes: ${{ (startsWith(matrix.os, 'macos') || matrix.installation) && 45 || 30 }}
 
     strategy:
       fail-fast: false
@@ -297,20 +298,57 @@ jobs:
       # compilers and installs only the audited wheels (see
       # scripts/validate_compiler_free_install.py); nothing from the test
       # environment above is reused. They run even if the tests failed, so one
-      # attempt reports every failure.
+      # attempt reports every failure. Windows repeats the standard-user launch of
+      # the platform-wheels job. Its own temporary directory keeps the launcher
+      # from resetting permissions across pytest's files or replacing the test log.
       - name: Install packaging tools for the installation checks
         if: ${{ !cancelled() && matrix.installation }}
         run: python -m pip install build twine
       - name: Validate and exercise the installed wheel
-        if: ${{ !cancelled() && matrix.installation }}
+        if: ${{ !cancelled() && matrix.installation && runner.os != 'Windows' }}
         env:
           MPLCONFIGDIR: ${{ runner.temp }}/matplotlib
         run: python scripts/validate_compiler_free_install.py --mode wheel dist
+      - name: Validate the installed wheel as a standard Windows user
+        if: ${{ !cancelled() && matrix.installation && runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation
+        run: |
+          $python = (Get-Command python).Source
+          $arguments = @(
+            "scripts/validate_compiler_free_install.py", "--mode", "wheel", "dist"
+          )
+          & "$env:GITHUB_WORKSPACE\.github\scripts\run-unprivileged-windows.ps1" `
+            -FilePath $python `
+            -ArgumentList $arguments
       - name: Accept editable install and live Python edit without a compiler
-        if: ${{ !cancelled() && matrix.installation }}
+        if: ${{ !cancelled() && matrix.installation && runner.os != 'Windows' }}
         env:
           MPLCONFIGDIR: ${{ runner.temp }}/matplotlib
         run: python scripts/validate_compiler_free_install.py --mode editable dist
+      - name: Accept editable install as a standard Windows user
+        if: ${{ !cancelled() && matrix.installation && runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation
+        run: |
+          $python = (Get-Command python).Source
+          $arguments = @(
+            "scripts/validate_compiler_free_install.py", "--mode", "editable", "dist"
+          )
+          & "$env:GITHUB_WORKSPACE\.github\scripts\run-unprivileged-windows.ps1" `
+            -FilePath $python `
+            -ArgumentList $arguments
+      - name: Upload Windows installation failure diagnostics
+        if: failure() && matrix.installation && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qplot-wheel-windows-${{ matrix.python-version }}-diagnostics
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qplot-installation/child-stdout.txt
+            ${{ runner.temp }}/qplot-installation/child-stderr.txt
       - name: Check wheel metadata
         if: ${{ !cancelled() && matrix.installation }}
         # dist also holds the generated wheel audit script, which twine rejects.
@@ -395,7 +433,7 @@ jobs:
 
   platform-wheels:
     name: ${{ matrix.os-name }} compiler-free installations Python ${{ matrix.python-version }}
-    # macOS installation checks run inside its check rows (see "installation").
+    # Rows marked "installation" perform the other checks (see ci_plan.py).
     # Only an explicit "false" may skip them. Any other value runs this job, so a
     # planning error fails on an empty matrix instead of passing as a skip.
     if: ${{ inputs.has-installations != 'false' }}

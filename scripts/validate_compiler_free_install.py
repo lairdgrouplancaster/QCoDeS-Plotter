@@ -16,8 +16,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 if __package__:
+    from . import github_annotations
     from . import validate_distribution as validator
 else:
+    import github_annotations
     import validate_distribution as validator
 
 
@@ -487,4 +489,5 @@ def main() -> int:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    with github_annotations.annotate_failure('Installation check failed'):
+        raise SystemExit(main())

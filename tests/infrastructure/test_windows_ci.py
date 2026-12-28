@@ -33,10 +33,19 @@ def test_windows_source_suite_has_its_own_bounded_time_budget(
     assert 600 <= int(budget[1]) <= 1500
     checks_job = workflow.split("\n  checks:\n", 1)[1]
     job_minutes = re.search(
-        r"timeout-minutes: \$\{\{ startsWith\(matrix\.os, 'macos'\) && \d+ \|\| (\d+) \}\}", checks_job)
+        r"timeout-minutes: \$\{\{ \(startsWith\(matrix\.os, 'macos'\) \|\| matrix\.installation\)"
+        r" && (\d+) \|\| (\d+) \}\}", checks_job)
     assert job_minutes is not None
     # Reserve two minutes for bounded cleanup and three for setup/diagnostics.
-    assert int(budget[1]) + 120 + 180 <= int(job_minutes[1]) * 60
+    needed = int(budget[1]) + 120 + 180
+    assert needed <= int(job_minutes[2]) * 60
+    if suite == "compatibility":
+        # Installation rows then launch the wheel and editable checks, each of
+        # which keeps the launcher's own default deadline.
+        launcher = (github_directory / "scripts/run-unprivileged-windows.ps1").read_text(encoding="utf-8")
+        launch = re.search(r"\[int\] \$TimeoutSeconds = (\d+)", launcher)
+        assert launch is not None
+        assert needed + 2 * int(launch[1]) <= int(job_minutes[1]) * 60
     # More time for a source suite must not weaken individual-test bounds
     # or increase disk/thread contention by adding workers.
     assert '"--timeout=90"' in source_suite
@@ -76,8 +85,9 @@ def test_windows_full_matrix_runs_all_partitions_with_existing_containment(
     assert "-n 2 --dist=loadfile" in mac_partitioned
     assert "--durations=20 -v" in mac_partitioned
     assert "-TimeoutSeconds 1500" in full_suite
-    # Half of the full suite has taken 30 minutes on a hosted Mac.
-    assert "timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 45 || 30 }}" in checks
+    # Half of the full suite has taken 30 minutes on a hosted Mac. Installation
+    # rows add two seven-minute launches to the bounded compatibility suite.
+    assert "timeout-minutes: ${{ (startsWith(matrix.os, 'macos') || matrix.installation) && 45 || 30 }}" in checks
     assert "invoke-bounded-unprivileged-windows.ps1" in full_suite
     # Every selected matrix entry remains required. Both higher tiers retain
     # the complete Linux coverage suite with explicit instrumentation.
@@ -91,8 +101,7 @@ def test_windows_full_matrix_runs_all_partitions_with_existing_containment(
     assert "python -m pytest -o pythonpath= -n 2 --dist=loadfile --no-loadscope-reorder" in coverage
     assert "--cov=qplot" in coverage
     assert "--no-cov" not in coverage
-    assert "partition: [1, 2]" in coverage
-    assert "--qplot-ci-partition=${{ matrix.partition }}/2" in coverage
+    assert "--qplot-ci-partition=${{ matrix.partition }}/${{ strategy.job-total }}" in coverage
     report = parent.split("  coverage-report:\n", 1)[1].split("  package:\n", 1)[0]
     assert "coverage combine" in report
     assert "coverage report" in report and "coverage xml" in report

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from datetime import datetime
 from statistics import median
 from urllib.error import URLError
@@ -52,7 +53,7 @@ def timing(run, jobs):
     names = [job["name"] for job in jobs]
     if any("Python 3.13 PyQt6 latest (full " in name for name in names):
         scope = "comprehensive"
-    elif "Coverage (1/2)" in names:
+    elif any(re.fullmatch(r"Coverage \(\d+/\d+\)", name) for name in names):
         scope = "intermediate"
     elif any(job["name"].startswith("native-linux") and job["conclusion"] == "skipped" for job in jobs):
         scope = "documentation"

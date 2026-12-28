@@ -50,12 +50,15 @@ def coverage_report_run(workflow, tmp_path):
     source = tmp_path / "src/qplot/branching.py"
     source.parent.mkdir(parents=True)
     source.write_text(
-        'def choose(flag):\n    if flag:\n        return "left"\n    return "right"\n',
+        'def choose(flag):\n    if flag is None:\n        return "neither"\n'
+        '    if flag:\n        return "left"\n    return "right"\n',
         encoding="utf-8",
     )
+    # Each partition covers a branch that the others miss.
     arcs = (
+        {(-1, 1), (1, -1), (-1, 2), (2, 4), (4, 5), (5, -1)},
+        {(-1, 1), (1, -1), (-1, 2), (2, 4), (4, 6), (6, -1)},
         {(-1, 1), (1, -1), (-1, 2), (2, 3), (3, -1)},
-        {(-1, 1), (1, -1), (-1, 2), (2, 4), (4, -1)},
     )
     for partition, values in enumerate(arcs, start=1):
         installed = (
@@ -65,7 +68,7 @@ def coverage_report_run(workflow, tmp_path):
         data.add_arcs({str(installed): values})
         data.write()
 
-    step = _step(_job(text, "coverage-report"), "Combine both complete partitions")
+    step = _step(_job(text, "coverage-report"), "Combine all complete partitions")
     script = textwrap.dedent(step.split("        run: |\n", 1)[1])
     script = script.replace("python -m coverage", f"{shlex.quote(sys.executable)} -m coverage")
     environment = os.environ.copy()
@@ -97,18 +100,17 @@ def test_coverage_merge_remaps_installed_paths_and_unions_branches(coverage_repo
     assert combined.measured_files() == {str(source.resolve())}
     assert set(combined.arcs(str(source.resolve()))) == expected_arcs
     report = ET.parse(tmp_path / "coverage.xml").getroot()
-    assert report.get("branches-valid") == "2"
-    assert report.get("branches-covered") == "2"
+    assert report.get("branches-valid") == "4"
+    assert report.get("branches-covered") == "4"
     assert report.get("branch-rate") == "1"
     assert report.get("line-rate") == "1"
     # Report commands in recent coverage releases combine leftover shards
     # automatically. Consume these installed-path shards during the explicit
     # mapped combine so the later reports cannot reintroduce those paths.
-    assert not (tmp_path / ".coverage.1").exists()
-    assert not (tmp_path / ".coverage.2").exists()
+    assert not list(tmp_path.glob(".coverage.*"))
 
 
-@pytest.mark.parametrize("partition", [1, 2])
+@pytest.mark.parametrize("partition", [1, 2, 3])
 @pytest.mark.parametrize("fault", ["missing", "empty"])
 def test_coverage_report_rejects_incomplete_partition_inputs(
     coverage_report_run, tmp_path, partition, fault,

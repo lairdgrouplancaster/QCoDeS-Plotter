@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 _TIMINGS = pytest.StashKey[dict[str, tuple[float, int]]]()
+# Apple Silicon runs the full suite in two parts, Linux in three and Windows in four.
+PARTITION_COUNTS = (2, 3, 4)
 
 
 def read_timings(path: Path) -> dict[str, tuple[float, int]]:
@@ -49,9 +51,9 @@ def _file_costs(files, timings: dict[str, tuple[float, int]]) -> dict[str, float
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--qplot-ci-partition",
-        choices=("1/2", "2/2", "1/4", "2/4", "3/4", "4/4"),
+        choices=[f"{index}/{count}" for count in PARTITION_COUNTS for index in range(1, count + 1)],
         default=None,
-        help="Run one of two or four balanced, disjoint whole-file CI partitions.",
+        help="Run one of several balanced, disjoint whole-file CI partitions.",
     )
     parser.addoption(
         "--qplot-ci-timings",
