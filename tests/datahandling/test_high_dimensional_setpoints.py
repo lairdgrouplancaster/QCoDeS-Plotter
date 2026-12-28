@@ -86,7 +86,9 @@ def test_nd_count_progress_is_scheduled_until_complete(tmp_path, monkeypatch):
                      and sql.endswith('ORDER BY "id" LIMIT ?')]
             assert len(pages) == 1  # Count and preview proofs share one scan.
             if not observation.progressive_layout_pending:
+                assert observation.sample_rows
                 break
+            assert not observation.sample_rows
             cursors.append(observation.progressive_layout_cursor)
         else:
             pytest.fail("The nD setpoint scan did not finish")

@@ -47,6 +47,9 @@ LARGE_SUMMARY_ROWS = 262_144
 # distinct coordinates and precision replay's raw values. Larger intervals
 # amortise helper/transaction overhead while retaining the reply split limit.
 AGGREGATE_ROWS = 262_144
+# Keep four extrema per page for at most a billion consecutive IDs. Sparse
+# IDs and longer captures must not turn the watermark into a memory budget.
+MAX_RETAINED_PAGES = 4096
 MAX_GROUPS = 32_768
 # One byte per cell, base64 on the wire. Leave room in the 1 MiB request
 # for both axis expressions, their thresholds and the remaining bindings.
@@ -111,6 +114,30 @@ class NumericHeatmap:
         )
 
 
+@dataclass(slots=True)
+class _CoordinateSummary:
+    """The union of located bounds, possibly wider than the readings used."""
+
+    bounds: tuple | None = None
+    all_located: bool = True
+
+    def include(self, bounds: tuple | None, all_located: bool) -> None:
+        self.all_located &= all_located
+        if self.bounds is None:
+            self.bounds = bounds
+        elif bounds is not None:
+            self.bounds = tuple(
+                (min(lo, other_lo), max(hi, other_hi))
+                for (lo, hi), (other_lo, other_hi) in zip(self.bounds, bounds, strict=True)
+            )
+
+
+def _coordinate_batch(executor, queries: dict[str | int, TrustedQuery]) -> dict[str | int, tuple]:
+    """Keep each summary or distinct axis with its rows across optional scans."""
+    results = executor.query_batch(tuple(queries.values()))
+    return {key: result.rows for key, result in zip(queries, results, strict=True)}
+
+
 def numeric_heatmap(executor, dataset, plan, watermark, completed):
     from .trusted_plot import identifier
 
@@ -123,10 +150,13 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             located += f' AND {name} BETWEEN ? AND ?'
             range_bindings.extend(limits)
     unique: list[set[int | float] | None] = [set(), set()]
-    lower: list[int | float | None] = [None, None]
-    upper: list[int | float | None] = [None, None]
+    coordinates = _CoordinateSummary()
+    pages: dict[int, _CoordinateSummary] = {}
+    previous = None
+    repeated_setting = False
+    expect_gaps = bool(range_bindings)
     row_count = selected = matching = 0
-    executor.report_progress("Scanning coordinates", 0, watermark)
+    executor.report_progress("Scanning coordinates", 0, watermark, reducing_heatmap=True)
     start = 0
     while start < watermark:
         executor.check_cancelled()
@@ -140,35 +170,92 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         interval = 'id>? AND id<=?'
         where = f'{interval} AND {located}'
         bindings = (start, stop, *range_bindings)
-        queries = [
-            TrustedQuery(f'SELECT COUNT(*), COUNT({z}) FROM {table} WHERE {interval}', (start, stop)),
-            TrustedQuery(f'SELECT COUNT(*), MIN({x}), MAX({x}), MIN({y}), MAX({y}), '
-                         f'MAX({coordinate_rounding_sql(x, y)}) '
-                         f'FROM {table} WHERE {where}', bindings),
-        ]
-        for axis in active_axes:
-            name = (x, y)[axis]
-            queries.append(TrustedQuery(
-                f'SELECT DISTINCT {name} FROM {table} WHERE {where} LIMIT ?',
-                (*bindings, MAX_AXIS_VALUES + 1),
-            ))
-        results = executor.query_batch(tuple(queries))
-        count, count_z = results[0].rows[0]
-        row_count += count
-        selected += count_z
-        count, *bounds, rounded = results[1].rows[0]
-        if rounded:
+        queries: dict[str | int, TrustedQuery] = {
+            "bounds": TrustedQuery(f'SELECT COUNT(*), MIN({x}), MAX({x}), MIN({y}), MAX({y}) '
+                                   f'FROM {table} WHERE {where}', bindings),
+        }
+        count_query = TrustedQuery(f'SELECT COUNT(*), COUNT({z}) FROM {table} WHERE {interval}', (start, stop))
+        if expect_gaps:
+            queries["counts"] = count_query
+        distinct_queries = {
+            axis: TrustedQuery(f'SELECT DISTINCT {(x, y)[axis]} FROM {table} WHERE {where} LIMIT ?',
+                               (*bindings, MAX_AXIS_VALUES + 1))
+            for axis in active_axes
+        }
+        # A constant companion axis lets us defer its DISTINCT query.
+        setting = None
+        if len(active_axes) == 1 and previous is not None:
+            lo, hi = previous[active_axes[0]]
+            if lo == hi:
+                setting = lo
+        if setting is None:
+            queries.update(distinct_queries)
+
+        # After two full intervals at the same setting, ask SQLite to test
+        # that exact value instead of tracking two more extrema per reading.
+        # Only a full ID span proves the restriction dropped nothing.
+        summary = None
+        results = {}
+        if repeated_setting and setting is not None:
+            axis = active_axes[0]
+            fixed, varying = (x, y)[axis], (y, x)[axis]
+            count, lo, hi = executor.query(
+                f'SELECT COUNT(*), MIN({varying}), MAX({varying}) FROM {table} '
+                f'WHERE {fixed}=? AND {where}', (setting, *bindings),
+            ).rows[0]
+            if count == stop - start:
+                summary = (count, setting, setting, lo, hi) if axis == 0 else (count, lo, hi, setting, setting)
+            else:
+                yield
+                executor.check_cancelled()
+        if summary is None:
+            results = _coordinate_batch(executor, queries)
+            summary = results["bounds"][0]
+        count, xlo, xhi, ylo, yhi = summary
+        # One row per integer primary key is the maximum. If every ID
+        # located a reading, every row exists and has a non-NULL signal.
+        dense = count == stop - start
+        extrema = ((xlo, xhi), (ylo, yhi))
+        repeated_setting = (setting is not None and not range_bindings and not expect_gaps
+                            and dense and extrema[active_axes[0]] == (setting, setting))
+        previous = extrema if count else None
+        checks: dict[str | int, TrustedQuery] = {}
+        expect_gaps = not dense
+        if expect_gaps and "counts" not in results:
+            checks["counts"] = count_query
+        # Binary64 represents every integer in [-2**53, 2**53]. Outside
+        # that range even exact extrema can conceal an inexact interior.
+        if count and max(map(abs, (xlo, xhi, ylo, yhi))) > 2**53:
+            checks["rounded"] = TrustedQuery(
+                f'SELECT 1 FROM {table} WHERE {where} AND ({coordinate_rounding_sql(x, y)}) LIMIT 1',
+                bindings,
+            )
+        if setting is not None and previous is not None:
+            lo, hi = previous[active_axes[0]]
+            if lo != hi:
+                checks.update(distinct_queries)
+        if checks:
+            yield
+            executor.check_cancelled()
+            results.update(_coordinate_batch(executor, checks))
+        if results.get("rounded"):
             raise TrustedLiveQueryError(COORDINATE_PRECISION_ERROR)
+        physical, count_z = results["counts"][0] if expect_gaps else (count, count)
+        row_count += physical
+        selected += count_z
         matching += count
-        if count:
-            for axis in range(2):
-                lo, hi = bounds[2 * axis:2 * axis + 2]
-                lower[axis] = lo if lower[axis] is None else min(lower[axis], lo)
-                upper[axis] = hi if upper[axis] is None else max(upper[axis], hi)
-        for axis, result in zip(active_axes, results[2:], strict=True):
+        coordinates.include(previous, physical == count)
+        # Summary sizes adapt independently of the aggregation pages. Include
+        # a crossing interval in both pages so neither extent can be too small.
+        for page in range(start // AGGREGATE_ROWS, min((stop - 1) // AGGREGATE_ROWS + 1, MAX_RETAINED_PAGES)):
+            pages.setdefault(page, _CoordinateSummary()).include(previous, physical == count)
+        for axis in active_axes:
             values = unique[axis]
             assert values is not None
-            values.update(row[0] for row in result.rows)
+            if axis in results:
+                values.update(row[0] for row in results[axis])
+            elif previous is not None:
+                values.add(previous[axis][0])
             if len(values) > MAX_AXIS_VALUES:
                 unique[axis] = None
         start = stop
@@ -180,7 +267,9 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     exact = (unique[0] is not None, unique[1] is not None)
     if not matching:
         return NumericHeatmap(row_count, selected, 0, completed, (np.array([]), np.array([])),
-                              np.empty((0, 0)), counts, exact, tuple(zip(lower, upper, strict=True)))
+                              np.empty((0, 0)), counts, exact, ((None, None), (None, None)))
+    bounds = coordinates.bounds
+    assert bounds is not None
 
     # Use the same geometry as the existing SQL heatmap renderer. Read-back
     # coordinates may be grouped to the planned shape from the distinct
@@ -205,21 +294,21 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         raise TrustedLiveResultLimitError(
             "The numeric heatmap exceeds its bounded aggregation memory budget. "
             f"Reduce max_heatmap_grid_cells to at most {MAX_NUMERIC_HEATMAP_CELLS:,}.")
-    axes, groups_sql = [], []
+    axes = []
+    projections: list[tuple[str, tuple]] = []
     edges: list[np.ndarray | None] = [None, None]
     wide: dict[int, SpatialBins] = {}
     exact_keys = set()
-    group_bindings: list[int | float] = []
-    for axis, (name, size) in enumerate(zip((x, y), bins, strict=True)):
-        lo, hi = lower[axis], upper[axis]
-        assert lo is not None and hi is not None
+    columns = (x, y)
+    for axis, (name, size) in enumerate(zip(columns, bins, strict=True)):
+        lo, hi = bounds[axis]
         item = axis_reduction(lo, hi, counts[axis], size, exact=exact[axis], groups=groups[axis],
                               check_cancelled=executor.check_cancelled)
         if item is None:
             centres = distinct[axis]
             assert centres is not None
             axes.append(centres)
-            groups_sql.append(name)
+            projections.append((name, ()))
             exact_keys.add(axis)
             continue
         axes.append(item.centres)
@@ -227,17 +316,13 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             edges[axis] = item.edges
             assignment = spatial_group(name, item)
             if assignment is None:
-                # Beyond the SQL expression budget, retain the original
-                # coordinate as the group key. The same bounded page merge
-                # and exact replay then combine groups in each spatial bin.
+                # Keep raw keys for exact replay and the bounded fallback.
+                # Aggregation first tries a smaller tree for each interval.
                 wide[axis] = item
-                groups_sql.append(name)
-                continue
-            expression, bindings = assignment
+                assignment = (name, ())
         else:
-            expression, bindings = expressions[axis]
-        groups_sql.append(expression)
-        group_bindings.extend(bindings)
+            assignment = expressions[axis]
+        projections.append(assignment)
     shape = (len(axes[1]), len(axes[0]))
     sums = np.zeros(shape)
     samples = np.zeros(shape, dtype=np.int64)
@@ -245,20 +330,75 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     integers = np.zeros(shape, dtype=bool)
     fractional = np.zeros(shape, dtype=bool)
 
-    def index(axis, value):
-        if axis in wide:
-            return wide[axis].index(value)
+    def index(axis, value, raw_axes):
+        if axis in raw_axes:
+            return raw_axes[axis].index(value)
         if axis in exact_keys:
             return int(np.searchsorted(axes[axis], value))
         return int(value)
 
-    def indices(gx, gy):
-        return index(1, gy), index(0, gx)
+    def indices(gx, gy, raw_axes):
+        return index(1, gy, raw_axes), index(0, gx, raw_axes)
 
-    def source(start, stop):
-        sql = (f'SELECT {groups_sql[0]} AS gx, {groups_sql[1]} AS gy, {z} AS v '
-               f'FROM {table} WHERE id>? AND id<=? AND {located} AND {finite_numeric(z)}')
-        return sql, (*group_bindings, start, stop, *range_bindings)
+    finite = f'FROM {table} WHERE id>? AND id<=? AND {finite_numeric(z)}'
+    readings = f'{finite} AND {located}'
+    extent = ", ".join(f"MIN({columns[i]}), MAX({columns[i]})" for i in wide)
+
+    def source(start, stop, keys, *, all_located=False):
+        (gx, xb), (gy, yb) = keys
+        sql = f'SELECT {gx} AS gx, {gy} AS gy, {z} AS v {finite if all_located else readings}'
+        return sql, (*xb, *yb, start, stop, *(() if all_located else range_bindings))
+
+    def grouped_page(start, stop, radix):
+        """Return statistics and remaining raw axes, or None to bisect the interval."""
+        keys = projections.copy()
+        raw_axes = {}
+        summary = pages.get(start // AGGREGATE_ROWS)
+        group_by = "gx, gy"
+        need_probe = bool(wide)
+        if summary is not None:
+            if summary.bounds is None:
+                return (), raw_axes
+            for axis, spatial in wide.items():
+                assignment = spatial_group(columns[axis], spatial, bounds=summary.bounds[axis])
+                if assignment is None:
+                    # A sweep crossing or invalid signal may widen the bounds.
+                    # Try the original finite extent before deciding to split.
+                    break
+                keys[axis] = assignment
+            else:
+                need_probe = False
+            # A constant exact setpoint need not be sorted with every sample.
+            for axis in exact_keys:
+                lo, hi = summary.bounds[axis]
+                if lo == hi:
+                    keys[axis] = ("?", (lo,))
+                    group_by = "gy" if axis == 0 else "gx"
+                    break
+        if need_probe:
+            limits = executor.query(f"SELECT {extent} {readings}", (start, stop, *range_bindings)).rows[0]
+            yield
+            executor.check_cancelled()
+            if limits[0] is None:
+                return (), raw_axes
+            for i, (axis, spatial) in enumerate(wide.items()):
+                assignment = spatial_group(columns[axis], spatial, bounds=limits[2 * i:2 * i + 2])
+                if assignment is not None:
+                    keys[axis] = assignment
+                elif stop - start > MAX_GROUPS:
+                    # Split sweep crossings before transferring any raw groups.
+                    # Even shuffled input stops splitting at one reply of IDs.
+                    return None
+                else:
+                    raw_axes[axis] = spatial
+        sql, bindings = source(start, stop, keys, all_located=summary is not None and summary.all_located)
+        rows = executor.query(
+            'SELECT gx, gy, TOTAL(v), COUNT(*), MIN(v), MAX(v), '
+            "SUM(CASE WHEN v != CAST(v AS INTEGER) THEN ? ELSE typeof(v)='integer' END) AS precision_counts "
+            f"FROM ({sql}) GROUP BY {group_by} LIMIT ?",
+            (radix, *bindings, MAX_GROUPS + 1),
+        ).rows
+        return None if len(rows) > MAX_GROUPS else (rows, raw_axes)
 
     # Split dense pages when necessary, keeping response size independent of
     # the configured display size and acquisition length.
@@ -273,28 +413,32 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
         else:
             start, stop = next_start, min(next_start + AGGREGATE_ROWS, watermark)
             next_start = stop
-        sql, bindings = source(start, stop)
-        rows = executor.query(
-            'SELECT gx, gy, TOTAL(v), COUNT(*), MIN(v), MAX(v), '
-            f"MAX(typeof(v)='integer'), MAX(v != CAST(v AS INTEGER)) "
-            f"FROM ({sql}) GROUP BY gx, gy LIMIT ?",
-            (*bindings, MAX_GROUPS + 1),
-        ).rows
-        if len(rows) > MAX_GROUPS:
+        # One reading per ID at most. A fractional reading adds the radix,
+        # an INTEGER adds one and an integral REAL within range adds zero.
+        # The integer count cannot carry into the fractional count.
+        span = stop - start
+        radix = span + 1
+        if span * radix >= 2**63:
+            raise TrustedLiveResultLimitError(
+                "Heatmap precision counts could exceed SQLite's signed 64-bit integer range.")
+        page = yield from grouped_page(start, stop, radix)
+        if page is None:
             middle = (start + stop) // 2
             pending.extend(((middle, stop), (start, middle)))
         else:
-            for number, (gx, gy, total, count, lo, hi, integer, fraction) in enumerate(rows):
+            rows, raw_axes = page
+            for number, (gx, gy, total, count, lo, hi, precision_counts) in enumerate(rows):
                 if number % 1024 == 0:
                     executor.check_cancelled()
-                key = indices(gx, gy)
+                fraction, integer = divmod(precision_counts, radix)
+                key = indices(gx, gy, raw_axes)
                 sums[key] = float(sums[key]) + (total if total is not None else np.nan)
                 samples[key] += count
                 minima[key] = min(minima[key], lo)
                 maxima[key] = max(maxima[key], hi)
                 integers[key] |= bool(integer)
                 fractional[key] |= bool(fraction)
-            aggregated_extent += stop - start
+            aggregated_extent += span
             executor.report_progress("Building heatmap", aggregated_extent, watermark, stage=2)
         yield
 
@@ -315,7 +459,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             mask = risky.tobytes()
         for start in range(0, watermark, MAX_GROUPS):
             executor.check_cancelled()
-            sql, bindings = source(start, min(start + MAX_GROUPS, watermark))
+            sql, bindings = source(start, min(start + MAX_GROUPS, watermark), projections)
             if mask is not None:
                 sql = (f"SELECT gx, gy, v FROM ({sql}) "
                        f"WHERE substr(?, 1 + gy * {shape[1]} + gx, 1) != x'00'")
@@ -323,7 +467,7 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             for number, (gx, gy, value) in enumerate(executor.query(sql, bindings).rows):
                 if number % 1024 == 0:
                     executor.check_cancelled()
-                key = indices(gx, gy)
+                key = indices(gx, gy, wide)
                 if key in totals:
                     totals[key] += Fraction(value)
             executor.report_progress("Refining numerical precision", min(start + MAX_GROUPS, watermark), watermark, stage=2)
@@ -337,6 +481,6 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     attempted = {axis: grouping.describe() for axis, grouping in zip("xy", groupings, strict=True)
                  if grouping.attempted}
     return NumericHeatmap(row_count, selected, int(samples.sum()), completed, tuple(axes), grid,
-                          counts, exact, tuple(zip(lower, upper, strict=True)),
+                          counts, exact, bounds,
                           planned_groups=tuple(None if g is None else g.count for g in groups),
                           planned_binning=attempted or None, spatial_edges=(edges[0], edges[1]))

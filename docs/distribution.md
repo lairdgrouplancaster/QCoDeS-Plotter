@@ -87,14 +87,14 @@ Install the latest stable PyPI release in a supported virtual environment.
 python -m pip install --only-binary=:all: qplotter
 ```
 
-The current development target is the stable application release `1.7.0`,
+The current development target is the stable application release `1.7.1`,
 with exact native dependency `1.0.2`. Existing candidate tags do not establish
 that publication succeeded. Preparing a PR does not publish either package.
 
 Once published, install that release explicitly with
 
 ```console
-python -m pip install --only-binary=:all: qplotter==1.7.0
+python -m pip install --only-binary=:all: qplotter==1.7.1
 ```
 
 To upgrade an existing `qplotter` environment after publication, close qPlot
@@ -111,10 +111,10 @@ runtime dependencies. Application sdists remain on PyPI; native source builds
 are an explicit developer workflow from this repository or its CI native sdist.
 
 Before publication, install both validated wheels from the same revision.
-For a local Windows x64 build of 1.7.0, use
+For a local Windows x64 build of 1.7.1, use
 
 ```console
-python -m pip install --only-binary=:all: dist/qplotter_native-1.0.2-cp311-abi3-win_amd64.whl dist/qplotter-1.7.0-py3-none-any.whl
+python -m pip install --only-binary=:all: dist/qplotter_native-1.0.2-cp311-abi3-win_amd64.whl dist/qplotter-1.7.1-py3-none-any.whl
 ```
 
 Use the native filename for your platform on macOS or Linux. Never mix artefacts from
@@ -168,7 +168,7 @@ and uninstall the overlapping packages before installing the replacement.
 
 ```console
 python -m pip uninstall -y qplot qcodes-plotter qcodes-plotter-native qplotter qplotter-native
-python -m pip install --only-binary=:all: qplotter==1.7.0
+python -m pip install --only-binary=:all: qplotter==1.7.1
 python -m pip check
 python -c "from importlib.metadata import packages_distributions; p = packages_distributions(); assert set(p['qplot']) == {'qplotter'}; assert set(p['qplot_native']) == {'qplotter-native'}"
 ```
@@ -604,8 +604,11 @@ Python-object/payload accounting envelope for standard APSW conversion, not an
 allocator-reserved-byte or process-RSS limit; the separate raw text/blob-payload
 bound is 8 MiB.
 
-Every artifact receives a `twine check` before upload. CI itself does not publish
-to PyPI; the separate release workflow calls it before publishing. Cross-platform acceptance applies
+Every artefact receives a `twine check` before upload. CI also checks the
+application wheel and source archive with the same metadata validator used
+during release staging. It compares parsed dependencies, including platform
+markers, without evaluating them on the build host. The release workflow
+calls CI before publishing to PyPI. Cross-platform acceptance applies
 only after the Linux, ARM64 macOS, Intel macOS, and unprivileged Windows jobs
 have all passed for the exact source revision. Workflow configuration alone is
 not acceptance; hosted results for a newly changed revision remain pending
@@ -629,8 +632,8 @@ application version from `pyproject.toml`:
 
 | Tag | Native handling | PyPI uploads |
 | --- | --- | --- |
-| `native-and-app/v1.7.0` | Build and validate native `1.0.2` at this revision, if unpublished | Native wheels first, then application wheel/sdist |
-| `v1.7.1` (example future release) | Fetch and validate the application's exact published native pin | Application wheel/sdist only |
+| `native-and-app/v1.7.1` | Build and validate native `1.0.2` at this revision, if unpublished | Native wheels first, then application wheel/sdist |
+| `v1.7.2` (example future release) | Fetch and validate the application's exact published native pin | Application wheel/sdist only |
 
 The workflow calls the entire CI workflow at the tagged revision. Failure of
 any build, static check, source-distribution suite, database-protection suite,
@@ -662,7 +665,7 @@ After application publication and byte verification, `public-installations`
 runs on all four platforms and every advertised CPython version (3.12–3.14).
 Each entry creates two fresh environments outside the original checkout.
 The ordinary path runs `python -m pip install --only-binary=:all:
-qplotter==1.7.0` against the public PyPI index with all runtime dependencies.
+qplotter==1.7.1` against the public PyPI index with all runtime dependencies.
 The editable path fetches the exact tested commit into a fresh checkout and
 installs `.[dev]` with `qplotter-native==1.0.2` resolved from public PyPI.
 Neither path installs a local release wheel; the validated artifacts are only
@@ -713,15 +716,15 @@ See the [official publishing guide](https://packaging.python.org/en/latest/guide
    release version before tagging; never move a published tag. If migrating
    from token publishing, revoke/remove the old upload tokens/secrets.
 
-### Application 1.7.0 release commands
+### Application 1.7.1 release commands
 
-Version 1.7.0 uses native reader 1.0.2 for the Windows WAL polling fix.
+Version 1.7.1 uses native reader 1.0.2 for the Windows WAL polling fix.
 Use a paired release while native 1.0.2 is unpublished.
 
 Complete the account setup and merge the reviewed packaging/release changes
 and this cycle's reviewed screenshot set to `main`. Complete pre-tag screenshot
 verification from [the documentation process](documentation-releases.md#local-generation-and-pre-tag-verification).
-With application `1.7.0` and native `1.0.2`, use the configured Git remote
+With application `1.7.1` and native `1.0.2`, use the configured Git remote
 and credentials. Replace `RUN_ID/ATTEMPT` with the reviewed generation ID.
 
 ```console
@@ -730,8 +733,8 @@ git switch main
 git pull --ff-only origin main
 python scripts/validate_distribution.py --check-clean
 python scripts/screenshot_support.py verify-release --require-clean --generation-id RUN_ID/ATTEMPT
-git tag -a native-and-app/v1.7.0 -m "qPlot 1.7.0 and qplotter-native 1.0.2"
-git push origin refs/tags/native-and-app/v1.7.0
+git tag -a native-and-app/v1.7.1 -m "qPlot 1.7.1 and qplotter-native 1.0.2"
+git push origin refs/tags/native-and-app/v1.7.1
 ```
 
 Use the activated project venv for Python; on macOS set
@@ -745,7 +748,7 @@ subsequent release/PR operations if supported, never `gh`.
 
 ### Later Python-only releases
 
-Update the application version (for example to `1.7.1`) and changelog, keep
+Update the application version (for example to `1.7.2`) and changelog, keep
 the exact native/APSW pins when still compatible, and merge the changes. Do
 not change native sources/ABI under an existing native version. Then:
 
@@ -759,8 +762,8 @@ git fetch origin
 git switch main
 git pull --ff-only origin main
 python scripts/validate_distribution.py --check-clean
-git tag -a v1.7.1 -m "qPlot 1.7.1"
-git push origin refs/tags/v1.7.1
+git tag -a v1.7.2 -m "qPlot 1.7.2"
+git push origin refs/tags/v1.7.2
 ```
 
 The native release must already contain all four non-yanked compatible wheels.
@@ -817,6 +820,11 @@ example, the [v1.6.3 workflow](https://github.com/lairdgrouplancaster/QCoDeS-Plo
 failed before publication, so its source tag cannot be used as evidence of
 a PyPI release.
 
+The [paired 1.7.0 run](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/52168426530)
+stopped before publication because the build changed the quotation marks in
+a Windows dependency marker. The tag stays in place. The next paired release
+uses application 1.7.1 and the unpublished native reader 1.0.2.
+
 ## Release checklist
 
 Before creating a tagged release:
@@ -832,7 +840,9 @@ Before creating a tagged release:
 5. Run `python -m pytest`.
 6. Run `python scripts/validate_distribution.py --check-clean`.
 7. Run `python -m build native --outdir dist` and `python -m build`.
-8. Run `python scripts/validate_distribution.py dist`.
+8. Run `python scripts/validate_distribution.py dist`. Install the metadata
+   checker dependency with `python -m pip install -r requirements/release.txt`
+   and run `python scripts/release.py check-application dist`.
 9. Run `python -m twine check dist/*`.
 10. Confirm the validator ran the extracted sdist tests, the installed direct
     trusted-WAL-helper smoke, the Stage 4 application-adapter smoke, and the

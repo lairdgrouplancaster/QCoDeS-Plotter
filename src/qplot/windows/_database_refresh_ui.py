@@ -8,12 +8,28 @@ from typing import TYPE_CHECKING, Any
 from PyQt6 import QtCore
 
 from qplot.datahandling.database import DatabaseRefreshWorker
-from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
 
 from ._database_refresh_controller import RefreshSession, RunMetadata, RunStatuses
 
 if TYPE_CHECKING:
+    from qplot.datahandling.file_identity import DatabaseInstance
+    from qplot.datahandling.trusted_live_service import TrustedLiveReadService
+
     from ._database_actions import DatabaseActionsMixin
+    from ._run_controls import RunControlsMixin
+
+
+def refresh_reader(
+    window: RunControlsMixin, instance: DatabaseInstance | None = None,
+) -> tuple[TrustedLiveReadService | None, str | None]:
+    """Resolve the committed refresh reader or explain why it cannot be used."""
+    service = window.active_trusted_service_for_instance(instance)
+    if service is not None or not window.trusted_live:
+        return service, None
+    reader = window.committed_reader
+    diagnosis = reader.failure_summary if reader is not None else None
+    reason = f"Trusted reader failed during {diagnosis}." if diagnosis else "Trusted reader unavailable."
+    return None, f"{reason} Use Load database to reopen the file and start a new trusted session."
 
 
 class DatabaseRefreshUi:
@@ -81,17 +97,16 @@ class DatabaseRefreshUi:
         refresh_kwargs: dict[str, Any] = {
             "expected_database_instance": session.instance,
         }
-        trusted_service = window.active_trusted_service_for_instance(session.instance)
-        if (
-                getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE
-                and trusted_service is None
-                ):
-            window.show_error(
-                "Trusted Refresh Unavailable",
-                "The accepted trusted live-reader session is no longer usable.",
-                "Reload the database to start a new trusted session. qPlot did "
-                "not fall back to a snapshot after the accepted-session failure.",
-            )
+        trusted_service, issue = refresh_reader(window, session.instance)
+        if issue:
+            # The service can retire between timer admission and worker creation.
+            window.pause_automatic_refresh()
+            if not session.automatic:
+                window.show_error(
+                    "Trusted Refresh Unavailable",
+                    "The accepted trusted live-reader session is no longer usable.",
+                    issue,
+                )
             return None
         if trusted_service is not None:
             refresh_kwargs["trusted_service"] = trusted_service
@@ -146,8 +161,8 @@ class DatabaseRefreshUi:
             and not getattr(window, "_shutdown_ready", False)
         )
 
-    def refresh(self) -> None:
-        self.window.refreshMain()
+    def refresh(self, *, automatic: bool) -> None:
+        self.window.refreshMain(automatic=automatic)
 
     def reload(self, path: str) -> None:
         self.window._reload_replaced_database(path)

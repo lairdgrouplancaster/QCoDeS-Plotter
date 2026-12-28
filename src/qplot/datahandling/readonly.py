@@ -7,9 +7,11 @@ import tempfile
 import threading
 import time
 import weakref
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 from qplot.datahandling import sqlite_format
 from qplot.datahandling.file_identity import (
@@ -699,6 +701,15 @@ class _SourceSignature:
     journal: _RollbackJournalObservation | None
     stable: bool
 
+    @property
+    def empty_wal(self) -> bool:
+        return self.wal is not None and self.wal[2] == 0
+
+    @property
+    def reusable_plot_copy(self) -> bool:
+        """Recovery and WAL provenance decisions must be repeated on every open."""
+        return self.stable and self.journal is None and (self.wal is None or self.empty_wal)
+
 
 @dataclass(frozen=True, slots=True)
 class _SourceReadPolicy:
@@ -875,6 +886,56 @@ def _cleanup_failed_connection_open(conn, snapshot):
             pass
 
 
+class PlotReadSnapshot:
+    """Own one private copy across successive, separately closed plot reads.
+
+    Both connection factories still validate the captured signature before and
+    after opening. Their normal stale-view cleanup discards this copy, so a
+    retry captures fresh data. A journal or a non-empty WAL needs a new policy
+    and recovery/provenance decision on each open and stays connection-owned.
+    """
+
+    def __init__(self) -> None:
+        self._source: Path | None = None
+        self._target: tuple[Path, bool, tempfile.TemporaryDirectory, bool, _SourceSignature] | None = None
+
+    def prepare(
+        self,
+        source: Path,
+        *,
+        ignore_unpaired_wal: bool,
+        expected_database_identity: DatabaseFileIdentity | None,
+        cancelled_callback: Callable[[], bool] | None,
+        deadline: float | None,
+    ) -> tuple[Path, bool, tempfile.TemporaryDirectory | Self, bool, _SourceSignature]:
+        if self._source is not None and source != self._source:
+            raise DatabaseInstanceChangedError("The plot database path resolved to another source.")
+        if self._target is None:
+            target = _prepare_read_target(
+                source,
+                ignore_unpaired_wal=ignore_unpaired_wal,
+                expected_database_identity=expected_database_identity,
+                cancelled_callback=cancelled_callback,
+                deadline=deadline,
+            )
+            self._source = source
+            signature = target[4]
+            if not signature.reusable_plot_copy:
+                return target
+            self._target = target
+        else:
+            _require_publication_complete(source)
+            _require_expected_database_instance(source, expected_database_identity)
+        path, immutable, _, ignore_wal, signature = self._target
+        return path, immutable, self, ignore_wal, signature
+
+    def cleanup(self) -> None:
+        """Release the copy on stale-view retry or when the operation ends."""
+        if self._target is not None:
+            self._target[2].cleanup()
+            self._target = None
+
+
 def qcodes_read_only_connection(
         database_path,
         *,
@@ -882,6 +943,7 @@ def qcodes_read_only_connection(
         expected_database_identity=None,
         cancelled_callback=None,
         deadline=None,
+        plot_snapshot: PlotReadSnapshot | None = None,
         ):
     """Open an AtomicConnection-compatible private database snapshot.
 
@@ -891,6 +953,7 @@ def qcodes_read_only_connection(
     """
     _raise_if_read_interrupted(cancelled_callback, deadline)
     source_path = _resolved_database_path(database_path)
+    prepare = plot_snapshot.prepare if plot_snapshot is not None else _prepare_read_target
     for _attempt in range(2):
         _raise_if_read_interrupted(cancelled_callback, deadline)
         (
@@ -899,7 +962,7 @@ def qcodes_read_only_connection(
             snapshot,
             ignore_wal,
             prepared_source,
-        ) = _prepare_read_target(
+        ) = prepare(
             source_path,
             ignore_unpaired_wal=ignore_unpaired_wal,
             expected_database_identity=expected_database_identity,
@@ -954,7 +1017,7 @@ def qcodes_read_only_connection(
             conn._qplot_source_activity_timestamp = _prepared_activity_timestamp(
                 prepared_source, ignore_wal=ignore_wal
             )
-            if snapshot is not None:
+            if snapshot is not None and snapshot is not plot_snapshot:
                 _attach_snapshot_cleanup(conn, snapshot)
                 snapshot = None
             configured = configure_read_only_sqlite_connection(conn)
@@ -1101,6 +1164,7 @@ def sqlite_read_only_connection(
         expected_database_identity=None,
         cancelled_callback=None,
         deadline=None,
+        plot_snapshot: PlotReadSnapshot | None = None,
         **kwargs,
         ):
     """Open a source-preserving SQLite connection to a private snapshot.
@@ -1111,6 +1175,7 @@ def sqlite_read_only_connection(
     """
     _raise_if_read_interrupted(cancelled_callback, deadline)
     source_path = _resolved_database_path(database_path)
+    prepare = plot_snapshot.prepare if plot_snapshot is not None else _prepare_read_target
     kwargs.setdefault("factory", _ManagedSQLiteConnection)
 
     for _attempt in range(2):
@@ -1121,7 +1186,7 @@ def sqlite_read_only_connection(
             snapshot,
             ignore_wal,
             prepared_source,
-        ) = _prepare_read_target(
+        ) = prepare(
             source_path,
             ignore_unpaired_wal=ignore_unpaired_wal,
             expected_database_identity=expected_database_identity,
@@ -1171,7 +1236,7 @@ def sqlite_read_only_connection(
                 _cleanup_failed_connection_open(conn, snapshot)
                 continue
             _require_publication_complete(source_path)
-            if snapshot is not None:
+            if snapshot is not None and snapshot is not plot_snapshot:
                 attach_snapshot = getattr(conn, "attach_snapshot", None)
                 if not callable(attach_snapshot):
                     raise TypeError(
@@ -1740,14 +1805,13 @@ def _source_read_policy(
     """Apply the shared fail-closed sidecar policy to one observation."""
     journal = signature.journal
     wal_present = signature.wal is not None
-    empty_wal = wal_present and signature.wal[2] == 0
     quarantined = (
         replacement_wal_is_quarantined(database_path)
         if wal_present or journal is not None
         else False
     )
     ignore_wal = wal_present and (
-        empty_wal
+        signature.empty_wal
         or (
             not generation_marker
             and (ignore_unpaired_wal or quarantined)

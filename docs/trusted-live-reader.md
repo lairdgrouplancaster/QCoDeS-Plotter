@@ -110,6 +110,28 @@ axes saturate. Numeric aggregation queries cover at most 262,144 row IDs.
 Both yield between intervals and retain the five-second transaction deadline.
 Each aggregate reply holds at most 32,769 groups; dense intervals are split
 before accepting their data.
+
+Each summary counts rows with finite coordinates inside the viewport and a
+non-null signal. If the count fills the entire integer primary key interval,
+the physical and non-null counts are identical to it. A crop on the first
+interval or a short count on the previous interval prompts the reader to
+batch the separate counts with the bounds. Any unexpected short count
+triggers the same counts after yielding. When either axis extends beyond
+±2⁵³, the reader also checks the interval for inexact integer coordinates
+after yielding, even when the extrema themselves are exact.
+
+Once only one axis still needs distinct values, a constant preceding interval
+lets the reader defer its next `DISTINCT` query. After two consecutive full
+intervals at the same setting in an uncropped scan, SQLite tests each row
+against that setting and calculates extrema only for the varying axis.
+The reader accepts this result only if the count fills the current ID
+interval. Otherwise it yields, checks for cancellation and repeats the
+ordinary bounds query for both axes. Different extrema trigger the full
+bounded distinct query, including interior values.
+
+The reader retains coordinate bounds for the first 4,096 aggregation pages
+of this capture. Later pages and sweep crossings that exceed the SQL tree
+budget still use the independent finite-reading range query on wide axes.
 The pinned reader has a bounded 16 MiB SQLite page cache so summary queries over
 the same interval can reuse pages. No source transaction survives a yield.
 
@@ -117,6 +139,12 @@ These heatmaps use the existing spatial bin geometry and configured display
 limits. Page sums and counts produce weighted means over every valid sample,
 never means of page means or sampled preview images. Mixed-sign, large-integer,
 and near-overflow bins replay original values with exact rational sums.
+The trusted numeric reader counts integer storage and fractional values in
+one SQLite integer sum per bin. An integer contributes one. A value that
+differs from its integer cast contributes the page's ID span plus one.
+Division and remainder recover the two counts because at most one reading
+can occupy each ID. The reader checks the worst-case sum against SQLite's
+signed 64-bit range before each query, including after a page split.
 Precision replay visits at most 32,768 row IDs per transaction. When both
 grouping expressions return cell indices and a byte per cell fits in 256 KiB,
 a bound mask restricts the original samples returned to cells that need
@@ -410,9 +438,24 @@ Generic JSON decoding rejects duplicate object keys, more than 4,500,000
 aggregate collection items, and every untagged non-finite number. The latter
 includes exponent overflow such as `1e9999`, which Python's JSON decoder would
 otherwise produce as infinity without treating it as a non-standard JSON
-constant. SQLite real values use a separate tagged canonical `float.hex()` text
-representation, so supported finite and non-finite real round trips never rely
-on an untagged JSON number.
+constant. SQLite real values use tagged canonical `float.hex()` text or an
+explicitly typed binary64 cell. Neither relies on an untagged JSON number.
+
+Protocol version 2 can replace a result's `rows` with a `numeric` base64
+string inside the same JSON envelope. The helper chooses per result, after
+the source transaction has ended and the original result budget has passed.
+Each row-major cell has a one-byte tag and eight little-endian payload bytes.
+Tag 0 requires eight zero bytes for NULL, tag 1 encodes a signed 64-bit
+integer and tag 2 encodes an IEEE 754 double, including signed zero and
+infinities. Results with NaNs, text or BLOBs use the tagged form throughout.
+Small results also keep that form to avoid extra work on metadata batches.
+
+The receiver derives the row count from the column count and exactly 12
+base64 characters per cell. It checks the row and shared cell limits before
+unpacking each result, rejects malformed or padded data, unknown tags and
+binary NaNs, then verifies the same conservative result budget across the
+whole batch before returning it. Packing does not increase the amount a
+query may read or change any page, transaction or control-channel limit.
 
 All application startup configuration—the selected path, expected
 `DatabaseInstance`, first job generation, and finite timeouts—is encoded in a
@@ -434,6 +477,12 @@ each next row, checks the per-result row count, the reply-wide cell count, every
 scalar, and that row's conservative encoded-wire contribution. One aggregate
 cell-count budget and one 32 MiB wire budget are shared by every statement in a
 `query_batch()`.
+
+The cursor checks cancellation and the deadline before each row. A short
+numeric tuple can be retained as returned by APSW after validating every
+cell and charging the whole row together. Wider rows and variable-size
+values keep per-cell checks and normalisation. Both routes charge the same
+tagged sizes for numbers and NULLs, independently of the IPC representation.
 
 The live cursor has a separate pre-yield row-materialisation bound. At the start
 of an operation, the reader installs and verifies an operation-wide
@@ -610,6 +659,22 @@ plain view's `unavailable_fields` instead of triggering a result-limit replay.
 Result-table rows are never fetched merely to calculate metadata, counts,
 shapes, storage, or small setpoint summaries.
 
+For each page of progressive verification, the adapter reads the current run
+fields together when each fits the 128 KiB shared value limit and the group
+fits the statement and detail budgets. SQLite checks those limits in the
+statement that returns the row. Larger fields follow the individual preflight
+path. A new verification starts from the declared shape so an earlier observed
+size cannot constrain a growing run.
+
+Once the reader has verified the result table's integer primary key, it can
+read the initial `MAX(id)` in the same statement as those fields. This requires
+an exact cached GUID and table name. SQLite checks both values and local
+storage before reading the table. A changed identity stops verification.
+Shortened identifiers and an invalidated schema require the separate
+watermark query after the reader resolves the exact table and checks its key.
+The final batch still reads the identity, storage mode, schema, watermark
+and any preview samples together.
+
 Expensive metadata uses the current QCoDeS result-table contract: an append-only
 `id INTEGER PRIMARY KEY`. An indexed `MAX(id)` captures a stable physical
 result-row prefix without scanning its payload. Physical rows and scientific
@@ -671,6 +736,21 @@ foreground dispatches, the oldest queued background operation receives a real
 supervisor transaction. Between transactions, a multi-query background adapter
 call may cooperatively run one strictly higher-priority queued operation on the
 same dispatcher, then resumes its original stack without replay.
+
+Plot captures run between metadata jobs because inserting a slow plot page
+before every metadata transaction can exhaust the active job's deadline.
+After a successful plot descriptor request, the broker allows up to 150 ms
+for the caller to prepare its capture before starting background previews.
+This wait applies only to a queue consisting entirely of background derived
+source requests, and only if it costs at most 10% of each remaining deadline.
+New work wakes the dispatcher. Forced fairness turns still run immediately,
+and a caller that abandons the launch cannot hold up previews indefinitely.
+
+At a transaction boundary a background preview may admit one higher-priority
+check of a completed plot's cached prefix. The broker rechecks run identity,
+completion and the current watermark together. A hit can return immediately.
+A stale entry yields to the preview before any size scan, data page or
+private staging, then continues through the ordinary capture queue.
 
 The same helper supplies `PRAGMA data_version`. If it is unchanged and the
 application has accepted every discovered page, refresh avoids redundant
@@ -749,6 +829,12 @@ checks until they finish. Selection changes, database
 switching or same-path replacement, helper restart, revision change, timeout,
 and shutdown therefore reject late pages and dialogs. All widget mutation and
 image or dialog creation remains on the GUI thread.
+
+While layout verification is in progress, the accepted detail and its lazy
+Snapshot session remain current when only the verification cursor advances.
+The underlying source must still match, including the helper, data version,
+run fields, schema and result watermark. New publications, including the
+final verified result, require their full work revision.
 
 The initial source fetch is still a short, bounded, cancellable transaction
 through the pinned trusted reader. Lazy browsing performs no further database
@@ -888,6 +974,10 @@ selected detail or preview; selected detail itself is ephemeral.
 
 Progressive full-prefix verification consumes at most one page per owner
 turn, then the coordinator re-evaluates priority at the page boundary.
+While any regular, independent or higher-dimensional layout check is pending,
+the reader validates the run identity, schema and result watermark without
+requesting preview samples. The conclusive observation captures the grid or
+window samples in the same transaction as these checks.
 Ordinary pages project up to 4,096 rows. For a completed, dense, single-signal
 2D sweep, the first reversal inside a sweep can suggest equal-width bands.
 The verifier checks strict ordering within each band, strict separation from
@@ -905,9 +995,14 @@ metadata/thumbnail/preview sequence) before one paced continuation page is aged
 in. Each eligible run retains its turn in the rotation. The selected run can
 also take extra pages until it has received six consecutive continuation
 pages. A new selection takes priority at the next page boundary. When no selected image is ready, bounded aging admits a remaining-run
-metadata claim within eight foreground claims. A dedicated 10 ms coalesced
-continuation wakeup prevents
-zero-delay polling while preserving full drain. An inconclusive page is parked
+metadata claim within eight foreground claims. A coalesced wakeup normally
+paces automatic continuation pages at 1 ms. During a large numeric heatmap
+reduction, the coordinator waits up to three seconds before admitting the
+next automatic page. This gives the plot more reader time. Verification
+and previews waiting behind it can take longer. Selecting or scrolling to
+a run can advance its pending page immediately. After completion or
+cancellation, the next wakeup restores ordinary pacing within three seconds.
+An inconclusive page is parked
 as metadata-only work and causes no render, payload publication, or cache write;
 only that run's image kinds remain blocked. Once verification is conclusive,
 the normal metadata, thumbnail, and preview claims each render, publish, and

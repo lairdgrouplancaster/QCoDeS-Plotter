@@ -115,10 +115,22 @@ class TrustedSourceRevision:
     """Opaque, query-layer-owned fingerprint for one run's source data."""
 
     fingerprint: bytes
+    progressive_source: bytes | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.fingerprint, bytes) or not self.fingerprint:
             raise ValueError("A source revision must be non-empty bytes.")
+        if self.progressive_source is not None and (
+            not isinstance(self.progressive_source, bytes) or not self.progressive_source
+        ):
+            raise ValueError("A progressive source must be non-empty bytes.")
+
+    def same_detail_source(self, other: TrustedSourceRevision) -> bool:
+        """Only the verification cursor may differ for a retained selected detail."""
+        return self == other or (
+            self.progressive_source is not None
+            and self.progressive_source == other.progressive_source
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -498,6 +510,17 @@ def trusted_derived_source_revision(
 
     if not isinstance(observation, TrustedDerivedSourceObservation):
         raise TypeError("observation must be TrustedDerivedSourceObservation.")
+    # Keep the full cursor in every work/cache key. Only the ephemeral
+    # selected detail can survive a cursor advance on the same prefix.
+    source = _derived_fingerprint(observation, observation.progressive_layout_cursor)
+    if not observation.progressive_layout_pending:
+        return TrustedSourceRevision(source)
+    return TrustedSourceRevision(source, _derived_fingerprint(observation, None))
+
+
+def _derived_fingerprint(
+    observation: TrustedDerivedSourceObservation, cursor: int | None,
+) -> bytes:
     payload = repr(
         (
             "qplot-trusted-derived-source-v1",
@@ -521,12 +544,12 @@ def trusted_derived_source_revision(
             observation.setpoint_summaries,
             observation.validated_2d_layouts,
             observation.progressive_layout_pending,
-            observation.progressive_layout_cursor,
+            cursor,
             observation.unsupported_reason,
             observation.run_fields,
         )
     ).encode("utf-8", errors="surrogatepass")
-    return TrustedSourceRevision(hashlib.sha256(payload).digest())
+    return hashlib.sha256(payload).digest()
 
 
 def run_records_as_dict(

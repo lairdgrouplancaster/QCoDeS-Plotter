@@ -64,14 +64,16 @@ _COLORBAR_CATEGORY_DESCRIPTIONS = {
 }
 
 
-_MATPLOTLIB_PERCEPTUAL_COLORBAR_COLORMAPS = {
-    "cividis",
+# These pyqtgraph tables have identical stops and RGBA values to the
+# Matplotlib originals. Its bundled cividis is a different version.
+_EQUIVALENT_BUNDLED_MAPS = {
     "inferno",
     "magma",
     "plasma",
     "turbo",
     "viridis",
 }
+_MATPLOTLIB_PERCEPTUAL_COLORBAR_COLORMAPS = _EQUIVALENT_BUNDLED_MAPS | {"cividis"}
 
 
 _MATPLOTLIB_SEQUENTIAL_COLORBAR_COLORMAPS = {
@@ -251,6 +253,17 @@ def _config_value(config_obj, key, default):
 
 
 @cache
+def _bundled_colormaps() -> tuple[str, ...]:
+    return tuple(_list_pyqtgraph_colormaps())
+
+
+def _renders_locally(name: str) -> bool:
+    return name in _bundled_colormaps() and (
+        name not in _PREFERRED_COLORBAR_COLORMAPS or name in _EQUIVALENT_BUNDLED_MAPS
+    )
+
+
+@cache
 def _build_colorbar_colormap_catalog():
     """
     Build the colorbar map list and remember which pyqtgraph source owns each.
@@ -258,7 +271,7 @@ def _build_colorbar_colormap_catalog():
     """
     colormaps = []
     sources = {}
-    default_maps = _list_pyqtgraph_colormaps()
+    default_maps = _bundled_colormaps()
     matplotlib_maps = _list_pyqtgraph_colormaps(source="matplotlib")
 
     def add_colormap(name, source=None):
@@ -285,8 +298,10 @@ def _build_colorbar_colormap_catalog():
     return tuple(colormaps), sources
 
 
-def _colorbar_colormaps():
-    """Discover and cache the catalogue only when a heatmap needs it."""
+def _colorbar_colormaps(*, requested: str | None = None):
+    """Resolve a bundled preference without enumerating external libraries."""
+    if requested is not None and _renders_locally(requested):
+        return (requested,)
     return _build_colorbar_colormap_catalog()[0]
 
 
@@ -295,14 +310,13 @@ def _colorbar_colormap_group(name):
     Return the broad group used for color-map filtering.
 
     """
-    source = _build_colorbar_colormap_catalog()[1].get(name)
-    if source == "custom":
-        return "custom"
     if name.startswith("CET-"):
         return "cet"
-    if source == "matplotlib":
-        return "matplotlib"
-    return "pyqtgraph"
+    # The current map's tooltip needs its origin even before the chooser
+    # opens. The bundled equivalents are Matplotlib tables too.
+    if _renders_locally(name):
+        return "matplotlib" if name in _EQUIVALENT_BUNDLED_MAPS else "pyqtgraph"
+    return _build_colorbar_colormap_catalog()[1].get(name) or "pyqtgraph"
 
 
 def _cet_colorbar_colormap_subtype(name):
@@ -377,7 +391,7 @@ def _colorbar_colormap_for_name(name):
     Return a color map object, custom map, or special pyqtgraph map name.
 
     """
-    source = _build_colorbar_colormap_catalog()[1].get(name)
+    source = None if _renders_locally(name) else _build_colorbar_colormap_catalog()[1].get(name)
     if source == "custom":
         colors = _CUSTOM_COLORBAR_COLORMAPS.get(name)
         if colors is not None:

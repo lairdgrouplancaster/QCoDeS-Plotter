@@ -107,6 +107,13 @@ closing or replacing a session therefore invalidates its queued refresh too.
 Queued callbacks use single-shot timers parented to the window, so deleting its
 Qt object also discards callbacks that have not run yet.
 
+The run controls derive automatic refresh availability from the committed
+reader through `_database_refresh_ui.refresh_reader`. A retired trusted reader
+pauses polling without changing the interval. A coalesced retry checks again
+after the first error dialog returns. The broker retains the first terminal
+error and logs its operation and exception types without values. Plot timers
+check their own retained readers, which can outlive the main view.
+
 `_database_detail_controller.py` owns the independent basic and expensive
 snapshot metadata channels. Its typed `DatabaseDetailHost` interface is
 implemented by `_database_detail_ui.py`, which constructs and connects Qt
@@ -410,6 +417,12 @@ quantity with the CSV metadata captured at publication.
 `src/qplot/windows/_plotWin.py` is the shared base for plot windows. It owns
 common plotting behaviour such as refresh timers, axis selection controls,
 context menus, plot-area resizing, and operation panels.
+
+`windows/_colorbar.py` resolves bundled colour maps without discovering the
+whole Matplotlib catalogue. Only equivalent local tables can stand in for
+preferred Matplotlib maps. Cividis retains its distinct Matplotlib colours.
+The plot applies the same exclusions to a single preference and to the full
+chooser, which retains the original source labels and catalogue order.
 
 `_axis_ticks.py` owns bounded tick placement, label formatting, and installation
 on plot and colour bar axes. Named candidate records make the priority of count,
@@ -1136,6 +1149,14 @@ and stable-order draining prevents starvation when interaction stops. A bounded
 foreground burst advances the oldest background item even under recurring
 refresh, while job-free adapter transaction boundaries allow newly selected
 work to overtake a multi-transaction background operation without replaying it.
+After returning a plot descriptor the broker gives its caller a short
+[opportunity to submit the capture](trusted-live-reader.md) before starting
+background preview extraction. It holds no source transaction during this
+wait. Each active background preview may admit the first step of one
+potential plot cache hit. Only the dispatcher changes the cache.
+`trusted_plot.plot_cache_key` identifies candidates, and `plot_prefix`
+checks the source before returning one. A stale entry yields immediately
+after validation. Capture pages never interrupt an active metadata job.
 Trusted ordinary selection renders cached basic values and loading placeholders
 immediately. The Stage 5 coordinator requests one immutable bounded detail view
 with selected metadata and applies it only after database-instance, helper,
@@ -1158,7 +1179,14 @@ Trusted selection is owned by the derived-work bridge. Its detail publication
 rechecks selection and source identity after each widget update. A per-attempt
 token prevents an older reentrant callback from discarding a newer publication
 or snapshot session; bounded restoration repairs rows, detail tabs, and preview
-selection from the current accepted state.
+selection from the current accepted state. The coordinator retains the identity
+of an accepted detail across intermediate verification pages.
+`TrustedSourceRevision.same_detail_source` lets the coordinator and Qt bridge
+recognise a cursor advance with every other source field unchanged. This keeps
+lazy Snapshot requests usable without rereading the detail. Work and cache
+keys still include the cursor. Once verification finishes, the
+claim for the final revision reads fresh detail if needed. Selection, source
+and reader changes still invalidate the earlier identity.
 
 Trusted Auto-plot owns a deduplicated queue independently of selected-detail
 and refresh requests. It submits one bounded plot-metadata request at a time,
@@ -1205,9 +1233,14 @@ sequence) before one paced continuation page is aged in. The selected run gets
 extra pages while the other runs retain their turns in the rotation.
 Newly selected work pre-empts at the next boundary. Without a ready selected
 image, bounded aging admits a remaining-run metadata claim within eight
-foreground claims. A
-dedicated 10 ms coalesced wakeup paces continuation progress without zero-delay
-polling, and the schedule fully drains. An inconclusive page is parked as
+foreground claims. A coalesced wakeup leaves at least 1 ms before automatic
+continuations. The broker reports whether a subscribed heatmap reduction is
+in progress, including between query pages. Only then does the coordinator
+space automatic restarts at least three seconds from the preceding claim.
+The wait precedes admission and consumes no request deadline. A new selection
+or viewport promotion clears the extra delay even during an active claim.
+Ordinary pacing resumes on the next owner turn after the last reduction
+finishes or loses its last subscriber. An inconclusive page is parked as
 metadata-only work: it produces no derived render, publication, or cache write,
 and blocks only that run's image kinds. Once verification is conclusive, the
 normal metadata claim renders, publishes, and attempts its cache write once;
@@ -1388,9 +1421,9 @@ transactions, publication, and cleanup.
 `src/qplot/datahandling/readonly.py` centralises the retained snapshot path.
 Use these helpers for explicitly deferred QCoDeS/dataset consumers and the
 narrow snapshot fallback so qPlot does not initialise, upgrade, or write to a
-loaded source. A quiescent rollback-format source uses direct `mode=ro` access
-so SQLite retains its normal read locks. A checkpointed WAL-format source is
-copied first and is opened with `immutable=1` only at that private path.
+loaded source. Both full viewer openers copy even a quiescent source before
+opening SQLite. The isolated access probe has separate lock-byte checks.
+Immutable access is confined to the private copy.
 
 A WAL accepted by that retained snapshot policy, or any observed rollback
 `-journal`, routes the snapshot consumer through a private copy. The main file
@@ -1401,8 +1434,19 @@ PERSIST or zero-length TRUNCATE artifact. SQLite opens the private copy
 read-write only long enough to perform any permitted WAL inspection or
 rollback-journal recovery; the source is never opened in a mode that can
 recover or change it. Ambiguous or continuously changing state fails closed,
-and every private snapshot is removed after failure or when its owning
-connection closes.
+and each private snapshot is removed after failure or when its owner closes.
+
+During one plot acquisition the worker owns a `PlotReadSnapshot`. Completion,
+point counting and acquisition may share its stable private copy when no
+journal exists and the WAL is absent or empty. Each phase closes its own
+connection. The count uses SQLite directly on the copy and the decoder
+retains QCoDeS conversion rules. Both openers still check the source signature
+before and after opening, discard stale copies on retry and reject replacement.
+Plot binding also requires the original sidecar identities. A journal or
+non-empty WAL retains per-connection preparation and recovery or provenance
+checks. The worker releases the shared copy before result publication, even
+on cancellation or failure. A refresh begins a new acquisition. Trusted
+prefixes and in-memory caches do not borrow these snapshots.
 
 The Stage 2 trusted live reader uses SQLite's real WAL index and native locking
 against the selected source without copying the database. Its native VFS keeps
@@ -1455,8 +1499,13 @@ base64, and nested values before constructing amplified payloads, followed by
 an exact final frame cap. A query-batch success is accepted only when it has one
 result for every submitted statement. Strict generic JSON decoding rejects
 duplicate keys, more than 4,500,000 aggregate collection items, and untagged
-non-finite numbers, including exponent overflow. SQLite reals instead use an
-explicit tagged canonical representation.
+non-finite numbers, including exponent overflow. SQLite reals always have
+an explicit type tag. `_trusted_live_protocol.py` owns both tagged JSON
+rows and the [packed numeric result format](trusted-live-reader.md).
+Packing happens after the read transaction, independently for each result.
+The supervisor returns the same validated `TrustedQueryResult` to every
+consumer, including plot capture, previews and wide heatmaps. The shared
+logical result budget also bounds replies whose packed frames are smaller.
 
 One persistent receiver thread per incarnation exclusively owns the raw reply
 connection and publishes only complete bounded frames or terminal failures into
@@ -1647,6 +1696,19 @@ consumers. All address the selected GUID and exact
 behaviour. Trusted selection never creates an automatic
 fallback copy.
 
+For numeric result tables `trusted_plot.plot_prefix` requests the ID and one
+SQLite scalar per parameter, retaining the existing page bounds. A BLOB
+marker in place of unexpected text or binary storage makes the broker retry
+the unstaged page with its normal length and chunk handling for the rest of
+the capture. Integers travel intact, including those requiring exact decoding
+later. Batched private inserts have the same per-cell charge as mixed records.
+The private SQLite progress handler can interrupt insertion without retiring
+the source reader. Numeric pages share one transaction in the new private
+file through final run validation. The bounded private page cache can spill
+to disk. General pages commit individually to bound deferred work for BLOBs.
+Cancellation is checked before the final commit and after closing the file,
+before cache publication. Every source transaction still ends before a yield.
+
 Database switching disarms publications before the old coordinator is made
 obsolete, and old queued Qt events are harmless under the bridge's identity and
 generation checks. Appends reconcile stable run slots and source/completion
@@ -1813,7 +1875,7 @@ selected output. The signal may be missing. `heatmap_reduction.located_rows`
 defines this selection for SQL. Array readers and caches use the same rule
 after broadcasting and excluding unwritten padding. These pairs determine
 the coordinate extent, bin shape, allocation limit and planned grouping.
-Only finite readings enter the pivot means, `heatmap_gridding.mean_grid`,
+Only finite readings enter `heatmap_gridding.mean_grid`,
 streamed accumulators and SQL totals. A complex reading needs both components
 to be finite. The grouped snapshot query retains groups with zero finite
 readings so even an exact companion axis can have a wholly missing band.
@@ -1833,8 +1895,25 @@ layers reuse the source geometry, including when the axes are transposed.
 `datahandling/heatmap_reduction.py` generates a balanced SQL comparison
 tree within the same statement bounds as planned groups. For a longer axis
 the private snapshot registers a connection-local scalar lookup. The trusted
-reader groups by the raw coordinate on that axis and assigns the returned
-groups to bins during its bounded page merge and any exact replay.
+reader reuses coordinate summaries within the same append-only prefix.
+`trusted_heatmap.numeric_heatmap` counts located rows in each integer primary
+key interval. A count equal to the interval length proves both the physical
+row count and the non-null signal count. Otherwise it obtains both from SQL.
+The two axes' extrema also prove exact binary64 representation for integers
+within ±2⁵³. Outside this range a separate bounded query checks every located
+coordinate for rounding, including interior values.
+`trusted_heatmap.numeric_heatmap` includes each summary in every overlapping
+aggregation page up to its retention limit. This can widen a page's bounds.
+If those bounds are unavailable or too wide, the reader queries the finite
+readings in that interval. Either way it uses only the global thresholds that
+can separate those readings, retaining the global bin numbers. If the tree
+still exceeds the budget, it bisects the interval until the tree fits or every
+ID can fit in one group reply. Only then may it group by raw coordinates on
+that axis. The bounded page merge
+and exact replay use the same global thresholds for raw keys.
+The summary can also prove that a raw axis is constant on a page or that
+every physical row passed the location and viewport filters. In those cases
+SQL can omit a sort key or repeated filters. It always checks signal finiteness.
 Neither approach creates a source table. The reduction module identifies totals that need another
 pass over original samples and shares grouped means between snapshot plots
 and spatial previews. The trusted reader retains its bounded query pages.
@@ -1845,7 +1924,16 @@ when a physical plot must reject unrepresentable coordinates.
 samples held in memory. It gives each distinct coordinate its own cell,
 assigns samples to spatial bins, keeps an axis exact when its distinct count
 fits its bin count, and chooses a bounded bin shape with `bounded_grid_shape`.
-Its mean reduction wraps `FiniteBinMeans`: it accumulates in chunks with
+For full-resolution plots, `unique_coordinate_grid` reuses the sorted axes
+already checked against the cell budget. Real singletons go directly into
+their cells. Repeated floating readings use compensated means even for samples
+of the same sign. Integer, mixed and extended readings retain exact offsets
+and fractional means in object cells. `general.data2matrix` adapts this same
+grid to a DataFrame for volume slices and scripts, keeping complex components
+unprojected. Ordinary plot preparation does not import pandas.
+
+For complex plots and reduced grids the mean reduction wraps
+`FiniteBinMeans`. It accumulates in chunks with
 cancellation checks, sums exactly the cells whose rounded total could be
 inexact (replaying their original samples when the plot reduces in chunks; the
 preview's single pass needs no replay), and averages complex samples before
@@ -2032,7 +2120,15 @@ and the cut loader owns the mapping from physical inputs to displayed axes.
 
 `datahandling/numeric_samples.py` shares precision-preserving dtype selection,
 concatenation, and missing-value classification without importing QCoDeS.
-`parameter_data.py` retains acquisition-record decoding and database integration.
+`parameter_data.py` owns acquisition-record decoding for plot caches and raw
+export. Its storage scan identifies both exact integer columns and trees
+eligible for batched conversion. Only scalar numeric trees containing SQLite
+integers below the exactness threshold, floats and missing fields qualify.
+Their record count and column dtype supply the projected layout directly to
+the same materialisation check used for expanded records. Conversion checks
+cancellation between bounded slices of each column. Array broadcasts, mixed
+storage classes requiring conversion and exact integers retain the general
+decoder. Record selection and incremental cache offsets are unchanged.
 
 ### Heatmap preview semantics
 

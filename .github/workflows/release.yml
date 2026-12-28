@@ -48,6 +48,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Install package metadata checker dependency
+        run: >-
+          python -m pip install --only-binary=:all: -r requirements/release.txt
       # No run-id/token: only immutable artifacts from THIS validated run.
       - uses: actions/download-artifact@v4
         with:
@@ -118,6 +121,9 @@ jobs:
           path: release
       - name: Verify all four published native wheels against validated hashes
         run: python scripts/release.py verify-pypi release/native --wait-seconds 300
+      - name: Install package metadata checker dependency
+        run: >-
+          python -m pip install --only-binary=:all: -r requirements/release.txt
       - name: Resolve the pinned native wheel through PyPI's index for runtime acceptance
         run: >-
           python scripts/release.py fetch-native --from-index

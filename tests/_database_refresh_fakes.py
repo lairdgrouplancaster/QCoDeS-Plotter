@@ -47,7 +47,7 @@ def seed_refresh(owner, **values):
             elif name == "worker":
                 session.worker = value
             elif name == "pending":
-                session.pending = value
+                session.pending_automatic = False if value else None
             elif name == "staged_new_runs":
                 session.staged_runs = dict(value)
             else:

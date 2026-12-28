@@ -36,8 +36,9 @@ class RefreshSession:
     generation: int
     path: str
     instance: DatabaseInstance | None
+    automatic: bool = False
     worker: DatabaseRefreshWorker | None = None
-    pending: bool = False
+    pending_automatic: bool | None = None
     staged_runs: RunMetadata = field(default_factory=dict)
     deferred_completion: DeferredCompletion[Callable[[], None]] = field(
         default_factory=DeferredCompletion,
@@ -57,7 +58,7 @@ class DatabaseRefreshHost(Protocol):
     def show_status(self, message: str, timeout: int) -> None: ...
     def failed(self, error: Exception) -> None: ...
     def can_refresh(self, path: str) -> bool: ...
-    def refresh(self) -> None: ...
+    def refresh(self, *, automatic: bool) -> None: ...
     def reload(self, path: str) -> None: ...
     def begin_publication(self) -> str: ...
     def end_publication(self, selected_guid: str) -> None: ...
@@ -111,7 +112,7 @@ class DatabaseRefreshController:
 
     @property
     def pending(self) -> bool:
-        return self.session.pending if self.session else False
+        return self.session is not None and self.session.pending_automatic is not None
 
     @property
     def staged_runs(self) -> Mapping[int, dict[str, Any]]:
@@ -154,14 +155,16 @@ class DatabaseRefreshController:
         if cancel:
             self._cancel(worker)
 
-    def start(self, path: str, instance: DatabaseInstance) -> bool:
+    def start(self, path: str, instance: DatabaseInstance, *, automatic: bool = False) -> bool:
         if self.session is not None:
-            self.session.pending = True
+            # A timer tick must neither become a manual retry nor displace one.
+            if self.session.pending_automatic is None or not automatic:
+                self.session.pending_automatic = automatic
             self.host.show_status("Database refresh queued.", 3000)
             return False
         if self.publication_active:
             return False
-        session = RefreshSession(self._fence.advance(), path, instance)
+        session = RefreshSession(self._fence.advance(), path, instance, automatic=automatic)
         self._session = session
         missing_worker = False
 
@@ -279,10 +282,10 @@ class DatabaseRefreshController:
             # Nested events may have cancelled this session or installed another.
             if self._current(session):
                 self._session = None
-                if session.pending:
+                if session.pending_automatic is not None:
                     self.schedule(lambda: self._retry_if_current(session))
 
     def _retry_if_current(self, session: RefreshSession) -> None:
-        if (self._fence.current(session.generation) and not self.active
+        if (session.pending_automatic is not None and self._fence.current(session.generation) and not self.active
                 and not self.publication_active and self.host.can_refresh(session.path)):
-            self.host.refresh()
+            self.host.refresh(automatic=session.pending_automatic)

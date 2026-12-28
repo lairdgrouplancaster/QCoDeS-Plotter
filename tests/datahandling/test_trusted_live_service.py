@@ -411,6 +411,59 @@ def test_different_explicit_deadlines_remain_exact_after_earlier_cancellation(
     assert not harness.service.closed
 
 
+@pytest.mark.timing
+@pytest.mark.parametrize("follow_up", ["capture", "abandoned", "short-deadline"])
+def test_plot_descriptor_handoff_only_defers_background_previews(
+    service_factory, service_clock, monkeypatch, follow_up,
+):
+    from qplot.datahandling import trusted_plot
+
+    class PreviewAdapter(_FakeMetadataAdapter):
+        def derived_source_observation(self, run_id, **kwargs):
+            self._touch("preview")
+            return run_id
+
+    @dataclass(frozen=True)
+    class Dataset:
+        service: TrustedLiveReadService
+
+    def descriptor(executor, service, guid):
+        executor.query("descriptor")
+        return Dataset(service)
+
+    def capture(executor, dataset):
+        executor.query("capture")
+        yield
+        return "complete"
+
+    monkeypatch.setattr(service_module, "TrustedMetadataQueryAdapter", PreviewAdapter)
+    monkeypatch.setattr(trusted_plot, "plot_dataset", descriptor)
+    monkeypatch.setattr(trusted_plot, "plot_prefix", capture)
+    harness = service_factory()
+    service = harness.service
+    harness.supervisor.block("descriptor")
+    request = service.submit_plot_dataset("test")
+    harness.supervisor.wait_until_started("descriptor")
+    # Even a deadline a little beyond the handoff needs time for the query.
+    deadline = service_clock.now + 0.18 if follow_up == "short-deadline" else None
+    preview = service.submit_derived_source(1, deadline=deadline)
+    harness.supervisor.release_job("descriptor")
+    dataset = request.wait(2)
+    expected = ["descriptor"]
+    if follow_up != "short-deadline":
+        # Give the dispatcher a chance to claim the queued preview before
+        # the caller is ready. An unrelated refresh can still run immediately.
+        with pytest.raises(TimeoutError):
+            preview.wait(0.02)
+        service.submit_refresh().wait(1)
+        expected.append("refresh")
+        if follow_up == "capture":
+            assert service.submit_plot_prefix(dataset).wait(2) == "complete"
+            expected.append("capture")
+    assert preview.wait(0.1 if follow_up == "short-deadline" else 2) == 1
+    assert harness.supervisor.labels_submitted() == [*expected, "preview"]
+
+
 def test_plot_slices_do_not_consume_a_metadata_jobs_deadline(service_factory, monkeypatch):
     from qplot.datahandling import trusted_plot
     reached, resume = threading.Event(), threading.Event()
@@ -1206,7 +1259,7 @@ def test_stale_cancel_exception_after_dispatcher_close_is_benign(
     assert harness.service.wait_closed(2.0)
     with pytest.raises(TrustedReadServiceClosedError):
         request.wait(0.0)
-    assert harness.service._fatal_error is None
+    assert harness.service.fatal_error is None
     assert harness.service.close_error is None
     liveness = harness.service.liveness()
     assert liveness.closed

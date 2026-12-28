@@ -86,7 +86,7 @@ def main():
             run_id = operation.payload[0].run_id
             sql = query[0].sql if batch else query
             phase = ("aggregate" if "GROUP BY gx, gy" in sql else
-                     "summary" if sql.startswith("SELECT COUNT(*), COUNT(") else "other")
+                     "summary" if sql.startswith(("SELECT COUNT(*), MIN(", "SELECT COUNT(*), COUNT(")) else "other")
             if phase == "aggregate":
                 aggregate_started.add(run_id)
             if (phase == "summary" and batch
