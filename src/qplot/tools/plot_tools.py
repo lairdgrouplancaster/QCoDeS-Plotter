@@ -655,7 +655,7 @@ def pass_filter(
                     if not np.isfinite(value) or value == 0:
                         new_data.flat[index] = Decimal(str(value))
                         continue
-                    numerator, denominator = value.as_integer_ratio()
+                    numerator, denominator = sample_fraction(value).as_integer_ratio()
                     decimal_numerator = Decimal(numerator)
                     with localcontext() as context:
                         # The denominator is 2**k. Multiplying its numerator
