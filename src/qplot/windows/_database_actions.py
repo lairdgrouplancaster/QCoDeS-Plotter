@@ -102,6 +102,11 @@ class _SelectedRunState:
         )
 
 
+def _is_loaded_path(instance: DatabaseInstance | None, path: str) -> bool:
+    """The accepted instance owns the view even if QCoDeS' default changes."""
+    return instance is not None and instance.logical_path == logical_database_path(path)
+
+
 def _database_paths_equal(first, second):
     """Compare database paths using the platform's logical path spelling."""
     if not first or not second:
@@ -1401,9 +1406,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
         # An explicit reopen must discard a persistent SQLite page cache.
         # Keep the existing view until its replacement has been accepted.
-        loaded = self._loaded_database_instance
-        reopen = (self.trusted_live and loaded is not None
-                  and loaded.logical_path == logical_database_path(abspath))
+        reopen = self.trusted_live and _is_loaded_path(self._loaded_database_instance, abspath)
         return self.load_file(abspath, load_started_at, force=reopen)
 
 
@@ -1522,22 +1525,13 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             self.show_status("Wait for the current database load to finish.", 5000)
             return False
 
-        qcodes_database = get_DB_location()
-        displayed_database = self.fileTextbox.text()
-        same_loaded_database = bool(
-            qcodes_database
-            and displayed_database
-            and logical_database_path(abspath)
-            == logical_database_path(qcodes_database)
-            == logical_database_path(displayed_database)
-        )
+        loaded_instance = self._loaded_database_instance
+        same_loaded_database = _is_loaded_path(loaded_instance, abspath)
         current_instance = database_instance(abspath)
         current_identity = current_instance.identity
-        loaded_instance = self._loaded_database_instance
         if current_identity is None and os.path.isfile(abspath):
-            if same_loaded_database and loaded_instance is not None:
+            if same_loaded_database:
                 self._prepare_replaced_database_reload(abspath)
-                self._loaded_database_instance = None
             if generation_recovery:
                 self._clear_database_view()
             self.show_error(
@@ -1567,6 +1561,8 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 same_loaded_database
                 and not replacement
                 and not force
+                and _database_paths_equal(abspath, get_DB_location())
+                and _database_paths_equal(abspath, self.fileTextbox.text())
                 and loaded_instance is not None
                 and loaded_instance.identity is not None
                 and current_identity == loaded_instance.identity
@@ -1657,7 +1653,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         loaded_instance = self._loaded_database_instance
         if (
                 not isinstance(loaded_instance, DatabaseInstance)
-                or loaded_instance.logical_path != logical_database_path(abspath)
+                or not _is_loaded_path(loaded_instance, abspath)
                 ):
             loaded_instance = database_instance(abspath)
 

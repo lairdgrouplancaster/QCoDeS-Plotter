@@ -1118,6 +1118,25 @@ def test_replacement_retry_leaves_other_database_plot_active(
     assert not cancelled
 
 
+def test_replacement_retires_plots_even_if_qcodes_default_changed(tmp_path, error_window):
+    window, errors, uncaught = error_window
+    path = tmp_path / "accepted.db"
+    _create_database(path, "earlier")
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    window.openPlot(window.run_selection.guid)
+    _process_until(lambda: window.windows and hasattr(window.windows[0], "axis_data")
+                   and not window.windows[0].worker.running)
+    # Creating another database changes QCoDeS' process-wide default. It
+    # does not change which database owns the displayed plot.
+    initialise_or_create_database_at(str(tmp_path / "other.db"))
+    assert window.load_file(str(path), force=True, replacement=True)
+    assert not window.windows
+    _wait_published_metadata(window)
+    assert not errors and not uncaught
+    assert window.fileTextbox.text() == str(path)
+
+
 def test_explicit_open_of_same_path_acquires_a_new_reader(tmp_path, error_window):
     window, errors, uncaught = error_window
     path = tmp_path / "same.db"
