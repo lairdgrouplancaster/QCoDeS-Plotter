@@ -500,6 +500,27 @@ class PlotRefreshMixin(_PlotRefreshBase):
         self.show_status(message, 10_000)
         self.show_plot_state("Operations not applied", message, kind="error")
 
+    def _axis_change_blocked_by_apply(self, *, swap_grid: Mapping[str, str] | None = None) -> bool:
+        """Keep incompatible selectors on the input the calculation still needs."""
+        state = self._refresh_controller().pending_apply
+        if state is None or state.cut_input_x is not None:
+            return False
+        # An ordinary cut changes its varying coordinate. A direct signal
+        # limit survives, but a cut or fixed operation would change input.
+        if self.oper_widget.operation_kind == "sweeper" and state == state.transposed("sweeper"):
+            return False
+        if swap_grid is not None:
+            # Ordinary heatmaps recalculate in screen coordinates. Check
+            # that any limit would still operate on the original quantity.
+            try:
+                self._bind_operation_input(state, configured_complex_mode(self), axes=swap_grid)
+            except OperationValidationError:
+                pass
+            else:
+                return False
+        self.show_status("Wait for Apply/Refresh to finish before changing axes.", 10_000)
+        return True
+
     @property
     def displayed_operations(self) -> "OperationsState | None":
         """Read the accepted calculation, including during a pending replacement."""
@@ -527,31 +548,40 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
     def _bind_operation_input(
         self, state: "OperationsState", mode: str, result: PlotLoadResult | None = None,
+        *, axes: Mapping[str, str] | None = None,
     ) -> "OperationsState":
         if not state.entries:
             return state
         measured = self.operation_quantity(state, mode, result)
         if measured is None:
             return state
-        return state.for_input(self.oper_widget.operation_kind, self.axis_options, measured)
+        return state.for_input(self.oper_widget.operation_kind, self.axis_options if axes is None else axes, measured)
 
     def submit_operations(self, state: "OperationsState") -> None:
         """Queue the validated click, retaining its physical input until admission."""
         if not self.can_refresh_source():
             return
-        try:
-            state = self._bind_operation_input(state, configured_complex_mode(self))
-        except OperationValidationError as error:
-            self.show_operation_error(str(error))
-            return
         controller = self._refresh_controller()
         if controller.busy:
+            try:
+                state = self._bind_operation_input(state, configured_complex_mode(self))
+            except OperationValidationError as error:
+                self.show_operation_error(str(error))
+                return
             controller.queue(submission=state)
             self.show_status("Refresh queued after the current load.", 3000)
             return
         controller.restore_pending(False)
         self.monitor.stop()
         self.load_data(submission=state)
+
+    def _load_navigation(self, *, automatic: bool = False) -> None:
+        """Redirect a pending click, leaving ordinary passive reads on published data."""
+        controller = self._refresh_controller()
+        submission = controller.pending_apply
+        if submission is not None:
+            controller.restore_pending(False)
+        self.load_data(automatic=automatic, submission=submission)
 
     def load_data(
             self,
@@ -581,6 +611,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not self.can_refresh_source():
             return False
 
+        controller = self._refresh_controller()
+        applying = submission is not None
         try:
             if submission is not None:
                 operations = self.oper_widget.get_data(submission)
@@ -590,10 +622,13 @@ class PlotRefreshMixin(_PlotRefreshBase):
             mode = configured_complex_mode(self)
             state = self._bind_operation_input(submission, mode) if submission is not None else None
         except OperationValidationError as error:
+            if controller.busy:
+                # A redirected cut can change quantity before the previous
+                # calculation finishes. Neither request may now publish.
+                self.cancel_plot_refresh()
             self.show_operation_error(str(error))
             return False
 
-        controller = self._refresh_controller()
         request = PlotRefreshRequest(
             operations, force_sql_heatmap, heatmap_axis_ranges,
             heatmap_full_axis_ranges, status_message, automatic=automatic,
@@ -605,7 +640,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if hold_up is not None:
             self.end_wait.connect(hold_up.quit)
         try:
-            launched = controller.start(request)
+            launched = controller.start(request, applying=applying)
             session = controller.session
             if (hold_up is not None and launched and session is not None
                     and controller.accepts(session)):
@@ -785,7 +820,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             if (result.complex_samples is not None
                     and "_frozen_result" not in self.__dict__
                     and worker.complex_mode != configured_complex_mode(self)):
-                self._queue_pending_refresh(force=True)
+                controller.queue(force=True, submission=controller.pending_apply)
                 return False
             session = controller.session
             state = session.request.operation_state if session is not None else None
@@ -811,7 +846,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     dataset_completed=result.dataset_completed,
                     )
                 if not cache_updated:
-                    self._queue_pending_refresh()
+                    controller.queue(submission=controller.pending_apply)
                     raise RefreshSkipped("A newer refresh finished first. Synchronising this plot...")
 
                 self._record_refresh_cache_publication(worker)

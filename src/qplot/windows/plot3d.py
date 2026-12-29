@@ -361,7 +361,7 @@ class plot3d(plot2d):
                       and worker.volume is not self.volume and not worker.is_cancelled())
         self._navigation_only = not refreshing
         try:
-            self.load_data()
+            self._load_navigation()
         finally:
             self._navigation_only = False
 
@@ -434,6 +434,10 @@ class plot3d(plot2d):
         pair = (current["x"], current["y"])
         if pair == old_pair:
             return
+        if pair != old_pair[::-1] and self._axis_change_blocked_by_apply():
+            with blocked_signals(self.axis_dropdown[key]):
+                self.axis_dropdown[key].setCurrentText(previous[key])
+            return
         with self._transposing_axis_scales() if pair == old_pair[::-1] else nullcontext():
             self._change_slice_plane(old_pair, pair)
 
@@ -449,6 +453,8 @@ class plot3d(plot2d):
         state, rect, ranges = self._plane_states.get(pair, (OperationsState((), 0), None, None))
         if pair != old_pair[::-1]:
             self.plane_changed.emit()
+        else:
+            self._refresh_controller().retain_apply(transpose_plane=True)
         self.oper_widget.restore_state(state)
         self._update_operation_labels()
         self._axis_selection = self.axis_options

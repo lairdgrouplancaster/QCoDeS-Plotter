@@ -53,6 +53,7 @@ class PlotRefreshSession:
 
     generation: int
     request: PlotRefreshRequest
+    applying: bool = False
     display_limitation: str | None = field(default=None, init=False)
     _worker: loader | None = field(default=None, init=False)
     _phase: _Phase = field(default=_Phase.STARTING, init=False)
@@ -134,6 +135,25 @@ class PlotRefreshController:
         return self._pending
 
     @property
+    def pending_apply(self) -> OperationsState | None:
+        """Latest click still eligible for transfer to a replacement load."""
+        if self._pending_apply is not None:
+            return self._pending_apply
+        session = self._session
+        if session is None or not session.applying or not self.accepts(session):
+            return None
+        worker = session.worker
+        if worker is not None and worker.is_cancelled():
+            return None
+        return session.request.operation_state
+
+    def retain_apply(self, *, transpose_plane: bool = False) -> None:
+        """Preserve the latest click before navigation cancels the current read."""
+        state = self.pending_apply
+        if state is not None:
+            self.queue(submission=state.transposed("plot2d") if transpose_plane else state)
+
+    @property
     def retry_required(self) -> bool:
         return self._update is _UpdateState.RETRY_REQUIRED
 
@@ -143,7 +163,8 @@ class PlotRefreshController:
 
     def record_display_outcome(self, worker: Any, *, committed: bool) -> None:
         """Read failures and cancellations permit polling until a fresh commit."""
-        if self.current_worker(worker):
+        if self._session is not None and self.current_worker(worker):
+            self._session.applying = False
             self._update = _UpdateState.CURRENT if committed else _UpdateState.STALE
 
     def allows_refresh(self, *, automatic: bool) -> bool:
@@ -233,6 +254,8 @@ class PlotRefreshController:
             self._retire(session)
 
     def _failed(self, error: Exception, *, startup: bool) -> None:
+        if self._session is not None:
+            self._session.applying = False
         self._update = _UpdateState.RETRY_REQUIRED
         self.discard_automatic()
         quietly(
@@ -267,16 +290,16 @@ class PlotRefreshController:
         self._retire(session, abandon=True)
         self._start_failure(session, error)
 
-    def start(self, request: PlotRefreshRequest) -> bool:
+    def start(self, request: PlotRefreshRequest, *, applying: bool = False) -> bool:
         with self.worker_callback():
-            return self._start(request)
+            return self._start(request, applying=applying)
 
-    def _start(self, request: PlotRefreshRequest) -> bool:
+    def _start(self, request: PlotRefreshRequest, *, applying: bool) -> bool:
         # A rejected start must not invalidate the failed job or a queued retry.
         if not self.allows_refresh(automatic=request.automatic):
             return False
         previous = self._session if self.busy else None
-        session = PlotRefreshSession(self._fence.advance(), request=request)
+        session = PlotRefreshSession(self._fence.advance(), request=request, applying=applying)
         self._session = session
         self._wait_generation = session.generation
         self._scheduled = None
@@ -356,6 +379,7 @@ class PlotRefreshController:
 
     def error(self, session: PlotRefreshSession, error: Exception) -> None:
         if self.accepts(session):
+            session.applying = False
             if isinstance(error, HeatmapPrecisionError):
                 # Keep this expected limitation with the failed request.
                 # Its completion supplies the persistent plot feedback.

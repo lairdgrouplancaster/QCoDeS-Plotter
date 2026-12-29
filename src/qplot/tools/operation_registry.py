@@ -282,10 +282,14 @@ PLOT_OPERATION_SPECS: Mapping[OperationKind, tuple[OperationSpec, ...]] = Mappin
         ),
     ),
     "sweeper": (
-        _mean("cut_mean", "Subtract Cut Mean", "x"),
-        _mean("fixed_mean", "Subtract Fixed Mean", "y"),
-        _derivative("cut_derivative", "Differentiate Cut", "x"),
-        _derivative("fixed_derivative", "Differentiate Fixed", "y"),
+        *_transposed_pair(
+            _mean("cut_mean", "Subtract Cut Mean", "x"),
+            _mean("fixed_mean", "Subtract Fixed Mean", "y"),
+        ),
+        *_transposed_pair(
+            _derivative("cut_derivative", "Differentiate Cut", "x"),
+            _derivative("fixed_derivative", "Differentiate Fixed", "y"),
+        ),
     ),
 })
 

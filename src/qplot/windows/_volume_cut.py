@@ -452,7 +452,7 @@ class VolumeCut(plot1d):
     def _reload_cut(self, *, automatic=False):
         if not self._plot_setup_complete or self._closed:
             return
-        self.load_data(automatic=automatic)
+        self._load_navigation(automatic=automatic)
 
     def operation_quantity(self, state, mode, result=None):
         component = self.source_complex_mode if self.volume.has_complex_samples else None
@@ -744,19 +744,16 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
     _uses_heatmap_viewport = False
     _operation_column = "frozen_operations"
 
-    def _transpose_operations(self):
+    def _prepare_heatmap_swap(self) -> bool:
         # Match the live volume. The frozen result stays in its original frame.
+        controller = self._refresh_controller()
+        controller.retain_apply(transpose_plane=True)
+        if controller.busy:
+            # The normal 2D refresh waits for completion. Prevent a late
+            # publication in the old orientation replacing the new controls.
+            controller.request_cancel(controller.worker)
         self.oper_widget.restore_state(self.oper_widget.capture_state(transpose=True))
-
-    def set_plot_axes_swapped(self, swapped):
-        if self.can_swap_plot_axes() and self.plot_axes_swapped() != swapped:
-            self._transpose_operations()
-        return super().set_plot_axes_swapped(swapped)
-
-    def change_axis(self, key):
-        if self.axis_options["x"] == self.axis_options["y"]:
-            self._transpose_operations()
-        super().change_axis(key)
+        return True
 
     @staticmethod
     def capture_snapshot(param, source):

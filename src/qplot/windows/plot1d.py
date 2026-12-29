@@ -53,6 +53,8 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
         super().mouseMoved(pos)
 
     def _can_change_quantity(self) -> bool:
+        if self._axis_change_blocked_by_apply():
+            return False
         if not self.oper_widget.blocks_quantity_change():
             return True
         self.show_status("Remove the applied limits and select Apply/Refresh before swapping axes.", 10_000)

@@ -1,6 +1,7 @@
 """Shared fixtures and assertions for differentiation integration."""
 
 import warnings
+from contextlib import contextmanager
 from fractions import Fraction
 from unittest.mock import patch
 
@@ -13,15 +14,44 @@ from qcodes.dataset import (
 )
 
 from qplot.windows import main as main_window
+from qplot.windows._plot_refresh_ui import PlotRefreshUi
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.plot_integration import configure_temp_qplot, wait_for
 
 __all__ = [
     'apply_operations',
     'exact_gradient',
+    'held_load',
     'integer_array_plot',
     'operation_option',
 ]
+
+
+@contextmanager
+def held_load(plot, monkeypatch, queued):
+    """Hold only this plot's submissions, including replacements, until the action."""
+    plot.spinBox.setValue(0)
+    plot.monitor.stop()
+    held = []
+    submit = PlotRefreshUi.submit_worker
+
+    def capture(ui, worker):
+        if ui.window is plot:
+            held.append((ui, worker))
+        else:
+            submit(ui, worker)
+
+    try:
+        with monkeypatch.context() as pause:
+            pause.setattr(PlotRefreshUi, "submit_worker", capture)
+            if queued:
+                plot.refreshWindow(force=True)
+            yield
+            assert held
+    finally:
+        for ui, worker in held:
+            submit(ui, worker)
+    wait_for(lambda: not plot.refresh_blocks_retirement and not plot.worker.running)
 
 
 def exact_gradient(coordinates, values):

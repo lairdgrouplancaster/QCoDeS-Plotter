@@ -673,7 +673,9 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         worker = transaction.worker
         self._finalize_axis_change(transaction, "failure")
         if worker is not None and getattr(worker, "running", False):
-            self._refresh_controller().request_cancel(worker)
+            controller = self._refresh_controller()
+            controller.retain_apply()
+            controller.request_cancel(worker)
 
 
     def _begin_axis_change(
@@ -681,6 +683,13 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             requested_sweep: str,
             requested_fixed: str,
             ) -> None:
+        if self._axis_change_blocked_by_apply():
+            current = self._axis_change_transaction
+            if current is None:
+                self._set_axis_controls(self.sweep_indep, self.fixed_indep)
+            else:
+                self._set_axis_controls(current.requested_sweep, current.requested_fixed)
+            return
         if self._refresh_publication is not None:
             self.supersede_pending_display()
         self._supersede_axis_change()
@@ -706,8 +715,11 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 f"Loading {requested_sweep} at fixed {requested_fixed}.",
                 kind="loading",
                 )
-            self._cancel_current_refresh()
-            self.refreshWindow(force=True)
+            if self._refresh_controller().pending_apply is not None:
+                self._load_navigation()
+            else:
+                self._cancel_current_refresh()
+                self.refreshWindow(force=True)
         except Exception:
             self._finalize_axis_change(transaction, "failure")
             raise

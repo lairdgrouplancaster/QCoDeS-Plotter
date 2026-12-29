@@ -106,9 +106,23 @@ class plot2d(
         super().mouseMoved(pos)
 
 
+    def _prepare_heatmap_swap(self) -> bool:
+        previous = self._axis_selection
+        return not self._axis_change_blocked_by_apply(swap_grid={"x": previous["y"], "y": previous["x"]})
+
+    def set_plot_axes_swapped(self, swapped: bool) -> bool:
+        if (self.can_swap_plot_axes() and self.plot_axes_swapped() != swapped
+                and not self._prepare_heatmap_swap()):
+            return False
+        return super().set_plot_axes_swapped(swapped)
+
     @QtCore.pyqtSlot()
     def change_axis(self, key: str) -> None:
         """Keep heatmap cut rotation coupled to the axis change."""
+        if self.axis_options["x"] == self.axis_options["y"] and not self._prepare_heatmap_swap():
+            with blocked_signals(self.axis_dropdown[key]):
+                self.axis_dropdown[key].setCurrentText(self._axis_selection[key])
+            return
         super().change_axis(key)
 
 

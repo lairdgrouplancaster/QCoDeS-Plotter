@@ -22,12 +22,15 @@ from qplot.windows._refresh_interval import (
 )
 from tests.support.windows.differentiation_integration import (
     apply_operations,
+    held_load,
     operation_option,
 )
 from tests.support.windows.numeric_sample_preservation import array_plot
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
+    csv_rows,
+    export_real_plot_csv,
     trusted_database_artifact_state,
     wait_for,
 )
@@ -360,6 +363,54 @@ def test_duplicate_complex_cursor_and_region_mean(main, tmp_path):
 
 def wait_for_load(plot):
     wait_for(lambda: not plot.refresh_blocks_retirement and not plot.worker.running)
+
+
+@pytest.mark.parametrize("queued", [False, True])
+@pytest.mark.parametrize("limit", [False, True])
+def test_parent_projection_while_applying_to_cut(main, tmp_path, monkeypatch, queued, limit):
+    path = tmp_path / "projected_cut.db"
+    guid, _ = write_volume(path, None, False)
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    window.config.update(COMPLEX_ND_KEY, "real")
+    assert window.load_file(str(path))
+    wait_for(lambda: window.run_selection.guid == guid)
+    window.plotRunButton.click()
+    wait_for(lambda: window.windows and window.windows[0].display_synchronized)
+    parent = window.windows[0]
+    parent.show_hover_pixel_outline(1, 1)
+    parent.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
+    cut = window.windows[-1]
+    # At field 5 and bias 4 the real part is 54 - 2*delay, the imaginary
+    # part 7 + delay. Only an unbounded derivative can follow the new component.
+    prior = 54. - 2.*np.asarray(DELAYS)
+    np.testing.assert_allclose(cut.line.getOriginalDataset()[1], prior)
+    with held_load(cut, monkeypatch, queued):
+        operation_option(cut, "dy/dx").input.click()
+        if limit:
+            maximum = operation_option(cut, "Limit Maximum")
+            maximum.input.click()
+            maximum.operation_row.input.setText("0.5")
+        cut.oper_widget.apply_but.click()
+        window.config.update(COMPLEX_ND_KEY, "imag")
+        window.apply_current_settings()
+        wait_for(lambda: parent.complex_samples.mode == "imag" and cut.source_complex_mode == "imag")
+    if limit:
+        assert "Apply/Refresh" in cut.plot_status.message
+        assert cut.axis_param["y"].unit == "A"
+        expected = prior
+    else:
+        assert cut.axis_param["y"].unit == "A/s"
+        expected = np.ones(3)
+    np.testing.assert_allclose(cut.line.getOriginalDataset()[1], expected)
+    target = tmp_path / "component.csv"
+    assert export_real_plot_csv(monkeypatch, cut, target)
+    labels, *rows = csv_rows(target)
+    np.testing.assert_allclose([float(row[1]) for row in rows], expected)
+    assert {row[labels.index("complex_component")] for row in rows} == {"real" if limit else "imag"}
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
 def apply_inverted_limit(plot, maximum, *, derivative=True):
