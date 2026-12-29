@@ -32,17 +32,19 @@ def test_display_precision_checks_distinct_values(values, loses):
     assert float_display_loses_distinctions(values) is loses
 
 
-@pytest.mark.parametrize("nonuniform", [False, True])
+@pytest.mark.parametrize("nonuniform,planned", [(False, False), (True, False), (False, True)])
 @pytest.mark.parametrize("dtype,base", [(np.uint64, 2**63), (np.int64, 2**62)])
 def test_exact_heatmap_rejects_collapsed_colors_and_recovers_after_subtraction(
-    tmp_path, monkeypatch, nonuniform, dtype, base
+    tmp_path, monkeypatch, nonuniform, planned, dtype, base
 ):
     x = np.array([0., 1., 3., 7.]) if nonuniform else np.arange(4.)
+    count = 3 if planned else 2
     values = np.array([[base + 11 + 8 * row + column for column in range(4)]
-                       for row in range(2)], dtype=dtype)
-    records = [{"x": x, "slow": np.full(4, row), "signal": values[row]}
-               for row in range(2)]
-    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (main, plot):
+                       for row in range(count)], dtype=dtype)
+    records = [{"x": x + (.01 * row if planned else 0.), "slow": np.full(4, row), "signal": values[row]}
+               for row in range(count)]
+    shape = (count, 4) if planned else None
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True, shape=shape) as (main, plot):
         np.testing.assert_array_equal(plot.dataGrid, values)
         assert plot._heatmap_color_range_rejected
         assert not plot.image.isVisible()
@@ -74,7 +76,7 @@ def test_exact_heatmap_rejects_collapsed_colors_and_recovers_after_subtraction(
             assert plot.heatmap_mesh.isVisible() == nonuniform
             assert layer.geometry is not None
             assert layer.compatibility_error is None
-            expected = np.tile([-1.5, -.5, .5, 1.5], (2, 1))
+            expected = np.tile([-1.5, -.5, .5, 1.5], (count, 1))
             np.testing.assert_array_equal(plot.dataGrid, expected)
             np.testing.assert_array_equal(layer.data_grid, expected)
         finally:
@@ -151,3 +153,28 @@ def test_epoch_readout_tracks_painted_transition(tmp_path, monkeypatch, qapplica
                 pixel = plot.widget.mapFromScene(outline.mapToScene(corner))
                 assert abs(pixel.x() - split) <= 1  # The colour transition rounds to a pixel.
             plot.hide_hover_pixel_outline()
+
+
+def test_incomplete_large_plan_preserves_ticks_in_plot_and_actual_csv(tmp_path, monkeypatch):
+    from tests.support.windows.plot_csv_precision import (
+        _export_from_dialog,
+        _open_csv_dialog,
+    )
+
+    width = 1500
+    base = 2**60
+    records = [
+        {"x": np.arange(width), "slow": np.full(width, row),
+         "signal": base + row * width + np.arange(width, dtype=np.int64)}
+        for row in range(2)
+    ]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True, shape=(width, width)) as (_, plot):
+        assert plot.worker.result.loaded_from_sql_heatmap
+        dialog = _open_csv_dialog(plot)
+        rows = _export_from_dialog(monkeypatch, plot, dialog, tmp_path / "ticks.csv", ",")
+        dialog.close()
+        expected = list(range(base, base + 2 * width))
+        assert [Decimal(row[2]) for row in rows[1:]] == expected
+        assert plot.dataGrid.ravel().tolist() == expected
+        assert not plot.image.isVisible() and not plot.heatmap_mesh.isVisible()
+        assert "display precision" in plot.plot_state_overlay.title_label.text()

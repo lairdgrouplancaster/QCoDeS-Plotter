@@ -951,7 +951,7 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     wait_for(lambda: loaded(frozen) or bool(errors))
     assert not errors
     for plot in (source, frozen):
-        assert plot._heatmap_resolution_report is None
+        assert plot.heatmap_resolution_report is None
         assert plot.heatmap_downsample_button.isHidden()
     original = frozen.dataGrid.copy()
     source.select_slice(2)
@@ -975,7 +975,7 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     frozen.refreshWindow(force=True)
     wait_for(lambda: loaded(frozen) and frozen.worker.operations)
     np.testing.assert_allclose(np.asarray(frozen.dataGrid, float).mean(axis=1), 0, atol=1e-12)
-    assert frozen._heatmap_resolution_report is None
+    assert frozen.heatmap_resolution_report is None
     assert frozen.heatmap_downsample_button.isHidden()
     frozen.openSweep("h")
     wait_for(lambda: len(window.windows) == 3 or bool(errors))

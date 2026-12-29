@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from qplot.datahandling.complex_data import Quantity, quantity_of
 from qplot.tools.operation_registry import derivative_label, quotient_unit
 
 
@@ -15,6 +16,7 @@ from qplot.tools.operation_registry import derivative_label, quotient_unit
 class AxisQuantity:
     label: str
     unit: str
+    qplot_quantity: Quantity = Quantity.SCALAR
 
     @classmethod
     def shared(cls, quantities: Sequence["AxisQuantity"], *, combine_labels: bool = False) -> "AxisQuantity":
@@ -34,6 +36,7 @@ class AxisQuantity:
         return cls(
             str(getattr(parameter, "label", None) or getattr(parameter, "name", "")),
             str(getattr(parameter, "unit", "") or ""),
+            quantity_of(parameter),
         )
 
 
@@ -71,7 +74,7 @@ def native_axis_quantities(
     input_y = AxisQuantity.from_parameter(y_parameter)
     x, y = input_x, input_y
     if options.get("subtractMeanMode"):
-        y = AxisQuantity(f"{y.label} - mean({y.label})", y.unit)
+        y = AxisQuantity(f"{y.label} - mean({y.label})", y.unit, Quantity.OFFSET)
     if displays_spectrum(options):
         x = AxisQuantity(f"Frequency of {input_x.label}", quotient_unit("", input_x.unit))
         fft_input = f"({y.label})" if options.get("subtractMeanMode") else y.label
@@ -83,6 +86,7 @@ def native_axis_quantities(
         y = AxisQuantity(
             derivative_label(input_y.label, input_x.label),
             quotient_unit(input_y.unit, input_x.unit),
+            Quantity.SLOPE,
         )
     if options.get("phasemapMode"):
         x = input_y

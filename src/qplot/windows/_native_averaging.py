@@ -7,10 +7,10 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from qplot.tools.plot_csv import TransformedTrace
+from qplot.datahandling.complex_data import Quantity
 from qplot.tools.trace_average import physical_average
 
-from ._native_transforms import NativePlotDataItem
+from ._native_transforms import NativePlotDataItem, physical_trace_samples
 from ._plot_data_viewbox import coordinate_viewbox
 from ._plot_transform_labels import displays_spectrum
 
@@ -59,6 +59,7 @@ class NativePlotItem(pg.PlotItem):
     averageChanged = QtCore.pyqtSignal()
     sourceVisibilityChanged = QtCore.pyqtSignal()
     average_units: Callable[[Any], tuple[str, str]] = staticmethod(lambda _: ("", ""))
+    average_quantity: Callable[[Any], Quantity] = staticmethod(lambda _: Quantity.SCALAR)
     average_error: str = ""
     _qplot_recomputing_averages = False
     avgCurves: dict[tuple, list[Any]]
@@ -131,7 +132,7 @@ class NativePlotItem(pg.PlotItem):
         self.average_error = error
         self.ctrl.averageGroup.setTitle("Average unavailable" if error else "Average")
         self.ctrl.averageGroup.setToolTip(error or (
-            "Arithmetic mean of visible traces at matching physical coordinates, "
+            "Mean of visible traces at matching physical coordinates (circular for phase), "
             "before log scaling and display downsampling. Missing partners leave gaps."
         ))
 
@@ -207,19 +208,18 @@ class NativePlotItem(pg.PlotItem):
     def _physical_mean(self, curves):
         first = curves[0]
         units = self.average_units(first)
+        quantity = self.average_quantity(first)
         traces = []
         for curve in curves:
             if self.average_units(curve) != units:
                 raise ValueError("X and Y units must match across all visible traces.")
+            if self.average_quantity(curve) != quantity:
+                raise ValueError("Visible traces must represent the same kind of quantity.")
             if coordinate_viewbox(curve.getViewBox()) is not coordinate_viewbox(first.getViewBox()):
                 raise ValueError("Assign the visible traces to the same pair of axes.")
             x, y = curve.getOriginalDataset()
-            opts = curve.opts
-            traces.append(TransformedTrace(
-                x, y, ("", ""), fft=opts["fftMode"], derivative=opts["derivativeMode"],
-                phase=opts["phasemapMode"], subtract_mean=opts["subtractMeanMode"],
-            ).values())
-        x, y = physical_average(traces)
+            traces.append(physical_trace_samples(x, y, curve.opts))
+        x, y = physical_average(traces, quantity=quantity)
         if displays_spectrum(first.opts) and first.opts["logMode"][0]:
             return x[1:], y[1:]
         return x, y

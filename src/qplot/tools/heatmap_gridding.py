@@ -41,8 +41,6 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import Decimal, localcontext
-from fractions import Fraction
 from typing import Any, Protocol
 
 import numpy as np
@@ -62,9 +60,9 @@ from qplot.tools.heatmap_geometry import (
     spatial_singleton_width,
 )
 from qplot.tools.sample_statistics import (
+    exact_sample_mean,
     finite_mean,
     packed_float_mean,
-    sample_fraction,
 )
 
 CancellationCheck = Callable[[], None]
@@ -72,6 +70,62 @@ CancellationCheck = Callable[[], None]
 
 def _not_cancelled() -> None:
     """Default for callers with no cooperative cancellation."""
+
+
+@dataclass(frozen=True, slots=True)
+class CellMembership:
+    """Disjoint counts before projection. Mixed cells include every revisit."""
+
+    occupied: int
+    repeated_site: int
+    spatial_means: int
+
+    def describe(self) -> dict[str, int]:
+        return {
+            "occupied_cells": self.occupied,
+            "repeated_site_cells": self.repeated_site,
+            "spatial_mean_cells": self.spatial_means,
+        }
+
+
+class SpatialOrigins:
+    """Detect several positions in a cell, even across pages or array chunks.
+
+    An exact axis already preserves each position. Accepted planned groups
+    are collision-free. Only spatial axes need a witness per display cell,
+    bounded independently of the source length and number of revisits.
+    """
+
+    def __init__(self, shape: tuple[int, int], edges: SpatialEdges):
+        self._witnesses = {axis: np.full(shape, np.nan)
+                           for axis, edge in enumerate(edges) if edge is not None}
+        self._mixed = np.zeros(shape, dtype=bool)
+
+    def add(
+        self, indices: tuple[np.ndarray, np.ndarray], x: np.ndarray, y: np.ndarray,
+    ) -> None:
+        """Add finite contributors, comparing every visit to one representative."""
+        for axis, witness in self._witnesses.items():
+            values = (x, y)[axis]
+            new = np.isnan(witness[indices])
+            witness[indices[0][new], indices[1][new]] = values[new]
+            differs = witness[indices] != values
+            self._mixed[indices[0][differs], indices[1][differs]] = True
+
+    def add_group(self, key: tuple[int, int], positions: list[float | None]) -> None:
+        """Each SQL page supplies one position per spatial axis, or NULL for several."""
+        for witness, value in zip(self._witnesses.values(), positions, strict=True):
+            if value is None:
+                self._mixed[key] = True
+            elif np.isnan(witness[key]):
+                witness[key] = value
+            elif witness[key] != value:
+                self._mixed[key] = True
+
+    def membership(self, counts: np.ndarray) -> CellMembership:
+        spatial = int(np.count_nonzero(self._mixed))
+        return CellMembership(int(np.count_nonzero(counts)),
+                              int(np.count_nonzero(counts > 1)) - spatial, spatial)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +140,7 @@ class HeatmapGrid:
     # True when the bounded binning policy formed the cells. An axis that
     # fits its bin count still keeps its exact coordinates.
     binned: bool
+    membership: CellMembership
     spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
 
 
@@ -612,29 +667,6 @@ def finite_samples(
 _CELL_CHECK_INTERVAL = 1024
 
 
-def _object_mean(samples: np.ndarray, check_cancelled: CancellationCheck):
-    """Keep counter offsets and fractional steps, including extended singletons."""
-    total = Fraction()
-    extended = False
-    for index, value in enumerate(samples):
-        if index % _CELL_CHECK_INTERVAL == 0:
-            check_cancelled()
-        if isinstance(value, np.generic):
-            value = value.item()
-        if samples.size == 1 and not isinstance(value, np.floating):
-            return value
-        extended |= isinstance(value, np.floating)
-        total += sample_fraction(value)
-    mean = total / samples.size
-    if mean.denominator == 1 and not extended:
-        return int(mean)
-    # Decimal remains a numeric CSV cell. Use it for extended singleton
-    # readings too, as longdouble cannot compare with Decimal means.
-    with localcontext() as context:
-        context.prec = max(34, Decimal(abs(mean.numerator)).adjusted() + 18)
-        return Decimal(mean.numerator) / Decimal(mean.denominator)
-
-
 def _place_readings(grid, indices, values, check_cancelled):
     """Place single observations directly, reducing only cells needing a mean."""
     counts = np.bincount(indices)
@@ -668,7 +700,7 @@ def _place_readings(grid, indices, values, check_cancelled):
                 check_cancelled()
                 next_check = stop + _CELL_CHECK_INTERVAL
             if packed is None:
-                grid[target] = _object_mean(ordered[start:stop], check_cancelled)
+                grid[target] = exact_sample_mean(ordered[start:stop], check_cancelled)
             elif stop - start <= _CELL_CHECK_INTERVAL:
                 grid[target] = packed_float_mean(packed[start:stop])
             else:
@@ -710,22 +742,22 @@ def mean_grid(
     if occupied_only and values.dtype.kind in "cO":
         raise TypeError(f"An occupied-only mean grid needs real numeric values, not {values.dtype}.")
     options = {"check_cancelled": check_cancelled, "chunk_size": chunk_size, "complex_mode": complex_mode}
-    raw_complex = values.dtype.kind == "c" and complex_mode is None and values.dtype.itemsize <= 16
-    preserve = full_resolution and (values.dtype.kind != "c" or raw_complex)
+    paired = values.dtype.kind == "c" and values.dtype.itemsize <= 16
+    preserve = full_resolution and (values.dtype.kind != "c" or paired)
     if not occupied_only and not preserve:
         return _reduce_means(shape, (rows, columns), values, **options)
 
     check_cancelled()
     indices = np.ravel_multi_index((rows, columns), shape)
     if preserve:
-        if raw_complex:
+        if paired:
             # finite_samples removes both components of every invalid pair.
             # Use the compensated real means on views of the output buffer.
             grid = np.full(shape, complex(np.nan, np.nan))
             _place_readings(grid.ravel().real, indices, values.real, check_cancelled)
             _place_readings(grid.ravel().imag, indices, values.imag, check_cancelled)
             check_cancelled()
-            return grid
+            return grid if complex_mode is None else project_complex(grid, complex_mode)
         exact = values.dtype.kind in "iuO" or (values.dtype.kind == "f" and values.dtype.itemsize > 8)
         grid = np.full(shape, np.nan, dtype=object if exact else float)
         _place_readings(grid.ravel(), indices, values, check_cancelled)
@@ -739,6 +771,25 @@ def mean_grid(
     else:
         grid.ravel()[occupied] = _reduce_means((occupied.size,), (targets,), values, **options)
     return grid
+
+
+def _observed_cells(
+    shape: tuple[int, int], rows: np.ndarray, columns: np.ndarray, values: np.ndarray,
+    *, coordinates: tuple[np.ndarray, np.ndarray] | None = None, edges: SpatialEdges = NO_SPATIAL_EDGES,
+) -> CellMembership:
+    """Use actual finite assignments, never grid size or projected values."""
+    finite = numeric_isfinite(values)
+    if not finite.all():
+        rows, columns = rows[finite], columns[finite]
+    counts = np.bincount(np.ravel_multi_index((rows, columns), shape))
+    if coordinates is None or not any(edge is not None for edge in edges):
+        return CellMembership(int(np.count_nonzero(counts)), int(np.count_nonzero(counts > 1)), 0)
+    origins = SpatialOrigins(shape, edges)
+    x, y = coordinates
+    if not finite.all():
+        x, y = x[finite], y[finite]
+    origins.add((rows, columns), x, y)
+    return origins.membership(counts)
 
 
 def unique_coordinate_grid(
@@ -771,7 +822,9 @@ def unique_coordinate_grid(
         check_cancelled=check_cancelled, chunk_size=chunk_size,
         complex_mode=complex_mode, occupied_only=occupied_only, full_resolution=full_resolution,
     )
-    return HeatmapGrid(unique_x, unique_y, grid, (int(unique_x.size), int(unique_y.size)), False)
+    check_cancelled()
+    membership = _observed_cells(grid.shape, rows, columns, values)
+    return HeatmapGrid(unique_x, unique_y, grid, (int(unique_x.size), int(unique_y.size)), False, membership)
 
 
 def binned_grid(
@@ -784,7 +837,7 @@ def binned_grid(
     planned: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] | None = None,
     check_cancelled: CancellationCheck = _not_cancelled,
     chunk_size: int | None = None,
-    complex_mode: str = "magnitude",
+    complex_mode: str | None = "magnitude",
 ) -> HeatmapGrid:
     """Average samples into at most ``bins = (x_bins, y_bins)`` cells.
 
@@ -805,6 +858,12 @@ def binned_grid(
     grid = mean_grid(
         (y_centres.size, x_centres.size), rows, columns, values,
         check_cancelled=check_cancelled, chunk_size=chunk_size, complex_mode=complex_mode,
+        # Verified read-back groups only move coordinates. If neither axis
+        # was reduced further, preserve the individual recorded values.
+        full_resolution=x_edges is None and y_edges is None,
     )
+    check_cancelled()
+    edges = x_edges, y_edges
+    membership = _observed_cells(grid.shape, rows, columns, values, coordinates=(x, y), edges=edges)
     return HeatmapGrid(x_centres, y_centres, grid, (int(unique_x.size), int(unique_y.size)),
-                       True, (x_edges, y_edges))
+                       True, membership, edges)

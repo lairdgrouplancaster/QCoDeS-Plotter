@@ -26,6 +26,7 @@ from tests.support.datahandling.trusted_plot import (
     prohibit_snapshots,
     protected_state,
 )
+from tests.support.workers.measurement_routes import assert_counter_mean
 from tests.support.workers.tiny_heatmap_bins import RecordingHeatmapExecutor
 
 
@@ -292,7 +293,7 @@ def test_sweep_prediction_rejects_rounded_integer_on_either_axis(short_sweep_pag
         db.executemany("INSERT INTO samples(x,y,z) VALUES (?,?,?)", rows)
         db.execute("PRAGMA query_only=ON")
         db.set_trace_callback(statements.append)
-        with pytest.raises(TrustedLiveQueryError, match="coordinates would be merged"):
+        with pytest.raises(TrustedLiveQueryError, match="would round coordinates"):
             finish_steps(trusted_heatmap.numeric_heatmap(
                 RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"), plan(), 15, True,
             ))
@@ -364,7 +365,7 @@ def test_large_exact_extrema_do_not_hide_rounded_interior(monkeypatch, transpose
                 RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"), settings, 6, True,
             ))
 
-        with pytest.raises(TrustedLiveQueryError, match="coordinates would be merged"):
+        with pytest.raises(TrustedLiveQueryError, match="would round coordinates"):
             read(None)
         cropped = read((-1, 0))
         assert (cropped.row_count, cropped.selected_count, cropped.matching_count) == (6, 6, 5)
@@ -413,7 +414,9 @@ def test_wide_page_edges_gaps_crop_and_exact_replay(monkeypatch, shuffle, transp
     progress, replay = executor.progress, executor.replay_sizes
     assert result.row_count == len(records) and result.selected_count == len(records) - 1
     assert result.matching_count == sum(map(len, cells)) == sum(replay)
-    np.testing.assert_array_equal(result.grid, expected[:, None] if transpose else expected[None, :])
+    np.testing.assert_array_equal(result.grid.astype(float), expected[:, None] if transpose else expected[None, :])
+    for key in (1024, 2047):
+        assert_counter_mean(result.grid.ravel()[key], cells[key])
     np.testing.assert_array_equal(result.spatial_edges[int(transpose)], np.arange(2049) * 2 - .5)
     assert progress[0] == 0 and progress[-1] == watermark and np.all(np.diff(progress) > 0)
     # A full split tree has 15 nodes. A locally assignable page can
@@ -496,7 +499,9 @@ def test_adaptive_summary_matches_small_batches_and_bounds_dense_replies(tmp_pat
         else:
             assert len(summaries) == (11 if dense_tail else 7)
     actual, reference = captures
-    np.testing.assert_array_equal(actual.grid, reference.grid)
+    present = np.isfinite(reference.grid.astype(float))
+    np.testing.assert_array_equal(np.isnan(actual.grid.astype(float)), ~present)
+    np.testing.assert_array_equal(actual.grid[present], reference.grid[present])
     for axis, expected in zip(actual.axes, reference.axes, strict=True):
         np.testing.assert_array_equal(axis, expected)
     assert actual.bounds == reference.bounds
@@ -576,7 +581,8 @@ def test_larger_aggregate_batches_preserve_weighted_means_and_reply_limits(tmp_p
     np.testing.assert_array_equal(grids[0], grids[1])
     keys = np.arange(length) % 128
     expected = (np.bincount(keys, weights=values) / np.bincount(keys)).reshape(8, 16)
-    np.testing.assert_array_equal(grids[0], expected)
+    np.testing.assert_array_equal(grids[0].astype(float), expected)
+    assert_counter_mean(grids[0][0, 0], values[::128].tolist())
     assert protected_state(path) == before
 
 
@@ -618,7 +624,9 @@ def test_paged_means_match_existing_spatial_renderer(tmp_path, monkeypatch, rang
         assert all(isinstance(value, NumericHeatmap) for value in service._plot_prefix_cache.values())
         monkeypatch.setattr(worker_module.loader, '_trusted_heatmap_plan', lambda self: None)
         reference = render()
-        np.testing.assert_allclose(actual.dataGrid, reference.dataGrid, rtol=1e-14, equal_nan=True)
+        present = np.isfinite(reference.dataGrid.astype(float))
+        np.testing.assert_array_equal(np.isnan(actual.dataGrid.astype(float)), ~present)
+        np.testing.assert_array_equal(actual.dataGrid[present], reference.dataGrid[present])
         for axis in ('x', 'y'):
             np.testing.assert_array_equal(actual.axis_data[axis], reference.axis_data[axis])
         assert protected_state(path) == before
@@ -644,7 +652,7 @@ def test_paged_aggregation_preserves_sensitive_means(tmp_path, monkeypatch, valu
     try:
         dataset = service.submit_plot_dataset(guid).wait()
         result = service.submit_plot_prefix(dataset, heatmap_plan=plan(full_limit=1)).wait()
-        assert result.grid[0, 0] == float(sum(map(Fraction, values)) / len(values))
+        assert_counter_mean(result.grid[0, 0], values)
         assert protected_state(path) == before
     finally:
         service.close()
@@ -796,7 +804,7 @@ def test_numeric_aggregation_never_merges_distinct_integer_coordinates(tmp_path,
     service = TrustedLiveReadService(path)
     try:
         dataset = service.submit_plot_dataset(guid).wait()
-        with pytest.raises(TrustedLiveQueryError, match='coordinates would be merged'):
+        with pytest.raises(TrustedLiveQueryError, match='would round coordinates'):
             service.submit_plot_prefix(dataset, heatmap_plan=plan(full_limit=1)).wait()
         assert not service.reducing_heatmap
         assert service.submit_plot_dataset(guid).wait().guid == guid
@@ -835,3 +843,20 @@ def test_large_numeric_plot_never_stages_raw_rows_and_refuses_full_resolution_op
         assert service.submit_plot_dataset(guid).wait().guid == guid
     finally:
         service.close()
+
+
+@pytest.mark.parametrize("value", [.1, 1 / 3, 1.1e-9])
+def test_unequal_repeat_counts_keep_paged_constant_signal(monkeypatch, value):
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 3)
+    visits = [1, 3, 4, 7, 19]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, x, y, z)")
+        db.executemany("INSERT INTO samples(x,y,z) VALUES (?,0,?)", (
+            (x, value) for x, count in enumerate(visits) for _ in range(count)
+        ))
+        db.execute("PRAGMA query_only=ON")
+        result = finish_steps(trusted_heatmap.numeric_heatmap(
+            RecordingHeatmapExecutor(db), SimpleNamespace(table_name="samples"),
+            plan(x="x", y="y", max_cells=len(visits)), sum(visits), True,
+        ))
+    np.testing.assert_array_equal(result.grid, [[value] * len(visits)])

@@ -106,17 +106,56 @@ class HeatmapResolutionReport:
     planned_columns: int | None = None
     planned_rows: int | None = None
 
+    # Counts describe measured contributors before any interpolation.
+    occupied_cells: int | None = None
+    repeated_site_cells: int | None = None
+    spatial_mean_cells: int | None = None
+
     @property
     def planned_binned(self) -> bool:
         return self.planned_columns is not None or self.planned_rows is not None
 
     @property
-    def planned_centres_displayed(self) -> bool:
-        return self.planned_binned and all(
-            count is None or count == size
-            for count, size in ((self.planned_columns, self.displayed.columns),
-                                (self.planned_rows, self.displayed.rows))
+    def spatial_placement(self) -> bool:
+        """Grouping one axis does not rule out spatial bins on the other."""
+        return self.binned and (
+            not self.planned_binned or self.dimensions_limited or self.spatial_mean or any(
+                count is not None and count != size
+                for count, size in (
+                    (self.planned_columns or self.unique_x, self.displayed.columns),
+                    (self.planned_rows or self.unique_y, self.displayed.rows),
+                )
+            )
         )
+
+    @property
+    def planned_centres_displayed(self) -> bool:
+        return self.planned_binned and not self.spatial_placement
+
+    @property
+    def repeated(self) -> bool:
+        """At least one cell averaged repeated visits to a single position."""
+        return bool(self.repeated_site_cells)
+
+    @property
+    def retains_positions(self) -> bool:
+        """Repeated readings can be combined without changing the measured sites."""
+        return self.repeated and not (self.binned or self.sampled or self.interpolated)
+
+    @property
+    def grid_label(self) -> str:
+        labels = []
+        if self.spatial_mean:
+            labels.append("Binned")
+        elif self.spatial_placement:
+            labels.append("Spatial bins")
+        if self.repeated:
+            labels.append("Repeated readings averaged")
+        if self.planned_binned:
+            labels.append("Inferred groups")
+        if self.sampled:
+            labels.append("Sampled")
+        return ", ".join(labels)
 
     @property
     def reduced(self) -> bool:
@@ -125,6 +164,8 @@ class HeatmapResolutionReport:
     @property
     def limiting_preference(self) -> str | None:
         """Identify an adjustable limit evidenced by this displayed result."""
+        if self.retains_positions:
+            return None
         if self.grid_cell_limit_reached:
             return HEATMAP_GRID_CELLS_KEY
         if self.full_resolution_limit is None or not (self.sampled or self.aggregated or self.binned):
@@ -141,12 +182,17 @@ class HeatmapResolutionReport:
     def from_metadata(cls, info: Mapping[str, Any]) -> HeatmapResolutionReport:
         ranges = info.get("axis_ranges")
         ranges = ranges if isinstance(ranges, Mapping) else {}
+        spatial = _count(info.get("spatial_mean_cells"))
         return cls(
             source=GridSize.from_metadata(info, "source_grid_"),
             displayed=GridSize.from_metadata(info, "grid_"),
             sampled=bool(info.get("source_sampled")),
             aggregated=bool(info.get("source_aggregated")),
-            spatial_mean="spatial mean" in str(info.get("source_aggregation_strategy", "")),
+            spatial_mean=(bool(spatial) if spatial is not None
+                          else "spatial mean" in str(info.get("source_aggregation_strategy", ""))),
+            occupied_cells=_count(info.get("occupied_cells")),
+            spatial_mean_cells=spatial,
+            repeated_site_cells=_count(info.get("repeated_site_cells")),
             binned=bool(info.get("grid_binned")),
             interpolated=bool(info.get("empty_bins_filled")),
             dimensions_limited=bool(info.get("source_dimensions_limited")),
@@ -169,6 +215,25 @@ class HeatmapResolutionReport:
         )
 
 
+def supports_viewport(result: Any) -> bool:
+    """A cache can have spatial detail. SQL crops must retain their reset path."""
+    return bool(getattr(result, "heatmap_viewport_available", False)
+                or getattr(result, "loaded_from_sql_heatmap", False))
+
+
+def explicit_resolution(result: Any) -> tuple[bool, HeatmapResolutionReport | None]:
+    """Resolve processing facts before any legacy source-shape inference."""
+    info = getattr(result, "heatmap_downsample_info", None)
+    if isinstance(info, Mapping):
+        report = HeatmapResolutionReport.from_metadata(info)
+        if report.reduced:
+            return True, report
+        if "grid_binned" in info:
+            # Empty viewports retain counts even without a reduction.
+            return True, None
+    return getattr(result, "heatmap_full_resolution", False) is True, None
+
+
 def resolution_report(
     result: Any,
     *,
@@ -182,13 +247,9 @@ def resolution_report(
     The result is an observation only: no arrays are copied and no source is
     queried. Fallback inputs are already available on the plot window.
     """
-    info = getattr(result, "heatmap_downsample_info", None)
-    if isinstance(info, Mapping):
-        report = HeatmapResolutionReport.from_metadata(info)
-        if report.reduced:
-            return report
-    if getattr(result, "heatmap_full_resolution", False) is True:
-        return None
+    settled, report = explicit_resolution(result)
+    if settled:
+        return report
 
     result_grid = getattr(result, "dataGrid", None)
     if result_grid is not None:
@@ -240,15 +301,14 @@ def _ordinal(number: int) -> str:
 
 
 def planned_binning_text(report: HeatmapResolutionReport) -> str:
-    """Describe read-back coordinates binned to their planned setpoints."""
-    parts = [f"{count:,} {axis} setpoints"
+    """Describe inferred groups without claiming knowledge of setpoint values."""
+    parts = [f"{count:,} {axis} group" + ("" if count == 1 else "s")
              for axis, count in (("x", report.planned_columns), ("y", report.planned_rows))
              if count is not None]
+    text = "qPlot inferred groups from the read-back coordinates and planned shape (" + " and ".join(parts) + ")."
     if not report.planned_centres_displayed:
-        return ("Read-back coordinates were binned using the planned shape ("
-                + " and ".join(parts) + "). The displayed grid has different cell centres.")
-    return ("Read-back coordinates were binned to the planned setpoints ("
-            + " and ".join(parts) + ").")
+        text += " The displayed grid has different cell centres."
+    return text
 
 
 def planned_binning_status(
@@ -261,7 +321,7 @@ def planned_binning_status(
     """
     if not isinstance(binning, Mapping) or not binning:
         return ""
-    grouped = [f"{axis} to {_format_count(_count(outcome.get('groups')))} setpoints"
+    grouped = [f"{axis} into {_format_count(_count(outcome.get('groups')))} inferred groups"
                for axis, outcome in sorted(binning.items())
                if isinstance(outcome, Mapping) and outcome.get("groups") is not None]
     kept = [f"{axis}: {outcome.get('reason')}"
@@ -281,6 +341,29 @@ def planned_binning_status(
     return "; " + "; ".join(parts) if parts else ""
 
 
+def _cell_descriptions(report: HeatmapResolutionReport) -> list[str]:
+    lines = []
+    if report.spatial_mean:
+        lines.append("Includes spatial averaging into display cells.")
+    elif report.spatial_placement:
+        lines.append("Values were placed at spatial bin centres.")
+    if report.repeated:
+        lines.append("Readings at repeated coordinates were averaged.")
+    if report.planned_binned:
+        lines.append(planned_binning_text(report))
+    return lines
+
+
+def resolution_note(report: HeatmapResolutionReport | None) -> str:
+    """Concise description of the current grid, shared with exports."""
+    if report is None:
+        return ""
+    lines = _cell_descriptions(report)
+    if report.sampled:
+        lines.append("The source rows were sampled.")
+    return " ".join(lines)
+
+
 def resolution_summary(report: HeatmapResolutionReport) -> str:
     lines = []
     for label, grid in (("Source", report.source), ("Displayed", report.displayed)):
@@ -298,17 +381,11 @@ def resolution_summary(report: HeatmapResolutionReport) -> str:
     lines.append("")
     if report.sampled:
         lines.append("A subset of source rows was sampled before plotting.")
-        if report.binned:
-            lines.append("Sampled values were averaged into display cells.")
-    elif report.aggregated:
-        lines.append("Source rows were combined using spatial means." if report.spatial_mean
-                     else "Source rows were aggregated before plotting.")
-    elif report.binned:
-        lines.append("Loaded values were averaged into display cells.")
+    elif report.aggregated and not (report.spatial_mean or report.repeated):
+        lines.append("Source rows were aggregated before plotting.")
     elif report.inferred_reduction:
         lines.append("The displayed grid is smaller than the source grid.")
-    if report.planned_binned:
-        lines.append(planned_binning_text(report))
+    lines.extend(_cell_descriptions(report))
     return "\n".join(lines)
 
 
@@ -324,7 +401,9 @@ def _source_description(report: HeatmapResolutionReport) -> str:
 
 
 def resolution_details(report: HeatmapResolutionReport) -> str:
-    lines = ["This heatmap is displayed at reduced resolution."]
+    lines = ["This heatmap retains the measured positions."
+             if report.retains_positions
+             else "This heatmap is displayed at reduced resolution."]
     if not report.reduced:
         return "\n".join(lines)
     lines.append("")
@@ -343,7 +422,15 @@ def resolution_details(report: HeatmapResolutionReport) -> str:
         ])
 
     lines.append("Source rows:")
-    if report.aggregated and not report.sampled and report.spatial_mean and report.aggregated_rows is not None:
+    if report.occupied_cells is not None:
+        lines.append(f"Occupied cells: {report.occupied_cells:,}.")
+        if report.estimated_range_rows is not None:
+            lines.append(f"Matching finite readings: {report.estimated_range_rows:,}.")
+        if report.repeated:
+            lines.append(f"Cells averaging repeats at one position: {report.repeated_site_cells:,}.")
+        if report.spatial_mean_cells:
+            lines.append(f"Cells averaging different positions: {report.spatial_mean_cells:,}.")
+    elif report.aggregated and not report.sampled and report.spatial_mean and report.aggregated_rows is not None:
         lines.append(f"Spatial averaging used {report.aggregated_rows:,} matching source rows.")
     elif report.aggregated:
         lines.append("Source rows were aggregated before plotting.")
@@ -355,7 +442,8 @@ def resolution_details(report: HeatmapResolutionReport) -> str:
         lines.append("The number of loaded source rows is unknown.")
     if report.estimated_source_rows is not None:
         lines.append(f"Estimated source rows: {report.estimated_source_rows:,}.")
-    if report.estimated_range_rows is not None and report.estimated_range_rows != report.source_rows:
+    if (report.occupied_cells is None and report.estimated_range_rows is not None
+            and report.estimated_range_rows != report.source_rows):
         lines.append(f"Estimated rows in the visible range: {report.estimated_range_rows:,}.")
     if report.sampled:
         cap = f", capped at {report.sample_limit:,} rows." if report.sample_limit is not None else "."
@@ -367,20 +455,18 @@ def resolution_details(report: HeatmapResolutionReport) -> str:
         else:
             lines.append("Database rows were sampled before plotting" + cap)
 
-    lines.extend(["", "Display grid:"])
+    lines.extend(["", "Display grid:", *_cell_descriptions(report)])
     if report.binned:
         prefix = ("Aggregated values were displayed on a " if report.aggregated
-                  else "Loaded values were averaged into a ")
+                  else "Loaded values were displayed on a ")
         lines.append(prefix + f"{columns} x {rows} display grid.")
         if report.unique_x is None or report.unique_y is None:
             lines.append("Exact source-axis counts were not retained during downsampling."
                          if report.dimensions_limited else "Exact source-axis counts are unavailable.")
         else:
             lines.append(f"The source x/y positions would form up to {report.unique_x:,} x {report.unique_y:,} cells.")
-        if report.planned_binned:
-            lines.append(planned_binning_text(report))
-            if report.planned_centres_displayed:
-                lines.append("Each cell is centred on the mean of its group's distinct coordinates.")
+        if report.planned_centres_displayed:
+            lines.append("Each cell is centred on the mean of its group's distinct coordinates.")
     elif report.inferred_reduction:
         lines.append(f"Loaded values were displayed on a {columns} x {rows} grid.")
         lines.append("The reduction method is unavailable in the result metadata.")

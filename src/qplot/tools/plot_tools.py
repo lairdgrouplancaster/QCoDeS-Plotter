@@ -3,14 +3,17 @@
 Declare new operations in ``operation_registry``, which also defines the
 array mapping and cancellation contract in ``execute_operations``.
 """
-import math
 from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
 
 from qplot.datahandling.numeric_samples import numeric_isfinite, numeric_isnan
-from qplot.tools.sample_statistics import sample_fraction
+from qplot.tools.sample_statistics import (
+    exact_finite_mean,
+    exact_short_row_residuals,
+    sample_fraction,
+)
 
 
 def _integer_differences(values, axis=0, step=1, *, cancelled_callback=None):
@@ -354,108 +357,99 @@ def _fraction_as_extended_float(value, dtype):
     return -rounded if value < 0 else rounded
 
 
-def _center_float_samples(values, axis=-1, *, ignore_nan=False, cancelled_callback=None):
-    """Remove a float mean without rounding a large offset into the result.
+def _center_finite_rows(rows, finite, cancelled_callback):
+    """Enclose each residual using the exact mean of its finite samples."""
+    def check():
+        _check_cancelled(cancelled_callback)
 
-    Subtract a recorded anchor before accumulation. Rows whose range exceeds
-    float64 use a scaled mean instead, retaining the usual NaN/Inf semantics.
-    Process groups of complete rows, checking cancellation between groups.
-    Temporary arrays contain at most 65536 cells or one complete row.
-    """
+    if finite.all():
+        residuals = exact_short_row_residuals(rows)
+        if residuals is not None:
+            return residuals
+
+    means = [exact_finite_mean(row[mask], check_cancelled=check)
+             for row, mask in zip(rows, finite, strict=True)]
+    extended = rows.dtype.itemsize > 8
+    if extended:
+        result = np.full_like(rows, np.nan)
+        repair = finite
+    else:
+        high = np.array([float(mean) for mean in means])[:, None]
+        difference = rows - high
+        remainders = [mean - Fraction(value) for mean, value in zip(means, high[:, 0], strict=True)]
+        if not any(remainders):
+            return difference
+        low = np.array([float(remainder) for remainder in remainders])[:, None]
+        # TwoSum recovers the exact subtraction as difference + error.
+        # Enclose the remainder of the mean, then round outwards once
+        # more after subtracting it from the error. If the two endpoints
+        # round to the same residual, monotonicity proves that rounding.
+        virtual = difference - rows
+        error = (rows - (difference - virtual)) - (high + virtual)
+        lower = np.nextafter(error - np.nextafter(low, np.inf), -np.inf)
+        upper = np.nextafter(error - np.nextafter(low, -np.inf), np.inf)
+        result = difference + lower
+        repair = result != difference + upper
+        exact_low = np.array([value == remainder
+                              for value, remainder in zip(low[:, 0], remainders, strict=True)])[:, None]
+        # A sample equal to high needs just the one rounded remainder.
+        # If both terms of a difference are exact, one subtraction suffices.
+        direct = (difference == 0) | ((error == 0) & exact_low)
+        np.subtract(difference, low, where=direct, out=result)
+        # Overflow precludes an error-free subtraction on that row.
+        overflow = np.any(np.isinf(difference), axis=1, keepdims=True)
+        repair = finite & ((repair & ~direct) | overflow)
+    for index, (i, j) in enumerate(zip(*np.nonzero(repair), strict=True)):
+        if index % 1024 == 0:
+            check()
+        residual = sample_fraction(rows[i, j]) - means[i]
+        result[i, j] = (_fraction_as_extended_float(residual, rows.dtype)
+                        if extended else _fraction_as_float(residual))
+    return result
+
+
+def _center_float_samples(values, axis=-1, *, ignore_nan=False, cancelled_callback=None):
+    """Remove the mean independently along each trace, retaining missing cells."""
     values = np.asarray(values)
     dtype = np.result_type(values.dtype, np.float64)
-    extended_float = dtype.kind == "f" and dtype.itemsize > 8
     samples = np.moveaxis(values.astype(dtype, copy=False), axis, -1)
     if samples.shape[-1] == 0:
         return values.astype(dtype, copy=True)
     rows = samples.reshape(-1, samples.shape[-1])
-    centered = np.empty(rows.shape, dtype=dtype)
-    mean_func = np.nanmean if ignore_nan else np.mean
+    centered = np.full(rows.shape, np.nan, dtype=dtype)
     chunk_size = max(1, 65536 // samples.shape[-1])
     for start in range(0, len(rows), chunk_size):
         _check_cancelled(cancelled_callback)
         chunk = rows[start:start + chunk_size]
+        result = centered[start:start + len(chunk)]
         finite = np.isfinite(chunk)
-        indices = np.argmax(finite, axis=1)
-        anchors = chunk[np.arange(len(chunk)), indices, None]
         with np.errstate(over="ignore", invalid="ignore", under="ignore"):
-            shifted = chunk - anchors
-            offset_mean = mean_func(shifted, axis=1, keepdims=True)
-            result = shifted - offset_mean
-            overflow = (np.any(np.isinf(shifted) & finite, axis=1)
-                        | ~np.isfinite(offset_mean[:, 0]))
-            infinite_source = np.any(np.isinf(chunk), axis=1)
-            expected_finite_mean = (np.any(finite, axis=1) if ignore_nan
-                                    else np.all(finite, axis=1))
-            fallback = overflow & expected_finite_mean & ~infinite_source
-            if np.any(fallback):
-                large = chunk[fallback]
-                scale = np.nanmax(np.abs(large), axis=1, keepdims=True)
-                mean = mean_func(large / scale, axis=1, keepdims=True) * scale
-                result[fallback] = large - mean
-            # Anchoring around a large positive/negative sample can round
-            # away small source cells across zero before the mean is formed.
-            # Sum those original values accurately; nearby same-sign offsets
-            # keep the anchor path so fractional offset means remain intact.
-            mixed_sign = (np.any(chunk < 0, axis=1) & np.any(chunk > 0, axis=1)
-                          & expected_finite_mean & ~infinite_source)
-            # A rounded mean of subnormal differences can underflow before
-            # subtraction. Round each exact residual instead, including the
-            # halfway case whose correctly rounded residual is signed zero.
-            subnormal = np.any((np.abs(shifted) > 0)
-                               & (np.abs(shifted) < np.finfo(float).tiny), axis=1)
-            sensitive = ((mixed_sign | subnormal)
-                         & expected_finite_mean & ~infinite_source)
-            for row_index in np.flatnonzero(sensitive):
-                _check_cancelled(cancelled_callback)
-                original = chunk[row_index][finite[row_index]]
-
-                def values_for_sum(values):
-                    for index, value in enumerate(values):
-                        if index % 1024 == 0:
-                            _check_cancelled(cancelled_callback)
-                        yield value
-
-                nonzero = np.abs(original[original != 0])
-                # With more than a mantissa's range between samples, rounding
-                # the mean itself can change the small residual by one ULP.
-                # Subtract exact means in just these sensitive rows.
-                # math.fsum narrows each extended sample before summation,
-                # erasing recorded residuals between opposite-sign readings.
-                exact_required = (extended_float or subnormal[row_index]
-                                  or np.max(nonzero) / (2. ** 53) > np.min(nonzero))
-                if not exact_required:
-                    try:
-                        mean = math.fsum(values_for_sum(original)) / len(original)
-                    except OverflowError:
-                        # The exact total can overflow despite a finite mean.
-                        exact_required = True
-                if exact_required:
-                    total = Fraction()
-                    exact_values = []
-                    for value in values_for_sum(original):
-                        exact_value = sample_fraction(value)
-                        exact_values.append(exact_value)
-                        total += exact_value
-                    exact_mean = total / len(original)
-                    residuals = np.empty(len(original), dtype=dtype)
-                    for index, value in enumerate(exact_values):
-                        if index % 1024 == 0:
-                            _check_cancelled(cancelled_callback)
-                        difference = value - exact_mean
-                        if extended_float:
-                            # Convert only the final residual, retaining the
-                            # source dtype's exponent range and precision.
-                            residuals[index] = _fraction_as_extended_float(difference, dtype)
-                        else:
-                            residuals[index] = _fraction_as_float(difference)
-                    result[row_index, finite[row_index]] = residuals
-                else:
-                    result[row_index] = chunk[row_index] - mean
-            if np.any(infinite_source):
-                special = chunk[infinite_source]
-                result[infinite_source] = special - mean_func(special, axis=1, keepdims=True)
-        centered[start:start + len(chunk)] = result
+            infinite = np.any(np.isinf(chunk), axis=1)
+            if np.any(infinite):
+                special = chunk[infinite]
+                mean_func = np.nanmean if ignore_nan else np.mean
+                result[infinite] = special - mean_func(special, axis=1, keepdims=True)
+            valid = (np.any(finite, axis=1) if ignore_nan else np.all(finite, axis=1)) & ~infinite
+            minimum = np.min(chunk, where=finite, initial=np.inf, axis=1)
+            maximum = np.max(chunk, where=finite, initial=-np.inf, axis=1)
+            constant = valid & (minimum == maximum)
+            result[constant] = chunk[constant] - minimum[constant, None]
+            variable = valid & ~constant
+            if chunk.shape[1] == 2:
+                # Each residual is half a difference. Halving is exact in
+                # the normal range. Subnormal differences are integer steps
+                # of the smallest subnormal, so only that final half rounds.
+                left, right = chunk[variable].T
+                residual = (left - right) / 2
+                overflow = np.isinf(residual)
+                residual[overflow] = left[overflow] / 2 - right[overflow] / 2
+                result[variable, 0] = residual
+                result[variable, 1] = -residual
+                continue
+            if np.any(variable):
+                result[variable] = _center_finite_rows(
+                    chunk[variable], finite[variable], cancelled_callback,
+                )
     _check_cancelled(cancelled_callback)
     return np.moveaxis(centered.reshape(samples.shape), -1, axis)
 

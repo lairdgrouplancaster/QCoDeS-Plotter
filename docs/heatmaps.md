@@ -82,11 +82,12 @@ it.
 
 qPlot shows a large heatmap at reduced resolution, so that it stays responsive.
 A warning button then appears in the window. Select it to see how the picture
-was made. Each cell is usually the average of several neighbouring positions, so:
+was made. The button also explains repeated readings and inferred groups.
+When neighbouring positions share a cell, the average can hide detail.
 
-- narrow features can be fainter or missing;
-- a small gap can be hidden by the readings around it;
-- cuts, statistics and plot exports use the averaged cells.
+- Narrow features can be fainter or missing.
+- A small gap can be hidden by the readings around it.
+- Cuts, statistics and plot exports use the averaged cells.
 
 **Zoom in to see more detail.** qPlot reloads the visible region at a higher
 resolution. To work with every reading, [export the raw
@@ -103,8 +104,8 @@ qPlot slower and uses more memory.
 
 | Setting | Default | Meaning |
 | --- | ---: | --- |
-| **Full-resolution heatmap limit** | 2,000,000 | Heatmaps with more points than this are averaged. |
-| **Maximum heatmap grid cells** | 250,000 | The number of cells in an averaged heatmap, such as 500 × 500. |
+| **Full-resolution heatmap limit** | 2,000,000 | Above this count qPlot can read the data in batches and reduce the grid for display. |
+| **Maximum heatmap grid cells** | 250,000 | The maximum size of a reduced grid, such as 500 × 500. |
 
 ### How averaged cells are placed
 
@@ -119,10 +120,22 @@ time they return to a setpoint. A 100 × 100 scan can then have thousands of
 distinct coordinates and look like thin stripes.
 
 If the run was registered in QCoDeS with a planned shape, qPlot tries to group
-these values back into the intended rows and columns, and says so in the status
-and the resolution report. Each group is placed at the average of its
-coordinates. qPlot does this only if no two readings land in the same cell. If
-it cannot be sure, it shows the coordinates as recorded.
+these values into rows and columns. The status and resolution report say
+when qPlot has inferred groups. Each group is placed at the average of its
+distinct coordinates. If two readings would land in the same cell, qPlot
+keeps the recorded coordinates.
 
-A deliberate change of setpoint between sweeps can look the same as this
-scatter. If you are unsure, compare with the raw data.
+The planned shape limits the number of groups. It cannot identify the
+intended setpoint values. On short or interrupted scans, scattered readings
+at one setpoint can look like separate groups. A deliberate change of setpoint
+between sweeps can also look like scatter. If you are unsure, compare with
+the raw data.
+
+### Outward and return sweeps
+
+Generating the two sweeps separately with `linspace` can change the last
+digit of a coordinate. When qPlot cannot draw a cell boundary between two
+distinct values, it cannot tell whether you meant to revisit a point. It
+refuses that grid. The raw readings are still available. For a future sweep
+that is meant to revisit exactly the same positions, use the original
+setpoints in reverse order, for example `outward[::-1]`.

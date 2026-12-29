@@ -31,6 +31,7 @@ from qplot.datahandling.heatmap_reduction import (
     nullable_reading,
     snapshot_planned_axes,
     snapshot_spatial_group,
+    spatial_origins,
 )
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
@@ -63,6 +64,7 @@ from qplot.tools.heatmap_geometry import SpatialBins
 from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
     PlannedGridCheck,
+    SpatialOrigins,
     axis_reduction,
     exact_axis_indices,
     finite_samples,
@@ -620,12 +622,12 @@ class loader(QtCore.QRunnable):
         self.axis_data = dict(zip(('x', 'y'), result.axes, strict=True))
         self.axis_param = {axis: self.param_dict[self.axes_dict[axis]] for axis in ('x', 'y')}
         self.heatmap_source_grid_shape = self.planned_grid_shape()
-        indices = np.nonzero(np.isfinite(result.grid))
+        indices = np.nonzero(numeric_isfinite(result.grid))
         self.processing.record_heatmap_read(
             HeatmapRead(result.selected_count, result.matching_count, result.matching_count),
             spatial=SpatialHeatmap(
                 result.axes, (indices[1], indices[0]), result.unique_counts, result.bounds, result.cardinality_exact,
-                result.spatial_edges,
+                result.spatial_edges, result.membership,
             ),
         )
         self.processing.streamed_planned_groups = result.planned_groups
@@ -1286,7 +1288,9 @@ class loader(QtCore.QRunnable):
             assert centres is not None
             axes.append(centres)
         edges = [item.edges if isinstance(item, SpatialBins) else None for item in reductions]
-        means = self.processing.heatmap_bin_means((axes[1].size, axes[0].size))
+        shape = (axes[1].size, axes[0].size)
+        means = self.processing.heatmap_bin_means(shape)
+        origins = SpatialOrigins(shape, (edges[0], edges[1]))
 
         def accumulate(*, replay=False):
             self.processing.reset_complex_chunks()
@@ -1304,6 +1308,7 @@ class loader(QtCore.QRunnable):
                     if replay:
                         means.replay((indices[1], indices[0]), z_data)
                     else:
+                        origins.add((indices[1], indices[0]), x_data, y_data)
                         means.add((indices[1], indices[0]), z_data)
 
         accumulate()
@@ -1318,6 +1323,7 @@ class loader(QtCore.QRunnable):
             spatial=SpatialHeatmap(
                 (axes[0], axes[1]), (x_indices, y_indices), (counts[0], counts[1]),
                 ((lower[0], upper[0]), (lower[1], upper[1])), cardinality_exact, (edges[0], edges[1]),
+                origins.membership(means.counts),
             ),
         )
         return axes[0][x_indices], axes[1][y_indices], z_data
@@ -1418,22 +1424,27 @@ class loader(QtCore.QRunnable):
             keys.append(key)
             query_parameters.extend(bindings)
 
+        raw_positions, group_positions = spatial_origins(columns, edges, nullable=True)
         grouped_source_sql = (
             f"SELECT {keys[0]} AS x_group, {keys[1]} AS y_group, "
-            f"{nullable_reading(z_column)} AS z_value FROM {table} WHERE {where_sql}"
+            f"{nullable_reading(z_column)} AS z_value{raw_positions} FROM {table} WHERE {where_sql}"
         )
         with closing(conn.cursor()) as cursor:
-            x_groups, y_groups, z_values, aggregated_source_rows = grouped_means(
+            x_groups, y_groups, z_values, aggregated_source_rows, membership = grouped_means(
                 cursor, grouped_source_sql, (*query_parameters, *parameters), self._check_cancelled,
+                origins=group_positions,
             )
 
         x_group_data = np.asarray(x_groups, dtype=float)
         y_group_data = np.asarray(y_groups, dtype=float)
-        z_data = np.asarray(z_values, dtype=float)
+        # Never let NumPy infer a floating dtype from an exact counter
+        # alongside a missing cell or a fractional spatial mean.
+        exact = any(not isinstance(value, float) for value in z_values)
+        z_data = np.asarray(z_values, dtype=object if exact else float)
         finite = (
             np.isfinite(x_group_data)
             & np.isfinite(y_group_data)
-            & np.isfinite(z_data)
+            & numeric_isfinite(z_data)
             )
 
         x_centres, y_centres = axes
@@ -1453,7 +1464,7 @@ class loader(QtCore.QRunnable):
             HeatmapRead(self.total_point_count_estimate, aggregated_source_rows, aggregated_source_rows),
             spatial=SpatialHeatmap(
                 (x_centres, y_centres), (x_index_data, y_index_data), counts,
-                bounds, spatial_edges=(edges[0], edges[1]),
+                bounds, spatial_edges=(edges[0], edges[1]), membership=membership,
             ),
         )
         return x_centres[x_index_data], y_centres[y_index_data], z_data

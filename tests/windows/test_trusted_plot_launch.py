@@ -427,14 +427,13 @@ def test_trusted_launch_and_refresh_never_copy_database(tmp_path, monkeypatch, a
         assert plot.plot_state_overlay.frame.isHidden()
         assert not plot.plot_state_overlay.progress_timer.isActive()
         np.testing.assert_array_equal(plot.dataGrid, np.arange(3)[:, None] * 10 + np.arange(4))
-        if action != "aggregate":
-            assert plot.worker.heatmap_full_resolution
-            assert plot.heatmap_downsample_button.isHidden()
-            assert plot.plot_status.message.startswith("Loaded 12 points in ")
-        else:
-            assert not plot.worker.heatmap_full_resolution
-            assert not plot.heatmap_downsample_button.isHidden()
-            assert "aggregated cells in " in plot.plot_status.message
+        if action == "aggregate":
+            # The SQL route avoided raw staging. Each of the twelve readings
+            # still owns a distinct cell, so this grid was not reduced.
+            assert plot.worker.result.loaded_from_sql_heatmap
+        assert plot.worker.heatmap_full_resolution
+        assert plot.heatmap_downsample_button.isHidden()
+        assert plot.plot_status.message.startswith("Loaded 12 points in ")
         if action in ("live", "switch", "aggregate"):
             if action == "switch":
                 second = tmp_path / "second.db"

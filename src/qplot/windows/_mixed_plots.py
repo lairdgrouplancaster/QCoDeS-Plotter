@@ -55,6 +55,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def _init_native_transform_labels(self):
         self.plot.average_units = self._average_units
+        self.plot.average_quantity = lambda trace: self._trace_axis_parameter(trace, "y").qplot_quantity
         self.plot.averageChanged.connect(self.sync_plot_item_order)
         self.plot.sourceVisibilityChanged.connect(self._sync_trace_axis_labels)
         super()._init_native_transform_labels()

@@ -204,7 +204,7 @@ def test_cut_inherits_loaded_region_by_coordinate_name(tmp_path, monkeypatch, si
         assert "Binned" not in cut.windowTitle()
         assert dict(cut._capture_line_csv(CSVExporter(cut.plot)).constants)["cut_grid"] == "Zoomed"
         assert plot.heatmap_downsample_button.isHidden()
-        assert plot._heatmap_resolution_report is None
+        assert plot.heatmap_resolution_report is None
         assert plot.worker.result.heatmap_full_resolution
         assert "aggregated" not in plot.plot_status.message
 
@@ -216,7 +216,7 @@ def test_binned_cut_discloses_averaging_in_window_and_csv(tmp_path, monkeypatch,
             view(plot, subset(plot._viewport_state.full, .1, .9))
             plot._reload_visible_heatmap_data()
             idle(plot)
-        assert plot._heatmap_resolution_report.binned
+        assert plot.heatmap_resolution_report.binned
         assert not plot.heatmap_downsample_button.isHidden()
         plot.z_index = [0, 0]
         plot.openSweep("h")

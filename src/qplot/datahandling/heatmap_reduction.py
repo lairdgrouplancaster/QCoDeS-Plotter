@@ -3,15 +3,22 @@
 import math
 import sqlite3
 from collections.abc import Callable
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
 
+from qplot.tools.finite_means import (
+    COUNTER_FLOAT_LIMIT,
+    nonbinary_quotient,
+    plot_cell_value,
+)
 from qplot.tools.heatmap_geometry import SpatialBins
 from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
     MAX_PLANNED_GROUPS,
     PLANNED_GROUP_SQL_LIMIT_REASON,
+    CellMembership,
     PlannedGridCheck,
     planned_axis_groupings,
     reject_planned_grid,
@@ -201,8 +208,25 @@ def mean_needs_replay(total, count, minimum, maximum, integer, fractional):
     return (
         invalid | ((minimum < 0) & (maximum > 0))
         | (largest > (float(np.finfo(float).max) / 2) / count)
-        | (integer & ((largest * count >= 2**53) | fractional))
+        | (integer & ((largest * count >= COUNTER_FLOAT_LIMIT) | fractional))
     )
+
+
+def spatial_origins(columns, edges, *, nullable=False) -> tuple[str, str]:
+    """Project a position per reduced axis only when every contributor agrees.
+
+    NULL denotes a mixture. Snapshot groups can also have zero contributors,
+    so exclude missing signals from both extrema and count those groups separately.
+    """
+    raw = summary = ""
+    for axis, (column, edge) in enumerate(zip(columns, edges, strict=True)):
+        if edge is None:
+            continue
+        alias = f"origin_{axis}"
+        raw += f", {column} AS {alias}"
+        value = f"CASE WHEN z_value IS NOT NULL THEN {alias} END" if nullable else alias
+        summary += f", CASE WHEN MIN({value}) = MAX({value}) THEN MIN({value}) END"
+    return raw, summary
 
 
 class GroupedQueryUnavailable(sqlite3.OperationalError):
@@ -212,6 +236,7 @@ class GroupedQueryUnavailable(sqlite3.OperationalError):
 def grouped_means(
     cursor, source, parameters, check_cancelled, *,
     extra_replay: Callable[[int | float, int | float], bool] | None = None,
+    origins: str = "",
 ):
     """Reduce one private snapshot. Retain at most one entry per occupied bin.
 
@@ -221,9 +246,9 @@ def grouped_means(
     """
     try:
         cursor.execute(
-            "SELECT x_group, y_group, AVG(z_value), COUNT(z_value), "
+            "SELECT x_group, y_group, TOTAL(z_value), COUNT(z_value), "
             "MIN(z_value), MAX(z_value), MAX(typeof(z_value)='integer'), "
-            "MAX(z_value != CAST(z_value AS INTEGER)) FROM ("
+            f"MAX(z_value != CAST(z_value AS INTEGER)){origins} FROM ("
             + source + ") GROUP BY x_group, y_group ORDER BY y_group, x_group",
             parameters,
         )
@@ -234,24 +259,36 @@ def grouped_means(
                 or str(error) == "too many columns in result set"):
             raise GroupedQueryUnavailable(str(error)) from error
         raise
-    xs, ys, means = [], [], []
+    xs, ys = [], []
+    means: list[int | float | Decimal | Fraction] = []
     replay = {}
     candidates = {}
     low, high = math.inf, -math.inf
-    rows = 0
-    for number, (x, y, value, count, lo, hi, integer, fraction) in enumerate(cursor):
+    rows = occupied = repeated = spatial = 0
+    for number, (x, y, total, count, lo, hi, integer, fraction, *positions) in enumerate(cursor):
         if number % 1024 == 0:
             check_cancelled()
+        occupied += count > 0
+        if count > 1:
+            if None in positions:
+                spatial += 1
+            else:
+                repeated += 1
         # MIN preserves constant samples exactly, even across many repeats.
+        value: int | float | Decimal
         if not count:
             value = math.nan
         elif count == 1 or lo == hi:
-            value = lo
-        elif mean_needs_replay(value, count, lo, hi, bool(integer), bool(fraction)):
-            replay[x, y] = (number, count)
-        elif extra_replay is not None:
-            candidates[x, y] = (number, count)
-        if extra_replay is not None and value is not None and math.isfinite(value):
+            value = lo if extra_replay is not None else plot_cell_value(lo, integer=bool(integer))
+        else:
+            value = total / count if total is not None else math.nan
+            if mean_needs_replay(total, count, lo, hi, bool(integer), bool(fraction)):
+                replay[x, y] = (number, count, integer)
+            elif extra_replay is not None:
+                candidates[x, y] = (number, count, integer)
+            elif integer and nonbinary_quotient(total, count):
+                value = plot_cell_value(Fraction(int(total), count), integer=True)
+        if extra_replay is not None and isinstance(value, (int, float)) and math.isfinite(value):
             low, high = min(low, value), max(high, value)
         xs.append(x)
         ys.append(y)
@@ -266,7 +303,7 @@ def grouped_means(
         # One extra scan across all risky bins, never one scan per bin.
         totals = dict.fromkeys(replay, Fraction())
         cursor.execute(source, parameters)
-        for number, (x, y, sample) in enumerate(cursor):
+        for number, (x, y, sample, *_) in enumerate(cursor):
             if number % 1024 == 0:
                 check_cancelled()
             if sample is not None and (x, y) in totals:
@@ -274,7 +311,10 @@ def grouped_means(
         for number, (key, total) in enumerate(totals.items()):
             if number % 1024 == 0:
                 check_cancelled()
-            position, count = replay[key]
-            means[position] = total / count
+            position, count, integer = replay[key]
+            mean = total / count
+            # Relative thumbnail colours subtract their origin before
+            # conversion. Plot cells must retain absolute values for CSV.
+            means[position] = mean if extra_replay is not None else plot_cell_value(mean, integer=bool(integer))
     check_cancelled()
-    return xs, ys, means, rows
+    return xs, ys, means, rows, CellMembership(occupied, repeated, spatial)

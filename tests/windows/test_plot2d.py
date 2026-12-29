@@ -92,7 +92,7 @@ def test_heatmap_resolution_dialog_details_resize_and_preferences(qapplication):
         toggle = dialog.findChild(qtw.QToolButton, "heatmapResolutionDetailsButton")
         assert details.isHidden()
         assert details.isReadOnly()
-        assert details.toPlainText() == resolution_details(host._heatmap_resolution_report)
+        assert details.toPlainText() == resolution_details(host.heatmap_resolution_report)
         compact_size = dialog.size()
         assert compact_size.width() <= 560
         assert compact_size.height() < 360
@@ -1892,9 +1892,12 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertEqual(window.heatmap_sample_at(13.0, 1.0), (1, 1, 13.0, 1.0, 5.0))
 
     def test_uniform_grid_uses_image_renderer_at_geometry_bounds(self):
+        from qplot.windows._heatmap_image import HeatmapImage
+
         window = plot2d.__new__(plot2d)
+        window.display_param = SimpleNamespace(type="numeric")
         window._current_colorbar_levels = lambda: (1.0, 4.0)
-        window.__dict__["image"] = pg.ImageItem(axisOrder="row-major")
+        window.image = HeatmapImage()
         window.__dict__["heatmap_mesh"] = pg.PColorMeshItem()
         self.configure_geometry(
             window,
@@ -2989,7 +2992,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
             self.assertEqual(opened, [True])
 
-            text = resolution_details(host._heatmap_resolution_report)
+            text = resolution_details(host.heatmap_resolution_report)
             self.assertIn("displayed at reduced resolution", text)
             self.assertIn("X: 10 to 20", text)
             self.assertIn("2,000 x 1,000 = 2,000,000 cells", text)
@@ -3042,9 +3045,9 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             publish_resolution(host, Worker())
 
             self.assertFalse(host.heatmap_downsample_button.isHidden())
-            self.assertTrue(host._heatmap_resolution_report.binned)
+            self.assertTrue(host.heatmap_resolution_report.binned)
 
-            text = resolution_details(host._heatmap_resolution_report)
+            text = resolution_details(host.heatmap_resolution_report)
             self.assertIn("3,501 x 801 = 2,804,301 cells", text)
             self.assertIn("full-resolution heatmap limit is 1,000,000", text)
             self.assertIn("176 x 176 = 30,976 cells", text)
@@ -3090,7 +3093,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             host._init_heatmap_downsample_warning_button()
             publish_resolution(host, Worker())
 
-            text = resolution_details(host._heatmap_resolution_report)
+            text = resolution_details(host.heatmap_resolution_report)
             self.assertIn(
                 "Spatial averaging used 2,000,000 matching source rows.",
                 text,
@@ -3104,10 +3107,10 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
                 "unique_y_count": None,
             })
             publish_resolution(host, Worker())
-            details = resolution_details(host._heatmap_resolution_report)
+            details = resolution_details(host.heatmap_resolution_report)
             self.assertIn("not retained during downsampling", details)
             self.assertIn("keep memory use bounded", details)
-            summary = resolution_summary(host._heatmap_resolution_report)
+            summary = resolution_summary(host.heatmap_resolution_report)
             self.assertIn("Source grid: Exact dimensions unavailable", summary)
             self.assertNotIn("unknown", summary)
         finally:
@@ -3128,7 +3131,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             "empty_bins_filled": True,
         })
 
-        text = resolution_details(host._heatmap_resolution_report)
+        text = resolution_details(host.heatmap_resolution_report)
 
         self.assertIn("displayed on an exact 2 x 2 grid", text)
         self.assertIn(
@@ -3157,7 +3160,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             publish_resolution(host, Worker())
 
             self.assertFalse(host.heatmap_downsample_button.isHidden())
-            text = resolution_details(host._heatmap_resolution_report)
+            text = resolution_details(host.heatmap_resolution_report)
             self.assertIn("3,501 x 801 = 2,804,301 cells", text)
             self.assertIn("full-resolution heatmap limit is 1,000,000", text)
             self.assertIn("176 x 176 = 30,976 cells", text)

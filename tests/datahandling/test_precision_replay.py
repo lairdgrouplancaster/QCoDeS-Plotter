@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from math import isqrt
 from types import SimpleNamespace
@@ -56,7 +57,12 @@ def test_single_precision_statistic_per_group(monkeypatch, values, encoded, repl
         ))
     finite = [v for v in values if v is not None and np.isfinite(v)]
     assert result.matching_count == len(finite)
-    assert result.grid[0, 0] == float(sum(map(Fraction, finite)) / len(finite))
+    reference = sum(map(Fraction, finite)) / len(finite)
+    with localcontext() as context:
+        context.prec = 34
+        expected = Decimal(reference.numerator) / Decimal(reference.denominator)
+    assert result.grid[0, 0] == expected
+    assert float(result.grid[0, 0]) == float(reference)
     assert executor.replay_sizes == ([len(finite)] if replay else [])
     assert executor.group_sizes == [1] * len(encoded)
     # Two keys, total, count, extrema and one integer for both precision counts.
@@ -89,8 +95,10 @@ def test_precision_replay_limits_transfer_within_mask_budget(monkeypatch, transp
     for x, y in ((0, 0), (4, 2), (6, 4)):
         records.extend([(x, y, 1e308), (x, y, 1), (x, y, -1e308)])
     records.extend([(0, 0, None), (0, 0, float("inf"))])
-    expected = np.full((3, 4), 6.)
-    expected[(0, 1, 2), (0, 2, 3)] = 25 / 7
+    expected = np.full((3, 4), 6., dtype=object)
+    with localcontext() as context:
+        context.prec = 34
+        expected[(0, 1, 2), (0, 2, 3)] = Decimal(25) / 7
     monkeypatch.setattr(trusted_heatmap, "MAX_GROUPS", 10)
     monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 13)
     monkeypatch.setattr(trusted_heatmap, "MAX_REPLAY_MASK_BYTES", mask_budget)

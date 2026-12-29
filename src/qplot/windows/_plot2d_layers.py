@@ -18,6 +18,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.complex_data import quantity_of
 from qplot.tools.heatmap_geometry import (
     HeatmapGeometry,
     canonicalize_heatmap_data,
@@ -32,6 +33,7 @@ from ._display_precision import (
     float_display_loses_distinctions,
     heatmap_display_range_is_finite,
 )
+from ._heatmap_image import HeatmapImage, HeatmapMesh
 from ._plot_appearance import (
     ReorderAppearanceTable,
     _OpacitySpinBox,
@@ -208,8 +210,8 @@ class HeatmapLayer:
         self._csv_metadata: HeatmapCsvMetadata | None = None
         self.compatibility_error: str | None = None
 
-        self.image = pg.ImageItem(axisOrder="row-major")
-        self.heatmap_mesh = pg.PColorMeshItem()
+        self.image = HeatmapImage()
+        self.heatmap_mesh = HeatmapMesh()
         safe_z_value = min(
             max(float(z_value), _FIRST_OVERLAY_Z_VALUE),
             _MAX_OVERLAY_Z_VALUE,
@@ -515,7 +517,10 @@ class HeatmapLayer:
             return
 
         if geometry.is_uniform:
-            self.image.setImage(np.asarray(self.data_grid, dtype=float), autoLevels=False)
+            self.image.setImage(
+                np.asarray(self.data_grid, dtype=float), autoLevels=False,
+                quantity=quantity_of(self.csv_metadata.quantity),
+            )
             self.image.setRect(QtCore.QRectF(*geometry.rect))
             self.heatmap_mesh.hide()
             self.image.show()

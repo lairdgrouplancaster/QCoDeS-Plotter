@@ -1,18 +1,89 @@
 """Bounded finite bin means with a rare exact fallback for risky sums."""
 
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
 
 from .plot_tools import _fraction_as_extended_float
-from .sample_statistics import sample_fraction
+from .sample_statistics import exact_cell_value, sample_fraction
+
+COUNTER_FLOAT_LIMIT = 2**53
+
+
+def nonbinary_quotient(total, count):
+    """Does a safe integer total need a non-binary fractional mean?
+
+    Remove powers of two from the count. Any remaining factor must
+    divide the total exactly for the mean to have a finite binary form.
+    """
+    return total % (count // (count & -count)) != 0
+
+
+def plot_cell_value(mean: Fraction | int | float, *, integer: bool) -> int | float | Decimal:
+    """Keep integer contributions exact through division and decimal CSV output.
+
+    A binary64 mean remains suitable for floating measurements. A counter
+    outside the consecutive-integer range needs integer CSV text even when
+    that particular integer happens to be representable as a float.
+    """
+    if isinstance(mean, (int, float)):
+        return mean if abs(mean) >= COUNTER_FLOAT_LIMIT else float(mean)
+    if integer and (abs(mean) >= COUNTER_FLOAT_LIMIT or mean != float(mean)):
+        return exact_cell_value(mean)
+    return float(mean)
+
+
+def finish_cell_means(sums, counts, constants, totals, promoted, integers, check_cancelled):
+    """Finalise bounded cells without narrowing exact counters or changing constants."""
+    grid = np.full_like(sums, np.nan)
+    np.divide(sums, counts, out=grid, where=counts > 0)
+    # Replaying risky cells below supersedes this shortcut. Distinct large
+    # integers can also have identical floating point extrema.
+    np.copyto(grid, constants, where=~np.isnan(constants))
+    check_cancelled()
+    # The integer total in an ordinary bin is already exact. It need not
+    # be replayed, but division can still lose a fractional counter step.
+    selected = np.flatnonzero(integers & ~promoted & (counts > 1))
+    if selected.size:
+        selected = selected[nonbinary_quotient(sums.ravel()[selected], counts.ravel()[selected])]
+    if selected.size:
+        grid = grid.astype(object)
+        for index, target in enumerate(selected):
+            if index % 1024 == 0:
+                check_cancelled()
+            grid.flat[target] = exact_cell_value(Fraction(int(sums.flat[target]), int(counts.flat[target])))
+    for index, (key, total) in enumerate(totals.items()):
+        if index % 1024 == 0:
+            check_cancelled()
+        mean = total / int(counts[key])
+        if grid.dtype.kind == "f" and grid.dtype.itemsize > 8:
+            grid[key] = _fraction_as_extended_float(mean, grid.dtype)
+            continue
+        value = plot_cell_value(mean, integer=bool(integers[key]))
+        if not isinstance(value, float) and grid.dtype.kind != "O":
+            grid = grid.astype(object)
+        grid[key] = value
+    check_cancelled()
+    return grid
+
+
+def _two_sum(a, b):
+    """Return the rounded sum and the exact rounding error for finite sums."""
+    total = a + b
+    added = total - a
+    return total, (a - (total - added)) + (b - added)
 
 
 class FiniteBinMeans:
-    """Keep only one count/sum per bin, never the original sample history."""
+    """Keep a count and compensated sum per bin, never the original sample history."""
 
     def __init__(self, shape, check_cancelled=lambda: None, *, dtype=float):
         self.sums = np.zeros(shape, dtype=dtype)
+        self._errors = np.zeros_like(self.sums)
+        # The rounded sum divided by its count can differ from a constant
+        # input. Retain its value until the first differing observation.
+        self._constant = np.full(self.sums.size, np.nan, dtype=dtype)
         self.counts = np.zeros(shape, dtype=np.int64)
         self.exact = {}
         # Flat membership makes a record's work independent of the number of
@@ -59,7 +130,7 @@ class FiniteBinMeans:
         # Remember both kinds across chunks, independently for each bin. Pure
         # integers and integral float records retain their vectorized path.
         risky |= self._integer.ravel()[targets] & (
-            (self._absolute_sums.ravel()[targets] >= 2**53)
+            (self._absolute_sums.ravel()[targets] >= COUNTER_FLOAT_LIMIT)
             | self._fractional.ravel()[targets]
         )
         self._largest = max(self._largest, np.max(np.abs(values)))
@@ -83,14 +154,49 @@ class FiniteBinMeans:
             )
         self._promoted[new] = True
         sums[new] = 0.
+        first = self.counts.ravel()[targets] == 0
+        self._constant[targets[first]] = values[first]
+        # Multiple writes to a fresh target are safe: if the values differ
+        # at least one comparison will clear the candidate for the whole bin.
+        self._constant[targets[self._constant[targets] != values]] = np.nan
         np.add.at(self.counts.ravel(), targets, 1)
         if self.exact:
             ordinary = ~self._promoted[targets]
-            np.add.at(sums, targets[ordinary], values[ordinary])
+            self._add_ordinary(targets[ordinary], values[ordinary])
             self._add_exact(targets, original)
         else:
-            np.add.at(sums, targets, values)
+            self._add_ordinary(targets, values)
         self.check_cancelled()
+
+    def _add_ordinary(self, targets, values):
+        """Compensate repeated additions without retaining previous records."""
+        if not targets.size:
+            return
+        sums = self.sums.ravel()
+        errors = self._errors.ravel()
+        # Merge adjacent pairs within each cell. Each pass halves long runs,
+        # so even a chunk concentrated in one cell needs no per-sample loop.
+        if np.any(targets[1:] < targets[:-1]):
+            order = np.argsort(targets, kind="stable")
+            targets, values = targets[order], values[order]
+        while np.any(targets[1:] == targets[:-1]):
+            self.check_cancelled()
+            positions = np.arange(targets.size)
+            starts = np.r_[True, targets[1:] != targets[:-1]]
+            offsets = positions - np.maximum.accumulate(np.where(starts, positions, 0))
+            keep = (offsets & 1) == 0
+            right = positions[~keep]
+            left = right - 1
+            totals, residuals = _two_sum(values[left], values[right])
+            np.add.at(errors, targets[left], residuals)
+            # Never mutate a caller's samples, even when already ordered.
+            reduced = values[keep]
+            # One right-hand element has been removed per preceding pair.
+            reduced[left - np.arange(left.size)] = totals
+            targets, values = targets[keep], reduced
+        totals, residuals = _two_sum(sums[targets], values)
+        sums[targets] = totals
+        errors[targets] += residuals
 
     def _add_exact(self, targets, values):
         selected = np.flatnonzero(self._promoted[targets])
@@ -100,7 +206,10 @@ class FiniteBinMeans:
             value = values[position]
             if isinstance(value, np.generic):
                 value = value.item()
-            self.exact[int(targets[position])] += sample_fraction(value)
+            target = int(targets[position])
+            if isinstance(value, (int, Decimal)):
+                self._integer.ravel()[target] = True
+            self.exact[target] += sample_fraction(value)
 
     def begin_exact_replay(self):
         """Discard rounded history for promoted bins, retaining their counts."""
@@ -122,14 +231,7 @@ class FiniteBinMeans:
 
     def means(self):
         self.check_cancelled()
-        result = np.full_like(self.sums, np.nan)
-        np.divide(self.sums, self.counts, out=result, where=self.counts > 0)
-        for index, (target, total) in enumerate(self.exact.items()):
-            if index % 1024 == 0:
-                self.check_cancelled()
-            mean = total / int(self.counts.ravel()[target])
-            result.ravel()[target] = (
-                _fraction_as_extended_float(mean, result.dtype) if result.dtype.itemsize > 8 else float(mean)
-            )
-        self.check_cancelled()
-        return result
+        return finish_cell_means(
+            (self.sums + self._errors).ravel(), self.counts.ravel(), self._constant, self.exact,
+            self._promoted, self._integer.ravel(), self.check_cancelled,
+        ).reshape(self.sums.shape)

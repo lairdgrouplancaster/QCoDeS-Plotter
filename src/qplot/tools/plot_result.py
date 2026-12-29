@@ -67,6 +67,7 @@ class PlotLoadResult:
     heatmap_singleton_spans: tuple[float, float] = DEFAULT_SINGLETON_SPANS
     heatmap_planned_binning: dict[str, Any] | None = None
     heatmap_spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
+    heatmap_viewport_available: bool = False
 
 
 def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None = None) -> PlotLoadResult:
@@ -109,6 +110,7 @@ def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None =
         aggregated_heatmap_source=processed.aggregated_heatmap_source,
         sampled_heatmap_source=processed.sampled_heatmap_source,
         heatmap_full_resolution=processed.heatmap_full_resolution,
+        heatmap_viewport_available=processed.heatmap_viewport_available,
         heatmap_downsample_info=dict(info) if info is not None else None,
         heatmap_axis_ranges=dict(axis_ranges) if axis_ranges is not None else None,
         heatmap_source_axis_ranges=dict(source_axis_ranges) if source_axis_ranges is not None else None,

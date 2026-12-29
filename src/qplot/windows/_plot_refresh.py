@@ -761,7 +761,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             )
             if result.loaded_from_sql_heatmap:
                 loaded_points = result.loaded_point_count
-                if result.aggregated_heatmap_source:
+                if (result.heatmap_downsample_info or {}).get("source_aggregated"):
                     point_text = (
                         f"{loaded_points:,} aggregated cells"
                         if loaded_points is not None

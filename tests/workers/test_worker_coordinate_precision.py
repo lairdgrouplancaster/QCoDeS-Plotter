@@ -43,6 +43,20 @@ def test_collapsed_coordinates_fail_before_publishing_averaged_cells(
         assert getattr(worker, "dataGrid", None) is None
 
 
+@pytest.mark.parametrize("split", [False, True])
+def test_rounding_alone_is_rejected_without_claiming_a_collision(tmp_path, split):
+    # The first centre rounds down to 2**53 but all three centres stay distinct.
+    coordinates = np.array([2**53 + 1, 2**53 + 8, 2**53 + 16], dtype=np.int64)
+    with coordinate_dataset(tmp_path, coordinates=coordinates, split=split) as dataset:
+        worker = coordinate_worker(dataset, force_sql_heatmap=True)
+        finished, errors = run_coordinate_worker(worker)
+        assert finished == [False] and worker.result is None
+        assert len(errors) == 1
+        message = str(errors[0])
+        assert "parameter 'fast'" in message
+        assert "would round coordinates" in message and "could merge distinct values" in message
+
+
 @pytest.mark.parametrize("force_sql", [False, True])
 @pytest.mark.parametrize("duplicate", [False, True])
 def test_large_representable_and_truly_duplicate_coordinates_remain_supported(tmp_path, force_sql, duplicate):

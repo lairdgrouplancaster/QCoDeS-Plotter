@@ -9,15 +9,19 @@ from fractions import Fraction
 
 import numpy as np
 
+from qplot.tools.finite_means import finish_cell_means
 from qplot.tools.heatmap_geometry import (
     MAX_AGGREGATED_HEATMAP_CELLS,
     NO_SPATIAL_EDGES,
     SpatialBins,
     SpatialEdges,
+    coordinate_precision_message,
 )
 from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
+    CellMembership,
     PlannedGridCheck,
+    SpatialOrigins,
     axis_reduction,
     choose_bin_shape,
     planned_axis_groupings,
@@ -31,6 +35,7 @@ from .heatmap_reduction import (
     planned_coordinate_pages,
     planned_sql_axes,
     spatial_group,
+    spatial_origins,
 )
 from .trusted_live import (
     TrustedLiveQueryError,
@@ -57,10 +62,7 @@ MAX_REPLAY_MASK_BYTES = 256 * 1024
 MAX_AXIS_VALUES = MAX_PLANNED_AXIS_VALUES
 MAX_NUMERIC_HEATMAP_CELLS = MAX_AGGREGATED_HEATMAP_CELLS
 
-COORDINATE_PRECISION_ERROR = (
-    "Heatmap coordinate precision is insufficient. "
-    "Recorded coordinates would be merged or rounded by floating-point display."
-)
+COORDINATE_PRECISION_ERROR = coordinate_precision_message()
 
 
 def coordinate_rounding_sql(x: str, y: str) -> str:
@@ -105,6 +107,7 @@ class NumericHeatmap:
     planned_groups: tuple = (None, None)
     planned_binning: dict | None = None
     spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
+    membership: CellMembership | None = None
 
     @property
     def disk_bytes(self):
@@ -324,6 +327,8 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             assignment = expressions[axis]
         projections.append(assignment)
     shape = (len(axes[1]), len(axes[0]))
+    origins = SpatialOrigins(shape, (edges[0], edges[1]))
+    raw_positions, group_positions = spatial_origins(columns, edges)
     sums = np.zeros(shape)
     samples = np.zeros(shape, dtype=np.int64)
     minima, maxima = np.full(shape, np.inf), np.full(shape, -np.inf)
@@ -344,9 +349,9 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
     readings = f'{finite} AND {located}'
     extent = ", ".join(f"MIN({columns[i]}), MAX({columns[i]})" for i in wide)
 
-    def source(start, stop, keys, *, all_located=False):
+    def source(start, stop, keys, *, all_located=False, positions=""):
         (gx, xb), (gy, yb) = keys
-        sql = f'SELECT {gx} AS gx, {gy} AS gy, {z} AS v {finite if all_located else readings}'
+        sql = f'SELECT {gx} AS gx, {gy} AS gy, {z} AS v{positions} {finite if all_located else readings}'
         return sql, (*xb, *yb, start, stop, *(() if all_located else range_bindings))
 
     def grouped_page(start, stop, radix):
@@ -391,11 +396,12 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
                     return None
                 else:
                     raw_axes[axis] = spatial
-        sql, bindings = source(start, stop, keys, all_located=summary is not None and summary.all_located)
+        sql, bindings = source(start, stop, keys, all_located=summary is not None and summary.all_located,
+                               positions=raw_positions)
         rows = executor.query(
             'SELECT gx, gy, TOTAL(v), COUNT(*), MIN(v), MAX(v), '
             "SUM(CASE WHEN v != CAST(v AS INTEGER) THEN ? ELSE typeof(v)='integer' END) AS precision_counts "
-            f"FROM ({sql}) GROUP BY {group_by} LIMIT ?",
+            f"{group_positions} FROM ({sql}) GROUP BY {group_by} LIMIT ?",
             (radix, *bindings, MAX_GROUPS + 1),
         ).rows
         return None if len(rows) > MAX_GROUPS else (rows, raw_axes)
@@ -427,11 +433,13 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             pending.extend(((middle, stop), (start, middle)))
         else:
             rows, raw_axes = page
-            for number, (gx, gy, total, count, lo, hi, precision_counts) in enumerate(rows):
+            for number, (gx, gy, total, count, lo, hi, precision_counts, *positions) in enumerate(rows):
                 if number % 1024 == 0:
                     executor.check_cancelled()
                 fraction, integer = divmod(precision_counts, radix)
                 key = indices(gx, gy, raw_axes)
+                if positions:
+                    origins.add_group(key, positions)
                 sums[key] = float(sums[key]) + (total if total is not None else np.nan)
                 samples[key] += count
                 minima[key] = min(minima[key], lo)
@@ -473,14 +481,12 @@ def numeric_heatmap(executor, dataset, plan, watermark, completed):
             executor.report_progress("Refining numerical precision", min(start + MAX_GROUPS, watermark), watermark, stage=2)
             yield
     executor.report_progress("Finalising heatmap", stage=2)
-    grid = np.full(shape, np.nan)
-    np.divide(sums, samples, out=grid, where=samples > 0)
-    for key, total in totals.items():
-        executor.check_cancelled()
-        grid[key] = float(total / int(samples[key]))
+    minima[minima != maxima] = np.nan
+    grid = finish_cell_means(sums, samples, minima, totals, risky, integers, executor.check_cancelled)
     attempted = {axis: grouping.describe() for axis, grouping in zip("xy", groupings, strict=True)
                  if grouping.attempted}
     return NumericHeatmap(row_count, selected, int(samples.sum()), completed, tuple(axes), grid,
                           counts, exact, bounds,
                           planned_groups=tuple(None if g is None else g.count for g in groups),
-                          planned_binning=attempted or None, spatial_edges=(edges[0], edges[1]))
+                          planned_binning=attempted or None, spatial_edges=(edges[0], edges[1]),
+                          membership=origins.membership(samples))

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from qplot.tools.operation_registry import OperationExecutionError
+from qplot.tools.operation_registry import OperationExecutionError, operation_specs_for
 from qplot.tools.plot_processing import (
     PlotProcessingInput,
     PlotProcessingSpec,
@@ -51,6 +51,24 @@ def test_line_pipeline_keeps_operation_order_and_source_samples():
     np.testing.assert_array_equal(x, [0, 1, 2])
     assert result.loaded_point_count == 3
     assert result.dataGrid is None
+
+
+@pytest.mark.parametrize("axis,mean", [("x", "row_mean"), ("y", "column_mean")])
+def test_centred_grid_preserves_tail_steps_through_derivative_and_limit(axis, mean):
+    grid = np.tile(np.array([2**54, 5, 6, 7, 8, 9, 10, 11], dtype=float), (2, 1))
+    expected = np.tile([0., 0., 1., 1., 1., 1., 1., 1.], (2, 1))
+    if axis == "y":
+        grid, expected = grid.T, expected.T
+    y, x = np.indices(grid.shape)
+    specs = {spec.key: spec for spec in operation_specs_for("plot2d")}
+    operations = [
+        specs[key].bind(value, label=specs[key].name)
+        for key, value in ((mean, None), (f"derivative_{axis}", None), ("limit_minimum", "0"))
+    ]
+    result = processor(dimensions=2, operations=operations).process(
+        PlotProcessingInput({"x": x, "y": y, "signal": grid}, {"signal": grid.size}, grid.shape)
+    )
+    np.testing.assert_array_equal(result.dataGrid, expected)
 
 
 def test_shaped_grid_uses_acquired_extent_and_preserves_zero():
@@ -193,3 +211,26 @@ def test_detail_singleton_uses_query_width_in_physical_units():
         PlotProcessingInput(arrays, {"signal": 3})
     )
     assert result.heatmap_singleton_spans[0] == bounds["x"][1] - bounds["x"][0]
+
+
+@pytest.mark.parametrize("offset", [False, True])
+def test_direction_reduction_after_operations_uses_the_displayed_quantity(offset):
+    phase = np.array([[170., -170.], [90., -90.]])
+    y, x = np.indices(phase.shape)
+    signal = np.exp(1j * np.deg2rad(phase)) * [[1, 20], [1, 9]]
+    specs = {spec.key: spec for spec in operation_specs_for("plot2d")}
+    operation = specs["row_mean" if offset else "limit_minimum"]
+
+    def expand(data):
+        return {"x": np.arange(8.), "y": np.array([0.]), "z": np.tile(data["z"].reshape(1, 4), (1, 2))}
+
+    result = processor(
+        dimensions=2, complex_mode="phase", max_full_heatmap_points=4,
+        operations=[operation.bind(None if offset else "-180", label=operation.name), expand],
+    ).process(PlotProcessingInput({"x": x, "y": y, "signal": signal}, {"signal": 8}, signal.shape))
+    assert result.dataGrid.shape == (1, 4)
+    if offset:
+        np.testing.assert_allclose(result.dataGrid, 0, atol=1e-13)
+    else:
+        assert abs(result.dataGrid[0, 0]) == pytest.approx(180.)
+        assert np.isnan(result.dataGrid[0, 1])

@@ -59,6 +59,11 @@ qPlot averages the same region of every slice. If data is missing, the averages
 can come from different numbers of cells. Select **Coverage** in the new window
 to check.
 
+For phase data, each displayed angle has equal weight. A pair at +179° and
+−179° averages to 180° (equivalently −180°). Opposite directions with no net
+direction leave a gap. A derivative of phase is a slope, so qPlot takes the
+ordinary mean of the slopes.
+
 ## Process each slice
 
 Press **Ctrl+Alt+O** (**Cmd+Option+O** on macOS) to open **Slice operations**.

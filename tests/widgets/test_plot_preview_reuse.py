@@ -47,12 +47,24 @@ def test_completed_plot_preview_uses_loaded_line_and_grid():
     assert grid["image"].size().width() == 64
 
 
-def test_complex_preview_reuse_does_not_average_projected_angles():
-    grid = np.array([[179., -179., 20., 20.], [0., 0., -60., -60.]])
-    worker = SimpleNamespace(axis_data={}, dataGrid=grid, complex_samples=SimpleNamespace(mode="phase"))
+@pytest.mark.parametrize("offset, expected", [(False, 180.), (True, 0.)])
+def test_complex_preview_reuse_averages_the_installed_quantity(offset, expected):
+    from qplot.datahandling.complex_data import complex_parameter
+    from qplot.tools.operation_registry import operated_parameter, operation_specs_for
+
+    # Cardinal anchors avoid a palette boundary moving by one last bit
+    # when converting the directional mean back from radians.
+    grid = np.array([[179., -179., 90., 90.], [0., 0., -90., -90.]])
     parameter = SimpleNamespace(name="phase", depends_on_=("slow", "fast"))
+    displayed = complex_parameter(parameter, "phase")
+    if offset:
+        mean = next(spec for spec in operation_specs_for("plot2d") if spec.key == "row_mean")
+        displayed = operated_parameter(displayed, {}, [mean.bind(None, label=mean.name)])
+    worker = SimpleNamespace(
+        axis_data={}, dataGrid=grid, complex_samples=SimpleNamespace(mode="phase"), display_param=displayed,
+    )
     preview = render_displayed_plot_preview(worker, parameter, 2)
-    assert preview["image"] == render_heatmap_grid_preview(grid[:, [0, -1]], size=2)
+    assert preview["image"] == render_heatmap_grid_preview([[expected, 90.], [0., -90.]], size=2)
 
 
 def test_swapped_heatmap_preview_keeps_acquisition_axes():

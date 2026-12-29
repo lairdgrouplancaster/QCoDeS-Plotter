@@ -611,8 +611,17 @@ again. Refresh timers are children of their plot windows. This releases native
 widgets and their signal closures during repeated opening and closing, rather
 than retaining every closed plot until the application exits.
 
-`windows/_heatmap_viewport.py` owns SQL heatmap viewport state and delayed
-detail-reload decisions. Immutable ranges distinguish full source extents,
+`windows/_heatmap_image.py` gives primary and overlay images the same raster
+policy. Its `ImageItem` subclass uses the inherited device scale, zoom state
+and transparency cache. For automatic downsampling it delegates the full
+extent to `tools/preview_raster.display_grid` before colour mapping. Only
+the paint buffer changes. Cursor values and exports retain the loaded grid.
+
+`windows/_heatmap_viewport.py` owns heatmap viewport state and delayed
+detail-reload decisions. `tools/heatmap_resolution.supports_viewport` admits
+direct SQL reads and bounded cached grids with reloadable source extents.
+Operations that expand a grid cannot be replayed on a cropped input.
+Immutable ranges distinguish full source extents,
 full-image view bounds, the last accepted image range and the requested range.
 A staged viewport follows its `RefreshPublication` outcome: only a committed
 image advances accepted ranges; a failed render remains retryable at the same
@@ -631,6 +640,9 @@ append between a monitor's overview and its detail read.
 `tools/heatmap_resolution.py` converts processing metadata into an immutable
 `HeatmapResolutionReport` and formats its summary and details. Source rows,
 display cells, estimates, sampling, averaging and interpolation remain distinct.
+`PlotProcessor` compares participating readings with occupied cells. A grouped
+query or an unfinished plan alone gives no evidence of averaging.
+`explicit_resolution` settles a known result before any fallback.
 Missing or invalid counts stay unknown. Fallback grid-size comparisons never
 infer sampling or interpolation, and a cropped view alone is not evidence of
 reduced resolution. Full-resolution volume planes and frozen slices retain their
@@ -731,7 +743,14 @@ round-off allowance for constructing the endpoint grid is capped at
 radians for binary64 epsilon `eps`. Larger deviations on supported grids
 use linear interpolation. `NativeSpectrum` records that decision alongside
 the coefficients. `windows/_native_transforms.py` keeps it with the mapped
-trace for axis and CSV labels and owns PyQtGraph display checks.
+trace for axis and CSV labels and owns PyQtGraph display checks. Snapping
+and averaging use its physical trace adapter to apply `TransformedTrace`
+without constructing a second renderer. A logarithmic axis excludes
+nonpositive samples from the display precision check.
+
+Subtracting the acquired mean gives exactly zero DC on a finite uniform
+grid. On a resampled grid the shift still uses the acquired mean. The DC
+magnitude can then reflect the difference between the two means.
 
 `tools/sample_statistics.py` computes finite means for the FFT and other
 measurement summaries. Large binary64 traces feed one compensated sum in
@@ -740,6 +759,10 @@ an offset after interpolation, each block groups integer significands by
 exponent. A block of 1,024 significands of up to 53 bits fits in signed
 64-bit bins. Python integers combine the bins and blocks before division.
 Extended precision and mixed recorded types retain their scalar arithmetic.
+For mean subtraction, `plot_tools.py` rounds residuals against the exact
+mean. Vectorised subtraction tracks its own rounding error and bounds the
+remaining correction. Where both bounds round to the same value the result
+is determined. Ambiguous residuals use exact arithmetic.
 
 `src/qplot/windows/_range_entry.py` shares the Min / Max and Centre / Span
 input selector between axis and colour-scale dialogs. It retains canonical
@@ -1056,7 +1079,8 @@ metadata. Neither mode triggers a source read.
 
 `_numeric_arrays.py` shares NPY header inspection and bounded numeric BLOB
 slices. The worker retains ownership of its read-only SQLite handle; preview
-decoding retains its stricter real-only dtype and sample-budget policy. Header
+decoding requires real setpoints and permits complex measurements with the
+selected projection, subject to the preview sample budget. Header
 inspection does not allocate or deserialize payloads.
 
 `datahandling/database.py` owns background database workers and reports.
@@ -1962,7 +1986,11 @@ cancellation checks, sums exactly the cells whose rounded total could be
 inexact (replaying their original samples when the plot reduces in chunks; the
 preview's single pass needs no replay), and averages complex samples before
 projecting them. Results are a frozen `HeatmapGrid` of centres, values and
-source counts. Empty cells stay NaN; the module never interpolates. Plot processing adds its cell budget,
+source counts. Membership records occupied cells, repeated visits to one
+site and cells combining different sites. A spatial cell includes every
+contributing visit in its mean. The three counts precede any user-requested
+interpolation. `HeatmapResolutionReport` translates them into the descriptions
+used by the display and exports. Empty cells stay NaN. Plot processing adds its cell budget,
 memory guard and resolution metadata. The legacy snapshot preview uses the same
 assignment and means, including the exact-axis rule for its density bins, but
 keeps its own policy: bin counts from sample density in `tools/preview_gridding.py`, and
@@ -2116,6 +2144,20 @@ between verified grid probes and sampling windows. Both image cache keys carry
 the two complex preferences; changing either rejects older image publications.
 Preview widgets paint a small ℂ badge and describe the component in tooltips.
 
+`complex_data.Quantity` describes raw complex samples, projected directions,
+ordinary scalars, offsets and slopes. Measurement cells combine components
+before projection. Reductions of displayed directions combine equal unit
+vectors and use `resultant_degrees` to reject unresolved means. The operation
+registry supplies the same transitions to the physical limit signature and
+the displayed parameter. An overlay retains its own quantity with its grid.
+The image retains one reduced array until the pixels or footprint change.
+The image and mesh share render-only scaling. The measurement buffers, level
+values and exported grid keep their original units.
+
+For short finite binary64 rows `sample_statistics.exact_short_row_residuals`
+checks an exact integer representation and bounds the residual numerator
+before a single rounded division. Other inputs use the general exact path.
+
 `datahandling/LoadFromDB.py` prepares shaped and unshaped cache merges through
 separate helpers. A `_PreparedMerge` record keeps columns, insertion shape, and
 any planned-overflow sample count together. Shaped preparation owns private
@@ -2171,7 +2213,11 @@ They share these rules:
 
 * **No invented values.** No preview interpolates. Missing, infinite and
   not-yet-measured cells take the neutral missing colour. Reducing cells to
-  pixels averages finite cells only. Snapshot and plot-derived rasters
+  pixels averages finite cells only. For dense axes, trusted and array
+  rasters use `tools/preview_raster.pixel_spans` to find each shrinking
+  footprint. `datahandling/_trusted_preview_raster.py` averages its finite
+  measurements before choosing colours. Sparse representative axes retain
+  their measured spacing. Snapshot and plot-derived rasters
   assign centres to equal pixel widths, rebase tightly spaced coordinates
   and compute a single finite mean for each rectangular footprint. This
   avoids weighting rows equally when their valid counts differ.
@@ -2184,7 +2230,9 @@ They share these rules:
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.
-  Both snapshot routes use `preview_raster.direction_from_ends` to compare
+  The complex and array renderer reserves space only when the observed
+  rows form a complete sample and the plan belongs to the selected output.
+  It and both snapshot routes use `preview_raster.direction_from_ends` to compare
   each axis's first and latest acquired positions before reducing to pixels.
   An accepted group counts as one position, even when its first and last
   read-backs differ. Ungrouped axes use exact coordinates. One noisy early step

@@ -1,6 +1,7 @@
 """Finite sample summaries without offset loss or intermediate overflow."""
 
 import math
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from itertools import chain
 from sys import float_info
@@ -10,6 +11,9 @@ import numpy as np
 # A binary64 significand has fewer than 2**53 integer units. Even if
 # every sample has the same sign and exponent, one block fits in int64.
 _FLOAT_BLOCK = 1 << (63 - float_info.mant_dig)
+# For shorter rows the scalar exact total costs less than initialising
+# the exponent bins. This crossover changes only the cost, never precision.
+_BINNED_SUM_MIN_SAMPLES = 32
 _MIN_FREXP = float_info.min_exp - (float_info.mant_dig - 1)
 
 
@@ -32,6 +36,35 @@ def _float_blocks(values, check_cancelled):
         yield values[start:start + _FLOAT_BLOCK]
 
 
+def exact_short_row_residuals(rows: np.ndarray) -> np.ndarray | None:
+    """Centre one bounded block of finite binary64 rows on exact integer lattices.
+
+    Return None if even one observation needs the general rational path.
+    """
+    width = rows.shape[1]
+    if rows.dtype != np.float64 or not 2 < width <= _FLOAT_BLOCK // 2:
+        return None
+    # Reserve a sign bit and enough room for both terms of n*x - sum(x).
+    # Each unit count is strictly below 2**bits in magnitude.
+    bits = 63 - (2 * width - 1).bit_length()
+    scale = np.frexp(np.max(np.abs(rows), axis=1, keepdims=True))[1] - bits
+    # Even the smallest nonzero residual (one unit / width) must be
+    # normal, so rescaling the rounded quotient cannot double-round.
+    if np.any(scale < float_info.min_exp - 1 + (width - 1).bit_length()):
+        return None
+    units = np.ldexp(rows, -scale).astype(np.int64)
+    if not np.array_equal(np.ldexp(units, scale), rows):
+        return None
+    numerators = width * units - units.sum(axis=1, keepdims=True)
+    # Python integer division rounds the ratio directly. Converting a
+    # numerator larger than 2**53 to binary64 first would lose low bits.
+    residuals = np.fromiter(
+        (value / width for value in numerators.ravel().tolist()),
+        dtype=float, count=rows.size,
+    )
+    return np.ldexp(residuals.reshape(rows.shape), scale)
+
+
 def _float_total(values, check_cancelled):
     """Sum finite binary64 samples exactly, including subnormals."""
     # frexp gives x = fraction * 2**exponent, with exponent in
@@ -50,14 +83,13 @@ def _float_total(values, check_cancelled):
     return total, 1 << (float_info.mant_dig - _MIN_FREXP)
 
 
-def _large_float_trace(values):
-    return (values.ndim == 1 and values.size >= _FLOAT_BLOCK
-            and values.dtype.kind == "f" and values.dtype.itemsize <= 8)
+def _binary64_trace(values):
+    return values.ndim == 1 and values.dtype.kind == "f" and values.dtype.itemsize <= 8
 
 
 def _binary_total(values, check_cancelled):
     """Accumulate recorded integers/binary floats without per-cell Fractions."""
-    if _large_float_trace(values):
+    if _binary64_trace(values) and values.size >= _BINNED_SUM_MIN_SAMPLES:
         return _float_total(values, check_cancelled)
     total, denominator = 0, 1
     if values.dtype.kind in "iu":
@@ -118,16 +150,57 @@ def exact_finite_mean(values, *, check_cancelled=lambda: None) -> Fraction:
     return sum((sample_fraction(v) for v in _checked_samples(values, check_cancelled)), Fraction()) / values.size
 
 
+def _constant_float(values, check_cancelled=lambda: None) -> float | None:
+    """Return an identical reading directly, avoiding sum-then-divide rounding."""
+    if not len(values) or values[0] != values[-1]:
+        return None
+    first = values[0]
+    if len(values) <= 16:
+        return float(first) if all(value == first for value in values) else None
+    for block in _float_blocks(np.asarray(values), check_cancelled):
+        if not np.all(block == first):
+            return None
+    return float(first)
+
+
 def packed_float_mean(values: memoryview) -> float:
     """Mean one bounded interval of finite binary64 samples in a packed strip.
 
     Iterating the one-dimensional buffer yields Python floats directly.
     General arrays and cancellable jobs use finite_mean instead.
     """
+    constant = _constant_float(values)
+    if constant is not None:
+        return constant
     try:
         return math.fsum(values) / len(values)
     except OverflowError:
         return float(exact_finite_mean(values))
+
+
+def exact_sample_mean(samples, check_cancelled):
+    """Keep counter offsets and fractional steps, including extended singletons."""
+    total = Fraction()
+    extended = False
+    for value in _checked_samples(samples, check_cancelled):
+        if isinstance(value, np.generic):
+            value = value.item()
+        if samples.size == 1 and not isinstance(value, np.floating):
+            return value
+        extended |= isinstance(value, np.floating)
+        total += sample_fraction(value)
+    return exact_cell_value(total / samples.size, extended=extended)
+
+
+def exact_cell_value(mean: Fraction, *, extended: bool = False) -> int | Decimal:
+    """Retain integer ticks and fractional offsets in processing and numeric CSV."""
+    if mean.denominator == 1 and not extended:
+        return int(mean)
+    # Decimal remains a numeric CSV cell. Use it for extended singleton
+    # readings too, as longdouble cannot compare with Decimal means.
+    with localcontext() as context:
+        context.prec = max(34, Decimal(abs(mean.numerator)).adjusted() + 18)
+        return Decimal(mean.numerator) / Decimal(mean.denominator)
 
 
 def finite_mean(values, *, check_cancelled=lambda: None):
@@ -143,8 +216,12 @@ def finite_mean(values, *, check_cancelled=lambda: None):
             # A finite extended mean may exceed the display float range.
             # Retain the ordinary float path's signed infinity result.
             return math.inf if mean > 0 else -math.inf
+    check_cancelled()
+    constant = _constant_float(values.ravel(), check_cancelled)
+    if constant is not None:
+        return constant
     try:
-        if _large_float_trace(values):
+        if _binary64_trace(values) and values.size >= _FLOAT_BLOCK:
             # Keep one compensated sum across all blocks, with the same
             # cancellation cadence but no Python loop over individual cells.
             blocks = _float_blocks(values, check_cancelled)

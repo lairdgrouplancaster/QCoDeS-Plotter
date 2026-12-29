@@ -292,7 +292,9 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
             if final != (expected,):
                 raise TrustedLiveQueryError("The plot run identity changed during capture.")
             heatmap.watermark = watermark
-            if completed and heatmap.disk_bytes <= 512 * 1024 * 1024:
+            # Object arrays report only pointer storage, excluding the
+            # retained exact counters and Decimal values from this budget.
+            if completed and not heatmap.grid.dtype.hasobject and heatmap.disk_bytes <= 512 * 1024 * 1024:
                 _cache_prefix(dataset.service, cache_key, heatmap)
             return heatmap
     prefix = PlotPrefix()

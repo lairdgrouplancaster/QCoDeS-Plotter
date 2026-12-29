@@ -2,25 +2,29 @@
 
 import io
 import sys
-from bisect import bisect_left
 from fractions import Fraction
 
 import numpy as np
 
-from qplot.datahandling.complex_data import project_complex
+from qplot.datahandling.complex_data import project_complex, projected_quantity
 from qplot.tools.plot_tools import _fraction_as_extended_float
-from qplot.tools.preview_raster import sampled_line_indices
-from qplot.tools.sample_statistics import finite_mean
+from qplot.tools.preview_raster import (
+    direction_from_ends,
+    nearest_coordinate_bins,
+    planned_axis_frame,
+    preview_frame_shape,
+    sampled_line_indices,
+)
 
 from ._numeric_arrays import read_npy_header
 from ._trusted_preview_raster import (
-    _MISSING_CELL_RGBA,
+    _cell_mean,
     _finite_number,
     _normalised_position,
-    _pixel,
+    _render_cells,
     _render_line_points,
+    _spans,
     _UnsupportedNumericData,
-    _viridis_rgba,
 )
 from .trusted_query_types import TRUSTED_DERIVED_MAX_SAMPLE_ROWS
 
@@ -51,9 +55,14 @@ def _decode(value, *, allow_complex=False):
 
 def render_array_preview(observation, dependencies, dependent, width, height, check,
                          *, complex_mode="magnitude"):
+    # A bounded selection of non-contiguous rows cannot establish an
+    # acquired prefix. A shared run shape may belong to another output.
+    plan = observation.planned_shape
+    complete_sample = (len(observation.sample_rows) == observation.result_watermark
+                       and len(observation.dependent_parameters) == 1)
     return render_array_samples(
         observation.sample_columns, observation.sample_rows, dependencies, dependent,
-        width, height, check, complex_mode=complex_mode,
+        width, height, check, complex_mode=complex_mode, grid_shape=plan if complete_sample else None,
     )
 
 
@@ -62,8 +71,10 @@ def _decoded_records(sample_rows, indexes, check):
     expanded_count = 0
     for row in sample_rows:
         check()
-        if any(row[index] is None for index in indexes):
+        if row[indexes[-1]] is None or (len(indexes) > 2 and any(row[index] is None for index in indexes)):
             continue
+        # A known signal with an invalid X is a break, not an unrelated
+        # output. Preserve the signal too, since I/Q plots supply their own X.
         columns = [_decode(row[index], allow_complex=position == len(indexes) - 1)
                    for position, index in enumerate(indexes)]
         # QCoDeS expands scalar storage and singleton arrays to the largest
@@ -97,23 +108,8 @@ def _project_preview_values(values, mode):
     return project_complex(values, mode)
 
 
-def _cell_mean(samples, check):
-    if len(samples) == 1:
-        return samples[0]
-    if any(isinstance(value, (int, Fraction)) for value in samples):
-        # Preserve offsets between neighbouring integer and extended cells
-        # until colour normalisation.
-        total = Fraction()
-        for index, value in enumerate(samples):
-            if index % 1024 == 0:
-                check()
-            total += Fraction(value)
-        return total / len(samples)
-    return finite_mean(np.array(samples), check_cancelled=check)
-
-
 def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
-                         width, height, check, *, complex_mode="magnitude"):
+                         width, height, check, *, complex_mode="magnitude", grid_shape=None):
     """Render bounded primitive/NPY samples without owning a database handle."""
     indexes = [sample_columns.index(name)
                for name in (*dependencies, dependent)]
@@ -231,21 +227,25 @@ def render_array_samples(sample_columns, sample_rows, dependencies, dependent,
                 values[key] = number
     if not values:
         raise _UnsupportedNumericData("No finite array measurements are available.")
-    low, high = min(values.values()), max(values.values())
 
-    def pixel_axis(axis, count):
-        normalized = [_normalised_position(value, axis[0], axis[-1]) for value in axis]
-        edges = [(left + right) / 2
-                 for left, right in zip(normalized, normalized[1:], strict=False)]
-        return [axis[bisect_left(edges, index / max(1, count - 1))]
-                for index in range(count)]
+    plan = preview_frame_shape(grid_shape, len(points), (len(vertical), len(horizontal)))
 
-    xs, ys = pixel_axis(horizontal, width), pixel_axis(vertical, height)[::-1]
-    rgba = bytearray(width * height * 4)
-    for py, y in enumerate(ys):
-        check()
-        for px, x in enumerate(xs):
-            value = values.get((y, x))
-            color = _MISSING_CELL_RGBA if value is None else _viridis_rgba(value, low, high)
-            _pixel(rgba, width, px, py, color)
+    def pixel_axis(axis, count, dimension):
+        frame = planned_axis_frame(
+            len(axis), plan[dimension] if plan else len(axis),
+            direction_from_ends(points[0][dimension], points[-1][dimension], len(axis)),
+        )
+        # Reserve space without allocating a grid the size of a declared plan.
+        visible = max(1, (count * len(axis) + frame.length // 2) // frame.length)
+        positions = [_normalised_position(value, axis[0], axis[-1]) for value in axis]
+        nearest = nearest_coordinate_bins(visible, positions)
+        acquired = _spans(nearest, len(axis), positions)
+        missing = (range(0),) * (count - visible)
+        return missing + acquired if frame.offset else acquired + missing
+
+    rows = pixel_axis(vertical, height, 0)[::-1]
+    columns = pixel_axis(horizontal, width, 1)
+    grid = tuple(values.get((y, x)) for y in vertical for x in horizontal)
+    quantity = projected_quantity(complex_mode if complex_grid else None)
+    rgba = _render_cells(grid, len(horizontal), rows, columns, check, quantity=quantity)
     return rgba, sum(len(cells[key]) for key in values), complex_mode if complex_measurement else None

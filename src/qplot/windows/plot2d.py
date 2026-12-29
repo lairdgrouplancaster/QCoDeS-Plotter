@@ -8,6 +8,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.complex_data import quantity_of
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
@@ -21,8 +22,10 @@ from qplot.tools.heatmap_resolution import (
     FULL_HEATMAP_POINTS_KEY,
     GridSize,
     HeatmapResolutionReport,
+    explicit_resolution,
     resolution_report,
     source_grid_size,
+    supports_viewport,
 )
 from qplot.tools.plot_result import PlotLoadResult
 
@@ -33,6 +36,7 @@ from ._display_precision import (
     float_display_loses_distinctions,
     heatmap_display_range_is_finite,
 )
+from ._heatmap_image import HeatmapImage, HeatmapMesh
 from ._heatmap_resolution_state import HeatmapResolutionState
 from ._heatmap_resolution_ui import HeatmapResolutionUi
 from ._heatmap_viewport import (
@@ -128,10 +132,10 @@ class plot2d(
         for side in ("left", "right", "top", "bottom"):
             _install_flush_axis_draw_specs(self.plot.getAxis(side))
 
-        self.image = pg.ImageItem(axisOrder='row-major')
+        self.image = HeatmapImage()
         self.image.hide()
         self.image.setZValue(0) # Like *Send to back*
-        self.heatmap_mesh = pg.PColorMeshItem()
+        self.heatmap_mesh = HeatmapMesh()
         self.heatmap_mesh.setZValue(0)
         self.heatmap_mesh.hide()
 
@@ -419,8 +423,8 @@ class plot2d(
         if not super().refreshPlot(finished, worker=worker):
             return
 
-        full_sql_refresh = bool(
-            plot_worker.result.loaded_from_sql_heatmap
+        overview_refresh = bool(
+            supports_viewport(plot_worker.result)
             and plot_worker.result.heatmap_axis_ranges is None
         )
         publication = self._refresh_publication_for(plot_worker)
@@ -590,7 +594,7 @@ class plot2d(
             self._sync_heatmap_resolution_warning()
             if (self._committed_display(publication)
                     and (viewport is None or not viewport.pending)
-                    and full_sql_refresh and not self._heatmap_color_range_rejected):
+                    and overview_refresh and not self._heatmap_color_range_rejected):
                 self._schedule_visible_heatmap_reload()
 
 
@@ -609,7 +613,7 @@ class plot2d(
             return False
         request = session.request
         result = worker.result
-        if result is None or not result.loaded_from_sql_heatmap:
+        if result is None or not supports_viewport(result):
             return False
         overview = request.heatmap_overview
         if result.heatmap_axis_ranges is not None:
@@ -657,7 +661,7 @@ class plot2d(
             return
         controller = self._viewport_controller()
         state = HeatmapViewportState()
-        if self._uses_heatmap_viewport and getattr(worker, "loaded_from_sql_heatmap", False):
+        if self._uses_heatmap_viewport and supports_viewport(worker):
             displayed = AxisRanges.normalise(getattr(worker, "heatmap_axis_ranges", None))
             accepted = controller.accepted
             full, full_view = accepted.full, accepted.full_view
@@ -686,7 +690,7 @@ class plot2d(
         return state
 
     @property
-    def _heatmap_resolution_report(self) -> HeatmapResolutionReport | None:
+    def heatmap_resolution_report(self) -> HeatmapResolutionReport | None:
         state = self.__dict__.get("_heatmap_resolution_state")
         return state.accepted if state is not None else None
 
@@ -696,13 +700,9 @@ class plot2d(
             return
         state = self._resolution_state()
         state.stage(publication, None)
-        info = getattr(result, "heatmap_downsample_info", None)
-        if isinstance(info, Mapping):
-            explicit_report = HeatmapResolutionReport.from_metadata(info)
-            if explicit_report.reduced:
-                state.stage(publication, explicit_report)
-                return
-        if getattr(result, "heatmap_full_resolution", False) is True:
+        settled, report = explicit_resolution(result)
+        if settled:
+            state.stage(publication, report)
             return
         try:
             dataset = self.ds
@@ -736,7 +736,7 @@ class plot2d(
     def _sync_heatmap_resolution_warning(self) -> None:
         # Hidden overlay sources have no warning widget. Settle their report
         # too, so completed publications release workers and rollback arrays.
-        report = self._heatmap_resolution_report
+        report = self.heatmap_resolution_report
         ui = self.__dict__.get("_heatmap_resolution_ui")
         if ui is not None:
             ui.sync(report)
@@ -943,7 +943,7 @@ class plot2d(
             image_options: dict[str, Any] = {"autoLevels": False}
             if color_levels is not None:
                 image_options["levels"] = color_levels
-            self.image.setImage(data_grid, **image_options)
+            self.image.setImage(data_grid, quantity=quantity_of(self.display_param), **image_options)
             if geometry is not self._heatmap_geometry():
                 return
             self.image.setRect(QtCore.QRectF(*geometry.rect))

@@ -5,8 +5,9 @@ Rendering, display-range checks and PyQtGraph hooks stay in
 """
 
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
-from math import lcm, pi, sqrt
+from math import lcm, pi, sqrt, ulp
 
 import numpy as np
 
@@ -18,6 +19,7 @@ from qplot.tools.plot_tools import (
     _fraction_as_float,
     _integer_differences,
     _integer_samples,
+    subtract_mean,
 )
 from qplot.tools.sample_statistics import (
     exact_finite_mean,
@@ -74,6 +76,15 @@ def _center_integer_samples(values: np.ndarray, *, cancelled_callback=None) -> n
     )
 
 
+def centred_trace(values: np.ndarray, *, cancelled_callback=None) -> np.ndarray:
+    """Centre one displayed or exported trace, preserving unmeasured positions."""
+    if values.dtype.kind in "iu":
+        return _center_integer_samples(values, cancelled_callback=cancelled_callback)
+    if values.dtype.kind == "O":
+        return subtract_mean("x", {"z": values[None, :]}, cancelled_callback)["z"][0]
+    return _center_float_samples(values, ignore_nan=True, cancelled_callback=cancelled_callback)
+
+
 def _center_object_samples(values: np.ndarray, *, cancelled_callback=None) -> np.ndarray:
     """Keep integer steps when a limit leaves mixed integer/float cells."""
     numeric = values.astype(np.float64)
@@ -87,17 +98,108 @@ def _center_object_samples(values: np.ndarray, *, cancelled_callback=None) -> np
     )
 
 
+def _exact_difference_view(values, cancelled_callback):
+    """Return doubles only if they also retain every adjacent difference."""
+    # A fractional clip mixes Decimal and integer cells. A conversion that
+    # retains each cell is necessary but insufficient: a rounded difference
+    # can still change the quotient. Prove that each block's values share a
+    # binary unit with one bit spare for subtraction, including its boundary.
+    samples = np.empty(values.size, dtype=float)
+    for start in range(0, values.size, 65536):
+        _check_cancelled(cancelled_callback)
+        block = slice(max(0, start - 1), start + 65536)
+        original = values[block]
+        try:
+            with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                converted = original.astype(float, copy=False)
+                if not np.all(np.isfinite(converted)):
+                    return None
+                exponent = int(np.frexp(np.max(np.abs(converted)))[1])
+                # Wider counters require the exact path. Mixed NumPy
+                # integer and floating scalars can compare equal after
+                # implicit promotion even if their integers differ.
+                shift = np.finfo(float).nmant - exponent
+                if shift < 0:
+                    return None
+                if values.dtype.kind not in "iu":
+                    if not np.array_equal(original, converted):
+                        return None
+                    scaled = np.ldexp(converted, shift)
+                    if not np.all(scaled == np.trunc(scaled)):
+                        return None
+                samples[block] = converted
+        except OverflowError:
+            return None
+    return samples
+
+
+def _decimal_secants(dense_x, values, cancelled_callback):
+    """Use exact integer ticks for fractional limits on integer readings."""
+    # A level such as 20.1 is not a binary float. Express clipped levels
+    # and unchanged samples in a common unit, dividing only at the end.
+    # More general mixtures retain the exact scalar fallback.
+    ratios: dict[Decimal, tuple[int, int]] = {}
+    scale = 1
+    for value in _checked_items(values, cancelled_callback):
+        if type(value) is int:
+            continue
+        if not isinstance(value, Decimal) or not value.is_finite():
+            return None
+        if value not in ratios:
+            numerator, denominator = value.as_integer_ratio()
+            scale = lcm(scale, denominator)
+            if scale > 2**53:
+                return None
+            ratios[value] = numerator, denominator
+    if not ratios:
+        return None
+    distances = np.diff(dense_x)
+    if (np.any(distances != np.trunc(distances))
+            or np.any(np.abs(distances) > 2**53 // scale)):
+        return None
+    levels = {v: n * (scale // d) for v, (n, d) in ratios.items()}
+    try:
+        ticks = np.fromiter(
+            (v * scale if type(v) is int else levels[v]
+             for v in _checked_items(values, cancelled_callback)),
+            dtype=float, count=values.size,
+        )
+    except OverflowError:
+        # Multiplication by the common denominator can overflow even for
+        # levels representable as finite doubles in the original units.
+        return None
+    # One spare bit ensures exact adjacent differences, including a sign change.
+    if np.any(np.abs(ticks) > 2**52):
+        return None
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.diff(ticks) / (distances * scale)
+
+
 def _safe_secant(x: np.ndarray, y: np.ndarray, *, cancelled_callback=None) -> np.ndarray:
     """Recover finite quotients when either finite difference overflows."""
+    if "O" in (x.dtype.kind, y.dtype.kind):
+        dense_x = _exact_difference_view(x, cancelled_callback)
+        if dense_x is not None:
+            dense_y = _exact_difference_view(y, cancelled_callback)
+            if dense_y is not None:
+                x, y = dense_x, dense_y
+            elif y.dtype.kind == "O":
+                secants = _decimal_secants(dense_x, y, cancelled_callback)
+                if secants is not None:
+                    return secants
     with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         numerator = _safe_difference(y, cancelled_callback=cancelled_callback)
         denominator = _safe_difference(x, cancelled_callback=cancelled_callback)
         result = numerator / denominator
     mixed_objects = ((x.dtype.kind == "O" and not _integer_samples(x, cancelled_callback))
                      or (y.dtype.kind == "O" and not _integer_samples(y, cancelled_callback)))
-    repair = ((~np.isfinite(numerator) | ~np.isfinite(denominator) | mixed_objects)
-              & numeric_isfinite(x[:-1]) & numeric_isfinite(x[1:])
-              & numeric_isfinite(y[:-1]) & numeric_isfinite(y[1:]))
+    # A finite difference divided by an infinite *setpoint* gives a
+    # convincing zero. Only overflowing differences of valid samples can
+    # be repaired; a missing endpoint must break both neighbouring pairs.
+    valid = numeric_isfinite(x) & numeric_isfinite(y)
+    valid_pairs = valid[:-1] & valid[1:]
+    result[~valid_pairs] = np.nan
+    repair = valid_pairs & (~np.isfinite(numerator) | ~np.isfinite(denominator) | mixed_objects)
     for index in _checked_items(np.flatnonzero(repair), cancelled_callback):
         # This is a rare fallback. Exact fractions avoid both difference
         # overflow and underflow while dividing by a huge coordinate span.
@@ -383,7 +485,14 @@ def _requires_resampling(
     # in-phase component, 1 - cos(pi*d), is then at most half an epsilon.
     eps = np.finfo(float).eps
     roundoff = 4 * eps * (len(x) - 1)
-    tolerance = min(roundoff, sqrt(eps) / pi)
+    # Rounding a stored coordinate displaces it by up to half a unit in
+    # its last place. An interval contains two such rounded endpoints.
+    # Retain the phase-error cap and the separate exact support check.
+    storage = 0.
+    if recorded.dtype == np.float64:
+        storage = ulp(max(abs(float(recorded[0])), abs(float(recorded[-1])))) / spacing
+    interval_tolerance = min(roundoff + storage, sqrt(eps) / pi)
+    position_tolerance = min(roundoff + storage / 2, sqrt(eps) / pi)
     unsupported = (
         "FFT requires consistent sampling. Each interval must be more than half "
         "and less than one and a half times the mean spacing. Check for gaps or clusters."
@@ -409,7 +518,8 @@ def _requires_resampling(
             if not resample:
                 targets = np.arange(start + 1, stop + 1) * spacing
                 offsets = (x[start + 1:stop + 1] - x[0] - targets) / spacing
-                resample = bool(np.any(deviation > tolerance) or np.any(np.abs(offsets) > tolerance))
+                resample = bool(np.any(deviation > interval_tolerance)
+                                or np.any(np.abs(offsets) > position_tolerance))
     return resample
 
 
@@ -583,23 +693,26 @@ def native_spectrum(
         x, y, cancelled_callback=cancelled_callback,
     )
     _check_cancelled(cancelled_callback)
-    exact_objects = False
     if y.dtype.kind == "O":
         numeric: np.ndarray = y.astype(np.float64)
-        exact_objects = bool(np.all(np.isfinite(numeric))
-                             and np.max(np.abs(numeric)) <= np.finfo(float).max / 2.)
-    # Subtracting the acquired mean before interpolation can round distinct
-    # small samples to the same large residual. Linear interpolation preserves
-    # constants, so carry this shift exactly into the resampled DC bin.
+        if not np.all(np.isfinite(numeric)) or np.max(np.abs(numeric)) > np.finfo(float).max / 2.:
+            # Keep one acquisition order for values and coordinates. The
+            # descending-sweep reversal below must apply to this fallback too.
+            y = numeric
+    # Linear interpolation preserves constants. Applying the shift to the
+    # resampled DC bin keeps the small samples intact through interpolation.
     acquired_mean = None
     if subtract_mean and resampled and y.dtype.kind == "f" and np.all(np.isfinite(y)):
         acquired_mean = exact_finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
-    elif subtract_mean and not (resampled and (y.dtype.kind in "iu" or exact_objects)):
+    elif subtract_mean and not (resampled and y.dtype.kind in "iuO"):
         if y.dtype.kind in "iu":
             y = _center_integer_samples(y, cancelled_callback=cancelled_callback)
         elif y.dtype.kind == "O":
             y = _center_object_samples(y, cancelled_callback=cancelled_callback)
-        else:
+        elif (len(x) == 1 or np.max(np.abs(y)) <= np.finfo(float).max / 2.
+              or not np.all(np.isfinite(y))):
+            # A larger finite pulse may overflow when centred. Transform
+            # the original samples instead and set uniform DC below.
             y = _center_float_samples(y, cancelled_callback=cancelled_callback)
     if len(x) == 1:
         # abs(minimum signed integer) wraps in the recorded dtype.
@@ -627,25 +740,22 @@ def native_spectrum(
             dc_offset = Fraction(sum(map(int, _checked_items(y, cancelled_callback))), len(y))
             y = _center_integer_samples(y, cancelled_callback=cancelled_callback)
     elif y.dtype.kind == "O":
-        if exact_objects:
-            # FFT converts integer/object arrays to float. Remove their
-            # exact offset first so adjacent recorded integers survive;
-            # restore only DC after any nonuniform interpolation.
-            exact = [sample_fraction(value)
-                     for value in _checked_items(y, cancelled_callback)]
-            offset = (_resampling_reference(exact[0], exact[-1]) if resampled else
-                      sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact))
-            resampling_anchor = dc_offset = Fraction(offset)
-            if subtract_mean:
-                dc_offset -= sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact)
-            y = np.array([float(value - offset)
-                          for value in _checked_items(exact, cancelled_callback)])
-        else:
-            y = numeric
+        # FFT converts integer/object arrays to float. Remove their
+        # exact offset first so adjacent recorded integers survive;
+        # restore only DC after any nonuniform interpolation.
+        exact = [sample_fraction(value)
+                 for value in _checked_items(y, cancelled_callback)]
+        offset = (_resampling_reference(exact[0], exact[-1]) if resampled else
+                  sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact))
+        resampling_anchor = dc_offset = Fraction(offset)
+        if subtract_mean:
+            dc_offset -= sum(_checked_items(exact, cancelled_callback), Fraction()) / len(exact)
+        y = np.array([float(value - offset)
+                      for value in _checked_items(exact, cancelled_callback)])
     # Keep the ordinary interpolation semantics: nonuniform sweeps have
     # the mean of the resampled signal, not the acquired sample mean.
     float_dc = None
-    if dc_offset is None and np.all(np.isfinite(y)) and not resampled:
+    if not subtract_mean and dc_offset is None and np.all(np.isfinite(y)) and not resampled:
         # FFT accumulation can erase a measured cancellation residual.
         # Compute DC before amplitude scaling can round that residual.
         float_dc = finite_mean(y, check_cancelled=lambda: _check_cancelled(cancelled_callback))
@@ -668,7 +778,7 @@ def native_spectrum(
     resampled_mean = None
     if resampled:
         _check_cancelled(cancelled_callback)
-        if (recorded_samples.dtype.kind in "iu" or exact_objects) and np.max(np.abs(y)) >= 2**53:
+        if recorded_samples.dtype.kind in "iuO" and np.max(np.abs(y)) >= 2**53:
             y, resampled_mean = _resample_wide_integers(
                 recorded_coordinates, recorded_samples, resampling_anchor,
                 cancelled_callback=cancelled_callback,
@@ -690,7 +800,11 @@ def native_spectrum(
         # The normalized magnitude cannot exceed the largest source cell.
         # Retain that bound when hypot's final rounding reaches overflow.
         magnitudes = np.minimum(magnitudes, np.max(np.abs(y)))
-    if dc_offset is not None:
+    if subtract_mean and not resampled and np.all(np.isfinite(y)):
+        # A uniform centred signal has zero DC by construction. The sum of
+        # individually rounded residuals can leave a spurious finite offset.
+        magnitudes[0] = 0.
+    elif dc_offset is not None:
         # Resampling may change the centered mean. Restore its signed
         # value before taking the magnitude, retaining the exact offset.
         if resampled_mean is not None:

@@ -7,6 +7,7 @@ from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling import snapshot_preview
+from qplot.datahandling.complex_data import Quantity, quantity_of
 from qplot.datahandling.dimensions import (
     MAX_VIEWER_DIMENSIONS,
     unsupported_plot_message,
@@ -1859,21 +1860,16 @@ def render_displayed_plot_preview(worker, parameter, size):
         if swapped:
             grid = grid.T
             x_centres, y_centres = y_centres, x_centres
-        if complex_samples is not None:
-            # Only projected values remain here. Sample the displayed cells
-            # directly so averaging cannot invent a phase at ±180°.
-            rows, columns = (np.linspace(0, n - 1, min(n, size)).round().astype(np.intp) for n in grid.shape)
-            image = render_heatmap_grid_preview(grid[np.ix_(rows, columns)], size=size, projected=True)
-        else:
-            # Bound the spatial reduction work on the GUI thread.
-            max_axis = max(1, 4 * size)
-            row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
-            column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
-            image = render_heatmap_grid_preview(
-                grid[::row_step, ::column_step], size=size,
-                x=None if x_centres is None else x_centres[::column_step],
-                y=None if y_centres is None else y_centres[::row_step],
-            )
+        # Bound the spatial reduction work on the GUI thread.
+        max_axis = max(1, 4 * size)
+        row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
+        column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
+        image = render_heatmap_grid_preview(
+            grid[::row_step, ::column_step], size=size,
+            quantity=quantity_of(getattr(worker, "display_param", None)),
+            x=None if x_centres is None else x_centres[::column_step],
+            y=None if y_centres is None else y_centres[::row_step],
+        )
     name = str(parameter.name)
     return {
         "parameter": name,
@@ -1969,12 +1965,12 @@ def _render_preview_cells(cells: preview_gridding.PreviewGrid | None, size: int)
     return render_heatmap_grid_preview(cells.values, size=size, x=cells.x, y=cells.y)
 
 
-def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=None, y=None):
+def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, quantity=Quantity.SCALAR, x=None, y=None):
     """Draw a ``(rows, columns)`` grid with row 0 at the bottom.
 
     ``x`` and ``y`` are the column and row cell centres, when known, so a
-    non-uniform axis is drawn with physical cell widths. Projected complex
-    cells are drawn as given, without averaging.
+    non-uniform axis is drawn with physical cell widths. Displayed directions
+    carry equal weight in each pixel.
     """
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
@@ -1983,9 +1979,9 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, projected=False, x=N
     if grid.size == 0 or np.all(np.isnan(grid)):
         return image
 
-    grid = relative_preview_signal(grid)
-    if not projected:
-        grid = display_grid(grid, size, x=x, y=y)
+    if quantity is not Quantity.DIRECTION:
+        grid = relative_preview_signal(grid)
+    grid = display_grid(grid, size, x=x, y=y, quantity=quantity)
     rgb = viridis_rgb_grid(grid)
     rgb = np.flipud(rgb)
     rgb_bytes = rgb.tobytes()

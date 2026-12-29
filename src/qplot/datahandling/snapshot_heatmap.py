@@ -17,6 +17,7 @@ from qplot.tools.preview_raster import (
     UNKNOWN_DIRECTION,
     direction_from_ends,
     means_need_relative_precision,
+    preview_frame_shape,
     preview_values,
 )
 
@@ -63,7 +64,7 @@ def spatial_preview(
         return None
     check_cancelled()
     try:
-        xs, ys, means, _ = grouped_means(
+        xs, ys, means, _, _ = grouped_means(
             cursor, plan.source, plan.parameters, check_cancelled,
             extra_replay=means_need_relative_precision,
         )
@@ -181,6 +182,7 @@ def _spatial_plan(
         position, bindings = expression or (column, ())
         return _sql_sweep_direction(cursor, table, position, located, observed, bindings)
 
+    shape = preview_frame_shape(shape, observations, (y_count, x_count))
     directions = (
         direction(y, expressions[1], y_count, shape[0] if shape else 0),
         direction(x, expressions[0], x_count, shape[1] if shape else 0),

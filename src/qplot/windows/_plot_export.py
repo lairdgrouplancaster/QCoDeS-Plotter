@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover - fail-closed compatibility path
     _FormatExportListWidgetItem = None
 
 from qplot.diagnostics import log_exception
+from qplot.tools.heatmap_resolution import HeatmapResolutionReport, resolution_note
 from qplot.tools.plot_csv import (
     CsvColumns,
     HeatmapCsv,
@@ -113,12 +114,17 @@ def _trace_metadata_owner(owner: Any, trace: Any) -> Any:
     return owner if trace is owner.__dict__.get("line") else trace
 
 
-def _quantity_header(source: Any, parameter: Any, fallback: str, cut: CutCsvMetadata | None = None) -> str:
+def _quantity_header(
+    source: Any, parameter: Any, fallback: str, cut: CutCsvMetadata | None = None,
+    *, processing: str = "",
+) -> str:
     """Use the published quantity and source, including for hidden overlays."""
     info = source.__dict__.get("_plot_source_info")
     parts = [f"Run {info[1]}"] if info else []
     if cut is not None and cut.label:
         parts.append(cut.label)
+    if processing:
+        parts.append(processing)
     return " · ".join((*parts, quantity_text(parameter) or fallback))
 
 
@@ -146,6 +152,7 @@ class HeatmapCsvMetadata:
     descriptions: tuple[str, str, str]
     quantity: AxisQuantity
     constants: tuple[tuple[str, object], ...]
+    resolution: HeatmapResolutionReport | None
 
 
 def capture_heatmap_csv_metadata(source: Any, order: tuple[str, str]) -> HeatmapCsvMetadata:
@@ -160,13 +167,17 @@ def capture_heatmap_csv_metadata(source: Any, order: tuple[str, str]) -> Heatmap
     names = (name(x, "x"), name(y, "y"), name(value, "value"))
     metadata = getattr(source, "_heatmap_csv_metadata", None)
     constants = metadata(order) if callable(metadata) else ()
+    report = _csv_heatmap_report(source)
+    grid_label = report.grid_label if report is not None else ""
     # Slice exports already carry run, processing and unit columns.
     descriptions = names if constants else (
         _quantity_header(source, x, names[0]),
         _quantity_header(source, y, names[1]),
-        _quantity_header(source, value, names[2]),
+        _quantity_header(source, value, names[2], processing=grid_label),
     )
-    return HeatmapCsvMetadata(names, descriptions, AxisQuantity.from_parameter(value), constants)
+    return HeatmapCsvMetadata(
+        names, descriptions, AxisQuantity.from_parameter(value), constants, report,
+    )
 
 
 def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | TransformedCsv,
@@ -186,14 +197,16 @@ def _with_cut_csv_metadata(owner: Any, items: list[Any], capture: CsvColumns | T
     return replace(capture, constants=(*capture.constants, *metadata.constants, *units))
 
 
-def _csv_heatmap_report(source: Any) -> Any:
-    return getattr(source, "_heatmap_resolution_report", None)
+def _csv_heatmap_report(layer: Any) -> HeatmapResolutionReport | None:
+    """Keep a retained overlay bound to its own accepted grid."""
+    metadata = getattr(layer, "csv_metadata", None)
+    if isinstance(metadata, HeatmapCsvMetadata):
+        return metadata.resolution
+    return getattr(layer, "heatmap_resolution_report", None)
 
 
-def _planned_csv_note(report: Any) -> str:
-    if report is not None and report.planned_binned:
-        return " The exported grid uses bin centres in place of individual read-back coordinates."
-    return ""
+def _csv_heatmap_note(layer: Any) -> str:
+    return resolution_note(_csv_heatmap_report(layer))
 
 
 def _csv_shared_coordinates_match(reference: Any, candidate: Any) -> bool:
@@ -580,15 +593,8 @@ if (
                 layer = selection[0].item if selection else owner
                 grid = np.asarray(layer.__dict__.get("data_grid", layer.__dict__.get("dataGrid", [])))
                 shape = f" · {grid.shape[1]:,} × {grid.shape[0]:,} cells" if grid.ndim == 2 else ""
-                source = selection[0].source if selection else owner
-                report = _csv_heatmap_report(source)
-                processing = "The grid retains applied operations and any spatial averaging."
-                if report is not None:
-                    if report.spatial_mean or (report.binned and not report.aggregated):
-                        processing = "Includes spatial averaging into display cells."
-                    if report.sampled:
-                        processing += " The source rows were sampled."
-                text = f"Current heatmap grid{shape}\n{processing}" + _planned_csv_note(report)
+                processing = _csv_heatmap_note(layer) or "The grid retains applied operations and any spatial averaging."
+                text = f"Current heatmap grid{shape}\n{processing}"
             elif exporter.params["values"] == CSV_TRANSFORMED_VALUES:
                 text = "All loaded samples, after operations and plot transforms. Zoom does not limit the export."
             else:
@@ -1148,13 +1154,12 @@ class PlotExportMixin(_PlotExportBase):
             layer = selection[0].item if selection else self
             grid = np.asarray(layer.__dict__.get("data_grid", layer.__dict__.get("dataGrid", [])))
             shape = f" ({grid.shape[1]:,} × {grid.shape[0]:,} cells)" if grid.ndim == 2 else ""
-            source = selection[0].source if selection else self
             return prefix + (
                 f"Selected heatmap grid{shape}, including applied operations and "
                 "any spatial averaging. Retains the currently loaded extent and resolution; "
                 "other layers are not included. No fresh database read. "
                 "Use the main-window CSV action for raw measurement values."
-            ) + _planned_csv_note(_csv_heatmap_report(source))
+            ) + (" " + _csv_heatmap_note(layer)).rstrip()
         values = exporter.parameters().names.get("values")
         transformed = values is not None and values.value() == CSV_TRANSFORMED_VALUES
         if transformed:

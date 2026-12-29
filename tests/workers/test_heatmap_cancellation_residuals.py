@@ -7,6 +7,7 @@ import qplot.tools.worker as worker_module
 from qplot.tools.finite_means import FiniteBinMeans
 from tests.support.workers.bounded_heatmap_means import finite_surface
 from tests.support.workers.heatmap_float_means import repeated_dataset
+from tests.support.workers.measurement_routes import assert_counter_mean
 from tests.support.workers.worker_array_heatmaps import make_worker, run_worker
 
 
@@ -29,8 +30,11 @@ def test_spatial_cancellation_and_unrelated_tiny_bins(tmp_path, monkeypatch, rou
         worker = make_worker(dataset, force_sql_heatmap=route != 'memory',
                              max_full_heatmap_points=4, max_heatmap_grid_cells=4)
         run_worker(worker)
-        np.testing.assert_allclose(worker.dataGrid, [[1/3, 1/3], [1e-308, 1e-308]],
+        np.testing.assert_allclose(worker.dataGrid.astype(float), [[1/3, 1/3], [1e-308, 1e-308]],
                                    rtol=2e-15, atol=0)
+        if route == "scalar":
+            for column in range(2):
+                assert_counter_mean(worker.dataGrid[0, column], [10**16, 1, -10**16])
 
 
 def test_mixed_sign_replay_cancels_before_publication(tmp_path, monkeypatch):

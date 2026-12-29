@@ -341,3 +341,23 @@ def test_average_paints_above_opaque_map_on_other_axes(mixed_plot, no_callback_e
     assert stack.index(average.curve) < stack.index(host.image)
     click_average(host)
     assert not average.isVisible()
+
+
+def test_visible_phase_traces_use_directional_means(qapplication):
+    from qplot.datahandling.complex_data import Quantity
+
+    plot = NativePlotItem()
+    try:
+        plot.average_quantity = lambda _: Quantity.DIRECTION
+        for angles in ([179., 15., 0., np.nan], [-179., -165., 90., 3.]):
+            plot.plot(np.arange(4.), np.asarray(angles))
+        plot.ctrl.averageGroup.setChecked(True)
+        (count, average), = plot.avgCurves.values()
+        assert count == 2
+        np.testing.assert_allclose(average.getOriginalDataset()[1], [180., np.nan, 45., np.nan])
+        plot.average_quantity = lambda _: Quantity.OFFSET
+        plot.recomputeAverages()
+        (_, average), = plot.avgCurves.values()
+        np.testing.assert_allclose(average.getOriginalDataset()[1], [0., -75., 45., np.nan])
+    finally:
+        plot.clear()

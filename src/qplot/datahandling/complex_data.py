@@ -2,12 +2,14 @@
 
 from copy import copy
 from dataclasses import dataclass, replace
+from enum import Enum, auto
 from typing import Any
 
 import numpy as np
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import NO_SPATIAL_EDGES, AxisGeometry
+from qplot.tools.sample_statistics import finite_mean
 
 COMPLEX_1D_KEY = "user_preference.complex_1d"
 COMPLEX_ND_KEY = "user_preference.complex_nd"
@@ -16,6 +18,46 @@ COMPLEX_COMPONENT_OPTIONS = (
     ("Re", "real"), ("Im", "imag"),
 )
 COMPLEX_1D_OPTIONS = (("Im vs Re", "imag_vs_real"), *COMPLEX_COMPONENT_OPTIONS)
+
+
+class Quantity(Enum):
+    """Meaning of values at the point where they are combined."""
+
+    SCALAR = auto()
+    COMPLEX = auto()
+    DIRECTION = auto()
+    OFFSET = auto()
+    SLOPE = auto()
+
+
+def quantity_of(parameter: Any) -> Quantity:
+    """Read the projected or operated copy, never infer direction from a unit."""
+    raw = Quantity.COMPLEX if getattr(parameter, "type", None) == "complex" else Quantity.SCALAR
+    return getattr(parameter, "qplot_quantity", raw)
+
+
+def projected_quantity(mode: str | None) -> Quantity:
+    return Quantity.DIRECTION if mode == "phase" else Quantity.SCALAR
+
+
+# A unit-vector mean closer to zero than projection and reconstruction
+# noise has no resolvable direction, even for rotated antipodal pairs.
+_PHASE_RESULTANT_NOISE = 8 * np.finfo(float).eps
+
+
+def resultant_degrees(cosine, sine):
+    angle = np.rad2deg(np.arctan2(sine, cosine))
+    return np.where(np.hypot(cosine, sine) > _PHASE_RESULTANT_NOISE, angle, np.nan)
+
+
+def direction_mean(finite, *, check=lambda: None):
+    """Combine already projected finite directions with equal weights."""
+    if len(finite) == 1:
+        return finite[0]
+    radians = np.deg2rad(np.asarray(finite, dtype=float))
+    cosine = finite_mean(np.cos(radians), check_cancelled=check)
+    sine = finite_mean(np.sin(radians), check_cancelled=check)
+    return float(resultant_degrees(cosine, sine))
 
 
 def contains_complex(values, *, check=lambda: None):
@@ -96,6 +138,7 @@ def project_complex(values, mode):
 
 def complex_parameter(parameter, mode):
     result = copy(parameter)
+    result.qplot_quantity = projected_quantity(mode)
     label = getattr(parameter, "label", None) or parameter.name
     result.label = {
         "magnitude": f"Magnitude of {label}", "phase": f"Phase of {label}",

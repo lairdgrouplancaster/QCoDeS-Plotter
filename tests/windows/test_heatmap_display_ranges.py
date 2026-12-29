@@ -209,3 +209,165 @@ def test_overlay_unsafe_zoom_after_axis_assignment_recovers_and_removes(mixed_pl
     assert plot.remove_heatmap(trace_key=layer.from_win._trace_key)
     plot.top_vb.setXRange(-1e-309, 1e-309, padding=0)
     _paint(plot, qapplication)
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_wide_uniform_heatmap_keeps_partial_bands_and_empty_bands(
+        tmp_path, monkeypatch, qapplication, vertical):
+    # Each overview footprint on the long axis spans many measurements.
+    # A single absent reading must neither erase a band nor fill an empty one.
+    axis = np.arange(32_768, dtype=float)
+    partial = np.ones_like(axis)
+    partial[::10] = np.nan
+    tail = np.full_like(axis, np.nan)
+    tail[-1] = 1.
+    names = ("slow", "x") if vertical else ("x", "slow")
+    records = [
+        {names[0]: axis, names[1]: np.full_like(axis, row), "signal": signal}
+        for row, signal in enumerate((partial, np.full_like(axis, np.nan), np.zeros_like(axis), tail))
+    ]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (_main, plot):
+        plot.resize(960, 600)
+        qapplication.processEvents()
+        layer = HeatmapLayer(plot, plot)
+        try:
+            layer.image.setLevels(plot.bar.levels())
+            for image in (plot.image, layer.image):
+                image.render()
+                raster = image.qimage
+                length, width = raster.width(), raster.height()
+                if vertical:
+                    length, width = width, length
+                assert width == 4 and 1 < length < len(axis) // 10
+                for band in range(4):
+                    opaque = [raster.pixelColor(*((band, i) if vertical else (i, band))).alpha() > 0
+                              for i in range(length)]
+                    if band == 3:
+                        assert opaque[-1] and sum(opaque) == 1
+                    else:
+                        assert sum(opaque) == (0 if band == 1 else length)
+                np.testing.assert_array_equal(image.image.T[0] if vertical else image.image[0], partial)
+        finally:
+            layer.disconnect_source_updates()
+            layer.remove_renderers()
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_palette_does_not_saturate_intermediate_tiny_values(qapplication, manual):
+    from qplot.windows._heatmap_image import HeatmapImage
+
+    image = HeatmapImage()
+    image.setLookupTable(np.column_stack([np.arange(256, dtype=np.uint8)] * 3))
+
+    def render(scale):
+        data = np.tile(np.r_[np.arange(4, dtype=float) * scale, np.nan], (2, 1))
+        levels = {"levels": (scale, 3 * scale)} if manual else {}
+        image.setImage(data, autoLevels=not manual, **levels)
+        image.render()
+        np.testing.assert_array_equal(image.image, data)
+        np.testing.assert_array_equal(image.getLevels(), [scale if manual else 0, 3 * scale])
+        assert image.qimage.pixelColor(4, 0).alpha() == 0
+        return [image.qimage.pixelColor(i, 0).red() for i in range(4)]
+
+    reference = render(1.)
+    assert len(set(reference)) == (3 if manual else 4)
+    assert render(2.**-1020) == reference
+
+
+def test_irregular_tiny_mesh_colours_match_unit_scale(tmp_path, monkeypatch, qapplication):
+    from PyQt6.QtCore import QPointF
+
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args[:2]))
+    x = np.array([0., 1., 2., 4., 5.])
+    ramps = []
+    for index, scale in enumerate((1., 2.**-1020)):
+        path = tmp_path / str(index)
+        path.mkdir()
+        signal = np.array([-2., -1., np.nan, 0., 1.]) * scale
+        records = [dict(x=x, slow=np.full_like(x, row), signal=signal) for row in (0, 1)]
+        with array_plot(path, monkeypatch, records, heatmap=True) as (_, plot):
+            plot.resize(920, 560)
+            qapplication.processEvents()
+            image = plot.widget.grab().toImage()
+            colours = []
+            for value in x:
+                point = plot.widget.mapFromScene(plot.vb.mapViewToScene(QPointF(value, 0.)))
+                colours.append(image.pixelColor(point * image.devicePixelRatio()).name())
+            ramps.append(colours)
+            np.testing.assert_array_equal(plot.dataGrid[0], signal)
+    assert not errors
+    assert len(set(ramps[0])) == 5 and ramps[0] == ramps[1]
+
+
+def test_wide_phase_recolour_reuses_directional_footprints(tmp_path, monkeypatch, qapplication):
+    import qplot.windows._heatmap_image as renderer
+    from qplot.datahandling.complex_data import Quantity, quantity_of
+    from tests.support.windows.differentiation_integration import (
+        apply_operations,
+        operation_option,
+    )
+    from tests.support.windows.sql_heatmap import idle
+
+    reductions = []
+    original = renderer.display_grid
+
+    def counted(*args, **kwargs):
+        reductions.append(args[1])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "display_grid", counted)
+    x = np.arange(32768.)
+    angles = np.tile([179., -179.], 16384)
+    angles[8192:16384] = 0.
+    angles[16384:24576] = 90.
+    angles[24576:] = 180.
+    records = [dict(x=x, slow=np.full_like(x, row), signal=np.exp(1j * np.deg2rad(angles))) for row in (0, 1)]
+    with array_plot(tmp_path, monkeypatch, records, heatmap=True) as (window, plot):
+        window.config.update("user_preference.complex_nd", "phase")
+        plot.refreshWindow(force=True)
+        idle(plot)
+        plot.resize(920, 560)
+        qapplication.processEvents()
+        layer = HeatmapLayer(plot, plot)
+        try:
+            for image in (plot.image, layer.image):
+                image.setLookupTable(np.column_stack([np.arange(256, dtype=np.uint8)] * 3))
+                image.setLevels((-180., 180.))
+                image.render()
+                raster = image.qimage
+                assert 8 < raster.width() < x.size
+                wrap, zero, _, opposite = [raster.pixelColor((2 * i + 1) * raster.width() // 8, 0)
+                                            for i in range(4)]
+                # An odd footprint can land just to either side of the cut.
+                assert min(wrap.red(), 255 - wrap.red()) <= 1
+                assert 126 <= zero.red() <= 129 and opposite.red() >= 254
+                reductions.clear()
+                image.setLevels((-90., 90.))
+                image.render()
+                image.setLookupTable(np.column_stack([np.arange(255, -1, -1, dtype=np.uint8)] * 3))
+                image.render()
+                assert not reductions
+                image.setImage(np.zeros_like(image.image), autoLevels=False)
+                image.render()
+                assert len(reductions) == 1
+
+            # The hidden layer can still own the earlier, angular result
+            # after the primary has accepted an operation producing offsets.
+            with monkeypatch.context() as hold:
+                hold.setattr(layer, "refresh", lambda **_kwargs: False)
+                operation_option(plot, "Subtract Row Mean").input.click()
+                assert apply_operations(plot)[1:] == ([True], [])
+                assert quantity_of(plot.display_param) is Quantity.OFFSET
+                layer.set_visible(False)
+                layer.set_visible(True)
+            assert quantity_of(layer.csv_metadata.quantity) is Quantity.DIRECTION
+            layer.image.setLookupTable(np.column_stack([np.arange(256, dtype=np.uint8)] * 3))
+            layer.image.setLevels((-180., 180.))
+            layer.image.render()
+            raster = layer.image.qimage
+            wrap = raster.pixelColor(raster.width() // 8, 0)
+            assert min(wrap.red(), 255 - wrap.red()) <= 1
+        finally:
+            layer.disconnect_source_updates()
+            layer.remove_renderers()

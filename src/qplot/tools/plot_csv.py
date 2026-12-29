@@ -11,12 +11,10 @@ from itertools import zip_longest
 import numpy as np
 
 from qplot.tools.native_transform_math import (
-    _center_integer_samples,
-    _center_object_samples,
     _safe_secant,
+    centred_trace,
     native_fourier_transform,
 )
-from qplot.tools.plot_tools import _center_float_samples
 
 
 def _check(cancelled: Callable[[], bool]) -> None:
@@ -163,12 +161,7 @@ class TransformedTrace:
                 x, y = native_fourier_transform(x, y, subtract_mean=self.subtract_mean,
                                                 cancelled_callback=cancelled)
             elif self.subtract_mean:
-                if y.dtype.kind in "iu":
-                    y = _center_integer_samples(y, cancelled_callback=cancelled)
-                elif y.dtype.kind == "O":
-                    y = _center_object_samples(y, cancelled_callback=cancelled)
-                else:
-                    y = _center_float_samples(y, cancelled_callback=cancelled)
+                y = centred_trace(y, cancelled_callback=cancelled)
         _check(cancelled)
         return x, y
 
