@@ -1308,8 +1308,9 @@ def test_open_reader_rejects_source_file_replacement(
         os.replace(original, source)
 
 
+@pytest.mark.parametrize("restored_lookup", [False, True], ids=["filesystem", "restored-lookup"])
 def test_actual_main_handle_rejects_deterministic_aba_replacement(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restored_lookup: bool,
 ) -> None:
     from contextlib import closing
 
@@ -1324,7 +1325,12 @@ def test_actual_main_handle_rejects_deterministic_aba_replacement(
     approved = database_instance(selected)
     protected = {path: path.read_bytes() for path in (selected, replacement)}
 
-    _exercise_native_aba_race(selected, replacement, "main")
+    with monkeypatch.context() as lookup:
+        if restored_lookup:
+            # Windows can keep B pinned until native cleanup. Also exercise
+            # the POSIX ordering where a later pathname check sees A again.
+            lookup.setattr("qplot.datahandling.trusted_live.database_instance", lambda path: approved)
+        _exercise_native_aba_race(selected, replacement, "main")
 
     # The native open proved B existed. Restoring A does not establish
     # ownership of a WAL that could arrive after this check.

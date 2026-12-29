@@ -1886,8 +1886,15 @@ performs that migration.
 
 The identity registry in `datahandling/readonly.py` retains the last known
 main identity through failed observations. A confirmed change excludes
-unverified WAL data even if the original identity returns. Reader and copy
-children mark a shared byte for that source when they confirm a change.
+unverified WAL data even if the original identity returns. A missing path
+before opening a file does not establish replacement. Once SQLite has opened
+the main file, the native `open_actual` check compares the opened handle,
+proof handle and path. A source change at this boundary excludes the WAL
+even if a later lookup sees the original file. The native status cannot
+distinguish a different opened handle from the path disappearing during
+this check. Reader and copy children signal the parent through a shared
+byte for that source. The parent checks this evidence before starting
+another helper.
 The parent retains this evidence even after a failed reply or forced exit.
 The byte cannot authorise a read. The separate access probe uses a typed
 error on its output pipe. Even when abandoning that request, the parent

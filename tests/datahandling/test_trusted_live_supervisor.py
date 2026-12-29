@@ -49,6 +49,7 @@ from qplot.datahandling.trusted_live import (
     TrustedLiveCleanupError,
     TrustedLiveDeadlineExceededError,
     TrustedLiveSourceChangedError,
+    TrustedLiveUnsupportedSourceError,
     TrustedQuery,
     TrustedQueryResult,
 )
@@ -2231,12 +2232,14 @@ def test_main_file_replacement_is_rejected_at_each_operation_boundary(
         assert failed_job.done
         _assert_helper_stopped(supervisor, first_pid)
 
-        with pytest.raises(TrustedLiveSourceChangedError):
+        # The first failure reached the child. Its evidence now prevents
+        # the parent from starting a second helper for the unverified WAL.
+        with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"):
             supervisor.submit_query(
                 "SELECT value FROM identity_probe",
                 timeout=5.0,
             )
-        assert supervisor.incarnation == first_incarnation + 1
+        assert supervisor.incarnation == first_incarnation
         assert supervisor.database_instance == accepted
         assert not supervisor.helper_alive
 

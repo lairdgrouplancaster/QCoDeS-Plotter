@@ -2350,11 +2350,13 @@ class TrustedLiveReader:
         )
         if status.kind == "source_changed":
             if status.artifact == "main":
-                # The pinned VFS reports expected_identity only on a proven
-                # proof-handle mismatch. Generic binding failures also cover
-                # disappearance, so only record a real observation for those.
+                # At open_actual SQLite can hold B while both the proof
+                # handle and any later pathname lookup see A. The pinned
+                # VFS also uses this status if the path vanishes during
+                # that binding check. Neither case permits trusting the WAL.
+                # Other checks can report a missing path alone.
                 path = self._source.database_instance.resolved_path
-                if status.operation == "expected_identity":
+                if status.operation in {"expected_identity", "open_actual"}:
                     quarantine_wal_for_replaced_database(path)
                 else:
                     remember_database_instance(database_instance(path))

@@ -497,9 +497,11 @@ def test_restarting_helper_does_not_forget_quarantine(tmp_path):
         with pytest.raises(TrustedLiveDeadlineExceededError):
             supervisor.wait(job)
         assert supervisor.helper_pid is None
+        previous_incarnation = supervisor.incarnation
         quarantine_wal_for_replaced_database(path)
         with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"):
             supervisor.query(READ)
+        assert supervisor.incarnation == previous_incarnation
         assert supervisor.helper_pid is None
 
 
