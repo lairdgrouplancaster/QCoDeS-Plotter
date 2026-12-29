@@ -24,15 +24,14 @@ from qplot.datahandling.file_identity import (
     advance_database_observation,
     database_instance,
     database_instances_differ,
-    database_observation_invalidated,
     logical_database_path,
 )
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     UnverifiableDatabaseWalError,
-    quarantine_wal_for_replaced_database,
     set_qcodes_database_location,
     snapshot_may_be_incomplete,
+    source_binding_invalidated,
 )
 from qplot.datahandling.run_metadata import logical_point_count
 from qplot.datahandling.trusted_live_service import (
@@ -882,11 +881,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 return False
             current_instance = database_instance(database_path)
             if (
-                    database_observation_invalidated(
+                    source_binding_invalidated(
                         refresh_instance,
                         current_instance,
                     )
-                    or database_observation_invalidated(
+                    or source_binding_invalidated(
                         publication_baseline_instance,
                         current_instance,
                     )
@@ -983,11 +982,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         current_instance = database_instance(database_path)
         loaded_instance = self._loaded_database_instance
         if (
-                database_observation_invalidated(
+                source_binding_invalidated(
                     refresh_instance,
                     current_instance,
                 )
-                or database_observation_invalidated(
+                or source_binding_invalidated(
                     loaded_instance,
                     current_instance,
                 )
@@ -1238,7 +1237,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
         loaded_instance = self._loaded_database_instance
         current_instance = database_instance(database_path)
-        changed = database_observation_invalidated(
+        changed = source_binding_invalidated(
             loaded_instance, current_instance,
         )
         if not changed:
@@ -1265,13 +1264,13 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         current_instance = database_instance(expected_instance.logical_path)
         loaded_instance = self._loaded_database_instance
         if (
-                database_observation_invalidated(
+                source_binding_invalidated(
                     expected_instance,
                     current_instance,
                 )
                 or (
                     isinstance(loaded_instance, DatabaseInstance)
-                    and database_observation_invalidated(
+                    and source_binding_invalidated(
                         loaded_instance,
                         current_instance,
                     )
@@ -1532,7 +1531,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         current_identity = current_instance.identity
         if current_identity is None and os.path.isfile(abspath):
             if same_loaded_database:
-                self._prepare_replaced_database_reload(abspath)
+                self._release_database_runtime_state(abspath)
             if generation_recovery:
                 self._clear_database_view()
             self.show_error(
@@ -1545,16 +1544,9 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 ),
             )
             return False
-        replacement = bool(
-            replacement
-            or (
-                same_loaded_database
-                and database_observation_invalidated(
-                    loaded_instance,
-                    current_instance,
-                )
-                )
-            )
+        # Record the capture even if another consumer already requested a reload.
+        changed = same_loaded_database and source_binding_invalidated(loaded_instance, current_instance)
+        replacement = bool(replacement or changed)
         if same_loaded_database and not replacement:
             self._advance_loaded_database_sidecar_baseline(current_instance)
 
@@ -1615,7 +1607,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self._cancel_database_info()
         # A retry for a pending source must leave the committed view intact.
         if replacement and same_loaded_database:
-            self._prepare_replaced_database_reload(abspath)
+            self._release_database_runtime_state(abspath)
 
         if replacement:
             load_message = (
@@ -1673,12 +1665,6 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self._release_database_runtime_state(abspath)
         self.sync_database_actions()
         return state
-
-
-    def _prepare_replaced_database_reload(self, abspath):
-        """Quarantine and discard objects after replacement is confirmed."""
-        quarantine_wal_for_replaced_database(abspath, previous=self._loaded_database_instance)
-        self._release_database_runtime_state(abspath)
 
 
     def _release_database_runtime_state(self, abspath):
@@ -2015,7 +2001,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         publication_snapshot = publication.snapshot
         derived_bridge = publication.derived_bridge
         final_instance = database_instance(abspath)
-        if database_observation_invalidated(publication.staged_instance, final_instance):
+        if source_binding_invalidated(publication.staged_instance, final_instance):
             self._reload_replaced_database(
                 abspath,
                 generation_recovery=bool(state.generation_recovery),
@@ -2099,7 +2085,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 ):
             return
         current = database_instance(database_path)
-        if database_observation_invalidated(instance, current):
+        if source_binding_invalidated(instance, current):
             self._reload_replaced_database(database_path)
             return
         self._advance_loaded_database_sidecar_baseline(current)

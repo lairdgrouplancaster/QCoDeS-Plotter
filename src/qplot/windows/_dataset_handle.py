@@ -9,11 +9,11 @@ from qplot.datahandling.file_identity import (
     canonical_database_path,
     database_file_identity,
     database_instance,
-    database_instances_differ,
     database_sidecar_identities,
     logical_database_path,
     sidecar_identities_match,
 )
+from qplot.datahandling.readonly import source_binding_invalidated
 
 _CAPTURE_CURRENT_SIDECARS: frozenset[DatabaseFileIdentity] = frozenset()
 INCOMPLETE_VIEW_WARNING = "Replacement view may be incomplete. Unverified WAL data excluded."
@@ -107,14 +107,13 @@ def dataset_key_matches_database_instance(
     """
 
     accepted = dataset_key.database_instance
-    if database_instances_differ(accepted, current_instance):
+    if source_binding_invalidated(accepted, current_instance):
         return False
     # An existing file with no verifiable identity cannot back a plot.
     if accepted.identity is None and os.path.isfile(accepted.logical_path):
         return False
-    return sidecar_identities_match(
+    return allow_new_sidecars or sidecar_identities_match(
         accepted.sidecar_identities, current_instance.sidecar_identities,
-        allow_new_sidecars=allow_new_sidecars,
     )
 
 

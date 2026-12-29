@@ -28,6 +28,7 @@ from qplot.datahandling.file_identity import (
     database_file_identity,
     database_has_qplot_generation_marker,
     database_instance,
+    database_observation_invalidated,
     database_publication_guard_path,
     generation_provenance_trigger,
     main_replacement_confirmed,
@@ -865,6 +866,17 @@ def quarantine_wal_for_replaced_database(
     if not main_replacement_confirmed(previous, observed):
         return False
     _record_main_identity(Path(observed.resolved_path), observed.identity, confirmed=True)
+    return True
+
+
+def source_binding_invalidated(
+    accepted: DatabaseInstance | None, observed: DatabaseInstance | None,
+) -> bool:
+    """Retain the observation that invalidated a load, before any GUI retry."""
+    if not database_observation_invalidated(accepted, observed):
+        return False
+    if accepted is not None and observed is not None and accepted.logical_path == observed.logical_path:
+        quarantine_wal_for_replaced_database(accepted.logical_path, previous=accepted, observed=observed)
     return True
 
 

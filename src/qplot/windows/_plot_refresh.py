@@ -13,7 +13,6 @@ from qplot.datahandling.qcodes_cache import (
     set_cache_parameter_synchronized,
     update_cache_parameter_data,
 )
-from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
 from qplot.datahandling.trusted_live_service import trusted_reader_unavailable
 from qplot.datahandling.trusted_plot import TrustedPlotDataset
 from qplot.diagnostics import log_exception
@@ -241,7 +240,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not isinstance(dataset_key, DatasetKey) or self._source_database_matches_key():
             return True
 
-        quarantine_wal_for_replaced_database(database_path, previous=dataset_key.database_instance)
         self.cancel_plot_refresh()
         self.show_status(
             "Database or SQLite sidecar was replaced; reloading source data.",

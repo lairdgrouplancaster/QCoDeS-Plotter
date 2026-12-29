@@ -14,13 +14,11 @@ from enum import Enum, auto
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
-from qplot.datahandling.file_identity import (
-    DatabaseInstance,
-    database_observation_invalidated,
-)
+from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     UnverifiableDatabaseWalError,
+    source_binding_invalidated,
 )
 from qplot.datahandling.trusted_live_service import (
     SNAPSHOT_FALLBACK_MODE,
@@ -298,8 +296,8 @@ class DatabaseLoadController:
         error: object,
     ) -> bool:
         if (isinstance(error, DatabaseInstanceChangedError)
-                or database_observation_invalidated(session.load_instance, instance)
-                or database_observation_invalidated(getattr(session.worker, "database_instance", None), instance)):
+                or source_binding_invalidated(session.load_instance, instance)
+                or source_binding_invalidated(getattr(session.worker, "database_instance", None), instance)):
             self._retire_pending(generation)
             self.queue_retry(session, after=generation)
             return False
@@ -320,7 +318,7 @@ class DatabaseLoadController:
             )
         elif access_mode == TRUSTED_LIVE_MODE:
             if (service is None or not service.accepted
-                    or database_observation_invalidated(service.database_instance, instance)):
+                    or source_binding_invalidated(service.database_instance, instance)):
                 failure = (
                     "Trusted Database Load Failed",
                     "The trusted reader did not remain bound to the accepted database instance.",
