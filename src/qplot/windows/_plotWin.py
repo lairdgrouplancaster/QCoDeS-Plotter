@@ -13,6 +13,7 @@ from qplot._number_formatting import (
     format_number,
 )
 from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.readonly import snapshot_may_be_incomplete
 from qplot.tools import (
     unpack_param,
 )
@@ -29,7 +30,7 @@ from ._complex_plots import (
     reformat_cursor_values,
     set_cursor_value,
 )
-from ._dataset_handle import DatasetKey, TraceKey
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING, DatasetKey, TraceKey
 from ._dataset_registry import DatasetView, retained_database_instances
 from ._dragdrop import (
     preview_drop_is_compatible,
@@ -375,6 +376,7 @@ class plotWidget(
         ### CORE VARIABLES
         self._dataset_holder = dataset_holder
         self._dataset_key = dataset_key
+        self.source_may_be_incomplete = snapshot_may_be_incomplete(dataset_key.database_instance)
         self._guid = dataset_key.guid
         self.param = param
         self._plot_source_info = (
@@ -458,6 +460,11 @@ class plotWidget(
         self.vb.set_marquee_owner(self)
         self._init_marquee()
         self._window_layout.addWidget(self.widget)
+        if self.source_may_be_incomplete:
+            warning = qtw.QLabel(INCOMPLETE_VIEW_WARNING, self)
+            warning.setWordWrap(True)
+            warning.setMargin(5)
+            self.add_source_warning(warning)
         
         ### CORE INIT FUNCTIONS
         self.initAxes()

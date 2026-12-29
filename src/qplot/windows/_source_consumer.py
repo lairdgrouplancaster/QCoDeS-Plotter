@@ -9,6 +9,7 @@ from typing import Any
 
 from PyQt6 import QtCore, QtWidgets
 
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING
 from ._plot_lifetime import retire_closed_plot
 from ._refresh_interval import refresh_interval_value, set_refresh_interval
 
@@ -19,11 +20,12 @@ class _SourceWarning(QtWidgets.QLabel):
     def __init__(self, source, parent):
         super().__init__(parent)
         self.source = source
+        self.warn_incomplete = source.source_may_be_incomplete and source.dataset_key != parent.dataset_key
         self.setObjectName("plotSourceStartFailure")
         self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.setWordWrap(True)
         self.setMargin(5)
-        self.setText(
+        self.failure = (
             f"Plot update failed or was cancelled for {source.param.name}. "
             f"Data may be out of date ({source.name}). "
             "Use Refresh runs and live plots in the database window to retry."
@@ -35,7 +37,13 @@ class _SourceWarning(QtWidgets.QLabel):
 
     @QtCore.pyqtSlot()
     def sync(self):
-        self.setVisible(self.source.plot_update_failed)
+        messages = []
+        if self.warn_incomplete:
+            messages.append(f"{self.source.name} · {INCOMPLETE_VIEW_WARNING}")
+        if self.source.plot_update_failed:
+            messages.append(self.failure)
+        self.setText("\n".join(messages))
+        self.setVisible(bool(messages))
 
 
 class SourceConsumerRegistration:

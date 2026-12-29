@@ -25,6 +25,7 @@ except ImportError:  # pragma: no cover - fail-closed compatibility path
     _PyqtgraphExportDialog = None
     _FormatExportListWidgetItem = None
 
+from qplot.datahandling.csv_export import CsvExportReceipt
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_resolution import HeatmapResolutionReport, resolution_note
 from qplot.tools.plot_csv import (
@@ -54,6 +55,7 @@ from ._plot_csv_selection import (
     CSV_UNDERLYING_VALUES,
     configure_csv_measurements,
     csv_exports_heatmap,
+    csv_measurements,
     csv_selection_description,
     selected_csv_measurements,
 )
@@ -1372,25 +1374,32 @@ class PlotExportMixin(_PlotExportBase):
             if type(exporter) is SVGExporter:
                 writer = lambda staging_path: write_svg_stage(staging_path, exporter)
             elif type(exporter) is CSVExporter:
-                from ._export_tasks import start_export_task
+                from ._export_tasks import csv_warning, start_export_task
 
+                selection = selected_csv_measurements(self, exporter, validate=True)
                 if csv_exports_heatmap(self, exporter):
-                    selection = selected_csv_measurements(self, exporter, validate=True)
                     layer = selection[0].item if selection else self
                     snapshot = self._capture_heatmap_csv(layer, descriptive=_descriptive_headers(exporter))
+                    sources = [selection[0].source] if selection else [self]
                 else:
                     mode = exporter.parameters().names.get("values")
                     snapshot = self._capture_line_csv(
                         exporter, transformed=(mode is not None and mode.value() == CSV_TRANSFORMED_VALUES),
                     )
+                    entries = selection if selection is not None else csv_measurements(self).values()
+                    sources = [entry.source for entry in entries if entry.kind == "trace"]
+                incomplete = any(getattr(source, "source_may_be_incomplete", False) for source in sources)
                 separator = "\t" if default_suffix == ".tsv" else ","
+
+                def write_csv(filename, cancelled, progress):
+                    rows = snapshot.write(filename, cancelled, progress, separator=separator)
+                    return CsvExportReceipt(row_count=rows, may_be_incomplete=incomplete)
+
                 start_export_task(
                     self, title="Export plot CSV", destination=destination,
-                    writer=lambda filename, cancelled, progress: snapshot.write(
-                        filename, cancelled, progress, separator=separator,
-                    ),
-                    on_success=lambda _result: self.show_status(
-                        f"Exported plot: {destination.filename}", 5000,
+                    writer=write_csv,
+                    on_success=lambda receipt: self.show_status(
+                        f"{csv_warning(receipt)}Exported plot: {destination.filename}", 5000,
                     ),
                 )
                 return True

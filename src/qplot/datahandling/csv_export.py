@@ -32,6 +32,7 @@ from .readonly import (
     DatabaseInstanceChangedError,
     load_by_guid_read_only,
     quarantine_wal_for_replaced_database,
+    snapshot_may_be_incomplete,
 )
 from .trusted_live_service import wait_for_trusted_read
 
@@ -44,12 +45,19 @@ class CsvExportCancelled(InterruptedError):
     """A cancelled export must discard its unpublished staging file."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class CsvExportReceipt:
+    """Facts about the captured values that must outlive the source window."""
+
+    row_count: int
+    may_be_incomplete: bool
+
+
 @dataclass(frozen=True)
-class RawCsvExportReceipt:
+class RawCsvExportReceipt(CsvExportReceipt):
     run_id: int
     guid: str
     parameter_names: tuple[str, ...]
-    row_count: int
     watermark: int
 
 
@@ -343,5 +351,7 @@ def export_raw_csv(
         require_current_source()
         return RawCsvExportReceipt(
             int(dataset.run_id), str(dataset.guid),
-            tuple(parameter.name for parameter in parameters), count, int(watermark),
+            tuple(parameter.name for parameter in parameters), int(watermark),
+            row_count=count,
+            may_be_incomplete=service is None and snapshot_may_be_incomplete(accepted),
         )

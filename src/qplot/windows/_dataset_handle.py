@@ -16,6 +16,7 @@ from qplot.datahandling.file_identity import (
 )
 
 _CAPTURE_CURRENT_SIDECARS: frozenset[DatabaseFileIdentity] = frozenset()
+INCOMPLETE_VIEW_WARNING = "Replacement view may be incomplete. Unverified WAL data excluded."
 
 
 def close_dataset_connection(dataset: object) -> bool:

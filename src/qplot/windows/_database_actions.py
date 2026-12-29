@@ -59,6 +59,7 @@ from ._database_refresh_controller import (
     RunStatuses,
 )
 from ._database_refresh_ui import DatabaseRefreshUi, refresh_reader
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING
 from ._export_sources import database_observations
 from ._fenced_work import run_startup
 from ._reader_retirement import ReaderRetirement
@@ -1052,7 +1053,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         instance = self._loaded_database_instance
         if (instance is not None and self._database_access_mode == SNAPSHOT_FALLBACK_MODE
                 and snapshot_may_be_incomplete(instance)):
-            return "Replacement view may be incomplete. Unverified WAL data excluded. "
+            return INCOMPLETE_VIEW_WARNING + " "
         return ""
 
     def _apply_database_refresh_result(

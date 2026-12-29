@@ -10,10 +10,12 @@ from typing import Any
 from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.csv_export import CsvExportReceipt
 from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
 
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING
 from ._error_dialog import ErrorDialog
 from ._export_paths import (
     ExportDestinationTransaction,
@@ -24,6 +26,12 @@ from ._export_paths import (
 from ._export_sources import database_observations
 from ._file_manager import reveal_file_in_file_manager
 from ._window_controls import _window_is_retired
+
+
+def csv_warning(result: object) -> str:
+    if isinstance(result, CsvExportReceipt) and result.may_be_incomplete:
+        return INCOMPLETE_VIEW_WARNING + " "
+    return ""
 
 
 class ExportCancelled(InterruptedError):
@@ -473,7 +481,7 @@ class ExportTaskManager(QtCore.QObject):
             summary = f"Export in progress. This session: {details} · {len(self.tasks)} pending."
         elif self._single_export is not None and self._single_export.stage.published:
             task = self._single_export
-            summary = f"Export complete\n{task.destination.filename}"
+            summary = f"{csv_warning(task.result)}Export complete\n{task.destination.filename}"
             if not self.tree.isHidden():
                 self.tree.clearSelection()
                 self.tree.setCurrentItem(task.row)
@@ -537,6 +545,9 @@ class ExportTaskManager(QtCore.QObject):
         task.bar.setRange(0, 100)
         task.bar.setValue(100 if task.stage.published else 0)
         status = "Export complete" if task.stage.published else "Cancelled" if task.cancelled else "Failed"
+        if task.stage.published and (warning := csv_warning(task.result)):
+            status = "Exported · may be incomplete"
+            task.row.setToolTip(1, warning.strip())
         task.row.setText(1, status)
         task.bar.setFormat("Complete" if task.stage.published else status)
         if task.stage.published:
