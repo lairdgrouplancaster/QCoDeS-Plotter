@@ -5,6 +5,8 @@ from pathlib import Path
 
 from PyQt6 import QtGui
 
+import qplot
+
 EXPECTED_SCREENSHOTS = {
     "qplot-main-window.png": (900, 500),
     "qplot-line-plot.png": (700, 450),
@@ -57,7 +59,10 @@ def test_demo_screenshot_workflow_generates_nonblank_images(tmp_path):
     env["QPLOT_DEMO_VERIFY_CLEANUP"] = "1"
     env["QT_QPA_PLATFORM"] = "offscreen"
     env.setdefault("MPLCONFIGDIR", str(work_dir / "matplotlib"))
-    env["PYTHONPATH"] = str(repo_root / "src")
+    # Installed-distribution tests deliberately exclude the checkout.
+    origin = Path(qplot.__file__).resolve()
+    env["QPLOT_DEMO_EXPECTED_IMPORT"] = str(origin)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(origin.parents[1]), env.get("PYTHONPATH"))))
     env["TEMP"] = str(temp_dir)
     env["TMP"] = str(temp_dir)
     env["TMPDIR"] = str(temp_dir)
