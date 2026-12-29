@@ -55,7 +55,6 @@ from ._plot_csv_selection import (
     CSV_UNDERLYING_VALUES,
     configure_csv_measurements,
     csv_exports_heatmap,
-    csv_measurements,
     csv_selection_description,
     selected_csv_measurements,
 )
@@ -1386,8 +1385,9 @@ class PlotExportMixin(_PlotExportBase):
                     snapshot = self._capture_line_csv(
                         exporter, transformed=(mode is not None and mode.value() == CSV_TRANSFORMED_VALUES),
                     )
-                    entries = selection if selection is not None else csv_measurements(self).values()
-                    sources = [entry.source for entry in entries if entry.kind == "trace"]
+                    # Standalone exporters have no measurement selector. Their
+                    # owner supplies the scope just as it does for a single map.
+                    sources = [entry.source for entry in selection] if selection is not None else [self]
                 incomplete = any(getattr(source, "source_may_be_incomplete", False) for source in sources)
                 separator = "\t" if default_suffix == ".tsv" else ","
 
