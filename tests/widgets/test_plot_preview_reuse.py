@@ -33,7 +33,7 @@ def _preview(parameter):
 def test_averaged_counts_make_a_thumbnail_with_the_fractional_step(offset):
     grid = np.array([[offset, Decimal(offset) + Decimal(".25"), offset + .5]])
     result = render_displayed_plot_preview(
-        SimpleNamespace(axis_data={"x": [0, 1, 2], "y": [0]}, dataGrid=grid),
+        SimpleNamespace(axis_data={"x": [0, 1, 2], "y": [0]}, dataGrid=grid, colour_grid=grid.astype(float)),
         SimpleNamespace(name="counts", depends_on_=("y", "x")), 30,
     )
     assert result["image"] == render_heatmap_grid_preview([[0, .5, 1]], size=30)

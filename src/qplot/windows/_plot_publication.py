@@ -69,6 +69,7 @@ class DisplaySamples:
     display_param: Any
     complex_samples: ComplexSamples | None | Absent
     dataGrid: np.ndarray | None | Absent
+    colour_projection: tuple[np.ndarray, np.ndarray] | None | Absent
 
     @classmethod
     def capture(cls, state: Mapping[str, Any]) -> Self:
@@ -82,6 +83,10 @@ class DisplaySamples:
             display_param=result.display_param if result.display_param is not None else parameter,
             complex_samples=result.complex_samples,
             dataGrid=result.dataGrid if result.dataGrid is not None else Absent.FIELD,
+            colour_projection=(
+                (result.dataGrid, result.colour_grid)
+                if result.dataGrid is not None and result.colour_grid is not None else None
+            ),
         )
 
     def install(self, state: MutableMapping[str, Any]) -> None:

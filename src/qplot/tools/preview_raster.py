@@ -361,7 +361,7 @@ def sampled_line_indices(valid: np.ndarray, limit: int) -> np.ndarray:
     return np.union1d(indices, invalid[first])
 
 
-def preview_values(values) -> np.ndarray:
+def preview_values(values, *, projected: np.ndarray | None = None) -> np.ndarray:
     """Convert a bounded, autoscaled preview after preserving relative steps."""
     values = np.asarray(values)
     if values.dtype.kind in "iu" and values.size:
@@ -369,6 +369,16 @@ def preview_values(values) -> np.ndarray:
         if max(abs(low), abs(high)) >= COUNTER_FLOAT_LIMIT and high - low <= COUNTER_FLOAT_LIMIT:
             return (values - values.min()).astype(float)
     if values.dtype.kind == "O":
+        if projected is not None and not np.isinf(projected).any():
+            # Reuse the worker's painting buffer only when neither branch
+            # below could need relative units. A thumbnail may be sampled,
+            # so measure this particular selection, not the whole plot.
+            finite_values = projected[np.isfinite(projected)]
+            if finite_values.size:
+                lo, hi = float(finite_values.min()), float(finite_values.max())
+                scale = max(abs(lo), abs(hi))
+                if scale < COUNTER_FLOAT_LIMIT and hi - lo > scale / 2:
+                    return projected
         finite = numeric_isfinite(values)
         samples = values[finite].tolist()
         if samples:

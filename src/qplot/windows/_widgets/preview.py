@@ -1854,18 +1854,25 @@ def render_displayed_plot_preview(worker, parameter, size):
         image = render_sparkline_preview(x, y, size=size)
     else:
         grid = np.asarray(getattr(worker, "dataGrid", []))
-        if grid.ndim != 2 or not grid.size or not numeric_isfinite(grid).any():
+        projected = getattr(worker, "colour_grid", None)
+        if (grid.ndim != 2 or not grid.size
+                or not numeric_isfinite(grid if projected is None else projected).any()):
             return None
         x_centres, y_centres = _plot_cell_centres(axis_data, grid.shape)
         if swapped:
             grid = grid.T
+            if projected is not None:
+                projected = projected.T
             x_centres, y_centres = y_centres, x_centres
         # Bound the spatial reduction work on the GUI thread.
         max_axis = max(1, 4 * size)
         row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
         column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
+        sample = grid[::row_step, ::column_step]
+        if projected is not None:
+            sample = preview_values(sample, projected=projected[::row_step, ::column_step])
         image = render_heatmap_grid_preview(
-            grid[::row_step, ::column_step], size=size,
+            sample, size=size,
             quantity=quantity_of(getattr(worker, "display_param", None)),
             x=None if x_centres is None else x_centres[::column_step],
             y=None if y_centres is None else y_centres[::row_step],

@@ -10,11 +10,13 @@ from ._colorbar import (
     _colorbar_colormaps,
     _config_value,
 )
+from ._display_precision import coarse_display_scale, colour_loses_distinctions
 from ._plot2d_colorbar_dialog import ColorbarScaleDialogMixin
 from ._plot_axis_scaling import (
     _axis_scale_power_text,
     _install_flush_axis_draw_specs,
 )
+from ._signal_blocking import blocked_signals
 
 _DEFAULT_HIDDEN_COLORBAR_PREFIXES = ("gist",)
 _DEFAULT_HIDDEN_COLORBAR_SUFFIXES = ("_r",)
@@ -79,6 +81,32 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
     filtering, and the color scale dialog.
     """
 
+    _colorbar_manual_levels: tuple[float, float] | None = None
+    _colorbar_last_levels: tuple[float, float] | None = None
+
+    colour_projection: tuple[np.ndarray, np.ndarray] | None = None
+
+    def _colour_values(self, data: np.ndarray) -> np.ndarray:
+        # Axis canonicalisation can replace a grid after publication.
+        if self.colour_projection is not None and data is self.colour_projection[0]:
+            return self.colour_projection[1]
+        return np.asarray(data, dtype=float)
+
+    @property
+    def manual_colour_limits(self) -> tuple[float, float] | None:
+        return self._colorbar_manual_levels
+
+    def _accept_colour_precision(self, levels: tuple[float, float]) -> bool:
+        """Refuse a proposed range before changing the accepted colour controls."""
+        if coarse_display_scale(*levels) and any(
+            colour_loses_distinctions(values, levels, self._colour_values(values))
+            for values in self._heatmap_colorbar_data_arrays(for_fit=False)
+        ):
+            self.show_status("This colour range merges distinct values at display precision. "
+                             "Choose a wider range.", 10_000)
+            return False
+        return True
+
     def _configured_colorbar_width(self):
         """Return the configured heatmap colour-scale width in pixels."""
 
@@ -105,6 +133,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
     if TYPE_CHECKING:
         plot: Any
 
+        def _heatmap_colorbar_data_arrays(self, *, for_fit: bool = True) -> list[np.ndarray]: ...
         def _reset_heatmap_hover(self) -> None: ...
         def _set_sweep_lines_visible(self, visible: bool) -> None: ...
 
@@ -132,6 +161,8 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
             self._sync_colorbar_scale_mode()
             return
 
+        if not self._accept_colour_precision(levels):
+            return
         self._colorbar_manual_levels = None
         minimum, maximum = levels
         self._set_colorbar_levels(minimum, maximum)
@@ -214,7 +245,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         lower = None
         upper = None
         for data in arrays:
-            values = np.asarray(data, dtype=float)
+            values = self._colour_values(data)
             finite_values = values[np.isfinite(values)]
             if finite_values.size == 0:
                 continue
@@ -1063,9 +1094,14 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
                 levels = state.fit(target).limits
             except ValueError:
                 levels = state.limits
-            with QtCore.QSignalBlocker(bar):
+            with blocked_signals(bar):
                 bar.setLevels(levels)
-        self._colorbar_last_levels = levels
+        if self._colorbar_last_levels is not None and not self._accept_colour_precision(levels):
+            # Keep the start of the drag as the committed value, including
+            # its automatic/manual mode, until the user releases the handle.
+            levels = self._colorbar_last_levels
+            with blocked_signals(bar):
+                bar.setLevels(levels)
         self._sync_colorbar_axis_scaling()
         self._sync_colorbar_level_fields(*levels)
 
@@ -1078,9 +1114,10 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         if state is not None and state.lock:
             self._colorbar_interactive_levels_changed(bar)
         levels = self._colorbar_levels_from_bar(bar)
-        if levels is None:
+        if levels is None or levels == self._colorbar_last_levels:
             return
 
+        self._colorbar_last_levels = levels
         self._colorbar_manual_levels = levels
         self._sync_colorbar_level_fields(*levels)
 
@@ -1093,7 +1130,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         if bar is not None:
             return bar.levels()
 
-        manual_levels = getattr(self, "_colorbar_manual_levels", None)
+        manual_levels = self.manual_colour_limits
         if manual_levels is not None:
             return manual_levels
 

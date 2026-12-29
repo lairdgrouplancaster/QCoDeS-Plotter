@@ -28,9 +28,9 @@ from ._appearance_feedback import mixed_values
 from ._colorbar import _colorbar_colormap_for_name
 from ._colour_map_picker import ColourMapButton, ColourMapDialog
 from ._display_precision import (
-    DISPLAY_PRECISION_MESSAGE,
     HEATMAP_DISPLAY_RANGE_MESSAGE,
-    float_display_loses_distinctions,
+    HEATMAP_PRECISION_MESSAGE,
+    colour_loses_distinctions,
     heatmap_display_range_is_finite,
 )
 from ._heatmap_image import HeatmapImage, HeatmapMesh
@@ -358,7 +358,9 @@ class HeatmapLayer:
         pixel_size = (viewbox.width(), viewbox.height()) if viewbox is not None else (1., 1.)
         display_error = (
             HEATMAP_DISPLAY_RANGE_MESSAGE if not heatmap_display_range_is_finite(geometry, pixel_size)
-            else DISPLAY_PRECISION_MESSAGE if float_display_loses_distinctions(self.data_grid)
+            else HEATMAP_PRECISION_MESSAGE if colour_loses_distinctions(
+                self.data_grid, getattr(self.parent, "manual_colour_limits", None),
+            )
             else None
         )
         if display_error:
@@ -563,7 +565,7 @@ class HeatmapLayer:
         self.parent.refresh_auto_ranges()
 
     def _parent_refresh_colorbar_enabled(self) -> bool:
-        return self.parent.__dict__.get("_colorbar_manual_levels") is None
+        return getattr(self.parent, "manual_colour_limits", None) is None
 
     def source_axis_order(self) -> tuple[str, str] | None:
         if self._dropped_axis_mapping is not None:
@@ -1208,8 +1210,8 @@ class Plot2DLayerMixin(PlotHost):
             return False, 100
         return entry.visible_only.isChecked(), entry.percent.value()
 
-    def _heatmap_colorbar_data_arrays(self) -> list[np.ndarray]:
-        """Return primary and secondary data arrays used for colour autoscaling."""
+    def _heatmap_colorbar_data_arrays(self, *, for_fit: bool = True) -> list[np.ndarray]:
+        """Only a fit may omit cells outside the viewport. Limits persist across pans."""
 
         arrays: list[np.ndarray] = []
         visible_only, _ = self._colour_fit_options()
@@ -1221,7 +1223,7 @@ class Plot2DLayerMixin(PlotHost):
             if data is None:
                 continue
             values = np.asarray(data)
-            if visible_only:
+            if for_fit and visible_only:
                 geometry = self._heatmap_geometry() if layer is self else layer.geometry
                 if geometry is None:
                     continue

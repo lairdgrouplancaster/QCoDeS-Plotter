@@ -26,6 +26,7 @@ from qplot.tools.plot_csv import TransformedTrace
 
 from ._display_precision import (
     DISPLAY_PRECISION_MESSAGE,
+    coarse_display_scale,
     float_display_loses_distinctions,
 )
 
@@ -60,7 +61,14 @@ def log_loses_distinctions(visible: np.ndarray) -> bool:
     values = np.asarray(visible, dtype=float)
     sites = np.unique(values[(values > 0) & np.isfinite(values)])
     mapped = log_coordinates(sites)
-    return bool(np.any(mapped[1:] == mapped[:-1]))
+    ties = np.flatnonzero(mapped[1:] == mapped[:-1])
+    if not ties.size:
+        return False
+    # A whole count lost to the logarithm is material even alongside an
+    # outlier. Rounded floating revisits on a broad scale need no refusal.
+    return coarse_display_scale(float(mapped[0]), float(mapped[-1])) or bool(
+        np.any(sites[ties + 1] - sites[ties] >= 1)
+    )
 
 
 class NativePlotDataItem(pg.PlotDataItem):
@@ -70,6 +78,14 @@ class NativePlotDataItem(pg.PlotDataItem):
     _datasetMapped: PlotDataset | None
     _qplot_fft_error: str | None = None
     _qplot_precision_error: str | None = None
+
+    def setLogMode(self, xState: bool, yState: bool):
+        previous = tuple(self.opts["logMode"])
+        super().setLogMode(xState, yState)
+        # The native setter updates the curve without a data-change signal.
+        # Notify the precision overlay and averages even on fixed axes.
+        if previous != (xState, yState):
+            self.sigDisplayChanged.emit(self)
 
     def clear(self):
         self._qplot_range_dataset = None

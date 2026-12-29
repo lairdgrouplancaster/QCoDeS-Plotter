@@ -31,9 +31,9 @@ from qplot.tools.plot_result import PlotLoadResult
 
 from ._commands import command_spec, create_action
 from ._display_precision import (
-    DISPLAY_PRECISION_MESSAGE,
     HEATMAP_DISPLAY_RANGE_MESSAGE,
-    float_display_loses_distinctions,
+    HEATMAP_PRECISION_MESSAGE,
+    colour_loses_distinctions,
     heatmap_display_range_is_finite,
 )
 from ._heatmap_image import HeatmapImage, HeatmapMesh
@@ -547,16 +547,15 @@ class plot2d(
                     )
                     return
 
-                if float_display_loses_distinctions(self.dataGrid):
-                    self._reject_heatmap_color_range(
-                        message=DISPLAY_PRECISION_MESSAGE,
-                        title="Unsupported heatmap display precision",
-                    )
-                    return
-
                 color_levels = self._colorbar_manual_levels
                 if color_levels is None:
                     color_levels = self._data_colorbar_levels()
+                if colour_loses_distinctions(self.dataGrid, color_levels, self._colour_values(self.dataGrid)):
+                    self._reject_heatmap_color_range(
+                        message=HEATMAP_PRECISION_MESSAGE,
+                        title="Unsupported heatmap display precision",
+                    )
+                    return
                 if color_levels is not None and not np.isfinite(float(color_levels[1]) - float(color_levels[0])):
                     self._reject_heatmap_color_range()
                     return
@@ -893,7 +892,7 @@ class plot2d(
     def _has_plottable_heatmap_data(self) -> bool:
         x_data = np.asarray(self.axis_data.get("x", []), dtype=float)
         y_data = np.asarray(self.axis_data.get("y", []), dtype=float)
-        z_data = np.asarray(self.dataGrid, dtype=float)
+        z_data = self._colour_values(self.dataGrid)
 
         return bool(
             x_data.size > 0
@@ -969,7 +968,7 @@ class plot2d(
 
         geometry = self._required_heatmap_geometry()
         # Render a float view; operations, raw cuts and CSV use the exact grid.
-        data_grid = np.asarray(self.dataGrid, dtype=float)
+        data_grid = self._colour_values(self.dataGrid)
         color_levels = self.__dict__.get("_heatmap_publication_color_levels")
         if color_levels is None:
             color_levels = self._current_colorbar_levels()

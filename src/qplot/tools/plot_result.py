@@ -12,7 +12,11 @@ from qplot.tools.heatmap_geometry import (
     NO_SPATIAL_EDGES,
     SpatialEdges,
 )
-from qplot.tools.plot_processing import PlotProcessingResult
+from qplot.tools.plot_processing import (
+    CANCELLATION_CHUNK_SIZE,
+    PlotProcessingResult,
+    PlotWorkCancelled,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +48,8 @@ class PlotLoadResult:
     source: PlotSourceIdentity
     cache_update: PlotCacheUpdate | None = None
     dataGrid: np.ndarray | None = None
+    # A painting buffer only. CSV, readouts and further processing use dataGrid.
+    colour_grid: np.ndarray | None = None
     display_param: Any = None
     dataset_completed: bool | None = None
     dataset_length_at_start: int | None = None
@@ -68,6 +74,20 @@ class PlotLoadResult:
     heatmap_planned_binning: dict[str, Any] | None = None
     heatmap_spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
     heatmap_viewport_available: bool = False
+
+
+def _colour_grid(grid: np.ndarray | None, worker: Any) -> np.ndarray | None:
+    """Convert exact object cells once on the worker, before publication."""
+    if not isinstance(grid, np.ndarray) or not grid.dtype.hasobject:
+        return None
+    drawn = np.empty(grid.size, dtype=float)
+    source = grid.ravel()
+    for start in range(0, source.size, CANCELLATION_CHUNK_SIZE):
+        if worker.is_cancelled():
+            raise PlotWorkCancelled("Plot load cancelled.")
+        block = slice(start, start + CANCELLATION_CHUNK_SIZE)
+        drawn[block] = source[block]
+    return drawn.reshape(grid.shape)
 
 
 def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None = None) -> PlotLoadResult:
@@ -102,6 +122,7 @@ def capture_plot_result(worker: Any, *, processed: PlotProcessingResult | None =
         source=source,
         cache_update=cache_update,
         dataGrid=processed.dataGrid,
+        colour_grid=_colour_grid(processed.dataGrid, worker),
         display_param=processed.display_param,
         dataset_completed=getattr(worker, "dataset_completed", None),
         dataset_length_at_start=getattr(worker, "dataset_length_at_start", None),
