@@ -22,6 +22,10 @@ if __package__:
 else:
     import github_annotations
 
+if not __debug__:
+    raise RuntimeError("Validation requires Python assertions. Disable -O and PYTHONOPTIMIZE.")
+
+
 IGNORED_DIRECTORY_NAMES = {
     ".mypy_cache",
     ".pytest_cache",

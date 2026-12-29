@@ -313,7 +313,7 @@ jobs:
         if: ${{ !cancelled() && matrix.installation && runner.os == 'Windows' }}
         shell: pwsh
         env:
-          QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation
+          QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation-wheel
         run: |
           $python = (Get-Command python).Source
           $arguments = @(
@@ -331,7 +331,7 @@ jobs:
         if: ${{ !cancelled() && matrix.installation && runner.os == 'Windows' }}
         shell: pwsh
         env:
-          QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation
+          QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation-editable
         run: |
           $python = (Get-Command python).Source
           $arguments = @(
@@ -347,8 +347,10 @@ jobs:
           name: qplot-wheel-windows-${{ matrix.python-version }}-diagnostics
           if-no-files-found: ignore
           path: |
-            ${{ runner.temp }}/qplot-installation/child-stdout.txt
-            ${{ runner.temp }}/qplot-installation/child-stderr.txt
+            ${{ runner.temp }}/qplot-installation-wheel/child-stdout.txt
+            ${{ runner.temp }}/qplot-installation-wheel/child-stderr.txt
+            ${{ runner.temp }}/qplot-installation-editable/child-stdout.txt
+            ${{ runner.temp }}/qplot-installation-editable/child-stderr.txt
       - name: Check wheel metadata
         if: ${{ !cancelled() && matrix.installation }}
         # dist also holds the generated wheel audit script, which twine rejects.

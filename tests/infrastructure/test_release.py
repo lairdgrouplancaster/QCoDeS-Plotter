@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+import subprocess
+import sys
 import tarfile
 import urllib.error
 import zipfile
@@ -401,3 +403,13 @@ def test_receipt_does_not_allow_unlisted_files_or_path_traversal(tmp_path):
     (bundle / "manifest.json").write_text(json.dumps(receipt))
     with pytest.raises(AssertionError):
         release.verify_bundle(bundle, **IDENTITY)
+
+
+@pytest.mark.parametrize("script", ["release.py", "validate_distribution.py", "validate_compiler_free_install.py"])
+def test_validation_cannot_start_with_assertions_disabled(script):
+    result = subprocess.run(
+        [sys.executable, "-O", str(REPOSITORY / "scripts" / script), "--help"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode != 0
+    assert "requires Python assertions" in result.stderr

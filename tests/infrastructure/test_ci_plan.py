@@ -715,11 +715,13 @@ def test_folded_installation_steps_keep_every_standalone_check_and_fresh_environ
         assert command.rstrip() in wheels
         # Another launch in pytest's directory would reset permissions across its
         # files and replace the test log that a later step publishes.
-        assert "QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation\n" in steps[windows]
+        assert "QPLOT_UNPRIVILEGED_TEMP: ${{ runner.temp }}/qplot-installation-" + mode + "\n" in steps[windows]
     assert all("runner.os" not in steps[name].split("run:", 1)[0] for name in (installation[0], installation[-1]))
     diagnostics = steps["Upload Windows installation failure diagnostics"]
     assert "if: failure() && matrix.installation && runner.os == 'Windows'" in diagnostics
-    assert diagnostics.count("${{ runner.temp }}/qplot-installation/child-std") == 2
+    for mode in ("wheel", "editable"):
+        for stream in ("stdout", "stderr"):
+            assert "${{ runner.temp }}/qplot-installation-" + mode + f"/child-{stream}.txt" in diagnostics
     # The release-grade environment scrubbing remains in the validator itself.
     validator = (SCRIPT.parents[2] / "scripts/validate_compiler_free_install.py").read_text()
     assert "key.startswith('PIP_')" in validator and "venv" in validator

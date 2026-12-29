@@ -389,6 +389,9 @@ def run_child(*, smoke_test=False):
 
     import qplot
 
+    expected = os.environ.get("QPLOT_DEMO_EXPECTED_IMPORT")
+    if smoke_test and expected and Path(qplot.__file__).resolve() != Path(expected):
+        raise RuntimeError("Screenshot smoke test imported a different qPlot package from its parent")
     if (not smoke_test
             and Path(qplot.__file__).resolve().parent != (REPO_ROOT / "src/qplot").resolve()):
         raise RuntimeError("Capture must run the application from this candidate checkout")
