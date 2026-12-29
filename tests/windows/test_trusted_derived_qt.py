@@ -1558,6 +1558,25 @@ def test_metadata_loading_tracks_current_publications_and_terminal_failures(boun
     assert window.RunList.metadata_loading == set()
 
 
+def test_reconciliation_constructs_only_added_rows(bound_bridge, monkeypatch):
+    window, bridge, coordinator, runs = bound_bridge
+    constructed = []
+    make_run = bridge_module.TrustedDerivedRun
+
+    def count_run(run_id, guid, revision):
+        constructed.append(run_id)
+        return make_run(run_id, guid, revision)
+
+    monkeypatch.setattr(bridge_module, "TrustedDerivedRun", count_run)
+    bridge.reconcile_runs(runs)
+    for run_id in (13, 14, 15):
+        runs = {**runs, run_id: {"guid": f"guid-{run_id}", "name": "new"}}
+        window.RunList.set_runs(runs)
+        bridge.reconcile_runs(runs)
+    assert constructed == [13, 14, 15]
+    assert [run.run_id for run in coordinator.runs] == list(runs)
+
+
 def test_appended_rows_start_loading_without_resetting_existing_rows(bound_bridge):
     window, bridge, coordinator, runs = bound_bridge
     extended = {**runs, 13: {"guid": "guid-13", "name": "new"}}

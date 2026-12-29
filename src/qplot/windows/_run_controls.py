@@ -17,6 +17,11 @@ from qplot.datahandling.file_identity import (
     database_instance,
     database_instances_differ,
 )
+from qplot.datahandling.trusted_live_service import (
+    TrustedReadQueueFullError,
+    TrustedReadRequest,
+    TrustedReadServiceClosedError,
+)
 
 from ._auto_plot import cancel_auto_plot, enqueue_auto_plot
 from ._commands import MEASUREMENT_COMMANDS, create_action
@@ -77,6 +82,7 @@ if TYPE_CHECKING:
         generateTestDatabaseAction: QtGui.QAction
 
         def sync_database_actions(self) -> None: ...
+        def replacement_warning(self) -> str: ...
         def updateSelected(self, guid: str) -> None: ...
         def refreshMain(self, automatic: bool = ..., *, retry_preview: bool = ...) -> None: ...
         def closeAll(self) -> None: ...
@@ -95,6 +101,7 @@ class RunControlsMixin(_RunControlsBase):
 
     _automatic_refresh_instance: DatabaseInstance | None
     _automatic_refresh_load_generation: int | None
+    _mode_request: TrustedReadRequest[str] | None = None
     open_param_actions: tuple[QtGui.QAction, ...] = ()
 
     def initRefresh(self):
@@ -125,7 +132,9 @@ class RunControlsMixin(_RunControlsBase):
         # through a lifecycle guard instead of directly to refreshMain:
         # stopping a QTimer does not make a timeout already queued on the GUI
         # event loop disappear.
-        self.monitor.timeout.connect(self._automatic_refresh_timeout)
+        self.monitor.timeout.connect(self.request_automatic_refresh)
+        self._mode_monitor = QtCore.QTimer(self)
+        self._mode_monitor.timeout.connect(self.request_automatic_refresh)
 
         self.refreshStateLabel = qtw.QLabel()
         self.refreshStateLabel.setObjectName("automaticRefreshStatus")
@@ -638,11 +647,10 @@ class RunControlsMixin(_RunControlsBase):
         return instance
 
     def _automatic_refresh_should_run(self, interval):
-        """Whether the main refresh timer is presently allowed to run."""
+        """Whether this session permits a refresh or a header-only mode check."""
         if interval <= 0 or self._committed_refresh_database_instance() is None:
             return False
-        return (not self._automatic_refresh_shutdown and self.run_action_allowed(notify=False)
-                and refresh_reader(self)[1] is None)
+        return not self._automatic_refresh_shutdown and self.run_action_allowed(notify=False)
 
     def shutdown_automatic_refresh(self) -> None:
         """Prevent queued timeouts or database teardown from restarting the timer."""
@@ -654,6 +662,10 @@ class RunControlsMixin(_RunControlsBase):
         self._automatic_refresh_load_generation = None
         self._automatic_refresh_instance = None
         self.monitor.stop()
+        self._mode_monitor.stop()
+        if self._mode_request is not None:
+            self._mode_request.cancel()
+            self._mode_request = None
         self._update_refresh_state_label()
 
     def _update_refresh_state_label(self):
@@ -695,14 +707,20 @@ class RunControlsMixin(_RunControlsBase):
             return False
 
         instance = self._committed_refresh_database_instance()
+        timer = self.monitor
+        if refresh_reader(self)[1] is not None:
+            service = self.active_trusted_service_for_instance(instance)
+            if service is None or service.monitoring_mode != "rollback":
+                return False
+            timer = self._mode_monitor
         self._automatic_refresh_load_generation = self.database_load_generation
         self._automatic_refresh_instance = instance
-        self.monitor.start(max(1, round(interval * 1000)))
+        timer.start(max(1, round(interval * 1000)))
         self._update_refresh_state_label()
-        return True
+        return timer is self.monitor
 
     @QtCore.pyqtSlot()
-    def _automatic_refresh_timeout(self):
+    def request_automatic_refresh(self):
         """Refresh only if this timeout still belongs to the committed source."""
         interval = self._current_refresh_interval()
         expected_instance = self._automatic_refresh_instance
@@ -715,6 +733,24 @@ class RunControlsMixin(_RunControlsBase):
                 != self.database_load_generation
                 ):
             self.pause_automatic_refresh()
+            return
+
+        if self._mode_monitor.isActive():
+            service = self.active_trusted_service_for_instance(expected_instance)
+            if service is not None and service.monitoring_mode == "rollback":
+                if self._mode_request is None or self._mode_request.done:
+                    try:
+                        self._mode_request = service.submit_journal_mode()
+                    except TrustedReadQueueFullError:
+                        pass  # Try again next tick, never queue a second probe.
+                    except TrustedReadServiceClosedError:
+                        self.pause_automatic_refresh()
+                return
+            # A manual read or a completed probe observed the conversion.
+            self._apply_refresh_interval(interval)
+            return
+        if refresh_reader(self)[1] is not None:
+            self._apply_refresh_interval(interval)
             return
 
         # A file can disappear or be atomically replaced between timer ticks.

@@ -69,9 +69,13 @@ else:
         pass
 
 
-def _retired_plot_reader(dataset: Any) -> bool:
+def _automatic_reader_issue(dataset: Any) -> str | None:
     # A retained plot can belong to a different reader from the run table.
-    return isinstance(dataset, TrustedPlotDataset) and trusted_reader_unavailable(dataset.service)
+    if isinstance(dataset, TrustedPlotDataset):
+        if trusted_reader_unavailable(dataset.service):
+            return "Trusted reader unavailable. Reopen the database and plot."
+        return dataset.service.monitoring_issue
+    return None
 
 
 def plot_refresh_required(source: Any) -> bool:
@@ -232,10 +236,10 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         dataset_key = self.__dict__.get("_dataset_key")
         database_path = getattr(dataset_key, "database_path", None)
-        if self._source_database_matches_key():
+        if not isinstance(dataset_key, DatasetKey) or self._source_database_matches_key():
             return True
 
-        quarantine_wal_for_replaced_database(database_path)
+        quarantine_wal_for_replaced_database(database_path, previous=dataset_key.database_instance)
         self.cancel_plot_refresh()
         self.show_status(
             "Database or SQLite sidecar was replaced; reloading source data.",
@@ -445,7 +449,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return False
         if dataset is None:
             dataset = self.ds
-        if _retired_plot_reader(dataset):
+        if _automatic_reader_issue(dataset):
             return False
         if getattr(dataset, "running", False):
             return True
@@ -579,8 +583,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         if not self._refresh_controller().allows_refresh(automatic=not force):
             return
-        if not force and _retired_plot_reader(self.ds):
-            self.show_status("Trusted reader unavailable. Reopen the database and plot.", 0)
+        if not force and (issue := _automatic_reader_issue(self.ds)):
+            self.show_status(issue, 0)
             return
 
         retry = False

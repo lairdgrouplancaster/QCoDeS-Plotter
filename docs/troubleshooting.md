@@ -78,6 +78,7 @@ The database has recent data in its `-wal` file, and qPlot could not confirm tha
 this file belongs to the database. It normally happens only on drives where
 [live reading is not possible](opening-databases.md#where-to-keep-databases).
 
+If this happens during automatic table refresh, qPlot pauses polling.
 Close every program and notebook that uses the database, so that QCoDeS can
 finish writing, and open it again. **Do not delete the `-wal` file.** It can
 contain measurements that are nowhere else.

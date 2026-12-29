@@ -15,8 +15,8 @@ from qplot.datahandling.readSQL import (
     _database_modified_timestamp,
     get_snapshot_selected_run_detail,
 )
+from qplot.datahandling.run_metadata import reconcile_derived_run
 from qplot.datahandling.trusted_live_service import TrustedLiveReadService
-from qplot.windows._trusted_derived_qt import TrustedDerivedQtBridge
 from qplot.windows._widgets.treeWidgets import RunList, moreInfo, time_taken_seconds
 from tests.support.datahandling.trusted_live import (
     _assert_protected_artifacts_unchanged,
@@ -71,7 +71,7 @@ def test_real_wal_duration_advances_in_run_list_and_overview(tmp_path):
             assert item.text(duration_column) != initial_text
             assert item.text(duration_column) == f"{seconds:,.1f} s"
             stale_detail = dict(item.run_metadata, database_modified_timestamp=100.0)
-            merged = TrustedDerivedQtBridge._preserve_newer_live_facts(
+            merged = reconcile_derived_run(
                 item.run_metadata, stale_detail
             )
             run_list.updateRuns({dataset.run_id: merged})

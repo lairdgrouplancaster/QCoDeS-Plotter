@@ -35,8 +35,10 @@ from qplot.datahandling._trusted_result_layout import (
 from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.datahandling.readonly import SEPARATE_RAW_DATA_STORAGE_MESSAGE
 from qplot.datahandling.run_metadata import (
+    RUN_SHAPE_FIELDS,
     materialize_run_basic_fields,
     materialize_run_observation,
+    run_guid_changed,
 )
 from qplot.datahandling.source_activity import source_activity_timestamp
 from qplot.datahandling.trusted_live import (
@@ -144,15 +146,6 @@ _EXTERNAL_STORAGE_SQL = "raw_data_db_path IS NOT NULL"
 _TRUSTED_PLACEHOLDER_DESCRIPTION_MAX_BYTES = 2048
 _TRUSTED_PLACEHOLDER_DESCRIPTION_SOURCE_MAX_BYTES = 16 * 1024
 _OPTIONAL_BASIC_RUN_COLUMNS = ("measurement_exception",)
-_OBSERVED_SHAPE_FIELDS = (
-    "point_shape",
-    "setpoint_shape",
-    "setpoint_shape_source",
-    "setpoint_count",
-    "setpoint_count_source",
-    "expected_results",
-    "expected_results_source",
-)
 _BASIC_PAGED_TEXT_COLUMNS = frozenset(
     {
         "name",
@@ -281,7 +274,7 @@ def _materialize_refreshed_basic_fields(
         or prior.get("setpoint_count_source") == "observed"
     )
     preserved = (
-        {name: prior.get(name) for name in _OBSERVED_SHAPE_FIELDS} if observed else {}
+        {name: prior.get(name) for name in RUN_SHAPE_FIELDS} if observed else {}
     )
     materialized = materialize_run_basic_fields(metadata)
     materialized.update(preserved)
@@ -537,6 +530,12 @@ class TrustedMetadataQueryAdapter:
             complete,
         )
 
+    def _discard_setpoint_summaries(self, run_id: int) -> None:
+        self._setpoint_summaries.pop(run_id, None)
+        self._setpoint_summaries_truncated.pop(run_id, None)
+        self._setpoint_summary_watermarks.pop(run_id, None)
+        self._setpoint_summary_names.pop(run_id, None)
+
     def _merge_basic_page_record(
         self,
         record: TrustedRunRecord,
@@ -553,12 +552,9 @@ class TrustedMetadataQueryAdapter:
         ):
             # A run identity changing in place invalidates every observation
             # tied to its former result table.
-            self._setpoint_summaries.pop(record.run_id, None)
+            self._discard_setpoint_summaries(record.run_id)
             self._preview_array_columns.pop(record.run_id, None)
             self._preview_complex_columns.pop(record.run_id, None)
-            self._setpoint_summaries_truncated.pop(record.run_id, None)
-            self._setpoint_summary_watermarks.pop(record.run_id, None)
-            self._setpoint_summary_names.pop(record.run_id, None)
             self._layouts.discard(record.run_id)
             self._unavailable_run_fields.pop(record.run_id, None)
             return record
@@ -662,6 +658,8 @@ class TrustedMetadataQueryAdapter:
         # entry rather than restoring the entry snapshot and dropping its
         # counts, shapes, summaries, or storage observation.
         latest = self._require_cached_run(run_id)
+        if run_guid_changed(latest.get("guid"), refreshed.get("guid")):
+            raise TrustedMetadataQueryError(f"Run {run_id} changed during metadata loading. Refresh the run list.")
         merged = dict(latest)
         merged.update(refreshed)
         merged["database_modified_timestamp"] = source_activity_timestamp(
@@ -1326,6 +1324,7 @@ class TrustedMetadataQueryAdapter:
             "run_description": identity.get("run_description"),
         }
         materialized = materialize_run_basic_fields(raw_metadata)
+        declared_shape = materialized.get("setpoint_shape")
         # The captured raw description supplies fields that were unavailable
         # from the bounded adapter cache, but a cooperatively scheduled
         # operation may already have published newer public facts.  Those
@@ -1356,12 +1355,9 @@ class TrustedMetadataQueryAdapter:
         # Setpoint shape is the scientific grid.  ``point_shape`` may append a
         # measured-parameter row factor (for example 251 x 16 x 2) and must
         # never be mistaken for a third sweep dependency.
-        raw_shape = materialized.get("setpoint_shape") or materialized.get(
-            "point_shape"
-        )
         planned_shape = (
-            tuple(value for value in raw_shape if type(value) is int and value > 0)
-            if isinstance(raw_shape, (list, tuple))
+            tuple(value for value in declared_shape if type(value) is int and value > 0)
+            if isinstance(declared_shape, (list, tuple))
             else None
         )
         unsupported_reason = None
@@ -1381,9 +1377,16 @@ class TrustedMetadataQueryAdapter:
             storage_bytes=storage_bytes,
             storage_bytes_estimated=True,
         )
-        for name, value in latest_metadata.items():
-            if name not in {"result_count", "storage_bytes", "storage_bytes_estimated"}:
-                observed_run[name] = value
+        # The final bounded capture may see an append after layout validation.
+        # Keep the declared fields rebuilt above but never carry an older
+        # acquired count, grid or edge summary into the new prefix.
+        if self._setpoint_summary_watermarks.get(run_id, watermark) != watermark:
+            observed_run["read_setpoint_count"] = None
+            self._discard_setpoint_summaries(run_id)
+        else:
+            for name in RUN_SHAPE_FIELDS:
+                if name in latest_metadata:
+                    observed_run[name] = latest_metadata[name]
         bounded_run = _bounded_public_run_fields(observed_run)
         self._runs[run_id] = bounded_run
 

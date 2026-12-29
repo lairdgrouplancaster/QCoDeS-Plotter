@@ -44,7 +44,7 @@
   },
   "src/qplot/datahandling/readonly.py": {
     "foreign-private-access": 3,
-    "raw-sqlite-uri": 3
+    "raw-sqlite-uri": 1
   },
   "src/qplot/datahandling/trusted_array_preview.py": {
     "cross-package-private-import": 1
@@ -397,7 +397,7 @@
     "test-private-monkeypatch": 3
   },
   "tests/datahandling/test_database_export.py": {
-    "test-private-monkeypatch": 4
+    "test-private-monkeypatch": 3
   },
   "tests/datahandling/test_database_worker_instance_binding.py": {
     "test-private-monkeypatch": 2,
@@ -428,7 +428,7 @@
     "test-private-monkeypatch": 3
   },
   "tests/datahandling/test_readonly.py": {
-    "test-private-monkeypatch": 24
+    "test-private-monkeypatch": 23
   },
   "tests/datahandling/test_supervisor_poll_ownership.py": {
     "test-private-monkeypatch": 4,
@@ -452,7 +452,7 @@
   },
   "tests/datahandling/test_trusted_live_queries.py": {
     "test-private-monkeypatch": 6,
-    "test-private-write": 8
+    "test-private-write": 7
   },
   "tests/datahandling/test_trusted_live_result_limits.py": {
     "test-private-monkeypatch": 6

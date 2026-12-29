@@ -43,6 +43,7 @@ from qplot.datahandling.trusted_live import (
     TrustedLiveResultLimitError,
     TrustedLiveSourceChangedError,
     TrustedLiveSourceIOError,
+    TrustedLiveSourceUncertainError,
     TrustedLiveSqlRejectedError,
     TrustedLiveTransactionError,
     TrustedLiveUnsupportedSourceError,
@@ -243,6 +244,8 @@ def _control_loop(control_receive: Connection, state: _ChildControlState) -> Non
 def _error_code(error: BaseException) -> str:
     if isinstance(error, TrustedLiveUnsupportedSourceError):
         return "unsupported_source"
+    if isinstance(error, TrustedLiveSourceUncertainError):
+        return "source_uncertain"
     if isinstance(error, TrustedLiveSourceChangedError):
         return "source_changed"
     if isinstance(error, TrustedLiveSourceIOError):
@@ -684,6 +687,11 @@ def trusted_live_helper_main(
                         timeout=timeout_seconds,
                         cancel_event=cancel_event,
                     )
+                elif request.operation == "journal_mode":
+                    active_reader.observe_journal_mode(
+                        timeout=timeout_seconds,
+                        cancel_event=cancel_event,
+                    )
                 elif request.operation == "data_version":
                     result = active_reader.data_version(
                         timeout=timeout_seconds,
@@ -693,6 +701,7 @@ def trusted_live_helper_main(
                     raise TrustedLiveProtocolValidationError(
                         "The helper received an unknown database operation."
                     )
+                journal_mode = active_reader.source_identity.journal_mode
                 if test_fault == "cleanup_quarantine":
                     with state.lock:
                         state.reader = None
@@ -732,12 +741,13 @@ def trusted_live_helper_main(
                 )
             else:
                 try:
+                    response_payload = {"journal_mode": journal_mode}
                     if request.operation == "data_version":
-                        response_payload = {"value": result}
+                        response_payload["value"] = result
                     elif request.operation == "query":
-                        response_payload = {"results": encode_query_results((result,))}
-                    else:
-                        response_payload = {"results": encode_query_results(result)}
+                        response_payload["results"] = encode_query_results((result,))
+                    elif request.operation == "query_batch":
+                        response_payload["results"] = encode_query_results(result)
                     response_frame = encode_success_reply(
                         session,
                         request.generation,

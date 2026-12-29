@@ -81,6 +81,7 @@ class TrustedReadOperation(StrEnum):
     DATABASE_INFO = "database-info"
     BASIC_PAGE = "basic-page"
     REFRESH = "refresh"
+    JOURNAL_MODE = "journal-mode"
     CHEAP_RUN = "cheap-run"
     EXPENSIVE_RUN = "expensive-run"
     SELECTED_RUN = "selected-run"
@@ -561,8 +562,16 @@ class TrustedLiveReadService(TrustedDerivedReadService):
             name=f"qplot-trusted-read-dispatcher-{session_generation}",
             daemon=True,
         )
-        self._control_thread.start()
-        self._dispatcher_thread.start()
+        try:
+            self._control_thread.start()
+            self._dispatcher_thread.start()
+        except BaseException:
+            # A thread can start even if start() raises. No caller owns this
+            # service yet, and there may be no dispatcher to stop the control loop.
+            self.close_async()
+            self._control_stop.set()
+            self._control_wakeup.set()
+            raise
 
     @property
     def database_instance(self) -> DatabaseInstance:
@@ -588,6 +597,25 @@ class TrustedLiveReadService(TrustedDerivedReadService):
     @property
     def mode(self) -> str:
         return TRUSTED_LIVE_MODE
+
+    @property
+    def monitoring_mode(self) -> str | None:
+        """Read the accepted helper's observation without entering its IPC lock."""
+        with self._condition:
+            if self._closing or self._supervisor is None:
+                return None
+            return self._supervisor.monitoring_mode
+
+    @property
+    def monitoring_issue(self) -> str | None:
+        """Only an accepted WAL reader can poll alongside an active writer."""
+        mode = self.monitoring_mode
+        if mode is None:
+            return "Trusted reader unavailable."
+        if mode != "wal":
+            return ("Automatic refresh requires WAL mode. qPlot checks for "
+                    "a switch to WAL. Use Refresh manually when the database is idle.")
+        return None
 
     @property
     def accepted(self) -> bool:
@@ -688,6 +716,10 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 deadline,
             ),
         )
+
+    def submit_journal_mode(self) -> TrustedReadRequest[str]:
+        """Observe the header only, using the normal bounded queue and cancellation."""
+        return self._submit(TrustedReadOperation.JOURNAL_MODE, (), TrustedReadPriority.REMAINING_CHEAP, None)
 
     def submit_refresh(
         self,
@@ -1412,7 +1444,10 @@ class TrustedLiveReadService(TrustedDerivedReadService):
                 # The facade is operation-bound so exact cancellation always
                 # targets the currently executing broker attempt.
                 adapter.bind_executor(_BrokerQueryExecutor(self, operation))
-        del supervisor
+        if operation.kind is TrustedReadOperation.JOURNAL_MODE:
+            remaining = self._prepare_supervisor_transaction(operation, _BrokerQueryExecutor(self, operation))
+            job = supervisor.submit_journal_mode(timeout=remaining)
+            return self._wait_supervisor_job(operation, job, remaining)
         if operation.kind in (TrustedReadOperation.PLOT_DATASET, TrustedReadOperation.PLOT_PREFIX):
             from .trusted_plot import plot_dataset, plot_prefix
             executor = _BrokerQueryExecutor(self, operation)

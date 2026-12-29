@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+import weakref
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -676,6 +677,49 @@ def test_accepted_trusted_session_failure_never_enters_snapshot_fallback(
     assert len(finished) == 1
     assert finished[0][:3] == (10, str(path), {})
     assert finished[0][3] == str(failure)
+
+
+def test_trusted_refresh_releases_accepted_pages_before_finishing(tmp_path, monkeypatch):
+    path, accepted = _bound_database(tmp_path, "refresh-pages.db")
+    service = _FakeTrustedService()
+    service.accepted = True
+    service.queue("refresh", _QueuedOutcome(TrustedRefreshResult(4, 7, 11, True, 1)))
+    for run_id in (5, 6, 7):
+        service.queue("page", _QueuedOutcome(TrustedRunPage(
+            (_record(run_id, f"guid-{run_id}"),), run_id - 1, 7, run_id, run_id == 7,
+        )))
+
+    class TrackedRow(dict):
+        pass
+
+    materialize = database_module.run_records_as_dict
+    rows = []
+
+    def track(records):
+        page = {key: TrackedRow(data) for key, data in materialize(records).items()}
+        rows.extend(weakref.ref(row) for row in page.values())
+        return page
+
+    monkeypatch.setattr(database_module, "run_records_as_dict", track)
+    worker = database_module.DatabaseRefreshWorker(
+        11, str(path), 4, [], expected_database_instance=accepted,
+        trusted_service=service, require_publication_ack=True,
+    )
+    accepted_ids = []
+    retained = []
+
+    def acknowledge(token, source, page):
+        accepted_ids.extend(page)
+        worker.acknowledge_new_runs_published()
+
+    def finish(token, source, new_runs, statuses, error):
+        retained.append((len(new_runs), sum(row() is not None for row in rows), error))
+
+    worker.signals.new_runs_ready.connect(acknowledge, type=QtCore.Qt.ConnectionType.DirectConnection)
+    worker.signals.finished.connect(finish, type=QtCore.Qt.ConnectionType.DirectConnection)
+    worker.run()
+    assert accepted_ids == [5, 6, 7]
+    assert retained == [(0, 0, None)]
 
 
 def test_trusted_refresh_publishes_new_runs_before_querying_watched_statuses(
@@ -1565,3 +1609,57 @@ def test_selected_worker_bounds_failure_before_signal_publication(
     assert isinstance(error, str)
     assert len(error.encode("utf-8")) <= TRUSTED_PRESENTATION_MAX_ERROR_BYTES
     assert marker not in error
+
+
+def test_refresh_does_not_attach_a_reused_number_to_a_watched_guid(tmp_path):
+    path, instance = _bound_database(tmp_path, "reused.db")
+    service = _FakeTrustedService()
+    service.accepted = True
+    service.queue("refresh", _QueuedOutcome(TrustedRefreshResult(3, 3, 12, True, 1)))
+    service.queue("page", _QueuedOutcome(TrustedRunPage((), 3, 3, 3, True)))
+    service.queue("cheap", _QueuedOutcome(_record(3, "replacement", result_count=7)))
+    worker = database_module.DatabaseRefreshWorker(
+        4, path, 3, [(3, "former")], trusted_service=service,
+        expected_database_instance=instance, derived_coordinator_owned=True,
+    )
+    results = []
+    worker.signals.finished.connect(lambda *args: results.append(args))
+    worker.run()
+    assert len(results) == 1 and results[0][2:4] == ({}, {})
+    assert "run 3" in str(results[0][4]).lower()
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+@pytest.mark.parametrize("tail", ["accepted", "reused", None])
+def test_refresh_rechecks_cursor_before_publishing_higher_rows(tmp_path, monkeypatch, trusted, tail):
+    path, instance = _bound_database(tmp_path, "tail.db")
+    records = [_record(5, "later")]
+    if tail:
+        records.insert(0, _record(4, tail))
+    service = _FakeTrustedService()
+    service.accepted = True
+    service.queue("refresh", _QueuedOutcome(TrustedRefreshResult(4, 5, 11, True, 1)))
+    service.queue("page", _QueuedOutcome(TrustedRunPage(tuple(records), 3, 5, 5, True)))
+
+    def find(after, **_kwargs):
+        assert after == 3
+        return {record.run_id: record.as_dict() for record in records}
+
+    monkeypatch.setattr(database_module, "find_new_runs", find)
+    worker = database_module.DatabaseRefreshWorker(
+        1, path, 4, [], expected_database_instance=instance,
+        last_run_guid="accepted", trusted_service=service if trusted else None,
+    )
+    pages = []
+    results = []
+    worker.signals.new_runs_ready.connect(lambda _generation, _path, page: pages.append(page))
+    worker.signals.finished.connect(lambda *args: results.append(args))
+    worker.run()
+    assert len(results) == 1
+    _, _, runs, statuses, error = results[0]
+    if tail == "accepted":
+        assert error is None
+        assert list(pages[0] if trusted else runs) == [5]
+    else:
+        assert not pages and not runs and not statuses
+        assert isinstance(error, database_module.RunIdentityChangedError)

@@ -34,6 +34,7 @@ from qplot.datahandling.heatmap_reduction import (
 )
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
+    decode_numeric_scalar,
     numeric_isfinite,
 )
 from qplot.datahandling.plot_progress import PlotProgress
@@ -49,6 +50,7 @@ from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     PlotReadSnapshot,
     qcodes_read_only_connection,
+    quarantine_wal_for_replaced_database,
     sqlite_read_only_connection,
 )
 from qplot.datahandling.trusted_heatmap import (
@@ -457,6 +459,7 @@ class loader(QtCore.QRunnable):
                 and canonical_database_path(database_path)
                 != expected_resolved_path
                 ):
+            quarantine_wal_for_replaced_database(database_path)
             raise DatabaseInstanceChangedError(
                 "The retained plot database path resolved to another source."
             )
@@ -465,6 +468,7 @@ class loader(QtCore.QRunnable):
                 expected_identity is not None
                 and database_file_identity(database_path) != expected_identity
                 ):
+            quarantine_wal_for_replaced_database(database_path)
             raise DatabaseInstanceChangedError(
                 "The retained plot database was replaced."
             )
@@ -1128,6 +1132,8 @@ class loader(QtCore.QRunnable):
                             ))
                             values[index] = NumericArrayReader(blob)
                             self.processing.validate_array_type(name, values[index].dtype)
+                        elif self.param_dict[name].type == "numeric":
+                            values[index] = decode_numeric_scalar(values[index])
                     sizes = [value.size if isinstance(value, NumericArrayReader) else 1
                              for value in values]
                     # QCoDeS also expands a singleton dependent array (or
@@ -1202,7 +1208,6 @@ class loader(QtCore.QRunnable):
         # bin on the second pass. The default display budget fits in this set.
         axis_limit = MAX_ARRAY_HEATMAP_AXIS_VALUES
         unique: list[set[float] | None] = [set(), set()]
-        precision_sensitive = [False, False]
         lower = [np.inf, np.inf]
         upper = [-np.inf, -np.inf]
         with closing(self._array_heatmap_chunks(conn)) as chunks:
@@ -1224,22 +1229,17 @@ class loader(QtCore.QRunnable):
                     lower[axis] = min(lower[axis], float(np.min(values)))
                     upper[axis] = max(upper[axis], float(np.max(values)))
                     axis_unique = unique[axis]
-                    precision_sensitive[axis] |= self.processing.coordinate_conversion_may_round(values)
-                    if axis_unique is not None:
-                        axis_unique.update(np.unique(values).tolist())
-                        # Check accumulated exact coordinates before the set
-                        # is bounded: a collision may span acquisition records.
-                        if precision_sensitive[axis]:
-                            self.processing.checked_coordinates(
-                                np.array(list(axis_unique), dtype=object),
-                                self.axes_dict[("x", "y")[axis]],
-                            )
-                        if len(axis_unique) > axis_limit:
-                            unique[axis] = None
-                    elif precision_sensitive[axis]:
-                        self.processing.checked_coordinates(
+                    # Prove every potentially lossy conversion *before*
+                    # combining records. Exact conversions cannot collide
+                    # later, even once the bounded set has saturated.
+                    if self.processing.coordinate_conversion_may_round(values):
+                        values = self.processing.checked_coordinates(
                             values, self.axes_dict[("x", "y")[axis]],
                         )
+                    if axis_unique is not None:
+                        axis_unique.update(np.unique(values).tolist())
+                        if len(axis_unique) > axis_limit:
+                            unique[axis] = None
 
         self.total_point_count_estimate = source_count
         if buffered is not None:

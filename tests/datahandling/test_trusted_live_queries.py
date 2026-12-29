@@ -16,7 +16,6 @@ from qcodes.station import Station
 from qcodes.utils.json_utils import NumpyJSONEncoder
 
 from qplot.datahandling import _trusted_query_metadata as metadata_module
-from qplot.datahandling import trusted_live_queries as trusted_queries_module
 from qplot.datahandling._trusted_query_metadata import (
     parameter_views_bounded,
     planned_setpoint_steps,
@@ -2688,32 +2687,20 @@ def test_selected_layout_omissions_are_bounded_before_adapter_cache(tmp_path):
 
     first = adapter.selected_run_detail(1)
     second = adapter.selected_run_detail(1)
-    cached = adapter._unavailable_run_fields[1]
+    cached = first.unavailable_fields
 
-    assert cached == first.unavailable_fields == second.unavailable_fields
+    assert cached == second.unavailable_fields
     assert len(cached) == TRUSTED_PRESENTATION_MAX_UNAVAILABLE_FIELDS
     assert cached[-1] == "[additional unavailable fields omitted]"
     assert f"layouts.{layout_count}.label" not in cached
 
-    deferred_groups = iter(
-        (
-            tuple(f"cheap.{index}" for index in range(64)),
-            tuple(f"expensive.{index}" for index in range(64)),
-        )
-    )
-
-    def loaded_with_more_unavailable(_run_id, _selected):
-        return trusted_queries_module._SingleRunValues(
-            {"run_id": 1},
-            next(deferred_groups),
-            0,
-        )
-
-    adapter._single_run_columns = loaded_with_more_unavailable
+    # Exercise real omissions through the guarded queries, keeping the
+    # run GUID intact while increasing the size of deferred metadata.
+    executor.runs[1]["run_description"] = "d" * (TRUSTED_LIVE_MAX_SCALAR_BYTES + 1)
     cheap = adapter.cheap_run(1)
+    assert "run_description" not in cheap.as_dict()
     expensive = adapter.expensive_run(1)
 
-    assert adapter._unavailable_run_fields[1] == cached
     assert cheap.unavailable_fields == cached
     assert expensive.unavailable_fields == cached
 

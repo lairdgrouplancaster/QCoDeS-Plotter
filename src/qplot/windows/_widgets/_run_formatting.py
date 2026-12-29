@@ -6,6 +6,7 @@ from qplot.datahandling.measurement_exception import (
     final_diagnostic_line,
     is_keyboard_interrupt,
 )
+from qplot.datahandling.run_metadata import run_is_complete
 
 
 def preview_title(parameter, axes, *, rich_text=False):
@@ -105,10 +106,6 @@ def format_parameter_list_html(parameters):
     return ",&nbsp;".join(html.escape(str(parameter)) for parameter in parameters)
 
 
-def run_is_complete(metadata):
-    return bool(metadata.get("completed_timestamp") or metadata.get("is_completed"))
-
-
 def run_was_interrupted(metadata):
     return is_keyboard_interrupt(metadata.get("measurement_exception"))
 
@@ -136,7 +133,7 @@ def format_run_status(metadata):
     if run_was_interrupted(metadata):
         return f"Interrupted ({format_setpoint_progress_percent(metadata)})"
     if state == "Failed":
-        return f"{state} ({format_interrupted_progress_percent(metadata)})"
+        return f"{state} ({format_setpoint_progress_percent(metadata)})"
     return state
 
 
@@ -183,7 +180,9 @@ def progress_percent_value(metadata):
 
 
 def setpoint_progress_percent_value(metadata):
-    """Return the percentage of known setpoints that have been measured."""
+    """Live progress needs a plan. An interruption can report final coverage."""
+    if metadata.get("setpoint_count_source") == "observed" and not run_was_interrupted(metadata):
+        return _planned_result_progress_percent(metadata)
     percent = _progress_percent_value(
         metadata,
         metadata.get("read_setpoint_count"),
@@ -216,12 +215,6 @@ def format_setpoint_progress_percent(metadata):
     return f"{percent:.1f}%"
 
 
-def interrupted_progress_percent_value(metadata):
-    if metadata.get("setpoint_count_source") != "observed":
-        return setpoint_progress_percent_value(metadata)
-    return _planned_result_progress_percent(metadata)
-
-
 def _progress_percent_value(metadata, count, expected, maximum=None):
     if not expected or count is None:
         return None
@@ -234,19 +227,8 @@ def _progress_percent_value(metadata, count, expected, maximum=None):
         return None
 
 
-def format_interrupted_progress_percent(metadata):
-    percent = interrupted_progress_percent_value(metadata)
-    if percent is None:
-        return "unknown"
-    return f"{percent:.1f}%"
-
-
 def complete_cell_sort_value(metadata):
-    if run_was_interrupted(metadata):
-        return setpoint_progress_percent_value(metadata)
-    if run_failed(metadata):
-        return interrupted_progress_percent_value(metadata)
-    if run_is_complete(metadata):
+    if run_is_complete(metadata) and not (run_was_interrupted(metadata) or run_failed(metadata)):
         return 100
     return setpoint_progress_percent_value(metadata)
 

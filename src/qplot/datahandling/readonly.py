@@ -24,8 +24,11 @@ from qplot.datahandling.file_identity import (
     QPLOT_GENERATION_PROVENANCE_TABLE,
     QPLOT_GENERATION_PROVENANCE_TOKEN_BYTES,
     DatabaseFileIdentity,
+    DatabaseInstance,
     database_file_identity,
     database_has_qplot_generation_marker,
+    database_instance,
+    database_instances_differ,
     database_publication_guard_path,
     generation_provenance_trigger,
     open_file_identity,
@@ -37,22 +40,18 @@ def connect(
         name,
         debug=False,
         version=-1,
-        read_only=False,
+        read_only=None,
         *,
+        immutable=False,
         cancelled_callback=None,
         deadline=None,
         ):
-    """Open QCoDeS connections while keeping viewer reads under qPlot control."""
-    from qcodes.dataset.sqlite.database import connect as qcodes_connect
-
-    if not read_only:
-        return qcodes_connect(
-            name,
-            debug=debug,
-            version=version,
-            read_only=False,
-        )
-    return _qcodes_read_only_atomic_connection(
+    """Accept source paths only via the protected snapshot reader."""
+    if read_only is not True:
+        raise ValueError("A viewer connection must be explicitly read-only.")
+    if immutable:
+        raise ValueError("Only qPlot's private snapshots can use immutable access.")
+    return qcodes_read_only_connection(
         name,
         debug=debug,
         cancelled_callback=cancelled_callback,
@@ -115,9 +114,19 @@ _WAL_FORMAT_VERSION = 3_007_000
 _SQLITE_PENDING_BYTE = 0x40000000
 _SQLITE_SHARED_FIRST = _SQLITE_PENDING_BYTE + 2
 _SQLITE_SHARED_SIZE = 510
+
+
+@dataclass(frozen=True, slots=True)
+class _Replacement:
+    """A known replacement can use only its own proven WAL, if any."""
+
+    verified_wal: DatabaseFileIdentity | None = None
+
+
+_UNPROVEN_REPLACEMENT = _Replacement()
 _DATABASE_INSTANCE_REGISTRY: dict[
     Path,
-    tuple[DatabaseFileIdentity | None, bool],
+    tuple[DatabaseFileIdentity | None, _Replacement | None],
 ] = {}
 _DATABASE_INSTANCE_REGISTRY_LOCK = threading.Lock()
 
@@ -217,6 +226,7 @@ def _sqlite_error_is_busy(error):
 def _qcodes_read_only_atomic_connection(
         name,
         *,
+        immutable,
         debug=False,
         cancelled_callback=None,
         deadline=None,
@@ -230,7 +240,7 @@ def _qcodes_read_only_atomic_connection(
     busy_deadline = time.monotonic() + QCODE_SQLITE_OPEN_TIMEOUT_SECONDS
     try:
         connection = sqlite3.connect(
-            f"file:{name!s}?mode=ro",
+            sqlite_read_only_uri(name, immutable=immutable),
             detect_types=sqlite3.PARSE_DECLTYPES,
             check_same_thread=True,
             timeout=_sqlite_timeout_before_deadline(
@@ -761,7 +771,7 @@ def set_qcodes_database_location(database_path):
     qcodes.config.core.db_location = str(database_path)
 
 
-def quarantine_wal_for_replaced_database(database_path):
+def quarantine_wal_for_replaced_database(database_path, *, previous: DatabaseInstance | None = None):
     """Keep an unpaired WAL out of a newly replaced database view.
 
     Atomic replacement changes the main database file but can leave an old
@@ -781,21 +791,34 @@ def quarantine_wal_for_replaced_database(database_path):
     treated conservatively as ambiguous unless embedded lineage proves it.
     """
 
+    # A sidecar change invalidates the read, but does not prove the main
+    # file was replaced. Do not suppress future WALs after a clean close.
+    # Never clear a quarantine that an earlier main replacement established.
+    if (previous is not None and previous.identity is not None
+            and not database_instances_differ(previous, database_instance(database_path))):
+        return False
     source_path = _resolved_database_path(database_path)
     database_identity = database_file_identity(source_path)
     with _DATABASE_INSTANCE_REGISTRY_LOCK:
-        _DATABASE_INSTANCE_REGISTRY[source_path] = (database_identity, True)
+        _DATABASE_INSTANCE_REGISTRY[source_path] = (database_identity, _UNPROVEN_REPLACEMENT)
     return database_identity is not None
 
 
-def _release_wal_quarantine(database_path, expected_database_identity):
-    """Trust a WAL whose embedded lineage proves it belongs to this main."""
+def _release_wal_quarantine(database_path, expected_database_identity, wal_identity):
+    """Trust only the specific WAL whose lineage passed the snapshot proof."""
     source_path = _resolved_database_path(database_path)
+    wal = _wal_path(source_path)
     with _DATABASE_INSTANCE_REGISTRY_LOCK:
-        database_identity = database_file_identity(source_path)
-        if database_identity != expected_database_identity:
+        if (database_file_identity(source_path) != expected_database_identity
+                or wal_identity is None or path_bound_file_identity(wal) != wal_identity):
             return False
-        _DATABASE_INSTANCE_REGISTRY[source_path] = (database_identity, False)
+        observed, prior = _DATABASE_INSTANCE_REGISTRY.get(source_path, (None, None))
+        if observed != expected_database_identity:
+            return False
+        if prior is not None:
+            _DATABASE_INSTANCE_REGISTRY[source_path] = (
+                expected_database_identity, _Replacement(wal_identity),
+            )
     return True
 
 
@@ -809,20 +832,73 @@ def _observe_database_instance(database_path):
     """
 
     source_path = _resolved_database_path(database_path)
-    database_identity = database_file_identity(source_path)
+    return _record_main_identity(source_path, database_file_identity(source_path))
+
+
+def _record_main_identity(
+    source_path: Path, database_identity: DatabaseFileIdentity | None,
+) -> tuple[DatabaseFileIdentity | None, bool]:
+    """Share replacement evidence without reopening files under SQLite locks."""
     with _DATABASE_INSTANCE_REGISTRY_LOCK:
-        prior = _DATABASE_INSTANCE_REGISTRY.get(source_path)
-        if prior is None:
-            quarantined = False
-        else:
-            prior_identity, quarantined = prior
-            if prior_identity is not None and prior_identity != database_identity:
-                quarantined = True
-        _DATABASE_INSTANCE_REGISTRY[source_path] = (
-            database_identity,
-            quarantined,
+        previous, replacement = _DATABASE_INSTANCE_REGISTRY.get(source_path, (None, None))
+        if previous is not None and previous != database_identity:
+            replacement = _UNPROVEN_REPLACEMENT
+        elif (replacement is not None and replacement.verified_wal is not None
+              and path_bound_file_identity(_wal_path(source_path)) != replacement.verified_wal):
+            replacement = _UNPROVEN_REPLACEMENT
+        _DATABASE_INSTANCE_REGISTRY[source_path] = database_identity, replacement
+    return database_identity, replacement == _UNPROVEN_REPLACEMENT
+
+
+def remember_database_instance(instance: DatabaseInstance) -> None:
+    """Retain an approval or captured identity even if admission fails early.
+
+    Use the supplied observation, without opening another main file descriptor
+    or mistaking a later stat for what the reader saw during preflight.
+    """
+    if instance.identity is not None:
+        _record_main_identity(Path(instance.resolved_path), instance.identity)
+
+
+def snapshot_may_be_incomplete(instance: DatabaseInstance) -> bool:
+    """Use only already recorded observations for GUI reporting and timers."""
+    with _DATABASE_INSTANCE_REGISTRY_LOCK:
+        history = _DATABASE_INSTANCE_REGISTRY.get(Path(instance.resolved_path))
+    return history is not None and (history[0] != instance.identity or history[1] == _UNPROVEN_REPLACEMENT)
+
+
+def _require_single_database_name(path: Path) -> None:
+    # A WAL and rollback journal belong to a *name*. A second hard link
+    # could look idle even though another name has committed data or a hot
+    # journal. There is no safe way to guess which name the writer uses.
+    try:
+        links = path.stat().st_nlink
+    except FileNotFoundError:
+        # Existing identity checks distinguish disappearance from replacement.
+        return
+    if links > 1:
+        raise UnverifiableDatabaseWalError(
+            "This database has multiple hard links. qPlot cannot locate its WAL "
+            "or rollback journal reliably. Open a standalone database copy."
         )
-    return database_identity, quarantined
+
+
+def require_complete_database(instance: DatabaseInstance) -> None:
+    """Require proven WAL eligibility before live reads or a standalone copy.
+
+    Use the captured identity. Its observer must still bind the actual handles
+    or compare the approved source before publishing. Even an absent WAL cannot
+    clear a known replacement. A writer may recreate the old WAL later.
+    """
+    path = Path(instance.resolved_path)
+    _require_single_database_name(path)
+    _, quarantined = _record_main_identity(path, instance.identity)
+    if quarantined:
+        raise UnverifiableDatabaseWalError(
+            "qPlot detected a replaced database and cannot verify its WAL. "
+            "The main file alone may be incomplete. Live reading and database "
+            "copying are unavailable. Open a verified standalone database copy."
+        )
 
 
 def _require_expected_database_instance(database_path, expected_database_identity):
@@ -944,6 +1020,7 @@ def qcodes_read_only_connection(
         cancelled_callback=None,
         deadline=None,
         plot_snapshot: PlotReadSnapshot | None = None,
+        debug: bool | None = None,
         ):
     """Open an AtomicConnection-compatible private database snapshot.
 
@@ -984,10 +1061,10 @@ def qcodes_read_only_connection(
                     _cleanup_failed_connection_open(None, snapshot)
                 continue
             _require_publication_complete(source_path)
-            conn = connect(
-                _qcodes_uri_path(target_path, immutable=immutable),
-                get_DB_debug(),
-                read_only=True,
+            conn = _qcodes_read_only_atomic_connection(
+                target_path,
+                debug=get_DB_debug() if debug is None else debug,
+                immutable=immutable,
                 cancelled_callback=cancelled_callback,
                 deadline=deadline,
                 )
@@ -1494,19 +1571,6 @@ def probe_read_only_database(
     )
 
 
-def _qcodes_uri_path(database_path, *, immutable):
-    """Build the URI path expected by QCoDeS' URI-constructing helper.
-
-    QCoDeS adds ``file:`` and a final ``?mode=ro`` itself. For immutable
-    access, the dummy final parameter absorbs that second question mark while
-    retaining the earlier, valid ``mode=ro`` and ``immutable=1`` options.
-    """
-    path = _sqlite_uri_path(database_path)
-    if immutable:
-        return f"{path}?mode=ro&immutable=1&qplot="
-    return path
-
-
 def _wal_path(database_path):
     return Path(f"{database_path}{sqlite_format.WAL_SUFFIX}")
 
@@ -1515,7 +1579,9 @@ def _journal_path(database_path):
     return Path(f"{database_path}{sqlite_format.JOURNAL_SUFFIX}")
 
 
-def replacement_wal_is_quarantined(database_path):
+def replacement_wal_is_quarantined(
+    database_path, *, expected_database_identity: DatabaseFileIdentity | None = None,
+):
     """Return whether an unpaired WAL must be omitted from this read.
 
     Replacement history is path-local and intentionally carries forward to a
@@ -1523,6 +1589,9 @@ def replacement_wal_is_quarantined(database_path):
     cannot prove it belongs to the current main file.
     """
 
+    if expected_database_identity is not None:
+        # A probe subprocess cannot report its replacement registry back.
+        _record_main_identity(_resolved_database_path(database_path), expected_database_identity)
     _database_identity, quarantined = _observe_database_instance(database_path)
     return bool(quarantined)
 
@@ -1732,6 +1801,7 @@ def _source_signature(
         deadline=None,
         ):
     _raise_if_read_interrupted(cancelled_callback, deadline)
+    _require_single_database_name(database_path)
     (
         database_signature,
         database_identity,
@@ -1805,11 +1875,9 @@ def _source_read_policy(
     """Apply the shared fail-closed sidecar policy to one observation."""
     journal = signature.journal
     wal_present = signature.wal is not None
-    quarantined = (
-        replacement_wal_is_quarantined(database_path)
-        if wal_present or journal is not None
-        else False
-    )
+    # The snapshot signature uses native handle identities. On Windows these
+    # may differ from the UI identity used in the replacement registry.
+    quarantined = replacement_wal_is_quarantined(database_path)
     ignore_wal = wal_present and (
         signature.empty_wal
         or (
@@ -2640,6 +2708,7 @@ def _prepare_read_target(
                 if not _release_wal_quarantine(
                         database_path,
                         prepared_database_identity,
+                        before.wal_identity,
                         ):
                     raise DatabaseInstanceChangedError(
                         "The database was replaced while qPlot was validating "

@@ -661,6 +661,56 @@ def test_noncooperative_job_is_forced_down_and_next_explicit_job_is_fresh(
     _assert_helper_stopped(supervisor, second_pid)
 
 
+def test_mode_probe_observes_both_directions_on_the_same_reader(tmp_path):
+    path = tmp_path / "mode.db"
+    with apsw.Connection(str(path)) as writer:
+        writer.execute("CREATE TABLE probe(value)")
+    writer.close()
+    with TrustedLiveReaderSupervisor.open(path) as supervisor:
+        incarnation = supervisor.incarnation
+        assert supervisor.monitoring_mode == "rollback"
+        writer = apsw.Connection(str(path))
+        try:
+            for expected, setting in (("wal", "WAL"), ("rollback", "DELETE")):
+                assert writer.execute(f"PRAGMA journal_mode={setting}").fetchone() == (setting.lower(),)
+                before = _protected_artifact_contents(path)
+                job = supervisor.submit_journal_mode()
+                assert supervisor.wait(job, timeout=5) == expected
+                assert supervisor.monitoring_mode == expected
+                assert supervisor.source_identity.journal_mode == expected
+                assert supervisor.incarnation == incarnation
+                assert _protected_artifact_contents(path) == before
+        finally:
+            writer.close()
+        assert supervisor.query("SELECT count(*) FROM probe").rows == ((0,),)
+    assert supervisor.monitoring_mode is None
+
+
+def test_failed_restart_does_not_reuse_previous_monitoring_mode(tmp_path, monkeypatch):
+    path = tmp_path / "restart.db"
+    writer = apsw.Connection(str(path))
+    try:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("CREATE TABLE probe(value)")
+    finally:
+        writer.close()
+    with TrustedLiveReaderSupervisor.open(path) as supervisor:
+        accepted = supervisor.database_instance
+        assert supervisor.monitoring_mode == "wal"
+        with monkeypatch.context() as patch:
+            def reject_startup(payload):
+                raise TrustedLiveProtocolValidationError("Rejected test handshake")
+
+            patch.setattr(supervisor_module, "validate_startup_success", reject_startup)
+            with pytest.raises(TrustedLiveProtocolValidationError):
+                supervisor.restart()
+        assert supervisor.monitoring_mode is None
+        assert supervisor.database_instance == accepted
+        assert not supervisor.helper_alive
+        supervisor.restart()
+        assert supervisor.monitoring_mode == "wal"
+
+
 def test_crashed_helper_is_not_replayed_and_next_job_uses_fresh_incarnation(
     wal_writer: _ApswWalWriter,
 ) -> None:
@@ -677,8 +727,10 @@ def test_crashed_helper_is_not_replayed_and_next_job_uses_fresh_incarnation(
             supervisor.wait(failed_job, timeout=10.0)
         _assert_helper_stopped(supervisor, first_pid)
 
+        assert supervisor.monitoring_mode is None
         replacement_job = supervisor.submit_query("SELECT 3", timeout=5.0)
         assert supervisor.wait(replacement_job, timeout=10.0).rows == ((3,),)
+        assert supervisor.monitoring_mode == "wal"
         assert supervisor.helper_pid is not None
         assert supervisor.helper_pid != first_pid
         assert supervisor.incarnation != first_incarnation
@@ -942,6 +994,7 @@ def test_job_success_decoder_rejects_noncanonical_or_oversized_scalars(
 ) -> None:
     payload = {
         "status": "ok",
+        "journal_mode": "wal",
         "results": [{"columns": ["value"], "rows": [[scalar]]}],
     }
 

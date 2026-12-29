@@ -66,6 +66,7 @@ from qplot.datahandling.readSQL import (
     iter_run_shape_batches_via_sql,
     iter_run_storage_batches_via_sql,
 )
+from qplot.datahandling.run_metadata import run_guid_changed
 from qplot.datahandling.trusted_live import (
     TrustedLiveReaderUnavailableError,
     TrustedLiveSourceIOError,
@@ -123,12 +124,18 @@ def _bounded_runs_publication(runs):
     }
 
 
+class RunIdentityChangedError(RuntimeError):
+    """The accepted run cursor no longer identifies the same acquisition."""
+
+
 def _bounded_worker_error(error):
     """Detach tracebacks/contexts and cap every object queued into Qt."""
 
     if error is None:
         return None
     message = bounded_presentation_error(error)
+    if isinstance(error, RunIdentityChangedError):
+        return RunIdentityChangedError(message)
     if isinstance(error, DatabaseInstanceChangedError):
         return DatabaseInstanceChangedError(message)
     if isinstance(error, UnverifiableDatabaseWalError):
@@ -232,7 +239,9 @@ def database_access_error(
     # with a retained WAL sidecar.
     if expected_database_identity is None:
         expected_database_identity = database_file_identity(database_path)
-    ignore_unpaired_wal = replacement_wal_is_quarantined(database_path)
+    ignore_unpaired_wal = replacement_wal_is_quarantined(
+        database_path, expected_database_identity=expected_database_identity,
+    )
     timeout = float(timeout)
     if deadline is not None:
         timeout = min(timeout, max(0.0, float(deadline) - monotonic()))
@@ -414,7 +423,7 @@ class _InterruptibleSqlWorker:
             self.database_instance = next_instance
             return
 
-        quarantine_wal_for_replaced_database(accepted_instance.logical_path)
+        quarantine_wal_for_replaced_database(accepted_instance.logical_path, previous=accepted_instance)
         raise DatabaseInstanceChangedError(
             "The database or one of its SQLite sidecars was replaced while "
             "qPlot was loading background metadata."
@@ -504,6 +513,7 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
             deadline: float | None = None,
             trusted_service: TrustedLiveReadService | None = None,
             require_publication_ack: bool = False,
+            last_run_guid: str | None = None,
             derived_coordinator_owned: bool = False,
             ) -> None:
         super().__init__()
@@ -515,6 +525,7 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
             deadline,
             )
         self.last_run_id = int(last_run_id or 0)
+        self.last_run_guid = last_run_guid if self.last_run_id else None
         self.watched_runs = list(watched_runs or [])
         self._cancelled = threading.Event()
         self._init_sql_interrupt()
@@ -563,17 +574,18 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
 
             self._require_current_database_instance()
             if self.trusted_service is not None:
-                new_runs, statuses = self._run_trusted_refresh()
+                statuses = self._run_trusted_refresh()
                 self._require_current_database_instance()
                 self._emit_finished({}, statuses, None)
                 trusted_refresh_succeeded = not self._cancelled.is_set()
                 return
-            new_runs = find_new_runs(
-                self.last_run_id,
+            found = find_new_runs(
+                self._page_start(self.last_run_id),
                 database_path=self._read_database_path,
                 connection_callback=self._set_sql_connection,
                 **self._read_control_kwargs(),
                 ) or {}
+            new_runs = self._new_rows(found, first=True)
             for guid in self.watched_runs:
                 if self._cancelled.is_set():
                     return
@@ -597,6 +609,9 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
                 return
             self._emit_finished({}, {}, err)
             return
+        except RunIdentityChangedError as err:
+            self._emit_finished({}, {}, err)
+            return
         except Exception as err:
             if self._cancelled.is_set():
                 return
@@ -613,7 +628,24 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
         self._emit_finished(new_runs, statuses, None)
 
 
-    def _run_trusted_refresh(self) -> tuple[RunMetadata, RunStatuses]:
+    def _page_start(self, cursor: int) -> int:
+        # Include the accepted tail in the first page. QCoDeS may reuse
+        # its number between polls, even when the maximum ID has grown.
+        return cursor - 1 if cursor and self.last_run_guid else cursor
+
+    def _new_rows(self, rows: RunMetadata, *, first: bool) -> RunMetadata:
+        if first and self.last_run_guid:
+            tail = rows.pop(self.last_run_id, {})
+            self._check_guid(self.last_run_id, self.last_run_guid, tail)
+        return rows
+
+    @staticmethod
+    def _check_guid(run_id: int, guid: str, observed: dict[str, Any]) -> None:
+        if run_guid_changed(guid, observed.get("guid")):
+            raise RunIdentityChangedError(f"Run {run_id} was removed or replaced.")
+
+    def _run_trusted_refresh(self) -> RunStatuses:
+        """Publish bounded pages separately. Only statuses reach the final signal."""
         assert self.trusted_service is not None
         header = self._wait_trusted_request(
             self.trusted_service.submit_refresh(
@@ -621,9 +653,9 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
                 deadline=self.deadline,
             )
         )
-        new_runs = {}
         if header.data_version_changed:
-            cursor = header.prior_run_id_watermark
+            start = self._page_start(header.prior_run_id_watermark)
+            cursor = start
             while True:
                 if self._cancelled.is_set():
                     raise InterruptedError("Database refresh cancelled.")
@@ -635,17 +667,16 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
                         deadline=self.deadline,
                     )
                 )
-                page_runs = run_records_as_dict(page.runs)
-                new_runs.update(page_runs)
-                if page_runs:
-                    self._emit_new_runs_ready(page_runs)
+                additions = self._new_rows(run_records_as_dict(page.runs), first=cursor == start)
+                if additions:
+                    self._emit_new_runs_ready(additions)
                 if page.complete:
                     break
                 cursor = page.next_run_id
 
         statuses: RunStatuses = {}
         if not header.data_version_changed:
-            return new_runs, statuses
+            return statuses
         for watched in self.watched_runs:
             if self._cancelled.is_set():
                 raise InterruptedError("Database refresh cancelled.")
@@ -678,6 +709,7 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
                 )
             )
             status = cheap.as_dict()
+            self._check_guid(run_id, str(guid), status)
             if not self._derived_coordinator_owned:
                 if category == "selected":
                     expensive_priority = TrustedReadPriority.SELECTED_EXPENSIVE
@@ -693,9 +725,10 @@ class DatabaseRefreshWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
                     )
                 )
                 status.update(expensive.as_dict())
+                self._check_guid(run_id, str(guid), status)
             statuses[str(guid)] = status
         self.unchanged_bootstrap_source = header.unchanged_bootstrap_source
-        return new_runs, statuses
+        return statuses
 
 
     def _emit_new_runs_ready(self, new_runs: RunMetadata) -> None:

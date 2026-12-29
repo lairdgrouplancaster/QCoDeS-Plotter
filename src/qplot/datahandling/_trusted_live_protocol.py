@@ -38,7 +38,7 @@ from qplot.datahandling.trusted_live import (
     preflight_trusted_query_results,
 )
 
-PROTOCOL_VERSION: Final = 2
+PROTOCOL_VERSION: Final = 3
 MAX_REQUEST_BYTES: Final = 1 * 1024 * 1024
 MAX_CONTROL_BYTES: Final = 4 * 1024
 MAX_REPLY_BYTES: Final = TRUSTED_LIVE_MAX_REPLY_BYTES
@@ -84,7 +84,7 @@ _WIRE_CONTAINER_BUDGET_BYTES = 32
 _WIRE_FIELD_BUDGET_BYTES = 16
 _LOWERCASE_HEX_DIGITS = frozenset("0123456789abcdef")
 _REQUEST_OPERATIONS = frozenset(
-    {"startup", "query", "query_batch", "data_version", "shutdown"}
+    {"startup", "query", "query_batch", "data_version", "journal_mode", "shutdown"}
 )
 _REPLY_OPERATIONS = _REQUEST_OPERATIONS | {"startup", "protocol"}
 _CONTROL_OPERATIONS = frozenset({"cancel"})
@@ -93,6 +93,7 @@ _ERROR_CODES = frozenset(
         "reader_unavailable",
         "unsupported_source",
         "source_changed",
+        "source_uncertain",
         "source_io",
         "sql_rejected",
         "query_failed",
@@ -1094,7 +1095,7 @@ def encode_job_request(
             "queries": encode_queries(queries or ()),
             "timeout_ms": timeout_ms,
         }
-    elif operation == "data_version" and queries is None:
+    elif operation in {"data_version", "journal_mode"} and queries is None:
         payload = {"timeout_ms": timeout_ms}
     else:
         raise TrustedLiveProtocolValidationError(
@@ -1124,10 +1125,10 @@ def decode_job_request(
                 "A query request must contain exactly one statement."
             )
         return queries, validate_timeout_ms(payload["timeout_ms"])
-    if envelope.operation == "data_version":
+    if envelope.operation in {"data_version", "journal_mode"}:
         if set(payload) != {"timeout_ms"}:
             raise TrustedLiveProtocolValidationError(
-                "The data-version request has invalid fields."
+                "The scalar request has invalid fields."
             )
         return None, validate_timeout_ms(payload["timeout_ms"])
     raise TrustedLiveProtocolValidationError("The envelope is not a database job.")
@@ -1514,13 +1515,16 @@ def decode_startup_request(
     )
 
 
+def _validate_journal_mode(mode: object) -> str:
+    if not isinstance(mode, str) or mode not in {"wal", "rollback"}:
+        raise TrustedLiveProtocolValidationError("The source journal mode is unsupported.")
+    return mode
+
+
 def encode_source_identity(source: TrustedLiveSourceIdentity) -> dict[str, JsonValue]:
     if not isinstance(source, TrustedLiveSourceIdentity):
         raise TrustedLiveProtocolValidationError("The source identity is invalid.")
-    if source.journal_mode not in {"wal", "rollback"}:
-        raise TrustedLiveProtocolValidationError(
-            "The source journal mode is unsupported."
-        )
+    _validate_journal_mode(source.journal_mode)
     budget = _new_role_budget(MAX_REPLY_BYTES)
     _preflight_database_instance(source.database_instance, budget)
     _preflight_identity(source.journal_identity, budget, "Journal identity")
@@ -1547,7 +1551,7 @@ def decode_source_identity(encoded: object) -> TrustedLiveSourceIdentity:
             "The trusted source identity has invalid fields."
         )
     instance = decode_database_instance(encoded["database_instance"])
-    if instance is None or encoded["journal_mode"] not in {"wal", "rollback"}:
+    if instance is None:
         raise TrustedLiveProtocolValidationError(
             "The trusted source identity is incomplete."
         )
@@ -1556,7 +1560,7 @@ def decode_source_identity(encoded: object) -> TrustedLiveSourceIdentity:
         wal_identity=_decode_identity(encoded["wal_identity"]),
         shm_identity=_decode_identity(encoded["shm_identity"]),
         journal_identity=_decode_identity(encoded["journal_identity"]),
-        journal_mode=encoded["journal_mode"],
+        journal_mode=_validate_journal_mode(encoded["journal_mode"]),
     )
 
 
@@ -1808,9 +1812,12 @@ def validate_shutdown_success(payload: Mapping[str, Any]) -> None:
 def validate_job_success(
     operation: str,
     payload: Mapping[str, Any],
-) -> TrustedQueryResult | tuple[TrustedQueryResult, ...] | int:
+) -> TrustedQueryResult | tuple[TrustedQueryResult, ...] | int | str:
+    mode = _validate_journal_mode(payload.get("journal_mode"))
+    if operation == "journal_mode" and set(payload) == {"status", "journal_mode"}:
+        return mode
     if operation in {"query", "query_batch"}:
-        if set(payload) != {"status", "results"}:
+        if set(payload) != {"status", "results", "journal_mode"}:
             raise TrustedLiveProtocolValidationError(
                 "A query success reply has invalid fields."
             )
@@ -1823,7 +1830,7 @@ def validate_job_success(
             return results[0]
         return results
     if operation == "data_version":
-        if set(payload) != {"status", "value"}:
+        if set(payload) != {"status", "value", "journal_mode"}:
             raise TrustedLiveProtocolValidationError(
                 "A data-version success reply has invalid fields."
             )

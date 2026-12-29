@@ -28,7 +28,11 @@ from .file_identity import (
     database_instances_differ,
     logical_database_path,
 )
-from .readonly import DatabaseInstanceChangedError, load_by_guid_read_only
+from .readonly import (
+    DatabaseInstanceChangedError,
+    load_by_guid_read_only,
+    quarantine_wal_for_replaced_database,
+)
 from .trusted_live_service import wait_for_trusted_read
 
 _ROW_PAGE_SIZE = 128
@@ -293,18 +297,22 @@ def export_raw_csv(
     check_cancelled()
     accepted = database_instance(database_path)
     if expected_database_identity is not None and accepted.identity != expected_database_identity:
+        quarantine_wal_for_replaced_database(database_path)
         raise DatabaseInstanceChangedError("The export source database was replaced.")
 
     def require_current_source():
         check_cancelled()
         if database_instances_differ(accepted, database_instance(database_path)):
+            quarantine_wal_for_replaced_database(database_path)
             raise DatabaseInstanceChangedError("The export source database was replaced.")
 
     with ExitStack() as stack:
         progress("Reading run description", 0, None)
         if service is not None:
-            if (service.database_instance.logical_path != logical_database_path(database_path)
-                    or database_instances_differ(service.database_instance, accepted)):
+            reader_instance = service.database_instance
+            if database_instances_differ(reader_instance, accepted):
+                if reader_instance.logical_path == logical_database_path(database_path):
+                    quarantine_wal_for_replaced_database(database_path)
                 raise DatabaseInstanceChangedError("The export reader belongs to another database instance.")
             dataset = _wait_request(service.submit_plot_dataset(guid), check_cancelled, progress)
             parameters = _selected_parameters(dataset, parameter_names, measurement_index)

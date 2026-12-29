@@ -19,6 +19,7 @@ from qplot.datahandling.complex_data import (
 )
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
+    decode_numeric_scalar,
     numeric_isfinite,
 )
 from qplot.datahandling.parameter_data import flatten_record_columns
@@ -106,7 +107,8 @@ class VolumeLoader(loader):
             for row in rows:
                 self._check_cancelled()
                 if not any(row[2::2]):
-                    scalars.append(tuple(np.nan if value is None else value for value in row[1::2]))
+                    scalars.append(tuple(np.nan if value is None else decode_numeric_scalar(value)
+                                         for value in row[1::2]))
                     continue
                 if scalars:
                     yield _scalar_columns(scalars)
@@ -120,7 +122,7 @@ class VolumeLoader(loader):
                             value = NumericArrayReader(blob)
                             if value.dtype.kind == "c" and name != self.param.name:
                                 raise ValueError(f"Complex parameter '{name}' cannot be displayed in a 3D slice.")
-                        values.append(np.nan if value is None else value)
+                        values.append(np.nan if value is None else decode_numeric_scalar(value))
                     array_sizes = {name: value.size for name, value in zip(names, values, strict=True)
                                    if isinstance(value, NumericArrayReader)}
                     first = next((array_sizes[name] for name in (self.param.name, *self.param.depends_on_)

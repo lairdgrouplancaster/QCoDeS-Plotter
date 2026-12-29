@@ -234,8 +234,12 @@ class PlotActionsMixin(_PlotActionsBase):
                     and (selection_generation is None or selected.target_generation == selection_generation)
                     and self.plot_source_current(key))
 
+        def superseded() -> None:
+            if selection_generation is not None and selected.target_generation != selection_generation:
+                self.show_status("Plot opening cancelled because the run selection changed.", 5000)
+
         launches.submit(
-            service, key, current=current,
+            service, key, current=current, superseded=superseded,
             paused=lambda: not self.run_action_allowed(key.database_path, notify=False),
             resume=resume,
             failed=lambda error: self.show_error(

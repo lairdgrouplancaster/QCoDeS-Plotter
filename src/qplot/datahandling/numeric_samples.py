@@ -6,6 +6,13 @@ from fractions import Fraction
 import numpy as np
 
 
+def decode_numeric_scalar(value):
+    """Decode QCoDeS' SQLite NaN sentinel without casting exact integer cells."""
+    if isinstance(value, str) and value == "nan":
+        return np.nan
+    return value
+
+
 def integer_preserving_dtype(dtypes):
     """Use object cells when common-dtype promotion would convert integers.
 

@@ -1,15 +1,17 @@
 """Real exclusive-lock errors delivered through Qt to the public main window."""
 
+import multiprocessing.connection
 import sqlite3
 import sys
 import threading
 import time
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PyQt6 import QtTest, QtWidgets
+from PyQt6 import QtCore, QtTest, QtWidgets
 from qcodes.dataset import (
     Measurement,
     initialise_or_create_database_at,
@@ -19,7 +21,7 @@ from qcodes.dataset.sqlite.database import connect
 
 from qplot import diagnostics
 from qplot.datahandling import database as database_module
-from qplot.datahandling.file_identity import logical_database_path
+from qplot.datahandling.file_identity import database_instance, logical_database_path
 from qplot.datahandling.trusted_live import (
     TrustedLiveBusyTimeoutError,
     TrustedLiveSourceIOError,
@@ -41,7 +43,11 @@ from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows._export_tasks import start_export_task
 from tests._window_lifecycle import close_main_window
-from tests.support.windows.plot_integration import force_snapshot_fallback
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    force_snapshot_fallback,
+    trusted_database_artifact_state,
+)
 
 pytestmark = pytest.mark.timeout(90)
 
@@ -67,7 +73,7 @@ def _artifacts(path):
     return state
 
 
-def _create_database(path, name):
+def _create_database(path, name, *, wal=False):
     generate_database(
         [
             RunSpecification(
@@ -89,7 +95,8 @@ def _create_database(path, name):
     )
     # Only the test-owned writer changes journal mode, before any qPlot read.
     with sqlite3.connect(path) as writer:
-        assert writer.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        mode = "wal" if wal else "delete"
+        assert writer.execute(f"PRAGMA journal_mode={mode}").fetchone() == (mode,)
     writer.close()
 
 
@@ -180,14 +187,14 @@ def test_failed_trusted_session_pauses_ticks_until_reload(
 ):
     window, errors, uncaught = error_window
     path = tmp_path / "reader.db"
-    _create_database(path, "signal")
+    _create_database(path, "signal", wal=True)
     assert window.load_file(str(path))
     _wait_published_metadata(window)
     reader = window.committed_reader
     assert reader.accepted
     window.spinBox.setValue(90)
     assert window.monitor.isActive()
-    before = _artifacts(path)
+    before = trusted_database_artifact_state(path)
     dismiss = ErrorDialog.exec
 
     def nested_ticks(dialog):
@@ -276,7 +283,7 @@ def test_failed_trusted_session_pauses_ticks_until_reload(
     window.monitor.timeout.emit()
     _wait_idle(window)
     assert len(errors) == 2 and not uncaught
-    assert _artifacts(path) == before
+    assert_database_artifacts_unchanged_except_trusted_shm(path, before)
     window.shutdown_automatic_refresh()
     window.monitor.timeout.emit()
     assert not window.monitor.isActive() and submitted == [window.committed_reader]
@@ -814,3 +821,311 @@ def test_refresh_startup_failure_preserves_reader_and_allows_retry(
     assert window._trusted_read_service is service
     assert window.RunList.all_run_metadata() == runs
     assert _artifacts(path) == before
+
+
+def test_quiescent_reader_requires_manual_refresh(tmp_path, error_window, monkeypatch):
+    window, errors, _ = error_window
+    path = tmp_path / "quiescent.db"
+    _create_database(path, "signal")
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    assert window.committed_reader.accepted
+    window.spinBox.setValue(90)
+    assert not window.monitor.isActive()
+    assert "WAL" in window.refreshStateLabel.toolTip()
+    window.refreshMain()
+    _wait_idle(window)
+    assert not errors
+    submitted = []
+    monkeypatch.setattr(window.databaseRefreshThreadPool, "start", submitted.append)
+    window.refreshMain()
+    worker, = submitted
+    error = RuntimeError("synthetic manual refresh failure")
+    worker.signals.finished.emit(worker.generation, str(path), {}, {}, error)
+    assert len(errors) == 1 and str(error) in errors[0][2]
+
+
+@pytest.mark.timing
+def test_monitor_decision_does_not_wait_for_helper_send(tmp_path, error_window, monkeypatch):
+    window, errors, _ = error_window
+    path = tmp_path / "blocked-sender.db"
+    _create_database(path, "signal", wal=True)
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    service = window.committed_reader
+    assert refresh_ui.refresh_reader(window) == (service, None)
+    connection = (multiprocessing.connection.PipeConnection if sys.platform == "win32"
+                  else multiprocessing.connection.Connection)
+    original = connection.send_bytes
+    entered = threading.Event()
+    release = threading.Event()
+
+    def gated(self, *args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(0.8)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(connection, "send_bytes", gated)
+    job = service.submit_refresh(1)
+    assert entered.wait(3)
+    watchdog = threading.Timer(0.4, release.set)
+    watchdog.start()
+    try:
+        heartbeats = []
+        QtCore.QTimer.singleShot(0, lambda: heartbeats.append("alive"))
+        assert refresh_ui.refresh_reader(window) == (service, None)
+        QtWidgets.QApplication.processEvents()
+        assert heartbeats == ["alive"]
+        assert not release.is_set()
+    finally:
+        release.set()
+        watchdog.cancel()
+        watchdog.join()
+        job.wait(10)
+    assert not errors
+
+
+def test_rollback_writer_stays_manual_and_ambiguous_spill_explains_reopen(
+    tmp_path, error_window, monkeypatch,
+):
+    window, errors, _ = error_window
+    path = tmp_path / "rollback-spill.db"
+    _create_database(path, "first")
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE padding(value BLOB)")
+        writer.execute("INSERT INTO padding VALUES (zeroblob(131072))")
+        writer.commit()
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    service = window.committed_reader
+    original = service.submit_journal_mode
+    probes = []
+
+    def observe():
+        request = original()
+        probes.append(request)
+        return request
+
+    monkeypatch.setattr(service, "submit_journal_mode", observe)
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("PRAGMA cache_size=4")
+        writer.execute("UPDATE padding SET value=randomblob(131072)")
+        assert Path(f"{path}-journal").exists()
+        before = _artifacts(path)
+        window.spinBox.setValue(0.2)
+        _process_until(lambda: probes and probes[0].done)
+        assert not window.monitor.isActive()
+        assert _artifacts(path) == before
+        writer.rollback()
+    window.spinBox.setValue(0)
+    assert service.monitoring_mode == "rollback"
+    before = _artifacts(path)
+    window.refreshMain()
+    _process_until(lambda: errors)
+    assert "may have rolled back" in errors[0][2]
+    assert service.monitoring_mode is None
+    assert _artifacts(path) == before
+
+
+def test_paused_monitor_tracks_writer_conversion_and_checkpoints(tmp_path, error_window):
+    window, errors, _ = error_window
+    path = tmp_path / "mode-change.db"
+    _create_database(path, "first")
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    service = window.committed_reader
+    window.spinBox.setValue(0.2)
+    assert not window.monitor.isActive()
+    assert "WAL" in window.refreshStateLabel.toolTip()
+    with closing(connect(str(path))) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        experiment = load_or_create_experiment("second", "sample", conn=writer)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter("x")
+        measurement.register_custom_parameter("s", setpoints=("x",))
+        with measurement.run(write_in_background=False) as saver:
+            run_id = saver.dataset.run_id
+            for count in (1, 2):
+                saver.add_result(("x", count), ("s", count * 11))
+                saver.flush_data_to_database(block=True)
+                before = trusted_database_artifact_state(path)
+                _process_until(
+                    lambda count=count: window.RunList.all_run_metadata().get(run_id, {}).get("result_count") == count,
+                    timeout=8,
+                )
+                assert window.monitor.isActive()
+                assert window.committed_reader is service
+                assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+                assert writer.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[0] == 0
+                window.refreshMain()
+                _wait_idle(window)
+                assert not errors
+                assert refresh_ui.refresh_reader(window) == (service, None)
+        window.spinBox.setValue(0)
+        assert not window.monitor.isActive()
+
+
+def test_replacement_retry_keeps_the_right_guid_and_measurement(tmp_path, error_window):
+    window, errors, uncaught = error_window
+
+    def fixture(path, signal):
+        initialise_or_create_database_at(str(path), journal_mode="WAL")
+        with closing(connect(str(path))) as writer:
+            experiment = load_or_create_experiment("line", "sample", conn=writer)
+            measurement = Measurement(exp=experiment)
+            measurement.register_custom_parameter("x")
+            measurement.register_custom_parameter("s", setpoints=("x",))
+            with measurement.run(write_in_background=False) as saver:
+                assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+                saver.add_result(("x", 1), ("s", signal))
+                saver.flush_data_to_database(block=True)
+                frames = Path(f"{path}-wal").read_bytes()
+            return saver.dataset.guid, frames
+
+    old, new, view = (tmp_path / name for name in ("old.db", "new.db", "view.db"))
+    old_guid, frames = fixture(old, 17)
+    new_guid, _ = fixture(new, 89)
+    assert old_guid != new_guid
+    with view.open("xb") as output:
+        output.write(new.read_bytes())
+    with Path(f"{view}-wal").open("xb") as output:
+        output.write(frames)
+    before = _artifacts(view)
+    previous = replace(database_instance(view), identity=database_instance(old).identity)
+    worker = database_module.DatabaseLoadWorker(1, view, expected_database_instance=previous)
+    failures = []
+    worker.signals.finished.connect(lambda _g, _p, _r, error: failures.append(error))
+    try:
+        worker.run()
+        assert len(failures) == 1 and isinstance(failures[0], database_module.DatabaseInstanceChangedError)
+    finally:
+        worker.cancel()
+        assert worker.trusted_service.wait_closed(5)
+
+    assert window.load_file(str(view), force=True, replacement=True)
+    _wait_published_metadata(window)
+    assert not errors and not uncaught
+    assert window.run_selection.guid == new_guid
+    window.openPlot(guid=new_guid, show=False)
+    _process_until(lambda: window.windows and window.windows[0].display_synchronized)
+    assert list(window.windows[0].line.getData()[1]) == [89]
+    assert not window.trusted_live
+    assert _artifacts(view) == before
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_replacement_status_describes_the_committed_reader(
+    tmp_path, error_window, monkeypatch, snapshot,
+):
+    from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
+
+    window, errors, uncaught = error_window
+    path = tmp_path / "source.db"
+    _create_database(path, "signal", wal=True)
+    before = trusted_database_artifact_state(path)
+    statuses = []
+    report = window.show_status
+
+    def observe(message, *args, **kwargs):
+        statuses.append(message)
+        return report(message, *args, **kwargs)
+
+    monkeypatch.setattr(window, "show_status", observe)
+    if snapshot:
+        force_snapshot_fallback(monkeypatch)
+    assert quarantine_wal_for_replaced_database(path)
+    assert window.load_file(str(path), force=True, replacement=True)
+    _wait_published_metadata(window)
+    assert not errors and not uncaught
+    assert not window.trusted_live
+    reloaded = next(message for message in statuses if "reloaded:" in message)
+    assert "incomplete" in reloaded and "WAL" in reloaded
+    statuses.clear()
+    window.refreshMain()
+    _wait_idle(window)
+    assert not errors and not uncaught
+    checked = next(message for message in statuses if "Last checked" in message)
+    assert "incomplete" in checked and "WAL" in checked
+    assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+
+
+@pytest.mark.parametrize("reason", ["off", "unverifiable", "manual"])
+def test_queued_tick_rechecks_admission(tmp_path, error_window, monkeypatch, reason):
+    window, errors, _ = error_window
+    path = tmp_path / "queued.db"
+    _create_database(path, "signal")
+    force_snapshot_fallback(monkeypatch)
+    assert window.load_file(str(path))
+    _wait_idle(window)
+    assert not errors
+    window.spinBox.setValue(90)
+    assert window.monitor.isActive()
+    submitted = []
+    monkeypatch.setattr(window.databaseRefreshThreadPool, "start", submitted.append)
+    window.monitor.timeout.emit()
+    window.monitor.timeout.emit()
+    if reason == "manual":
+        window.refreshMain()
+    assert len(submitted) == 1
+    error = (database_actions.UnverifiableDatabaseWalError("synthetic")
+             if reason == "unverifiable" else None)
+    worker = submitted[0]
+    worker.signals.finished.emit(worker.generation, str(path), {}, {}, error)
+    if error is None:
+        window.spinBox.setValue(0)
+    assert not window.monitor.isActive()
+    QtTest.QTest.qWait(75)
+    assert len(submitted) == (2 if reason == "manual" else 1)
+    assert len(errors) == (1 if error else 0)
+    if reason == "manual":
+        worker = submitted[-1]
+        worker.signals.finished.emit(worker.generation, str(path), {}, {}, None)
+
+
+@pytest.mark.parametrize("target_already_loaded", [False, True])
+def test_replacement_retry_leaves_other_database_plot_active(
+    tmp_path, error_window, monkeypatch, target_already_loaded,
+):
+    window, errors, uncaught = error_window
+    first, second = tmp_path / "first.db", tmp_path / "second.db"
+    _create_database(first, "earlier")
+    _create_database(second, "later")
+    assert window.load_file(str(first))
+    _wait_published_metadata(window)
+    window.openPlot(window.run_selection.guid)
+    _process_until(lambda: window.windows and hasattr(window.windows[0], "axis_data")
+                   and not window.windows[0].worker.running)
+    plot, = window.windows
+    if target_already_loaded:
+        assert window.load_file(str(second))
+        _wait_published_metadata(window)
+    cancelled = []
+    original = plot.cancel_plot_refresh
+
+    def observe_cancel():
+        cancelled.append(True)
+        original()
+
+    monkeypatch.setattr(plot, "cancel_plot_refresh", observe_cancel)
+    # A load retry after a source change, before or after second was accepted.
+    assert window.load_file(str(second), force=True, replacement=True)
+    _wait_published_metadata(window)
+    assert not errors and not uncaught
+    assert window.fileTextbox.text() == str(second)
+    assert plot in window.windows
+    assert not cancelled
+
+
+def test_explicit_open_of_same_path_acquires_a_new_reader(tmp_path, error_window):
+    window, errors, uncaught = error_window
+    path = tmp_path / "same.db"
+    _create_database(path, "earlier")
+    assert window.load_database_path(str(path))
+    _wait_published_metadata(window)
+    generation = window.database_load_generation
+    assert window.load_database_path(str(path))
+    _wait_published_metadata(window)
+    assert not errors and not uncaught
+    assert window.database_load_generation > generation

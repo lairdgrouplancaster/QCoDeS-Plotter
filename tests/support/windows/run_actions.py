@@ -21,6 +21,7 @@ class RunActionHost(AvailabilityRecorder):
     committed_reader = None
     database_load_generation = 0
     trusted_live = DatabaseActionsMixin.trusted_live
+    replacement_warning = DatabaseActionsMixin.replacement_warning
     active_trusted_service_for_instance = DatabaseActionsMixin.active_trusted_service_for_instance
 
     def reload_if_database_instance_changed(self, database_path):

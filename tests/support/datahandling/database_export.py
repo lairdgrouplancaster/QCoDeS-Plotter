@@ -12,7 +12,8 @@ def _private_files(output):
 
 def blocked_backup(channel, _instance, _live, output, *_args):
     _private_files(output)
-    channel.send(("progress", 0, 0))
+    channel.send(("progress", 8, 10))
+    channel.send(("progress", 1, 10))  # backup restarted after a commit
     # The parent must terminate this child. The upper bound also contains a
     # broken test without involving an application database or writer.
     threading.Event().wait(30)
@@ -31,3 +32,15 @@ def exiting_backup(channel, _instance, _live, output, *_args, released, outcome)
         channel.close()
         os._exit(7)
     raise AssertionError(outcome)
+
+
+def scripted_backup(channel, instance, _live, output, *_args, pages, finish):
+    """Report deterministic SQLite page counts from a separately reaped process."""
+    _private_files(output)
+    for page in pages:
+        channel.send(("progress", page, 10))
+    if finish:
+        channel.send(("validating",))
+        channel.send(("done", instance))
+    else:
+        threading.Event().wait(30)

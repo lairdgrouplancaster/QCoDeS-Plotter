@@ -90,5 +90,5 @@ qPlot generates data only with these QCoDeS settings, which are the defaults:
 - `dataset.export_automatic` is false;
 - `subscription.default_subscribers` is empty.
 
-It also refuses to replace a database that is open in another program. Close
-that program, or choose another name.
+Close every program using the target before replacing it, or choose another
+name. Some systems allow an idle database to be replaced while it is open.

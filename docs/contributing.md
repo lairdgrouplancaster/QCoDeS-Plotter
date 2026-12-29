@@ -131,7 +131,7 @@ Otherwise, you can
   [How qPlot protects your data](data-safety.md) for what qPlot promises.
 - **Find where a rule already lives** before adding to it. The
   [architecture guide](architecture.md) says which module is responsible for
-  what. [AGENTS.md](../AGENTS.md) is written for coding assistants, but its rules
+  what. [Agents.md](../Agents.md) is written for coding assistants, but its rules
   on databases, architecture and testing apply to everyone.
 - **Add a test** that fails without your change. The
   [testing guide](testing.md#finding-the-relevant-tests) shows where it belongs.

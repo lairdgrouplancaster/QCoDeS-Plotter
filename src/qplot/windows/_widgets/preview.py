@@ -1772,7 +1772,7 @@ def _require_current_preview_database_instance(expected_instance):
     next_instance = advance_database_observation(expected_instance, current_instance)
     if next_instance is not None:
         return next_instance
-    quarantine_wal_for_replaced_database(expected_instance.logical_path)
+    quarantine_wal_for_replaced_database(expected_instance.logical_path, previous=expected_instance)
     raise DatabaseInstanceChangedError(
         "The database was replaced while qPlot was generating a preview."
     )

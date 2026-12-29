@@ -292,8 +292,8 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         self.assertNotIn("x" * 100, diagnostic.text(1))
         self.assertNotIn("x" * 100, diagnostic.toolTip(1))
 
-    def test_nonfinite_snapshot_values_render_in_both_detail_modes(self):
-        for token in ("NaN", "Infinity", "-Infinity"):
+    def test_snapshot_values_never_stand_in_for_unavailable_sweep_bounds(self):
+        for token in ("7.5", "NaN", "Infinity", "-Infinity"):
             snapshot = normalize_trusted_snapshot(
                 '{"station":{"parameters":{"gate":{"value":'
                 + token + ',"label":"Gate"},"other":{"value":2.5}}}}'
@@ -309,8 +309,8 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                     requests = []
                     widget.snapshotPageRequested.connect(requests.append)
                     getattr(widget, method_name)(detail)
-                    self.assertEqual(widget.parameters.item(1, 3).text(), token)
-                    self.assertEqual(widget.parameters.item(1, 4).text(), token)
+                    self.assertEqual(widget.parameters.item(1, 3).text(), "")
+                    self.assertEqual(widget.parameters.item(1, 4).text(), "")
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         for key in ("station", "parameters", "gate"):
                             container = _tree_item(widget.snapshot, key)
@@ -1061,7 +1061,7 @@ class RunDetailsTabsTestCase(unittest.TestCase):
                 },
             ),
             (
-                "Running (100.0%)",
+                "Running (unknown)",
                 {
                     "is_completed": False,
                     "setpoint_count": 25,
@@ -1277,8 +1277,8 @@ class RunDetailsTabsTestCase(unittest.TestCase):
         self.assertEqual(widget.parameters.item(0, 0).text(), "Set parameters")
         self.assertTrue(widget.parameters.item(0, 0).font().bold())
         self.assertEqual(widget.parameters.item(1, 0).text(), "dac_ch1")
-        self.assertEqual(widget.parameters.item(1, 3).text(), "25")
-        self.assertEqual(widget.parameters.item(1, 4).text(), "25")
+        self.assertEqual(widget.parameters.item(1, 3).text(), "")
+        self.assertEqual(widget.parameters.item(1, 4).text(), "")
         self.assertEqual(widget.parameters.item(1, 5).text(), "")
         self.assertEqual(widget.parameters.item(1, 6).text(), "")
         self.assertEqual(widget.parameters.item(1, 7).text(), "dac")

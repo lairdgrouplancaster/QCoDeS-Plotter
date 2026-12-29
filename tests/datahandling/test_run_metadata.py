@@ -109,3 +109,12 @@ def test_invalid_description_keeps_declared_parameter_fallback(description):
     assert materialized["sweep_parameters"] == []
     assert materialized["point_shape"] is None
     assert materialized["expected_results"] is None
+
+
+def test_delayed_detail_cannot_change_a_run_identity():
+    from qplot.datahandling.run_metadata import run_progress_patch
+
+    incoming = {"guid": "new", "result_count": 7, "name": "replacement"}
+    current = {"guid": "old", "result_count": 3, "name": "accepted"}
+    for derived in (False, True):
+        assert run_progress_patch(current, incoming, derived=derived) is None

@@ -218,20 +218,24 @@ class DatabaseRefreshController:
                 ))
             return
         self._publication_active = True
-        previous = dict(session.staged_runs)
+        # Only this page can change the staging map. Keep replaced entries
+        # until the host accepts the page, including a repeated run ID.
+        page = runs or {}
+        previous = {key: session.staged_runs[key] for key in page if key in session.staged_runs}
         selected_guid = ""
         error = None
         try:
             selected_guid = self.host.begin_publication()
-            session.staged_runs.update(runs or {})
+            session.staged_runs.update(page)
             self.host.publish_page(
-                session, runs or {},
+                session, page,
                 lambda: self._can_publish(session),
             )
         except Exception as caught:
             error = caught
             session.publication_error = caught
-            session.staged_runs.clear()
+            for key in page:
+                session.staged_runs.pop(key, None)
             session.staged_runs.update(previous)
             log_exception("Trusted refresh basic-row publication failed", caught, __name__)
         finally:

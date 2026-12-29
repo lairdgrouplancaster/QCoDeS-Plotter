@@ -17,7 +17,11 @@ from qplot.datahandling import database_export
 from qplot.datahandling.database_export import export_database_copy, require_source
 from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.readonly import sqlite_read_only_uri
-from tests.support.datahandling.database_export import blocked_backup, exiting_backup
+from tests.support.datahandling.database_export import (
+    blocked_backup,
+    exiting_backup,
+    scripted_backup,
+)
 
 
 def digest(path):
@@ -181,7 +185,9 @@ def test_replaced_source_is_rejected(tmp_path):
 @pytest.mark.parametrize("abort, error, message", [
     pytest.param("cancel", InterruptedError, "cancelled", id="cancel"),
     pytest.param("deadline", TimeoutError, "timed out", id="total-deadline"),
-    pytest.param("no-progress", TimeoutError, "stopped responding", id="no-progress"),
+    pytest.param("no-progress", TimeoutError, "restarted", id="no-progress"),
+    pytest.param("silent", TimeoutError, "stopped responding", id="silent-child"),
+    pytest.param("repeated", TimeoutError, "restart", id="repeated-restarts"),
 ])
 def test_aborting_started_export_reaps_child_and_removes_private_files(
     tmp_path, monkeypatch, export_scratch, abort, error, message,
@@ -196,7 +202,8 @@ def test_aborting_started_export_reaps_child_and_removes_private_files(
     cancelled = False
     observed_pids = set()
     prior_pids = {child.pid for child in multiprocessing.active_children()}
-    monkeypatch.setattr(database_export, "_backup_child", blocked_backup)
+    pages = {"silent": (8,), "repeated": (8, 1) * 20}.get(abort, (8, 1))
+    use_scripted_backup(monkeypatch, pages, finish=False)
     monkeypatch.setattr(database_export, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
     def progress(phase, *_args):
@@ -205,8 +212,10 @@ def test_aborting_started_export_reaps_child_and_removes_private_files(
             return
         observed_pids.add(_observe_export_child(export_scratch, prior_pids))
         cancelled = abort == "cancel"
-        if abort in ("deadline", "no-progress"):
+        if abort in ("deadline", "no-progress", "silent"):
             clock[0] += 61
+        elif abort == "repeated":
+            clock[0] += 1
 
     with pytest.raises(error, match=message):
         export_database_copy(stage, instance=database_instance(source), live=True,
@@ -216,6 +225,44 @@ def test_aborting_started_export_reaps_child_and_removes_private_files(
     assert not observed_pids & {child.pid for child in multiprocessing.active_children()}
     assert not list(export_scratch.iterdir())
     assert stage.read_bytes() == b""
+    assert source.read_bytes() == before
+
+
+def use_scripted_backup(monkeypatch, pages, *, finish):
+    context = multiprocessing.get_context("spawn")
+
+    def process(**options):
+        options["target"] = partial(scripted_backup, pages=pages, finish=finish)
+        return context.Process(**options)
+
+    monkeypatch.setattr(database_export, "multiprocessing", SimpleNamespace(
+        get_context=lambda _method: SimpleNamespace(Pipe=context.Pipe, Process=process),
+    ))
+
+
+def test_one_late_restart_allows_steady_catch_up(tmp_path, monkeypatch, export_scratch):
+    source = tmp_path / "source.db"
+    with closing(sqlite3.connect(source)) as writer, writer:
+        writer.execute("CREATE TABLE runs(run_id INTEGER)")
+    before = source.read_bytes()
+    stage = tmp_path / "stage.db"
+    stage.touch()
+    clock = [time.monotonic()]
+    monkeypatch.setattr(database_export, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    pages = [9, *range(1, 11)]
+    use_scripted_backup(monkeypatch, pages, finish=True)
+    completed = []
+
+    def progress(phase, count, _total):
+        if phase == "Copying committed data":
+            completed.append(count)
+            clock[0] += 9  # Eight advancing steps before catching the previous high water mark.
+
+    export_database_copy(stage, instance=database_instance(source), live=True,
+                         cancelled=lambda: False, progress=progress)
+    assert completed == pages
+    assert not list(export_scratch.iterdir())
+    assert stage.read_bytes() == b"private export scratch"
     assert source.read_bytes() == before
 
 
@@ -526,9 +573,11 @@ def test_selected_runs_reopen_in_qcodes(tmp_path, live):
         before = {str(p): (digest(p), p.stat().st_mtime_ns) for p in protected}
         stage = tmp_path / "selected.db"
         stage.touch()
+        phases = []
         export_database_copy(stage, instance=database_instance(path), live=live,
-                             cancelled=lambda: False, progress=lambda *_: None,
+                             cancelled=lambda: False, progress=lambda phase, *_: phases.append(phase),
                              run_ids=[runs[0][0], runs[2][0]])
+        assert phases.index("Filtering selected runs") < phases.index("Checking standalone database")
         assert before == {str(p): (digest(p), p.stat().st_mtime_ns) for p in protected}
     with closing(connect(str(stage))) as exported:
         assert exported.execute("SELECT run_id FROM runs ORDER BY run_id").fetchall() == [(runs[0][0],), (runs[2][0],)]

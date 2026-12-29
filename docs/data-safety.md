@@ -17,9 +17,8 @@ A QCoDeS database can have other files beside it while it is in use:
 Updating the `-shm` file is a normal part of reading a database that another
 program has open.
 
-qPlot opens the first three in a way that makes writing impossible, rather than
-simply taking care not to write. It also reads in short steps, so that it does
-not hold up QCoDeS.
+qPlot opens the first three files read-only. It reads in short steps to limit
+how long QCoDeS may have to wait for a lock.
 
 ## Look after the extra files
 
@@ -30,24 +29,49 @@ not hold up QCoDeS.
 These files normally disappear when every program using the database closes it
 properly. For the same reason, do not copy only the `.db` file while a database
 is in use. Use [**Save a copy of the database**](exporting.md#export-a-database)
-instead.
+instead. Close qPlot before copying a file over an existing database. An
+in-place overwrite can retain the original file identity and leave a reader
+showing stale or mixed measurements. When an idle file changes while SQLite
+still reports the same data version, the trusted reader may stop and ask you
+to reopen it. An explicit reopen of the same trusted database starts a fresh
+reader and closes its old plots. Use **F5** for an ordinary refresh.
+A cancelled write can also change the file even after SQLite has restored
+the original data. In this case qPlot cannot tell why the file changed.
+
+Automatic refresh with the trusted reader requires WAL mode. For a database
+in rollback mode, use **F5** when the writer is idle. With automatic refresh
+enabled, qPlot checks the file header at the selected interval and resumes
+monitoring if QCoDeS switches to WAL mode.
 
 ## When qPlot refuses to open something
 
-If qPlot cannot be sure that what it reads is complete and up to date, it shows
-an error instead. This can happen when a file is replaced while it is open, or
-when a database on a network drive is being written to. It does not mean that the
-measurements are damaged. See [Troubleshooting](troubleshooting.md).
+A replacement database may have the same name as an earlier database while
+the earlier writer still owns the WAL. Once qPlot detects a replacement, it
+blocks live reading and **Save a copy** unless it can verify the WAL belongs
+to the replacement. A protected view can still show the main file alone.
+The status message and **Database information** warn that this view may be
+incomplete. Recent readings could be missing. A missing WAL does not remove
+the risk because the earlier writer can recreate it.
+
+qPlot also refuses databases with multiple hard links. Different names for
+the same main file can lead to different sets of SQLite sidecars. Ask the
+measurement owner for a verified standalone copy with a new name. Never
+remove or move a sidecar to make the warning disappear.
+
+A refusal does not mean that the measurements are damaged.
+See [Troubleshooting](troubleshooting.md).
 
 ## Files qPlot creates
 
 - **Your settings and the log** are in the `.qplot` folder in your home folder.
-- **Thumbnails and run summaries** are kept in a cache, so that databases open
-  faster next time. You can delete it when qPlot is closed. It is in
+- **Thumbnails and run summaries** are cached for reuse during a reading
+  session. Files can remain on disk afterwards. You can clear the cache when
+  qPlot is closed. It is in
   `%LOCALAPPDATA%\qplot\trusted-derived` on Windows and
   `~/Library/Caches/qplot/trusted-derived` on macOS.
 - **Temporary copies** are sometimes needed to read or export a database. qPlot
-  deletes them when it has finished.
+  normally removes them on completion or cancellation. A crash or forced exit
+  can leave copies in the temporary folder or beside the chosen export.
 - **Exports and test databases** are saved only where you choose.
 
 The cache and temporary copies contain some of your measurements. Bear this in

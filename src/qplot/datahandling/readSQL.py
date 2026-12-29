@@ -19,6 +19,7 @@ from qplot.datahandling.run_metadata import (
     MAX_RUN_DESCRIPTION_SHAPE_DIMENSIONS as MAX_RUN_DESCRIPTION_SHAPE_DIMENSIONS,
 )
 from qplot.datahandling.run_metadata import (
+    RUN_SHAPE_FIELDS,
     _add_completed_observed_result_count,
     _add_run_basic_fields,
     _json_dict,
@@ -1886,15 +1887,7 @@ def get_run_status(
         if not shape_metadata["point_shape"]:
             observed_setpoints = _add_observed_shape_fields(cursor, shape_metadata)
         _add_completed_observed_result_count(shape_metadata)
-        for field in (
-            "point_shape",
-            "setpoint_shape",
-            "setpoint_shape_source",
-            "setpoint_count",
-            "setpoint_count_source",
-            "expected_results",
-            "expected_results_source",
-        ):
+        for field in RUN_SHAPE_FIELDS:
             status[field] = shape_metadata.get(field)
 
         if not bool(value[2]) or is_keyboard_interrupt(

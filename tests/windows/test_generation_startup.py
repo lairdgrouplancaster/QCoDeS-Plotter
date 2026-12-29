@@ -88,8 +88,9 @@ def test_generation_start_failure_restores_loaded_view(tmp_path, monkeypatch, fa
         assert window.database_generation.worker is None
         assert window.database_generation_read_allowed(database_path, notify=False)
         assert window.generateTestDatabaseAction.isEnabled()
-        assert window.monitor.isActive()
-        assert window.monitor.interval() == 2400
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
+        assert window.spinBox.value() == 2.4
         assert_database_artifacts_unchanged_except_trusted_shm(database_path, before)
     finally:
         close_main_window(window)

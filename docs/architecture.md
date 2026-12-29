@@ -107,12 +107,26 @@ closing or replacing a session therefore invalidates its queued refresh too.
 Queued callbacks use single-shot timers parented to the window, so deleting its
 Qt object also discards callbacks that have not run yet.
 
+A refresh checks the accepted tail GUID with the first page before publishing
+higher IDs. A reused number triggers a fresh table load, separate from a
+main-file replacement. The controller keeps undo entries only for the current
+page. `run_metadata.RUN_SHAPE_FIELDS` supplies both SQL readers with the shape
+and source fields. An acquired count alone gives no live progress denominator.
+
 The run controls derive automatic refresh availability from the committed
-reader through `_database_refresh_ui.refresh_reader`. A retired trusted reader
-pauses polling without changing the interval. A coalesced retry checks again
+reader through `_database_refresh_ui.refresh_reader`. Trusted polling requires
+a local WAL reader. A retired reader or a rollback-mode database suspends
+polling without changing the interval. A coalesced retry checks again
 after the first error dialog returns. The broker retains the first terminal
 error and logs its operation and exception types without values. Plot timers
 check their own retained readers, which can outlive the main view.
+
+Protocol version 3 returns the current journal mode from the pinned handle
+on successful jobs. The supervisor clears that observation on retirement.
+The GUI reads the broker's observation without waiting for the helper. While
+paused on a rollback source, the run controls can queue a single cancellable
+header probe at the configured interval. It defers while a rollback journal
+is active. A change to WAL can therefore restore automatic polling.
 
 `_database_detail_controller.py` owns the independent basic and expensive
 snapshot metadata channels. Its typed `DatabaseDetailHost` interface is
@@ -1029,6 +1043,11 @@ when the main file still matches. Native proof of SQLite's open handles and
 the separate snapshot reader's consistency and WAL provenance checks remain
 mandatory on their respective paths.
 
+The copy watchdog measures page progress within each backup attempt.
+A backward jump starts a new attempt. The restart cap, silence deadline,
+single-step deadline and total deadline are independent. The GUI checks
+source continuity again after destination callbacks.
+
 Plot CSV captures copies of loaded arrays and operation flags on the GUI thread.
 `tools/plot_csv.py` transforms and serialises those detached values in the worker.
 Line exports explicitly select underlying or native-transformed samples.
@@ -1066,8 +1085,11 @@ one-entry overflow probe and ordered deduplication after shortening. These
 labels have no role in constructing SQL identifiers.
 
 `run_metadata.py` owns shared bounded parameter/shape interpretation and derived
-run fields. Both readers use its observed-setpoint publication rules; trusted
-queries no longer import the snapshot reader to materialize primitive results.
+run fields. Both readers use its observed-setpoint publication rules. The run
+table and trusted Qt bridge use its progress reconciliation rule to keep
+counts, dimensions and size attached to the same observation. A later row
+count invalidates earlier observed dimensions while preserving declared plans.
+Late details may supply stable properties without restoring obsolete progress.
 
 `src/qplot/datahandling/trusted_live_queries.py` coordinates the trusted
 metadata and preview query plans, run cache, and primitive-result publication.
@@ -1117,7 +1139,9 @@ retaining only constant-size counters, endpoints, direction/fingerprint state,
 and the prior coordinate. There is no database-size or 100,000-row gate and no
 whole-prefix `COUNT`/`DISTINCT`/`GROUP BY` or `dbstat` aggregate.
 
-Only a structurally verified layout produces acquired logical
+A final capture with a changed row watermark discards the earlier observed
+shape, acquired counts and dependent summaries. The declared shape remains
+available as a plan. Only a structurally verified layout produces acquired logical
 `read_setpoint_count`. A valid shape from the run description can produce a
 planned `setpoint_count`, but it is a provisional expected extent whose product
 can differ from the acquired logical count of an unfinished run. A full

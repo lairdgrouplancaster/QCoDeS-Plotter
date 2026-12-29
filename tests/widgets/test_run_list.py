@@ -34,6 +34,82 @@ def test_metadata_lookup_returns_independent_fields_for_the_current_row():
         tree.deleteLater()
 
 
+def test_preview_threshold_applies_only_after_page_acceptance(monkeypatch):
+    monkeypatch.setattr(treeWidgets, "MAX_RUN_PREVIEW_WIDGETS", 2)
+    tree = treeWidgets.RunList()
+    try:
+        tree.addRuns({1: {"guid": "a", "measure_parameters": ["signal"]}})
+        selected = tree.item_for_run_id(1)
+        tree.setCurrentItem(selected)
+        tree.set_run_previews("a", [{
+            "parameter": "signal",
+            "axes": ["x"],
+            "title": "signal vs x",
+            "image": render_sparkline_preview(np.arange(2.), np.arange(2.), size=40),
+        }])
+        assert tree.run_preview_is_ready("a")
+        page = {2: {"guid": "b"}, 3: {"guid": "c"}}
+        for gate in ("continue_loading", "commit_check"):
+            assert not tree.addRuns(page, **{gate: lambda: False})
+            assert tree.topLevelItemCount() == tree.maxRunId == 1
+            assert tree.isSortingEnabled() and not tree.uniformRowHeights()
+            assert tree.currentItem() is selected and tree.watching == [selected]
+            assert tree.accepts_run_preview("a") and tree.run_preview_is_ready("a")
+        assert tree.addRuns(page)
+        assert tree.topLevelItemCount() == tree.maxRunId == 3
+        assert tree.currentItem() is selected and tree.uniformRowHeights()
+        assert not tree.accepts_run_preview("a")
+        assert selected.text(tree.cols.index("Measurements")) == "1"
+    finally:
+        tree.deleteLater()
+
+
+def test_threshold_crossing_does_not_compact_a_replacement_view(monkeypatch):
+    monkeypatch.setattr(treeWidgets, "MAX_RUN_PREVIEW_WIDGETS", 2)
+    monkeypatch.setattr(treeWidgets, "RUN_LIST_EVENT_YIELD_ROWS", 1)
+    tree = treeWidgets.RunList()
+    try:
+        tree.addRuns({1: {"guid": "a"}})
+
+        def replace():
+            tree.clear()
+            tree.addRuns({7: {"guid": "new"}})
+
+        QtCore.QTimer.singleShot(0, replace)
+        assert not tree.addRuns({2: {"guid": "b"}, 3: {"guid": "c"}})
+        assert tree.topLevelItemCount() == 1 and tree.maxRunId == 7
+        assert tree.accepts_run_preview("new") and not tree.uniformRowHeights()
+    finally:
+        tree.deleteLater()
+
+
+def test_detail_completion_keeps_id_layout_and_sorts_updated_sizes(qapplication):
+    tree = treeWidgets.RunList()
+    try:
+        tree.addRuns({1: {"guid": "a"}, 2: {"guid": "b", "storage_bytes": 10}})
+        tree.sortItems(0, QtCore.Qt.SortOrder.AscendingOrder)
+        selected = tree.item_for_run_id(1)
+        tree.setCurrentItem(selected)
+        tree.set_metadata_loading(("a",))
+        qapplication.processEvents()
+        layouts = []
+        tree.model().layoutChanged.connect(lambda: layouts.append(True))
+        tree.updateRuns({1: {"guid": "a", "storage_bytes": 20}})
+        tree.set_metadata_loading(("a",), loading=False)
+        qapplication.processEvents()
+        assert not layouts
+        column = tree.cols.index("Size")
+        tree.sortItems(column, QtCore.Qt.SortOrder.AscendingOrder)
+        assert tree.topLevelItem(1) is selected
+        tree.set_metadata_loading(("a",), columns=("Size",))
+        tree.updateRuns({1: {"guid": "a", "storage_bytes": 5}})
+        tree.set_metadata_loading(("a",), columns=("Size",), loading=False)
+        assert tree.topLevelItem(0) is tree.currentItem() is selected
+        assert "Loading" not in selected.text(column)
+    finally:
+        tree.deleteLater()
+
+
 class RunListTooltipTestCase(unittest.TestCase):
     def test_hovered_pending_selection_uses_the_same_colours_as_ordinary_cells(self):
         tree = treeWidgets.RunList()
@@ -484,6 +560,20 @@ class RunListTooltipTestCase(unittest.TestCase):
             treeWidgets.format_point_count({"result_count": 185_976}),
             "unknown",
         )
+
+    def test_unplanned_live_run_cannot_report_a_completed_fraction(self):
+        live = {
+            "is_completed": False,
+            "result_count": 7,
+            "setpoint_count_source": "observed",
+            "read_setpoint_count": 7,
+            "setpoint_count": 7,
+        }
+        self.assertEqual(treeWidgets.format_complete_cell(live), "Running (unknown)")
+        self.assertIsNone(treeWidgets.complete_cell_sort_value(live))
+        self.assertIn("Running (unknown)", treeWidgets.run_tooltip_plain_text(live))
+        live.update(expected_results=14, expected_results_source="planned")
+        self.assertEqual(treeWidgets.format_complete_cell(live), "Running (50.0%)")
 
     def test_running_status_uses_measured_setpoints_not_result_rows(self):
         metadata = {
@@ -1855,6 +1945,42 @@ class RunListTooltipTestCase(unittest.TestCase):
         finally:
             treeWidgets.isfile = old_isfile
 
+    def test_appended_rows_clear_only_observations_for_the_shorter_prefix(self):
+        run_list = treeWidgets.RunList()
+        self.addCleanup(run_list.deleteLater)
+        initial = {
+            "guid": "grid", "is_completed": False, "result_count": 6,
+            "point_shape": [2, 3], "setpoint_shape": [2, 3],
+            "setpoint_shape_source": "observed", "setpoint_count": 6,
+            "setpoint_count_source": "observed", "read_setpoint_count": 6,
+        }
+        run_list.addRuns({1: initial, 2: {**initial, "guid": "detail"}})
+        run_list.checkWatching({"grid": {"result_count": 106}})
+        run_list.updateRuns({2: {"guid": "detail", "result_count": 106}})
+        for guid in ("grid", "detail"):
+            metadata = run_list.metadata_for_guid(guid)
+            self.assertEqual(metadata["result_count"], 106)
+            for field in (
+                "read_setpoint_count", "point_shape", "setpoint_shape",
+                "setpoint_shape_source", "setpoint_count", "setpoint_count_source",
+            ):
+                self.assertIsNone(metadata[field])
+
+    def test_watched_storage_keeps_size_and_provenance_together(self):
+        run_list = treeWidgets.RunList()
+        self.addCleanup(run_list.deleteLater)
+        run_list.addRuns({1: {"guid": "grid", "is_completed": False}})
+        estimate = {"storage_bytes": 2048, "storage_bytes_estimated": True}
+        exact = {"storage_bytes": 1024, "storage_bytes_estimated": False}
+        run_list.checkWatching({"grid": estimate})
+        self.assertIs(run_list.metadata_for_guid("grid").get("storage_bytes_estimated"), True)
+        run_list.checkWatching({"grid": exact})
+        run_list.checkWatching({"grid": {**estimate, "result_count": 7}})
+        metadata = run_list.metadata_for_guid("grid")
+        self.assertIs(metadata["storage_bytes_estimated"], False)
+        self.assertEqual(metadata["storage_bytes"], 1024)
+        self.assertEqual(metadata["result_count"], 7)
+
     def test_acquired_grid_progress_tracks_only_the_latest_prefix(self):
         run_list = treeWidgets.RunList()
         self.addCleanup(run_list.deleteLater)
@@ -1929,7 +2055,7 @@ class RunListTooltipTestCase(unittest.TestCase):
             self.assertEqual(item.text(run_list.cols.index("Setpoints")), "5")
             self.assertEqual(
                 item.text(run_list.cols.index("Status")),
-                "Running (100.0%)",
+                "Running (unknown)",
             )
             self.assertIsNone(item.run_metadata["expected_results"])
 

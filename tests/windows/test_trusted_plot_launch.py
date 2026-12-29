@@ -243,8 +243,10 @@ def test_same_run_update_preserves_pending_selection(tmp_path, auto_plot_window)
 
 
 @pytest.mark.parametrize("explicit", [False, True], ids=["run-box", "named-run"])
-def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, auto_plot_window, explicit):
+def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, auto_plot_window, explicit, monkeypatch):
     window, errors = auto_plot_window
+    messages = []
+    monkeypatch.setattr(window, "show_status", lambda text, *_args: messages.append(text))
     path = tmp_path / "return.db"
     _, other, _ = make_run(path, dimensions=1)
     run_id, guid, _ = make_run(path, dimensions=1)
@@ -264,6 +266,8 @@ def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, au
     assert window.run_selection.guid == guid
     wait_for(lambda: not window.plot_launches.pending)
     assert len(window.windows) == int(explicit)
+    notices = [message for message in messages if "selection changed" in message]
+    assert len(notices) == int(not explicit)
     assert not errors
 
 

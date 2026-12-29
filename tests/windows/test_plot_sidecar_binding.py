@@ -9,6 +9,7 @@ from PyQt6 import QtWidgets as qtw
 from PyQt6 import sip
 
 from qplot.datahandling.file_identity import database_sidecar_identities
+from qplot.datahandling.readonly import replacement_wal_is_quarantined
 from qplot.tools import worker as worker_module
 from qplot.tools.worker import loader
 from qplot.windows import _plot_refresh as plot_refresh_module
@@ -139,6 +140,7 @@ def test_retained_plot_rejects_wal_shm_swap_before_automatic_refresh(tmp_path, p
 
     assert plot.load_calls == []
     assert plot.monitor.stopped
+    assert not replacement_wal_is_quarantined(database_path)
     assert _normalized_paths(
         path for (path,) in plot.database_replaced.values
     ) == _normalized_paths([database_path])

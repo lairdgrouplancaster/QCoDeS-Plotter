@@ -1765,8 +1765,11 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
             metadata for metadata in runs.values() if metadata["guid"] == guid
         )
         assert replacement_metadata["result_count"] == 4
-        assert window.infoBox.preview.database_path == ""
-        assert window.infoBox.preview._trusted_derived_mode
+        # Losing the original main makes even a later WAL ambiguous. The
+        # replacement must use a protected snapshot, including its preview.
+        assert not window.trusted_live
+        assert "incomplete" in window.replacement_warning()
+        assert Path(window.infoBox.preview.database_path) == database_path
         assert guid in window.infoBox.preview.run_metadata
         assert window.infoBox.preview.cache.get(guid) != stale_preview
         assert "stale" not in window._snapshot_setpoint_summary_cache
@@ -3039,7 +3042,6 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         # The production control represents tenths of a second, so keep the
         # test input representable while checking the conversion explicitly.
         window.spinBox.setValue(4.1)
-        expected_monitor_interval = 4100
         assert_same_path_generation_consumers_released(window)
         assert window.testDatabaseGenerationThreadPool.activeThreadCount() == 1
         assert window.loadDatabaseButton.isEnabled()
@@ -3070,8 +3072,9 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         assert window.database_generation.replacement is None
         assert window.generateTestDatabaseAction.isEnabled()
         assert window.spinBox.isEnabled()
-        assert window.monitor.isActive()
-        assert window.monitor.interval() == expected_monitor_interval
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
+        assert window.spinBox.value() == 4.1
         assert window.run_selection.dataset is None
         selected_guid = window.run_selection.guid
         assert selected_guid
@@ -3271,11 +3274,11 @@ def test_same_path_generation_prepublication_failure_restores_static_view(
             )
         )
         window.spinBox.setValue(2.4)
-        expected_monitor_interval = 2400
         selected_run_id = select_nondefault_run_and_finish_previews(window)
         assert window.run_selection.dataset is None
-        assert window.monitor.isActive()
-        assert window.monitor.interval() == expected_monitor_interval
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
+        assert window.spinBox.value() == 2.4
         assert not replacement_wal_is_quarantined(database_path)
 
         original_instance = database_instance(database_path)
@@ -3512,7 +3515,6 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
             )
         )
         window.spinBox.setValue(2.4)
-        expected_monitor_interval = 2400
         assert window.run_selection.dataset is None
         assert window.run_selection.guid == guid
         window.openPlot(guid=guid, show=False)
@@ -3557,8 +3559,9 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         assert window.generateTestDatabaseAction.isEnabled()
         assert not window.database_generation.active
         assert window.database_generation.worker is None
-        assert window.monitor.isActive()
-        assert window.monitor.interval() == expected_monitor_interval
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
+        assert window.spinBox.value() == 2.4
 
         replacement_guid = window.run_selection.guid
         assert replacement_guid

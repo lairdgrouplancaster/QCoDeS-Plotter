@@ -13,7 +13,10 @@ looks for new data. It applies to the run table and to every open plot. Set it t
 To update once, press **F5** in the main window. This refreshes the table and all
 live plots. Pressing **F5** in a plot refreshes only that plot.
 
-qPlot remembers the interval for next time.
+qPlot remembers the interval for next time. Automatic updates with the trusted
+reader require a local database in write-ahead logging (WAL) mode. For a
+rollback-journal database, wait until the writer is idle and press **F5**.
+Changing the interval does not change the database's journal mode.
 
 ## Open new runs automatically
 

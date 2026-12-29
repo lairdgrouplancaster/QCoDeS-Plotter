@@ -320,7 +320,8 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
             window.RunList.setCurrentItem(first_item)
             first_item.setSelected(True)
             _process_until(lambda: window.infoBox.preview.current_guid == first_guid)
-            assert window.load_database_path(str(first_path))
+            # An internal reselection reuses the committed reader and cache.
+            assert window.load_file(str(first_path))
             QtWidgets.QApplication.processEvents()
             assert window.infoBox.preview._trusted_derived_mode
             assert bridge.coordinator is coordinator_before_reselection
@@ -336,6 +337,21 @@ def test_real_wal_progressive_ui_refresh_switch_and_close(
             assert legacy_expensive.call_count == 0
             assert legacy_selected.call_count == 0
             assert legacy_preview.call_count == 0
+
+            # An explicit Open must instead discard potentially stale SQLite
+            # pages. Observe the new session before following subsequent writes.
+            previous_reader = window.committed_reader
+            assert window.load_database_path(str(first_path))
+            _process_until(lambda: not window._database_load_active and _bridge_complete(window, first_guid))
+            assert window.committed_reader is not previous_reader
+            assert bridge.coordinator is not coordinator_before_reselection
+            assert tuple(bridge.findChildren(QtCore.QTimer)) == timers_before_reselection
+            first_item = window.RunList._item_for_guid(first_guid)
+            assert first_item is not None
+            assert first_item.run_metadata["result_count"] == 25
+            window.RunList.setCurrentItem(first_item)
+            first_item.setSelected(True)
+            _process_until(lambda: window.infoBox.preview.current_guid == first_guid)
 
             protected_before = _stable_artifact_state(
                 first_path,

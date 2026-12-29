@@ -30,6 +30,11 @@ qPlot remembers your choice of columns and their widths.
 - If a run has quantities with different grids, the table shows the largest. The
   number of steps along each axis is under **Sweep parameters**.
 
+A running measurement with no reliable total shows **Running (unknown)**.
+The number of setpoints seen so far still appears in the table. On refresh
+qPlot checks the GUID of the last listed run. If QCoDeS removed it or reused
+its number, qPlot reloads the table.
+
 ### Thumbnails
 
 Use thumbnails to recognise a run, not to judge its data. They show a sample of
@@ -44,7 +49,7 @@ measurement that is too large to preview.
 | Tab | Contents |
 | --- | --- |
 | **Overview** | Status, number of points, times, experiment, sample and GUID. |
-| **Sweep parameters** | The swept parameters, with their ranges and numbers of steps. |
+| **Sweep parameters** | The swept parameters, with their ranges and numbers of steps. Unavailable bounds are left blank. See **Snapshot** for instrument settings. |
 | **Preview** | Larger previews of the measured quantities. |
 | **Metadata** | Metadata saved with the run. |
 | **Snapshot** | The instrument settings that QCoDeS recorded. |
@@ -66,6 +71,10 @@ loaded.
 - **By number:** enter a **Run** and a **Measurement**, then select **Plot**.
   Measurements are numbered from 1 in the order they appear. Enter `*` for all
   of them.
+
+If you change the selection while qPlot is still loading the selected
+run's details, qPlot cancels that request and shows a message. A request
+for a specific thumbnail still opens that measurement.
 
 Quantities swept over four or more parameters cannot be plotted, but you can
 export them and see their statistics.

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from PyQt6 import QtCore
 
 from qplot.datahandling.database import DatabaseRefreshWorker
+from qplot.datahandling.trusted_live import TrustedLiveSourceUncertainError
 
 from ._database_refresh_controller import RefreshSession, RunMetadata, RunStatuses
 
@@ -20,13 +21,19 @@ if TYPE_CHECKING:
 
 
 def refresh_reader(
-    window: RunControlsMixin, instance: DatabaseInstance | None = None,
+    window: RunControlsMixin, instance: DatabaseInstance | None = None, *, automatic: bool = True,
 ) -> tuple[TrustedLiveReadService | None, str | None]:
     """Resolve the committed refresh reader or explain why it cannot be used."""
     service = window.active_trusted_service_for_instance(instance)
+    if automatic:
+        issue = service.monitoring_issue if service is not None else window.replacement_warning()
+        if issue:
+            return None, issue
     if service is not None or not window.trusted_live:
         return service, None
     reader = window.committed_reader
+    if reader is not None and isinstance(reader.fatal_error, TrustedLiveSourceUncertainError):
+        return None, TrustedLiveSourceUncertainError.explanation
     diagnosis = reader.failure_summary if reader is not None else None
     reason = f"Trusted reader failed during {diagnosis}." if diagnosis else "Trusted reader unavailable."
     return None, f"{reason} Use Load database to reopen the file and start a new trusted session."
@@ -97,7 +104,12 @@ class DatabaseRefreshUi:
         refresh_kwargs: dict[str, Any] = {
             "expected_database_instance": session.instance,
         }
-        trusted_service, issue = refresh_reader(window, session.instance)
+        metadata_for_id = getattr(window.RunList, "metadata_for_id", None)
+        if window.RunList.maxRunId and callable(metadata_for_id):
+            guid = metadata_for_id(window.RunList.maxRunId).get("guid")
+            if isinstance(guid, str) and guid:
+                refresh_kwargs["last_run_guid"] = guid
+        trusted_service, issue = refresh_reader(window, session.instance, automatic=session.automatic)
         if issue:
             # The service can retire between timer admission and worker creation.
             window.pause_automatic_refresh()
@@ -162,7 +174,10 @@ class DatabaseRefreshUi:
         )
 
     def refresh(self, *, automatic: bool) -> None:
-        self.window.refreshMain(automatic=automatic)
+        if automatic:
+            self.window.request_automatic_refresh()
+        else:
+            self.window.refreshMain()
 
     def reload(self, path: str) -> None:
         self.window._reload_replaced_database(path)

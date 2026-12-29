@@ -54,12 +54,12 @@ class TransactionalGuiTestCase(unittest.TestCase):
             )
 
     def test_refresh_interval_rolls_back_widget_and_exact_timer_state(self):
-        class Harness(RunActionHost, RunControlsMixin):
+        class Harness(qtw.QWidget, RunActionHost, RunControlsMixin):
             def __init__(self, config_object):
+                super().__init__()
                 self.config = config_object
-                self.spinBox = qtw.QDoubleSpinBox()
-                self.spinBox.setValue(1.0)
-                self.monitor = QtCore.QTimer()
+                self.monitor = QtCore.QTimer(self)
+                self.initRefresh()
                 # Refresh settings may arm the timer only for an accepted
                 # database instance; the persistence test supplies one.
                 self._loaded_database_instance = type(
@@ -71,6 +71,9 @@ class TransactionalGuiTestCase(unittest.TestCase):
                 self.errors = []
                 self.empty_state_syncs = 0
 
+            def closeAll(self):
+                raise AssertionError("Unexpected Close All")
+
             def show_error(self, *args):
                 self.errors.append(args)
 
@@ -79,9 +82,6 @@ class TransactionalGuiTestCase(unittest.TestCase):
 
         harness = Harness(self.config)
         observed_values = []
-        harness.spinBox.valueChanged.connect(
-            lambda value: harness.monitorIntervalChanged(value)
-            )
         harness.spinBox.valueChanged.connect(observed_values.append)
         harness.monitor.start(1000)
 
@@ -122,7 +122,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
             self.assertEqual(len(harness.errors), 3)
         finally:
             harness.monitor.stop()
-            harness.spinBox.deleteLater()
+            harness.deleteLater()
 
     def test_auto_plot_rolls_back_without_runtime_action_and_retry_succeeds(self):
         class Harness:

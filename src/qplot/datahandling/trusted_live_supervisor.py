@@ -16,7 +16,7 @@ import threading
 import time
 import weakref
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from types import TracebackType
@@ -42,7 +42,11 @@ from qplot.datahandling._trusted_live_protocol import (
     validate_shutdown_success,
     validate_startup_success,
 )
-from qplot.datahandling.file_identity import DatabaseInstance, database_instances_differ
+from qplot.datahandling.file_identity import (
+    DatabaseInstance,
+    database_instance,
+    database_instances_differ,
+)
 from qplot.datahandling.trusted_live import (
     DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS,
     SqliteBindings,
@@ -60,11 +64,13 @@ from qplot.datahandling.trusted_live import (
     TrustedLiveSourceChangedError,
     TrustedLiveSourceIdentity,
     TrustedLiveSourceIOError,
+    TrustedLiveSourceUncertainError,
     TrustedLiveSqlRejectedError,
     TrustedLiveTransactionError,
     TrustedLiveUnsupportedSourceError,
     TrustedQuery,
     TrustedQueryResult,
+    require_trusted_source,
 )
 
 _T = TypeVar("_T")
@@ -437,6 +443,7 @@ def _error_from_payload(code: str, message: str) -> BaseException:
         "reader_unavailable": TrustedLiveReaderUnavailableError,
         "unsupported_source": TrustedLiveUnsupportedSourceError,
         "source_changed": TrustedLiveSourceChangedError,
+        "source_uncertain": TrustedLiveSourceUncertainError,
         "source_io": TrustedLiveSourceIOError,
         "sql_rejected": TrustedLiveSqlRejectedError,
         "query_failed": TrustedLiveQueryError,
@@ -519,7 +526,7 @@ class TrustedLiveReaderSupervisor:
         ):
             raise ValueError("The private helper test fault mode is invalid.")
         self._database_path = selected_path
-        self._configured_expected_instance = expected_database_instance
+        self._expected_instance = expected_database_instance
         self._accepted_source: TrustedLiveSourceIdentity | None = None
         self._busy_timeout_ms = busy_timeout_ms
         self._operation_timeout_ms = _timeout_milliseconds(
@@ -646,8 +653,17 @@ class TrustedLiveReaderSupervisor:
             return source
 
     @property
+    def monitoring_mode(self) -> str | None:
+        """One immutable observation. Never wait for a send, spawn or reap on Qt."""
+        source = self._accepted_source
+        return None if source is None else source.journal_mode
+
+    @property
     def database_instance(self) -> DatabaseInstance:
-        return self.source_identity.database_instance
+        with self._lock:
+            if self._expected_instance is None:
+                raise TrustedLiveReaderUnavailableError("No accepted database instance.")
+            return self._expected_instance
 
     @property
     def incarnation(self) -> int:
@@ -765,12 +781,6 @@ class TrustedLiveReaderSupervisor:
                 "The trusted live-reader supervisor is closed."
             )
 
-    def _expected_instance_for_spawn(self) -> DatabaseInstance | None:
-        accepted_source = self._accepted_source
-        if accepted_source is not None:
-            return accepted_source.database_instance
-        return self._configured_expected_instance
-
     def _spawn_helper_locked(self) -> _HelperIncarnation:
         self._require_open_locked()
         self._reap_quarantined_helper_locked()
@@ -782,13 +792,18 @@ class TrustedLiveReaderSupervisor:
             raise TrustedLiveProtocolError(
                 "The trusted helper job-generation space is exhausted."
             )
+        # The spawned process has no parent replacement history. Pass only
+        # an admitted main identity across the boundary and require the
+        # helper's native handles to match it, including on every restart.
+        prior = self._expected_instance or database_instance(self._database_path)
+        require_trusted_source(prior)
         session = secrets.token_hex(16)
         try:
             startup_frame = encode_startup_request(
                 session,
                 self._next_generation,
                 self._database_path,
-                self._expected_instance_for_spawn(),
+                prior,
                 self._busy_timeout_ms,
                 self._operation_timeout_ms,
                 math.ceil(self._orphan_grace * 1_000.0),
@@ -925,25 +940,17 @@ class TrustedLiveReaderSupervisor:
             if status == "error":
                 raise _error_from_payload(payload["code"], payload["message"])
             source = validate_startup_success(payload)
-            prior = self._expected_instance_for_spawn()
-            if prior is not None and database_instances_differ(
+            if database_instances_differ(
                 prior,
                 source.database_instance,
             ):
                 raise TrustedLiveSourceChangedError(
                     "The spawned helper reported a different database instance."
                 )
-            if self._accepted_source is None:
-                self._accepted_source = source
-            elif database_instances_differ(
-                self._accepted_source.database_instance,
-                source.database_instance,
-            ):
-                raise TrustedLiveSourceChangedError(
-                    "A replacement helper opened a different database instance."
-                )
+            require_trusted_source(source.database_instance)
             # Preserve the accepted main-file binding while accurately
             # reporting the currently installed WAL/SHM identities and mode.
+            self._expected_instance = source.database_instance
             self._accepted_source = source
             return helper
         except BaseException:
@@ -1197,6 +1204,7 @@ class TrustedLiveReaderSupervisor:
         if helper is None:
             return False
         # Publish the retired owner before cleanup can raise or be interrupted.
+        self._accepted_source = None
         self._unreaped_helper = helper
         self._helper = None
         forced, reaped = self._stop_incarnation(
@@ -1234,6 +1242,7 @@ class TrustedLiveReaderSupervisor:
                     "Only one trusted database job may be active per helper."
                 )
             helper = self._ensure_helper_locked()
+            require_trusted_source(self.database_instance)
             generation = self._next_generation
             if generation > MAX_GENERATION:
                 raise TrustedLiveProtocolError(
@@ -1314,6 +1323,10 @@ class TrustedLiveReaderSupervisor:
             TrustedLiveJob[tuple[TrustedQueryResult, ...]],
             self._submit("query_batch", normalized_queries, timeout),
         )
+
+    def submit_journal_mode(self, *, timeout: float | None = None) -> TrustedLiveJob[str]:
+        """Submit a finite header probe to this exact reader."""
+        return cast(TrustedLiveJob[str], self._submit("journal_mode", None, timeout))
 
     def submit_data_version(
         self,
@@ -1443,6 +1456,11 @@ class TrustedLiveReaderSupervisor:
             value = _NO_VALUE
         elif terminal:
             self._discard_helper_locked(force=False)
+        elif error is None:
+            # Only this accepted incarnation can publish a validated success.
+            source = self.source_identity
+            if source.journal_mode != payload["journal_mode"]:
+                self._accepted_source = replace(source, journal_mode=payload["journal_mode"])
         self._complete_job(job, value=value, error=error)
 
     def _poll_job_owner_is_current_locked(
@@ -1705,6 +1723,7 @@ class TrustedLiveReaderSupervisor:
             raise TrustedLiveProtocolError(
                 "The helper job completed without a result or error."
             )
+        require_trusted_source(self.database_instance)
         return cast(_T, job._value)
 
     def wait(
