@@ -550,6 +550,7 @@ def test_recent_database_save_failure_keeps_menu_and_load_usable(typed_run_windo
         assert Path(window.config.default_file).read_bytes() == before
 
     window.recentDatabaseMenu.actions()[0].trigger()
+    wait_for(lambda: not window._database_load_active)
     assert config().get(key) == [third, second, original]
     assert not notice.isVisible()
     assert not notice.details.text()
@@ -637,6 +638,7 @@ def test_recent_menu_releases_actions_even_when_trigger_rebuilds_menu(typed_run_
     window.refresh_recent_database_menu()
     reload_action, = window.recentDatabaseMenu.actions()
     reload_action.trigger()
+    wait_for(lambda: not window._database_load_active)
     assert window.fileTextbox.text() == current
     assert [a.toolTip() for a in window.recentDatabaseMenu.actions()] == [current]
     qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
@@ -654,6 +656,7 @@ def test_reset_only_discards_session_history_after_successful_save(typed_run_win
             patch.object(window, "show_error") as explicit_save_error,
         ):
             assert window.load_database_path(current)
+            wait_for(lambda: not window._database_load_active)
             assert window.recentDatabaseNotice.isVisible()
             explicit_save_error.assert_not_called()
             assert not window.restore_default_settings()
