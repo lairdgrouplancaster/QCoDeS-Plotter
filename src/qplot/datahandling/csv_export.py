@@ -307,14 +307,14 @@ def export_raw_csv(
     accepted = database_instance(database_path)
     if expected_database_identity is not None and accepted.identity != expected_database_identity:
         remember_main_comparison(database_path, expected_database_identity, accepted.identity)
-        raise DatabaseInstanceChangedError("The export source database changed or became unavailable.")
+        raise DatabaseInstanceChangedError("The export source database was replaced or became unavailable.")
 
     def require_current_source():
         check_cancelled()
         current = database_instance(database_path)
         if database_instances_differ(accepted, current):
             quarantine_wal_for_replaced_database(database_path, previous=accepted, observed=current)
-            raise DatabaseInstanceChangedError("The export source database changed or became unavailable.")
+            raise DatabaseInstanceChangedError("The export source database was replaced or became unavailable.")
 
     with ExitStack() as stack:
         progress("Reading run description", 0, None)

@@ -15,7 +15,7 @@ import secrets
 import threading
 import time
 import weakref
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -46,6 +46,10 @@ from qplot.datahandling.file_identity import (
     DatabaseInstance,
     database_instance,
     database_instances_differ,
+)
+from qplot.datahandling.readonly import (
+    MainReplacementSignal,
+    quarantine_wal_for_replaced_database,
 )
 from qplot.datahandling.trusted_live import (
     DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS,
@@ -257,6 +261,7 @@ class _HelperIncarnation:
     reply_receiver_done: threading.Event
     reply_receiver: threading.Thread
     reply_receiver_started: bool = False
+    retire_replacement: Callable[[], None] = lambda: None
     # Parent copies of the child's endpoints normally close immediately after
     # spawn. Retain them too if that close fails, until a later reap succeeds.
     startup_endpoints: tuple[Connection | None, ...] = ()
@@ -814,6 +819,7 @@ class TrustedLiveReaderSupervisor:
             ) from error
         self._incarnation_counter += 1
         number = self._incarnation_counter
+        replacement = MainReplacementSignal()
         command_receive, command_send = self._context.Pipe(duplex=False)
         reply_receive, reply_send = self._context.Pipe(duplex=False)
         control_receive, control_send = self._context.Pipe(duplex=False)
@@ -832,6 +838,7 @@ class TrustedLiveReaderSupervisor:
                 reply_send,
                 control_receive,
                 startup_frame,
+                replacement,
                 fault,
                 test_notify_send,
             ),
@@ -870,6 +877,7 @@ class TrustedLiveReaderSupervisor:
             reply_receiver_stop,
             reply_receiver_done,
             reply_receiver,
+            retire_replacement=lambda: replacement.retire(prior),
             startup_endpoints=(
                 command_receive, reply_send, control_receive, test_notify_send,
             ),
@@ -877,6 +885,7 @@ class TrustedLiveReaderSupervisor:
         # Own the process before start(): failure can follow child creation.
         self._helper = helper
         try:
+            replacement.monitor(prior)
             process.start()
         except BaseException as error:
             for connection in (
@@ -944,6 +953,9 @@ class TrustedLiveReaderSupervisor:
                 prior,
                 source.database_instance,
             ):
+                quarantine_wal_for_replaced_database(
+                    self._database_path, previous=prior, observed=source.database_instance,
+                )
                 raise TrustedLiveSourceChangedError(
                     "The spawned helper reported a different database instance."
                 )
@@ -1121,7 +1133,12 @@ class TrustedLiveReaderSupervisor:
         receiver_alive = (
             helper.reply_receiver_started and helper.reply_receiver.is_alive()
         )
-        if process_alive() or receiver_alive or _open_helper_endpoints(helper):
+        if process_alive():
+            return True, False
+        # A killed worker may have no decodable failure frame. Keep the
+        # signal live until the exact process has stopped.
+        helper.retire_replacement()
+        if receiver_alive or _open_helper_endpoints(helper):
             # Keep ownership until the process, receiver, and every endpoint
             # have been released. Failed closes remain eligible for later reap.
             return True, False
@@ -1160,6 +1177,8 @@ class TrustedLiveReaderSupervisor:
         receiver_alive = (
             helper.reply_receiver_started and helper.reply_receiver.is_alive()
         )
+        if not alive:
+            helper.retire_replacement()
         if alive or receiver_alive or _open_helper_endpoints(helper):
             raise TrustedLiveHelperForcedTerminationError(
                 "A retired trusted helper, reply receiver, or pipe endpoint has "

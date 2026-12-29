@@ -2349,6 +2349,15 @@ class TrustedLiveReader:
             f" ({status.artifact}/{status.operation}, SQLite code {status.sqlite_code})"
         )
         if status.kind == "source_changed":
+            if status.artifact == "main":
+                # The pinned VFS reports expected_identity only on a proven
+                # proof-handle mismatch. Generic binding failures also cover
+                # disappearance, so only record a real observation for those.
+                path = self._source.database_instance.resolved_path
+                if status.operation == "expected_identity":
+                    quarantine_wal_for_replaced_database(path)
+                else:
+                    remember_database_instance(database_instance(path))
             self._invalidated = True
             return TrustedLiveSourceChangedError(
                 "The native trusted VFS proved that a source file was "

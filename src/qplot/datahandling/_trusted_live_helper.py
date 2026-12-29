@@ -28,6 +28,7 @@ from qplot.datahandling._trusted_live_protocol import (
     validate_cancel,
     validate_shutdown,
 )
+from qplot.datahandling.readonly import MainReplacementSignal
 from qplot.datahandling.trusted_live import (
     TrustedLiveBusyTimeoutError,
     TrustedLiveCancelledError,
@@ -390,6 +391,7 @@ def trusted_live_helper_main(
     reply_send: Connection,
     control_receive: Connection,
     startup_frame: bytes,
+    replacement: MainReplacementSignal,
     test_fault: str | None = None,
     test_notify: Connection | None = None,
 ) -> None:
@@ -444,6 +446,8 @@ def trusted_live_helper_main(
                     # the remaining endpoints.
                     pass
         return
+    if expected_instance is not None:
+        replacement.watch_in_child(expected_instance)
     session = startup_request.session
     state = _ChildControlState(
         session,

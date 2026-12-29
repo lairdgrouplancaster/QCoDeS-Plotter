@@ -18,6 +18,7 @@ from .file_identity import (
     database_instance,
 )
 from .readonly import (
+    MainReplacementSignal,
     quarantine_wal_for_replaced_database,
     require_complete_database,
     sqlite_read_only_connection,
@@ -102,7 +103,7 @@ def _require_embedded_results(connection):
         )
 
 
-def _backup_child(channel, instance, live, output, deadline, run_ids=None):
+def _backup_child(channel, instance, live, output, deadline, run_ids, replacement: MainReplacementSignal):
     """Only this process opens SQLite; the parent owns its temporary folder."""
     # Snapshot-reader and native-VFS scratch files must also be recoverable by
     # the parent after forced child termination.
@@ -123,6 +124,7 @@ def _backup_child(channel, instance, live, output, deadline, run_ids=None):
 
     threading.Thread(target=watchdog, name="database-export-watchdog", daemon=True).start()
     try:
+        replacement.watch_in_child(instance)
         instance = require_source(instance)
 
         def progress(completed, total):
@@ -206,13 +208,15 @@ def export_database_copy(filename, *, instance, live, cancelled, progress,
         # Bind any additions across the callback before handing this
         # observation to the child. No unapproved source crosses spawn.
         instance = require_source(instance)
+        replacement = MainReplacementSignal()
         receive, send = context.Pipe(duplex=False)
         process = context.Process(
-            target=_backup_child, args=(send, instance, live, output, deadline, run_ids), daemon=True,
+            target=_backup_child, args=(send, instance, live, output, deadline, run_ids, replacement), daemon=True,
             name="qplot-database-export",
         )
         started = False
         try:
+            replacement.monitor(instance)
             process.start()
             started = True
             send.close()
@@ -285,15 +289,18 @@ def export_database_copy(filename, *, instance, live, cancelled, progress,
             check()
             return require_source(instance)
         finally:
-            send.close()
-            receive.close()
-            if started or process.pid is not None:
-                if process.is_alive():
-                    process.terminate()
-                    process.join(2)
-                if process.is_alive():
-                    process.kill()
-                    process.join(2)
-                if process.is_alive():
-                    raise RuntimeError("Could not stop the database export process.")
-                process.close()
+            try:
+                send.close()
+                receive.close()
+                if started or process.pid is not None:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(2)
+                    if process.is_alive():
+                        process.kill()
+                        process.join(2)
+                    if process.is_alive():
+                        raise RuntimeError("Could not stop the database export process.")
+                    process.close()
+            finally:
+                replacement.retire(instance)

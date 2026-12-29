@@ -28,9 +28,9 @@ from qplot.datahandling.file_identity import (
     database_file_identity,
     database_has_qplot_generation_marker,
     database_instance,
-    database_instances_differ,
     database_publication_guard_path,
     generation_provenance_trigger,
+    main_replacement_confirmed,
     open_file_identity,
     path_bound_file_identity,
 )
@@ -131,6 +131,60 @@ _DATABASE_INSTANCE_REGISTRY: dict[
 _DATABASE_INSTANCE_REGISTRY_LOCK = threading.Lock()
 
 
+# Spawned workers each own one source. The child installs its reporter before
+# observing that source. This table is empty in the GUI process.
+_CHILD_REPLACEMENT_REPORTERS: dict[Path, Callable[[], None]] = {}
+
+
+class MainReplacementSignal:
+    """One-way evidence from one spawned reader or backup, independent of its pipe.
+
+    The worker is the sole writer of a single sticky byte. No process lock can
+    be left held on forced exit. A zero never grants access. The parent binds
+    a set bit to its own approved path, even if the worker died before replying.
+    """
+
+    def __init__(self) -> None:
+        from multiprocessing.sharedctypes import RawValue
+
+        self._confirmed = RawValue("b", 0)
+
+    def watch_in_child(self, instance: DatabaseInstance) -> None:
+        _CHILD_REPLACEMENT_REPORTERS[Path(instance.resolved_path)] = self._mark
+        remember_database_instance(instance)
+
+    def _mark(self) -> None:
+        self._confirmed.value = 1
+
+    def monitor(self, instance: DatabaseInstance) -> None:
+        """Make child evidence visible to concurrent parent reads before pipe drain."""
+        with _DATABASE_INSTANCE_REGISTRY_LOCK:
+            _MONITORED_CHILDREN.setdefault(Path(instance.resolved_path), set()).add(self)
+
+    @property
+    def confirmed(self) -> bool:
+        return bool(self._confirmed.value)
+
+    def retire(self, instance: DatabaseInstance) -> None:
+        path = Path(instance.resolved_path)
+        if self.confirmed:
+            _record_main_identity(path, None, confirmed=True)
+        with _DATABASE_INSTANCE_REGISTRY_LOCK:
+            signals = _MONITORED_CHILDREN.get(path)
+            if signals is not None:
+                signals.discard(self)
+                if not signals:
+                    del _MONITORED_CHILDREN[path]
+
+
+_MONITORED_CHILDREN: dict[Path, set[MainReplacementSignal]] = {}
+
+
+def _child_detected_replacement(path: Path) -> bool:
+    """The caller holds the registry lock."""
+    return any(signal.confirmed for signal in _MONITORED_CHILDREN.get(path, ()))
+
+
 class ReadOnlyDatabaseAccessError(RuntimeError):
     """Raised when qPlot cannot take a non-mutating view of a database."""
 
@@ -140,7 +194,11 @@ class ReadOnlyDatabaseCancelledError(InterruptedError):
 
 
 class DatabaseInstanceChangedError(ReadOnlyDatabaseAccessError):
-    """Raised when a database was atomically replaced during a requested read."""
+    """A binding failed. Only confirmed main replacement can quarantine the WAL."""
+
+    def __init__(self, message: str, *, main_replaced: bool = False) -> None:
+        super().__init__(message)
+        self.main_replaced = main_replaced
 
 
 class UnverifiableDatabaseWalError(ReadOnlyDatabaseAccessError):
@@ -796,22 +854,18 @@ def quarantine_wal_for_replaced_database(
     # A sidecar change invalidates the read, but does not prove the main
     # file was replaced. Do not suppress future WALs after a clean close.
     # Never clear a quarantine that an earlier main replacement established.
-    if previous is not None:
-        remember_database_instance(previous)
-        if observed is None:
-            observed = database_instance(database_path)
-        if (previous.identity is None or observed.identity is None
-                or not database_instances_differ(previous, observed)):
-            return False
-        source_path = Path(observed.resolved_path)
-        identity = observed.identity
-    else:
-        # A caller without a previous observation has independent proof of
-        # replacement, e.g. different identities on two native main handles.
-        source_path = _resolved_database_path(database_path)
-        identity = database_file_identity(source_path)
-    _record_main_identity(source_path, identity, confirmed=True)
-    return identity is not None
+    if previous is None:
+        # Explicit confirmation, e.g. a publication or two different native
+        # handles. No later stat can confirm or refute what that caller saw.
+        _record_main_identity(_resolved_database_path(database_path), None, confirmed=True)
+        return True
+    remember_database_instance(previous)
+    if observed is None:
+        observed = database_instance(database_path)
+    if not main_replacement_confirmed(previous, observed):
+        return False
+    _record_main_identity(Path(observed.resolved_path), observed.identity, confirmed=True)
+    return True
 
 
 def remember_main_comparison(
@@ -834,7 +888,7 @@ def _release_wal_quarantine(database_path, expected_database_identity, wal_ident
                 or wal_identity is None or path_bound_file_identity(wal) != wal_identity):
             return False
         observed, prior = _DATABASE_INSTANCE_REGISTRY.get(source_path, (None, None))
-        if observed != expected_database_identity:
+        if observed != expected_database_identity or _child_detected_replacement(source_path):
             return False
         if prior is not None:
             _DATABASE_INSTANCE_REGISTRY[source_path] = (
@@ -864,7 +918,11 @@ def _record_main_identity(
         previous, replacement = _DATABASE_INSTANCE_REGISTRY.get(source_path, (None, None))
         # An unavailable identity blocks this attempt, but cannot replace the
         # last observation or establish that a different main file ever existed.
-        if confirmed or (previous is not None and database_identity is not None and previous != database_identity):
+        if (confirmed or _child_detected_replacement(source_path)
+                or (previous is not None and database_identity is not None and previous != database_identity)):
+            report = _CHILD_REPLACEMENT_REPORTERS.get(source_path)
+            if report is not None:
+                report()
             replacement = _UNPROVEN_REPLACEMENT
         elif database_identity is None:
             return None, replacement == _UNPROVEN_REPLACEMENT
@@ -888,8 +946,11 @@ def remember_database_instance(instance: DatabaseInstance) -> None:
 
 def snapshot_may_be_incomplete(instance: DatabaseInstance) -> bool:
     """Use only already recorded observations for GUI reporting and timers."""
+    path = Path(instance.resolved_path)
     with _DATABASE_INSTANCE_REGISTRY_LOCK:
-        history = _DATABASE_INSTANCE_REGISTRY.get(Path(instance.resolved_path))
+        if _child_detected_replacement(path):
+            return True
+        history = _DATABASE_INSTANCE_REGISTRY.get(path)
     return history is not None and (history[0] != instance.identity or history[1] == _UNPROVEN_REPLACEMENT)
 
 
@@ -939,7 +1000,8 @@ def _require_expected_database_instance(database_path, expected_database_identit
     if database_identity == expected_database_identity:
         return
     raise DatabaseInstanceChangedError(
-        "The database changed or became unavailable while qPlot was preparing a read."
+        "The database was replaced or became unavailable while qPlot was preparing a read.",
+        main_replaced=database_identity is not None,
     )
 
 
@@ -950,9 +1012,10 @@ def _require_prepared_database_instance(database_path, prepared_database_identit
         return
     remember_main_comparison(database_path, prepared_database_identity, observed)
     raise DatabaseInstanceChangedError(
-        "The database changed or became unavailable while qPlot was selecting a read-only view. "
+        "The database was replaced or became unavailable while qPlot was selecting a read-only view. "
         "Refresh to retry; qPlot did not combine the replacement with a prior "
-        "SQLite sidecar."
+        "SQLite sidecar.",
+        main_replaced=observed is not None,
     )
 
 
@@ -1619,7 +1682,7 @@ def replacement_wal_is_quarantined(
     """
 
     if expected_database_identity is not None:
-        # A probe subprocess cannot report its replacement registry back.
+        # Seed the process-local history even before the isolated probe runs.
         _record_main_identity(_resolved_database_path(database_path), expected_database_identity)
     _database_identity, quarantined = _observe_database_instance(database_path)
     return bool(quarantined)
@@ -1975,9 +2038,15 @@ def _prepared_source_is_current(
             f"Could not validate the database instance and sidecars: {error}"
         ) from error
     if current_source.database_identity != prepared_source.database_identity:
-        quarantine_wal_for_replaced_database(database_path)
+        # These are native handle identities. A missing path produces no
+        # identity, and must neither erase nor quarantine the approval.
+        confirmed = (current_source.database_identity is not None
+                     and prepared_source.database_identity is not None)
+        if confirmed:
+            quarantine_wal_for_replaced_database(database_path)
         raise DatabaseInstanceChangedError(
-            "The database was replaced while qPlot was opening its read-only view."
+            "The database was replaced or became unavailable while qPlot was opening its read-only view.",
+            main_replaced=confirmed,
         )
     return (
         current_source == prepared_source

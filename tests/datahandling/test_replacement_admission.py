@@ -1,13 +1,16 @@
 """A trusted service and a copy must never discard known replacement history."""
 
+import multiprocessing
+import os
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from qplot.datahandling import trusted_live
+from qplot.datahandling import database, trusted_live
 from qplot.datahandling.csv_export import export_raw_csv
 from qplot.datahandling.database import database_access_error
 from qplot.datahandling.database_export import export_database_copy, require_source
@@ -26,7 +29,11 @@ from qplot.datahandling.trusted_live import (
     TrustedLiveSourceIOError,
     TrustedLiveUnsupportedSourceError,
 )
-from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
+from qplot.datahandling.trusted_live_service import TrustedLiveReadService
+from qplot.datahandling.trusted_live_supervisor import (
+    TrustedLiveHelperExitedError,
+    TrustedLiveReaderSupervisor,
+)
 
 READ = 'SELECT guid, s FROM runs, samples'
 
@@ -55,9 +62,214 @@ def _state(*paths):
     return [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
 
 
+def _exit_before_reply(target, channel, method, *args):
+    """Let the real worker reach its reply, then lose the transport entirely."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(args[channel], method, lambda *_: os._exit(73))
+        target(*args)
+
+
+@pytest.mark.parametrize("sidecar_only", [False, True])
+def test_backup_rejection_is_visible_to_parent_callbacks_before_pipe_drain(tmp_path, monkeypatch, sidecar_only):
+    path, moved = tmp_path / "source.db", tmp_path / "moved"
+    original_frames = _writer_image(path, "A", 13)
+    other = tmp_path / "other.db"
+    _writer_image(other, "B", 78)
+    wal = Path(f"{path}-wal")
+    _new_file(wal, original_frames)
+    before = _state(path, wal, other)
+    selected = database_instance(path)
+    stage = tmp_path / "stage.db"
+    stage.touch()
+    context = multiprocessing.get_context("spawn")
+    start = context.Process.start
+    observed = []
+
+    def start_while_changed(process):
+        displaced = wal if sidecar_only else path
+        displaced.rename(moved)
+        if not sidecar_only:
+            other.rename(path)
+        try:
+            start(process)
+            process.join(20)
+            assert process.exitcode == 0
+        finally:
+            if not sidecar_only:
+                path.rename(other)
+            moved.rename(displaced)
+        # Another parent operation can arrive before this one polls the
+        # worker pipe. A lost sidecar alone must never quarantine the main.
+        observed.append(replacement_wal_is_quarantined(path))
+
+    monkeypatch.setattr(context.Process, "start", start_while_changed)
+    with pytest.raises(RuntimeError, match="sidecar was replaced"):
+        export_database_copy(stage, instance=selected, live=True, cancelled=lambda: False, progress=lambda *_: None)
+    assert observed == [not sidecar_only]
+    assert replacement_wal_is_quarantined(path) is not sidecar_only
+    assert not stage.read_bytes()
+    assert _state(path, wal, other) == before
+
+
+@pytest.mark.parametrize(("route", "change"), [
+    (route, change)
+    for route in ("reader", "copy", "snapshot_copy", "probe")
+    for change in ("replacement", "replacement_exit", "missing")
+    if route != "probe" or change != "replacement_exit"
+])
+def test_child_observation_survives_restoration_before_the_parent_receives_it(
+    tmp_path, monkeypatch, route, change,
+):
+    path, original, alternate = (tmp_path / name for name in ("selected.db", "original.db", "other.db"))
+    _writer_image(path, "A", 13)
+    other_frames = _writer_image(alternate, "B", 78)
+    protected = _state(path, alternate)
+    selected = require_source(database_instance(path))
+    wal = Path(f"{path}-wal")
+    stage = tmp_path / "stage.db"
+    stage.touch()
+    observations = []
+
+    @contextmanager
+    def changed_source():
+        path.rename(original)
+        if change != "missing":
+            alternate.rename(path)
+        if change == "replacement":
+            _new_file(wal, other_frames)
+        try:
+            observations.append(database_instance(path).identity)
+            yield
+        finally:
+            if change != "missing":
+                path.rename(alternate)
+            original.rename(path)
+
+    context = multiprocessing.get_context("spawn")
+    start = context.Process.start
+
+    def start_while_changed(process):
+        # Process.start returns before the supervisor's receiver starts or the
+        # copy parent polls. The small error reply fits in an empty pipe.
+        with changed_source():
+            start(process)
+            process.join(20)
+            assert process.exitcode == (73 if change == "replacement_exit" else 0)
+
+    with monkeypatch.context() as fault:
+        if route == "probe":
+            run = database.subprocess.run
+
+            def probe(*args, **kwargs):
+                with changed_source():
+                    return run(*args, **kwargs)
+
+            fault.setattr(database.subprocess, "run", probe)
+            failure = database_access_error(str(path), expected_database_identity=selected.identity)
+            assert failure.error_type == ("FileNotFoundError" if change == "missing"
+                                          else "DatabaseInstanceChangedError")
+        else:
+            fault.setattr(context.Process, "start", start_while_changed)
+            if change == "replacement_exit":
+                process_type = context.Process
+
+                def interrupt(**options):
+                    reply = (1, "send_bytes") if route == "reader" else (0, "send")
+                    options["target"] = partial(_exit_before_reply, options["target"], *reply)
+                    return process_type(**options)
+
+                fault.setattr(context, "Process", interrupt)
+            if route == "reader":
+                failure_type = {
+                    "replacement": TrustedLiveSourceChangedError,
+                    "replacement_exit": TrustedLiveHelperExitedError,
+                    "missing": TrustedLiveUnsupportedSourceError,
+                }[change]
+                with pytest.raises(failure_type), TrustedLiveReaderSupervisor.open(path):
+                    pytest.fail("The helper admitted a changed or missing source")
+            else:
+                message = "stopped unexpectedly" if change == "replacement_exit" else "replaced"
+                with pytest.raises(RuntimeError, match=message):
+                    export_database_copy(
+                        stage, instance=selected, live=route == "copy",
+                        cancelled=lambda: False, progress=lambda *_: None,
+                    )
+    assert len(observations) == 1 and observations[0] != selected.identity
+    assert database_instance(path) == selected
+    assert _state(path, alternate) == protected
+    assert not stage.read_bytes()
+    if change == "missing":
+        with TrustedLiveReader.open(path) as reader:
+            assert reader.query(READ).rows == (("A", 13),)
+        assert require_source(selected) == selected
+        return
+
+    # A returns before the parent learns of the failure. B's WAL is retained
+    # or arrives only afterwards. A fresh stat cannot prove what the child saw.
+    if change == "replacement_exit":
+        _new_file(wal, other_frames)
+    assert wal.read_bytes() == other_frames
+    before = _state(path, wal)
+    with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(path) as reader:
+        pytest.fail(f"The restored file acquired foreign measurements: {reader.query(READ).rows}")
+    with closing(sqlite_read_only_connection(path)) as snapshot:
+        assert snapshot.execute(READ).fetchall() == [("A", 13)]
+    for live in (False, True):
+        with pytest.raises(UnverifiableDatabaseWalError, match="WAL"):
+            export_database_copy(stage, instance=selected, live=live,
+                                 cancelled=lambda: False, progress=lambda *_: None)
+        assert not stage.read_bytes()
+    with closing(TrustedLiveReadService(path)) as service:
+        csv = tmp_path / "readings.csv"
+        with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"):
+            export_raw_csv(csv, database_path=path, guid="A", service=service)
+        assert not csv.exists()
+    assert _state(path, wal) == before
+    assert not Path(f"{path}-shm").exists()
+
+
+def test_snapshot_disappearance_during_private_open_preserves_the_approval(tmp_path):
+    path, away = tmp_path / "source.db", tmp_path / "away.db"
+    _writer_image(path, "A", 17)
+    selected = require_source(database_instance(path))
+    before = _state(path)
+
+    def private_open(*args, **kwargs):
+        connection = sqlite3.Connection(*args, **kwargs)
+        path.rename(away)
+        return connection
+
+    with (pytest.raises(DatabaseInstanceChangedError),
+          closing(sqlite_read_only_connection(path, factory=private_open))):
+        pytest.fail("A snapshot lost its source during open")
+    away.rename(path)
+    assert require_source(database_instance(path)) == selected
+    assert before == _state(path)
+
+
+def _exercise_retained_plot(path, previous):
+    from qplot.tools.worker import loader
+
+    class Dataset:
+        path_to_db = str(path)
+        table_name = "samples"
+
+    class Cache:
+        _dataset = Dataset()
+
+    class Parameter:
+        name = "s"
+
+    worker = loader(Cache(), Parameter(), {}, {}, database_identity=previous.identity)
+    worker.expected_sidecar_identities = previous.sidecar_identities
+    worker.expected_resolved_database_path = previous.resolved_path
+    worker.run()
+    assert worker.database_replaced
+
+
 @pytest.mark.parametrize("other", [False, True], ids=["returns", "replaced"])
-@pytest.mark.parametrize("route", ["probe", "reader", "copy", "raw_csv"])
-def test_gap_in_main_identity_retains_the_last_observation(tmp_path, route, other):
+@pytest.mark.parametrize("route", ["probe", "reader", "copy", "raw_csv", "plot"])
+def test_gap_in_main_identity_retains_the_last_observation(tmp_path, route, other, monkeypatch):
     path = tmp_path / "selected.db"
     original = tmp_path / "original.db"
     _writer_image(path, "A", 13)
@@ -66,7 +278,15 @@ def test_gap_in_main_identity_retains_the_last_observation(tmp_path, route, othe
     accepted = database_instance(path)
     before = _state(path)
     path.rename(original)
-    if route == "probe":
+    if route == "plot":
+        from qplot.tools import worker as worker_module
+
+        # A lost link may resolve to the selected spelling while its target
+        # is unavailable. Use a public path resolver to model this on Windows.
+        with monkeypatch.context() as fault:
+            fault.setattr(worker_module, "canonical_database_path", lambda _: str(original))
+            _exercise_retained_plot(path, accepted)
+    elif route == "probe":
         assert database_access_error(str(path))
     elif route == "reader":
         with (pytest.raises((TrustedLiveSourceIOError, TrustedLiveUnsupportedSourceError)),
@@ -197,22 +417,7 @@ def test_early_source_rejection_survives_retry_at_the_current_identity(
               closing(sqlite_read_only_connection(path, expected_database_identity=previous.identity))):
             pytest.fail("A stale snapshot was accepted")
     else:
-        from qplot.tools.worker import loader
-
-        class Dataset:
-            path_to_db = str(path)
-            table_name = "samples"
-
-        class Cache:
-            _dataset = Dataset()
-
-        class Parameter:
-            name = "s"
-
-        worker = loader(Cache(), Parameter(), {}, {}, database_identity=previous.identity)
-        worker.expected_sidecar_identities = previous.sidecar_identities
-        worker.run()
-        assert worker.database_replaced
+        _exercise_retained_plot(path, previous)
     with (pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"),
           TrustedLiveReader.open(path, expected_database_instance=selected) as reader):
         pytest.fail(f"A retry mixed the run and samples: {reader.query(READ).rows}")

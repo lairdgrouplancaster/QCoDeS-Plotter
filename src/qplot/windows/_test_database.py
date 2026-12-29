@@ -30,8 +30,8 @@ from qplot.datahandling.file_identity import (
     DatabaseInstance,
     canonical_database_path,
     database_instance,
-    database_instances_differ,
     database_publication_guard_path,
+    main_replacement_confirmed,
 )
 from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
 from qplot.diagnostics import log_exception
@@ -548,7 +548,7 @@ class SyntheticDatabaseActionsMixin(_SyntheticDatabaseBase):
             current and canonical_database_path(current) == canonical_database_path(database_path)
         )
         replaced = error is None or publication_completed or (
-            view is not None and database_instances_differ(view.original_instance, database_instance(database_path))
+            view is not None and main_replacement_confirmed(view.original_instance, database_instance(database_path))
         )
         guarded = _database_publication_is_guarded(database_path)
         if replaced and (view is not None or current_matches):

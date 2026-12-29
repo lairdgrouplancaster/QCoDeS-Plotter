@@ -171,7 +171,7 @@ class _DatabaseAccessErrorMessage(str):
         return instance
 
 
-def _database_access_error_message(output):
+def _database_access_error_message(output, database_path):
     """Decode a probe error without exposing its transport marker to users."""
     output = (output or "").strip()
     for line in reversed(output.splitlines()):
@@ -186,6 +186,8 @@ def _database_access_error_message(output):
         message = payload.get("message")
         error_type = payload.get("type")
         if isinstance(message, str) and isinstance(error_type, str):
+            if error_type == DatabaseInstanceChangedError.__name__ and payload.get("main_replaced") is True:
+                quarantine_wal_for_replaced_database(database_path)
             return _DatabaseAccessErrorMessage(message, error_type)
     return _DatabaseAccessErrorMessage(output)
 
@@ -308,13 +310,14 @@ def database_access_error(
             raise InterruptedError("Database access check cancelled.") from err
         return str(err)
 
+    # Retain a confirmed child observation even if cancellation wins publication.
+    details = _database_access_error_message(stderr or stdout, database_path)
     if cancelled_callback is not None and cancelled_callback():
         raise InterruptedError("Database access check cancelled.")
 
     if returncode == 0:
         return None
 
-    details = _database_access_error_message(stderr or stdout)
     if not details:
         details = _DatabaseAccessErrorMessage(
             f"SQLite access probe exited with code {returncode}."

@@ -190,6 +190,12 @@ def database_instances_differ(
     )
 
 
+def main_replacement_confirmed(previous: DatabaseInstance, observed: DatabaseInstance) -> bool:
+    """Missing identity invalidates the operation, but cannot establish replacement."""
+    return (previous.identity is not None and observed.identity is not None
+            and database_instances_differ(previous, observed))
+
+
 def sidecar_identities_match(
     accepted: frozenset[DatabaseFileIdentity],
     observed: frozenset[DatabaseFileIdentity],

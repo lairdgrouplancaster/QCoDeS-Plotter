@@ -462,7 +462,10 @@ class loader(QtCore.QRunnable):
                 and canonical_database_path(database_path)
                 != expected_resolved_path
                 ):
-            quarantine_wal_for_replaced_database(database_path)
+            previous = DatabaseInstance(
+                logical_database_path(database_path), expected_resolved_path, self.database_identity,
+            )
+            quarantine_wal_for_replaced_database(database_path, previous=previous)
             raise DatabaseInstanceChangedError(
                 "The retained plot database path resolved to another source."
             )
@@ -472,7 +475,7 @@ class loader(QtCore.QRunnable):
             if observed != expected_identity:
                 remember_main_comparison(database_path, expected_identity, observed)
                 raise DatabaseInstanceChangedError(
-                    "The retained plot database changed or became unavailable."
+                    "The retained plot database was replaced or became unavailable."
                 )
         if not sidecar_identities_match(
                 frozenset(expected_sidecars),
