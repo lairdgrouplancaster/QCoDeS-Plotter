@@ -1030,7 +1030,9 @@ each run gets its own committed prefix when its worker starts. Switching or
 closing the main database cancels its pending raw exports.
 
 The plot retains its source's incomplete-view warning independently of
-temporary status messages. Raw CSV records the protected reader's status
+temporary status messages. It checks again when a load finishes and retains
+the warning for the life of that plot, since an earlier calculation may
+still be displayed. Raw CSV records the protected reader's status
 and plot CSV captures the status of the selected sources with their data.
 `CsvExportReceipt` carries the row count and possible incompleteness to the
 completion message and export history without retaining a window or changing
@@ -1528,6 +1530,14 @@ rollback-journal recovery; the source is never opened in a mode that can
 recover or change it. Ambiguous or continuously changing state fails closed,
 and each private snapshot is removed after failure or when its owner closes.
 
+An access probe or snapshot keeps a native main-file identity across
+attempts. Signature checks and the handle used to copy the main file must
+agree with it. A changed identity scheme blocks the attempt without proving
+replacement. On macOS, a bound main file uses the cancellable copy path
+because the path-based clone cannot verify the opened handle. Native
+identities and the GUI's file identities are compared within their own
+domains.
+
 During one plot acquisition the worker owns a `PlotReadSnapshot`. Completion,
 point counting and acquisition may share its stable private copy when no
 journal exists and the WAL is absent or empty. Each phase closes its own
@@ -1879,7 +1889,11 @@ main identity through failed observations. A confirmed change excludes
 unverified WAL data even if the original identity returns. Reader and copy
 children mark a shared byte for that source when they confirm a change.
 The parent retains this evidence even after a failed reply or forced exit.
-The byte cannot authorise a read. Ordinary sidecar changes alone do not
+The byte cannot authorise a read. The separate access probe uses a typed
+error on its output pipe. Even when abandoning that request, the parent
+checks any returned error for evidence of replacement. Window and plot
+checks record the failed observation before initiating a reload.
+Ordinary sidecar changes alone do not
 establish replacement. Neither reopening nor a checkpoint proves continuity,
 and qPlot never performs a source checkpoint.
 
