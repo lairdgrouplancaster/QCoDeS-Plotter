@@ -465,8 +465,9 @@ query may read or change any page, transaction or control-channel limit.
 All application startup configuration—the selected path, expected
 `DatabaseInstance`, first job generation, and finite timeouts—is encoded in a
 session-bound, generation-zero `startup` frame. The unavoidable multiprocessing
-bootstrap arguments are limited to pipe handles, that bytes frame, and fixed
-private test plumbing. Conservative incremental wire budgets account for
+bootstrap arguments are limited to pipe handles, that bytes frame, one shared
+byte for confirmed replacement and fixed private test plumbing. Conservative
+incremental wire budgets account for
 aggregate text, blob/base64, container, and envelope size before constructing
 amplified payloads; the exact encoded frame cap is then checked as a final bound.
 Raw single-query bindings and each batch specification are count-bounded before
@@ -625,9 +626,12 @@ publishes it only for the matching job and accepted helper, and clears the
 observation before retirement. The GUI reads this immutable observation
 without waiting for the lock held during helper communication. With a
 positive refresh interval, a paused rollback-mode session submits at most
-one outstanding header-only check through the bounded broker. A visible
-rollback journal defers this check. The probe starts no SQL transaction
-and is cancelled when the timer stops. A successful WAL observation
+one outstanding header-only check through the bounded broker. The reader
+checks the main identity and sidecars before and after reading through a
+separate read-only handle. A regular rollback journal on its own defers the
+check without retiring the reader. An unsafe file or changed source still
+fails the check. The probe starts no SQL transaction and is cancelled when
+the timer stops. A successful WAL observation
 enables the normal run-list and plot refresh timers.
 
 ## Stage 4 application broker and query adapter
@@ -751,7 +755,12 @@ owner/checkpoint guidance instead of omitting WAL-only commits.
 A detected main-file replacement invalidates the old session. The parent
 records the approved identity before starting a probe. A failed approval,
 preflight, raw CSV read or retained plot check can also establish replacement
-history before any results arrive. A subsequent open or helper restart must
+history before any results arrive. A missing identity prevents access but
+leaves the previous observation intact. A reader or copy helper can set a
+single shared byte to report a confirmed replacement even if it exits before
+sending its response. The parent retains the warning against the approved
+source. A zero byte gives no assurance that the source is safe.
+A subsequent open or helper restart must
 pass the replacement check again, even if there
 is no WAL yet. Until a protected snapshot proves lineage, a new trusted open
 is unsupported and standalone database copies are refused. A protected
