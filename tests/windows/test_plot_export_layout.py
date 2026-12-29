@@ -8,6 +8,7 @@ from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 from pyqtgraph.exporters import CSVExporter, ImageExporter, SVGExporter
 
+from qplot.windows._export_tasks import owner_export_tasks
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.svg_export_integration import real_plot as real_plot
 
@@ -280,7 +281,7 @@ def test_csv_separator_suggests_matching_file_type(real_plot, tmp_path, monkeypa
         return str(target), "TSV files (*.tsv)"
     monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", destination)
     dialog.ui.exportBtn.click()
-    wait_for(lambda: all(task.done for task in plot._export_tasks))
+    wait_for(lambda: all(task.done for task in owner_export_tasks(plot)))
     assert "\t" in target.read_text(encoding="utf-8").splitlines()[0]
     args, _kwargs = choices[0]
     assert args[2].endswith(".tsv")

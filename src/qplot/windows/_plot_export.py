@@ -70,6 +70,7 @@ from ._preferences import (
     COPY_PLOT_IMAGE_RESOLUTION_SVG,
 )
 from ._svg_export import svg_bytes, svg_plot_geometry, write_svg_stage
+from ._volume_publication import plane_processing_description
 from ._window_controls import _window_is_retired
 
 if TYPE_CHECKING:
@@ -114,13 +115,24 @@ def _trace_metadata_owner(owner: Any, trace: Any) -> Any:
     return owner if trace is owner.__dict__.get("line") else trace
 
 
+def _multiple_databases(owner: Any) -> bool:
+    """Distinguish local run numbers, even for identically named files."""
+    sources = [owner]
+    for registry in ("lines", "heatmaps"):
+        sources.extend(getattr(item, "from_win", None) for item in owner.__dict__.get(registry, {}).values())
+    return len({key.database_path for source in sources
+                if (key := getattr(source, "dataset_key", None)) is not None}) > 1
+
+
 def _quantity_header(
     source: Any, parameter: Any, fallback: str, cut: CutCsvMetadata | None = None,
-    *, processing: str = "",
+    *, processing: str = "", include_database: bool = False,
 ) -> str:
     """Use the published quantity and source, including for hidden overlays."""
     info = source.__dict__.get("_plot_source_info")
     parts = [f"Run {info[1]}"] if info else []
+    if info and include_database:
+        parts.append(str(info[0]))
     if cut is not None and cut.label:
         parts.append(cut.label)
     if processing:
@@ -135,12 +147,16 @@ def _trace_parameters(owner: Any, trace: Any) -> dict[str, Any]:
     return getattr(trace, "axis_param", None) or getattr(owner, "axis_param", {})
 
 
-def _trace_header(owner: Any, trace: Any, parameter: Any, fallback: str, number: int | None) -> str:
+def _trace_header(
+    owner: Any, trace: Any, parameter: Any, fallback: str, number: int | None, include_database: bool,
+) -> str:
     provider = _trace_metadata_owner(owner, trace)
     source = owner if provider is owner else getattr(trace, "from_win", None)
     # A user-added reference curve need not belong to any measurement.
-    label = (_quantity_header(source, parameter, fallback, getattr(provider, "cut_csv_metadata", None))
-             if source is not None else fallback)
+    label = _quantity_header(
+        source, parameter, fallback, getattr(provider, "cut_csv_metadata", None),
+        processing=getattr(provider, "processing_description", ""), include_database=include_database,
+    ) if source is not None else fallback
     return f"Trace {number} · {label}" if number is not None else label
 
 
@@ -153,6 +169,7 @@ class HeatmapCsvMetadata:
     quantity: AxisQuantity
     constants: tuple[tuple[str, object], ...]
     resolution: HeatmapResolutionReport | None
+    processing: str
 
 
 def capture_heatmap_csv_metadata(source: Any, order: tuple[str, str]) -> HeatmapCsvMetadata:
@@ -167,16 +184,24 @@ def capture_heatmap_csv_metadata(source: Any, order: tuple[str, str]) -> Heatmap
     names = (name(x, "x"), name(y, "y"), name(value, "value"))
     metadata = getattr(source, "_heatmap_csv_metadata", None)
     constants = metadata(order) if callable(metadata) else ()
+    state = getattr(source, "displayed_operations", None)
+    if constants:
+        processing = plane_processing_description(constants)
+    elif order[0] == "y" and state is not None and state.entries:
+        processing = state.transposed("plot2d").description("plot2d")
+    else:
+        processing = getattr(source, "processing_description", "")
     report = _csv_heatmap_report(source)
     grid_label = report.grid_label if report is not None else ""
+    description = " · ".join(part for part in (grid_label, processing) if part)
     # Slice exports already carry run, processing and unit columns.
     descriptions = names if constants else (
         _quantity_header(source, x, names[0]),
         _quantity_header(source, y, names[1]),
-        _quantity_header(source, value, names[2], processing=grid_label),
+        _quantity_header(source, value, names[2], processing=description),
     )
     return HeatmapCsvMetadata(
-        names, descriptions, AxisQuantity.from_parameter(value), constants, report,
+        names, descriptions, AxisQuantity.from_parameter(value), constants, report, processing,
     )
 
 
@@ -206,7 +231,12 @@ def _csv_heatmap_report(layer: Any) -> HeatmapResolutionReport | None:
 
 
 def _csv_heatmap_note(layer: Any) -> str:
-    return resolution_note(_csv_heatmap_report(layer))
+    metadata = getattr(layer, "csv_metadata", None)
+    operations = (metadata.processing if isinstance(metadata, HeatmapCsvMetadata)
+                  else getattr(layer, "processing_description", ""))
+    processing = f"The grid includes {operations}." if operations else ""
+    note = resolution_note(_csv_heatmap_report(layer))
+    return " ".join(part for part in (processing, note) if part)
 
 
 def _csv_shared_coordinates_match(reference: Any, candidate: Any) -> bool:
@@ -1195,6 +1225,7 @@ class PlotExportMixin(_PlotExportBase):
                  or (hasattr(item, "implements") and item.implements("plotData"))]
         shared_x = exporter.params["columnMode"] == "(x,y,y,y) for all plots"
         descriptive = _descriptive_headers(exporter)
+        include_database = descriptive and _multiple_databases(self)
         if transformed:
             traces: list[TransformedTrace] = []
             quantities = None
@@ -1220,8 +1251,8 @@ class PlotExportMixin(_PlotExportBase):
                 headers = (labels[0], labels[1])
                 if descriptive:
                     number = trace_index if len(items) > 1 else None
-                    headers = (_trace_header(self, item, quantities["x"], labels[0], number),
-                               _trace_header(self, item, quantities["y"], labels[1], number))
+                    headers = (_trace_header(self, item, quantities["x"], labels[0], number, include_database),
+                               _trace_header(self, item, quantities["y"], labels[1], number, include_database))
                 traces.append(TransformedTrace(
                     frozen_array(x), frozen_array(y), headers,
                     fft=bool(options.get("fftMode")),
@@ -1253,7 +1284,7 @@ class PlotExportMixin(_PlotExportBase):
                     axes = ("x", "y") if len(collector.header) - start == 2 else ("y",)
                     for index, axis in enumerate(axes, start):
                         collector.header[index] = _trace_header(
-                            self, item, parameters.get(axis), collector.header[index], number,
+                            self, item, parameters.get(axis), collector.header[index], number, include_database,
                         )
         columns = tuple(frozen_array(column) for dataset in collector.data for column in dataset)
         if shared_x and collector.data:
@@ -1285,6 +1316,10 @@ class PlotExportMixin(_PlotExportBase):
             raise ValueError("The currently plotted heatmap is empty.")
         metadata = capture_heatmap_csv_metadata(self, ("x", "y")) if target is self else target.csv_metadata
         headers = metadata.descriptions if descriptive else metadata.names
+        if descriptive and not metadata.constants and _multiple_databases(self):
+            source = getattr(target, "from_win", target)
+            database = source.dataset_key.database_path
+            headers = tuple(f"{database} · {name}" for name in headers)
         return HeatmapCsv(headers, frozen_array(x), frozen_array(y), frozen_array(grid), metadata.constants)
 
 

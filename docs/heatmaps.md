@@ -58,11 +58,22 @@ in the cut window. You can open as many cuts as you like.
 | Close every cut | Hold **Shift** and double-click a line. |
 | Compare cuts in one plot | [Add them to a line plot](line-plots.md#put-several-traces-in-one-plot). |
 
-A cut contains the values shown in the heatmap, so check the cut window's title:
+A live cut reloads its own data. **Excludes heatmap operations** in the title
+means that operations such as subtracting a row mean or filling gaps in the
+parent heatmap do not carry over. You can apply [operations](data-operations.md)
+to the cut itself. Its CSV records this distinction and the fixed coordinate.
 
-- **Zoomed**: the cut covers only the region that was loaded when you opened it.
-- **Binned**: each point is an average over several positions.
-- **Sampled**: some readings have been left out.
+The title also tells you when the loaded grid affects the cut.
+
+- **Zoomed** covers only the region loaded when you opened the cut.
+- **Binned** means at least one cell averages readings from different positions.
+- **Spatial bins** means the grid uses bin centres. Each occupied cell can still
+  have measurements from just one position.
+- **Repeated readings averaged** identifies averages of several readings at a
+  single position. These preserve the measured position on an exact grid.
+- **Inferred groups** identifies setpoints estimated from the recorded
+  coordinates and planned shape.
+- **Sampled** means some readings have been left out.
 
 To see the individual readings, zoom in on the heatmap, wait for it to reload
 and open a new cut.

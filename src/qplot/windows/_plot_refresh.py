@@ -18,7 +18,7 @@ from qplot.datahandling.trusted_live_service import trusted_reader_unavailable
 from qplot.datahandling.trusted_plot import TrustedPlotDataset
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_resolution import planned_binning_status
-from qplot.tools.operation_registry import OperationValidationError
+from qplot.tools.operation_registry import OperationQuantity, OperationValidationError
 from qplot.tools.plot_result import PlotLoadResult
 
 from ._complex_plots import configured_complex_mode, sync_complex_axes
@@ -38,13 +38,14 @@ from ._refresh_interval import refresh_interval_value
 if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
 
+    from ._widgets.operations import OperationsState
+
     class _PlotRefreshBase(PlotHost, qtw.QMainWindow):
         _last_error_text: str | None
         _requested_complex_mode: Any
         _live: bool
         axis_data: dict[str, Any]
         axis_param: dict[str, Any]
-        complex_samples: ComplexSamples | None
         config: Any
         dataGrid: Any
         display_param: Any
@@ -101,6 +102,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
     """
 
+    complex_samples: "ComplexSamples | None" = None
     _display_snapshot: type[PlotSnapshot] = PlotSnapshot
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
@@ -360,9 +362,20 @@ class PlotRefreshMixin(_PlotRefreshBase):
         self._complete_plot_publication(worker)
         if not self._refresh_publication_source_is_current(worker, clear_display=clear_display):
             return
-        if not self._publication_owner().commit(publication, self._refresh_controller().worker):
+        controller = self._refresh_controller()
+        session = controller.session
+        assert session is not None
+        state = session.request.operation_state
+        previous = self.displayed_operations
+        if not self._publication_owner().commit(publication, controller.worker, state):
             return
-        self._refresh_controller().record_display_outcome(worker, committed=True)
+        if state is not None:
+            self.oper_widget.accept_state(state)
+        controller.record_display_outcome(worker, committed=True)
+        if "source_annotation" in self.__dict__ and state != previous:
+            # The renderer can signal while the previous processing is still
+            # authoritative. Publish the new description only after commit.
+            self._update_plot_annotation()
         publish_preview = self.__dict__.get("_plot_preview_sink")
         result = getattr(worker, "result", None)
         if (
@@ -483,11 +496,69 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
         self.monitorIntervalChanged(refresh_interval_value(spin_box))
 
+    def show_operation_error(self, message: str) -> None:
+        self.show_status(message, 10_000)
+        self.show_plot_state("Operations not applied", message, kind="error")
+
+    @property
+    def displayed_operations(self) -> "OperationsState | None":
+        """Read the accepted calculation, including during a pending replacement."""
+        return self._publication_owner().operations
+
+    @property
+    def processing_description(self) -> str:
+        state = self.displayed_operations
+        return state.description(self.oper_widget.operation_kind) if state and state.entries else ""
+
+    def operation_quantity(
+        self, state: "OperationsState", mode: str, result: PlotLoadResult | None = None,
+    ) -> OperationQuantity | None:
+        """Use actual array samples to identify a projected measurement."""
+        samples = result.complex_samples if result is not None else self.complex_samples
+        if self.param.type == "array" and result is None and self.displayed_operations is None:
+            # A promoted setpoint limit cannot tell us whether the other
+            # axis contains complex samples. Validate on the returned data.
+            if state.limit_quantity is not None:
+                return None
+            if self.oper_widget.protects_quantity(state):
+                raise OperationValidationError("Wait for the first plot before applying a limit.")
+        complex_input = self.param.type == "complex" or samples is not None
+        return OperationQuantity(self.param.name, mode if complex_input else None)
+
+    def _bind_operation_input(
+        self, state: "OperationsState", mode: str, result: PlotLoadResult | None = None,
+    ) -> "OperationsState":
+        if not state.entries:
+            return state
+        measured = self.operation_quantity(state, mode, result)
+        if measured is None:
+            return state
+        return state.for_input(self.oper_widget.operation_kind, self.axis_options, measured)
+
+    def submit_operations(self, state: "OperationsState") -> None:
+        """Queue the validated click, retaining its physical input until admission."""
+        if not self.can_refresh_source():
+            return
+        try:
+            state = self._bind_operation_input(state, configured_complex_mode(self))
+        except OperationValidationError as error:
+            self.show_operation_error(str(error))
+            return
+        controller = self._refresh_controller()
+        if controller.busy:
+            controller.queue(submission=state)
+            self.show_status("Refresh queued after the current load.", 3000)
+            return
+        controller.restore_pending(False)
+        self.monitor.stop()
+        self.load_data(submission=state)
+
     def load_data(
             self,
             wait_on_thread: bool = False,
             *,
             automatic: bool = False,
+            submission: "OperationsState | None" = None,
             force_sql_heatmap: bool = False,
             heatmap_axis_ranges: dict[str, tuple[float, float]] | None = None,
             heatmap_full_axis_ranges: dict[str, tuple[float, float]] | None = None,
@@ -511,21 +582,22 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return False
 
         try:
-            operations = self.oper_widget.get_data()
+            if submission is not None:
+                operations = self.oper_widget.get_data(submission)
+            else:
+                operations = self.oper_widget.get_data()
+                submission = self.oper_widget.applied_state
+            mode = configured_complex_mode(self)
+            state = self._bind_operation_input(submission, mode) if submission is not None else None
         except OperationValidationError as error:
-            message = str(error)
-            self.show_status(message, 10_000)
-            self.show_plot_state(
-                "Operations not applied",
-                message,
-                kind="error",
-                )
+            self.show_operation_error(str(error))
             return False
 
         controller = self._refresh_controller()
         request = PlotRefreshRequest(
             operations, force_sql_heatmap, heatmap_axis_ranges,
             heatmap_full_axis_ranges, status_message, automatic=automatic,
+            operation_state=state, complex_mode=mode,
         )
         # Connect before submission, and do not enter a nested loop when a
         # synchronous completion or failed startup already settled the job.
@@ -715,6 +787,14 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     and worker.complex_mode != configured_complex_mode(self)):
                 self._queue_pending_refresh(force=True)
                 return False
+            session = controller.session
+            state = session.request.operation_state if session is not None else None
+            if state is not None and state.limit_quantity is not None and self.param.type == "array":
+                try:
+                    self._bind_operation_input(state, worker.complex_mode, result)
+                except OperationValidationError as error:
+                    self.show_operation_error(str(error))
+                    return False
             publication = self._begin_refresh_publication(worker)
             # Update qcodes dataset variables if db read happened
             cache_update = result.cache_update

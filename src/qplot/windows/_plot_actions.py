@@ -620,6 +620,7 @@ class PlotActionsMixin(_PlotActionsBase):
             dataset_key: DatasetKey | None = None,
             sweep_source=None,
             place: Callable[[object, plotWidget], None] = place_plot_window,
+            defer_initial_load: bool = False,
             launch_current: Callable[[], bool] | None = None,
             **kargs,
             ):
@@ -669,7 +670,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
                         win.inherit_grid_region(sweep_source)
                     win._initial_refresh_rate = refresh_interval_value(self.spinBox)
-                    win.initialize_plot_window()
+                    win.initialize_plot_window(defer_initial_load=defer_initial_load)
                 window_type = getattr(win, "operation_kind", None)
                 if window_type is None:
                     legacy_window_type = win.__class__.__name__

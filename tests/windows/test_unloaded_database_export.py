@@ -15,6 +15,7 @@ from qplot.testdata import instruction_collection_contents
 from qplot.updates import CHECK_ON_LAUNCH_KEY
 from qplot.windows import _export_paths, _test_database
 from qplot.windows import main as main_window
+from qplot.windows._export_tasks import owner_export_tasks
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.export_paths import _database_artifact_state
 from tests.support.windows.export_paths import (
@@ -79,7 +80,7 @@ def choose_destination(monkeypatch, target):
 
 def export_action(source_plot, route, target, monkeypatch):
     main, plot, run_id, guid, _errors = source_plot
-    prior_tasks = set(getattr(main, "_export_tasks", ())) | set(getattr(plot, "_export_tasks", ()))
+    prior_tasks = set(owner_export_tasks(main)) | set(owner_export_tasks(plot))
     if route in {"plot_csv", "plot_tsv", "image", "svg"}:
         exporter = {"image": ImageExporter, "svg": SVGExporter}.get(route, CSVExporter)
         dialog = select_exporter(plot, exporter)
@@ -114,8 +115,8 @@ def export_action(source_plot, route, target, monkeypatch):
         action = main.findChild(QtGui.QAction, name)
         assert action is not None
         action.trigger()
-    tasks = (set(getattr(main, "_export_tasks", ()))
-             | set(getattr(plot, "_export_tasks", ()))) - prior_tasks
+    tasks = (set(owner_export_tasks(main))
+             | set(owner_export_tasks(plot))) - prior_tasks
     wait_for(lambda: all(task.done for task in tasks))
     assert all(task.error is None and not task.cancelled for task in tasks)
 

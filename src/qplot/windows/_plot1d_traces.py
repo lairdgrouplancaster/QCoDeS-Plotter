@@ -7,6 +7,7 @@ from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
 from qplot.configuration.trace import TRACE_COLOUR_KEY, TRACE_STYLE_KEY, TRACE_WIDTH_KEY
+from qplot.diagnostics import log_exception
 
 from ._appearance_feedback import mixed_values
 from ._drawing_controls import (
@@ -50,7 +51,6 @@ if TYPE_CHECKING:
     class _Plot1DTraceBase(PlotHost, qtw.QMainWindow):
         axes_dock: Any
         axis_options: dict[str, str]
-        box_count: int
         box_layout: qtw.QVBoxLayout
         config: Any
         get_mergables: Any
@@ -541,7 +541,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             self._register_main_line()
         self.option_boxes = []
         self._trace_controls = {}
-        self.box_count = 1
         self._trace_appearance_dialog = None
         
         # Produce scrollable widget to allow viewing of as many lines as needed
@@ -642,7 +641,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         
         # Adjust apperance
         new_option.color_box.setColor(QtGui.QColor(self._initial_trace_style().line_color))
-        self.box_count += 1
         
         # Add box to tracking array and then to last possition in ScrollWidget
         self.option_boxes.append(new_option)
@@ -811,12 +809,28 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         # Create and track new line
         self.make_ds.emit(win._dataset_key)
         trace_key = self._window_trace_key(win)
+        subplot = None
+        previous_pickers = tuple(self.option_boxes)
         try:
             subplot = subplot1d(
                 self, win,
                 axis_order=None if axis_plan is None else axis_plan.axis_order,
             )
-        except Exception:
+            self.add_option_box()
+        except BaseException:
+            if subplot is not None:
+                try:
+                    subplot.discard_unregistered_line()
+                except Exception as error:
+                    log_exception("Secondary line cleanup failed", error, __name__)
+            # A nested successful addition may have claimed the new picker.
+            # Restore our own selection and remove only unused new controls.
+            for added in tuple(self.option_boxes):
+                if added in previous_pickers or added.option_box.currentIndex() >= 0:
+                    continue
+                self.option_boxes.remove(added)
+                added.setParent(None)
+                added.deleteLater()
             self.remove_dataset.emit(win._dataset_key)
             self.mergable.append(win)
             for box in self.option_boxes:
@@ -831,9 +845,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                 break
             raise
 
-        # Produce a new empty box for the next selection only after the line
-        # has been constructed successfully.
-        self.add_option_box()
         self.lines[trace_key] = subplot
         
         # Connect box options to line

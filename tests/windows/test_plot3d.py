@@ -154,6 +154,45 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     assert not errors
 
 
+@pytest.mark.parametrize("failure", ["register", "start"])
+def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, monkeypatch, failure):
+    from qplot.tools.volume_worker import VolumeTask
+
+    window, errors = main
+    path = tmp_path / "volume_start_failure.db"
+    guid = build_volume(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    pool = window.threadPool
+    actor, method = (pool, "start") if failure == "start" else (pool.plot_workers, "retain")
+    original = getattr(actor, method)
+    rejected = []
+
+    def fail_optional(task, *args):
+        if isinstance(task, VolumeTask):
+            if failure == "register":
+                original(task, *args)
+            rejected.append(task)
+            raise RuntimeError("optional submission failure")
+        return original(task, *args)
+
+    with monkeypatch.context() as setup:
+        setup.setattr(actor, method, fail_optional)
+        window.openPlot(guid)
+        wait_for(lambda: bool(window.windows))
+        plot = window.windows[0]
+        wait_for(lambda: not plot.worker.running and bool(rejected))
+    assert loaded(plot) and not errors
+    assert len(rejected) == 2
+    assert not set(rejected).intersection(window._plot_workers)
+    assert not any(task.running for task in rejected)
+    assert not plot.stop_range.isVisible()
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("volume"))
+    wait_for(lambda: plot._range_complete)
+    assert plot.bar.levels() == (100., 455.)
+
+
 def test_reselecting_volume_restarts_a_stopped_colour_scan(tmp_path, main):
     window, errors = main
     path = tmp_path / "range.db"

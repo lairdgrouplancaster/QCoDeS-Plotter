@@ -95,24 +95,28 @@ class subplot1d(NativePlotDataItem):
         self.choose_from: tuple[str, str] | None = None
         self.axis_param = {}
         self._cut_csv_metadata: CutCsvMetadata | None = None
+        self.processing_description = ""
         self._source_update_signal = getattr(from_win, "trace_updated", None)
-        if self._source_update_signal is not None:
-            self._source_update_signal.connect(self._source_trace_updated)
-        self._source_compatibility_signal = getattr(
-            from_win,
-            "merge_compatibility_changed",
-            None,
-            )
-        if self._source_compatibility_signal is not None:
-            self._source_compatibility_signal.connect(
-                self._source_compatibility_changed
-                )
-
-        self.refresh()
-        
+        self._source_compatibility_signal = getattr(from_win, "merge_compatibility_changed", None)
         self.side = "left"
-        self.parent.plot.addItem(self)
-        self._register_source_consumer()
+        try:
+            if self._source_update_signal is not None:
+                self._source_update_signal.connect(self._source_trace_updated)
+            if self._source_compatibility_signal is not None:
+                self._source_compatibility_signal.connect(self._source_compatibility_changed)
+            self.refresh()
+            self.parent.plot.addItem(self)
+            self._register_source_consumer()
+        except BaseException:
+            self.discard_unregistered_line()
+            raise
+
+    def discard_unregistered_line(self) -> None:
+        """Undo a partial attachment before the host takes ownership."""
+        try:
+            self.disconnect_source_updates()
+        finally:
+            self.parent.plot.removeItem(self)
             
             
     def refresh(self, *, source_ready: bool = False):
@@ -245,6 +249,7 @@ class subplot1d(NativePlotDataItem):
             return
         x, y = (axes[axis] for axis in choose_from)
         source_params = getattr(self.from_win, "axis_param", {})
+        previous_description = self.processing_description
         previous_params, previous_cut = self.axis_param, self._cut_csv_metadata
         cut = getattr(self.from_win, "cut_csv_metadata", None)
         previous_x, _ = self.getOriginalDataset()
@@ -256,12 +261,14 @@ class subplot1d(NativePlotDataItem):
             if source_axis in source_params
             }
         self._cut_csv_metadata = cut
+        self.processing_description = getattr(self.from_win, "processing_description", "")
         try:
             self.setData(x=x, y=y)
         except Exception:
             # PyQtGraph may fail either before or after replacing its dataset.
             if self.getOriginalDataset()[0] is previous_x:
                 self.axis_param, self._cut_csv_metadata = previous_params, previous_cut
+                self.processing_description = previous_description
             raise
         sync_labels = getattr(self.parent, "_sync_trace_axis_labels", None)
         if callable(sync_labels):

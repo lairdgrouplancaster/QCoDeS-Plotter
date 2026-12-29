@@ -14,6 +14,7 @@ from ._plot1d_snap import Plot1DSnapMixin, _line_snap_data
 from ._plot_data_viewbox import coordinate_viewbox
 from ._plot_marquee import _snapped_span
 from ._plotWin import plotWidget
+from ._signal_blocking import blocked_signals
 
 
 class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
@@ -51,6 +52,23 @@ class plot1d(Plot1DSnapMixin, MixedPlotMixin, plotWidget):
         """Use snap-to-trace readout before the base plot's free cursor."""
         super().mouseMoved(pos)
 
+    def _can_change_quantity(self) -> bool:
+        if not self.oper_widget.blocks_quantity_change():
+            return True
+        self.show_status("Remove the applied limits and select Apply/Refresh before swapping axes.", 10_000)
+        return False
+
+    def set_plot_axes_swapped(self, swapped: bool) -> bool:
+        if self.plot_axes_swapped() != swapped and not self._can_change_quantity():
+            return False
+        return super().set_plot_axes_swapped(swapped)
+
+    def change_axis(self, key: str) -> None:
+        if not self._can_change_quantity():
+            with blocked_signals(self.axis_dropdown[key]):
+                self.axis_dropdown[key].setCurrentText(self._axis_selection[key])
+            return
+        super().change_axis(key)
 
     def initFrame(self) -> None:
         """

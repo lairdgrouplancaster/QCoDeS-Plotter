@@ -276,6 +276,12 @@ class VolumeTask(QtCore.QRunnable):
         if self.is_cancelled():
             raise PlotWorkCancelled("Volume processing cancelled.")
 
+    def abandon_submission(self) -> None:
+        """Only the submitting thread can retire work the pool never accepted."""
+        self.cancel()
+        self.running = False
+        self.function = None
+
     def run(self):
         result = None
         try:

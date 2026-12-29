@@ -7,6 +7,7 @@ from PyQt6 import QtCore, QtWidgets
 from pyqtgraph.exporters import CSVExporter
 from qcodes.dataset import Measurement, load_or_create_experiment
 
+from qplot.windows._export_tasks import owner_export_tasks
 from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
 from tests.support.windows.native_transform_labels import click_control
 from tests.support.windows.plot3d import build_volume
@@ -34,7 +35,7 @@ def export_csv(cut, path, monkeypatch, *, transformed=False, selected_guid=None)
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
                         lambda *_args, **_kwargs: (str(path), ""))
     dialog.ui.exportBtn.click()
-    wait_for(lambda: path.exists() and not cut._export_tasks)
+    wait_for(lambda: path.exists() and not owner_export_tasks(cut))
     dialog.close()
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))

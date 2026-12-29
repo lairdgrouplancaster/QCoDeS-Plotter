@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
     from qplot.tools.plot_result import PlotLoadResult
 
+    from ._widgets.operations import OperationsState
+
 from qplot.datahandling.qcodes_cache import (
     CacheParameterPublicationState,
     cache_parameter_is_synchronized,
@@ -192,6 +194,7 @@ class PlotPublicationOwner:
 
     def __init__(self) -> None:
         self._generation = 0
+        self._operations: OperationsState | None = None
         self._current: RefreshPublication | None = None
         self._display = DisplaySync.PENDING
         self._restoration_pending = False
@@ -282,10 +285,18 @@ class PlotPublicationOwner:
             publication.outcome = PublicationOutcome.DISCARDED
             self._current = None
 
-    def commit(self, publication: RefreshPublication, current_worker: Any) -> bool:
+    @property
+    def operations(self) -> OperationsState | None:
+        """The state attached to the accepted display even during a plane change."""
+        return self._operations
+
+    def commit(
+        self, publication: RefreshPublication, current_worker: Any, operations: OperationsState | None = None,
+    ) -> bool:
         if not self.owns(publication, current_worker):
             return False
         self._display = publication.display_at_commit()
+        self._operations = operations
         self._restoration_pending = False
         publication.outcome = PublicationOutcome.COMMITTED
         self._current = None

@@ -25,6 +25,7 @@ from qplot.testdata import (
     RunSpecification,
     generate_database,
 )
+from qplot.windows._export_tasks import owner_export_tasks
 
 __all__ = [
     'append_nonuniform_heatmap_run',
@@ -210,7 +211,7 @@ def export_real_plot_csv(monkeypatch, plot_window, target, *, separator="comma")
     exporter.params["separator"] = separator
     accepted = plot_window._export_pyqtgraph_exporter(exporter)
     if accepted:
-        tasks = tuple(getattr(plot_window, "_export_tasks", ()))
+        tasks = tuple(owner_export_tasks(plot_window))
         wait_for(lambda: all(task.done for task in tasks))
         return all(task.error is None and not task.cancelled for task in tasks)
     return False

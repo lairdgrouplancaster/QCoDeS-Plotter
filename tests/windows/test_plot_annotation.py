@@ -7,6 +7,10 @@ from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 from qplot.configuration.config import config
 from qplot.windows._plot_annotation import PlotSourceLabel, format_plot_sources
 from qplot.windows._preferences import PreferencesDialog
+from tests.support.windows.differentiation_integration import (
+    apply_operations,
+    operation_option,
+)
 from tests.support.windows.mixed_plot_drops import _added, _drop
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 from tests.support.windows.svg_export_integration import real_plot as real_plot
@@ -19,6 +23,14 @@ def test_source_annotation_groups_parameters_and_compacts_run_ranges():
     assert format_plot_sources(sources) == (
         "Databasename: 9 (Signal); 10-12 (Current); 6-8, 11, 12 (Voltage)"
     )
+
+
+def test_annotation_groups_only_matching_measurements_and_processing():
+    assert format_plot_sources([
+        ("a.db", 2, "Signal", "Fill Below (5)"),
+        ("a.db", 3, "Signal", "Fill Below (5)"),
+        ("a.db", 4, "Signal"),
+    ]) == "a: 2, 3 (Signal) · Fill Below (5); 4 (Signal)"
 
 
 def test_separate_databases_with_same_name_and_run_ids():
@@ -147,3 +159,22 @@ def test_mixed_annotation_tracks_add_hide_opacity_remove(mixed_plot, monkeypatch
     assert target.source_annotation.text == f"mixed: {primary}; 4 (q)"
     target.remove_heatmap(trace_key=heatmap.from_win._trace_key)
     assert target.source_annotation.text == f"mixed: {primary}"
+
+
+def test_mixed_annotation_tracks_processing_of_each_installed_source(mixed_plot, monkeypatch):
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox, "exec",
+        lambda box: QtWidgets.QMessageBox.StandardButton.Ok,
+    )
+    _, target, runs = mixed_plot
+    for run, operation in (("other_line", "dy/dx"), ("other_heatmap", "Subtract Row Mean")):
+        _drop(target, runs[run])
+        overlay = _added(target, runs[run])
+        source = overlay.from_win
+        operation_option(source, operation).input.click()
+        assert apply_operations(source)[1:] == ([True], [])
+        source.oper_widget.hide_all()
+        assert operation in target.source_annotation.text
+        assert operation in target.source_annotation.rich_text
+        assert apply_operations(source)[1:] == ([True], [])
+        assert operation not in target.source_annotation.text

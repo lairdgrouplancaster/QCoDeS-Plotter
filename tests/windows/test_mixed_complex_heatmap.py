@@ -5,6 +5,7 @@ import csv
 import numpy as np
 from PyQt6.QtCore import QPointF, QRectF
 
+from qplot.windows._export_tasks import owner_export_tasks
 from tests.support.windows.numeric_sample_preservation import array_plot
 from tests.support.windows.plot_csv_precision import (
     _export_from_dialog,
@@ -66,7 +67,7 @@ def test_variable_arrays_keep_magnitude_readouts_statistics_and_exports(tmp_path
         target = tmp_path / "raw.csv"
         monkeypatch.setattr(window, "_choose_csv_export_filename", lambda *_a, **_kw: str(target))
         window._export_measurement_csv(plot._dataset_key, ["signal"])
-        task, = window._export_tasks
+        task, = owner_export_tasks(window)
         wait_for(lambda: task.done)
         assert task.error is None and not task.cancelled
         with target.open(newline="", encoding="utf-8") as source:

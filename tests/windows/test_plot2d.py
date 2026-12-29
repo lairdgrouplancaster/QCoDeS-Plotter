@@ -985,6 +985,8 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
             self.started.append(worker)
 
     class Operations:
+        applied_state = None
+
         def get_data(self):
             return []
 

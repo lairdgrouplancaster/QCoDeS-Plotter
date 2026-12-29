@@ -16,6 +16,30 @@ if TYPE_CHECKING:
     from ._widgets.operations import OperationsState
 
 
+def component_metadata(volume: VolumeStore, mode: str) -> tuple[tuple[str, object], ...]:
+    return (("complex_component", mode),) if volume.has_complex_samples else ()
+
+
+@dataclass(frozen=True, slots=True)
+class PlaneProcessing:
+    """Keep axes explicit until the final orientation of a frozen export is known."""
+
+    state: OperationsState
+
+    def transposed(self) -> PlaneProcessing:
+        return PlaneProcessing(self.state.transposed("plot2d"))
+
+    def __str__(self) -> str:
+        # Preserve the existing slice CSV field format.
+        return str(self.state.entries)
+
+
+def plane_processing_description(fields: tuple[tuple[str, object], ...]) -> str:
+    """Describe the stored stages in the same orientation as the exported grid."""
+    return " then ".join(value.state.description("plot2d") for _, value in fields
+                         if isinstance(value, PlaneProcessing) and value.state.entries)
+
+
 @dataclass(frozen=True, eq=False)
 class VolumeSnapshot(PlotSnapshot):
     """Preserve volume colour decisions along with the buffers they describe."""
@@ -62,7 +86,8 @@ class DisplayedPlane:
         return ((f"{depth.name} ({depth.unit})", frame.depth),
                 ("slice_index", frame.index), ("database", self.result.source.database_path),
                 ("run_guid", self.run_guid), ("source_revision", self.result.dataset_length_at_start),
-                ("slice_operations", str(self.operation_state.entries)),
+                ("slice_operations", PlaneProcessing(self.operation_state)),
+                *component_metadata(self.volume, self.complex_mode),
                 *units, ("repeated_coordinate_policy", "finite mean"))
 
     def csv(self) -> HeatmapCsv:

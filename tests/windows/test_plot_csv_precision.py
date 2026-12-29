@@ -10,6 +10,7 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.tools import plot_csv as plot_csv_module
 from qplot.windows import _plot_export as plot_export_module
+from qplot.windows._export_tasks import owner_export_tasks
 from tests.support.windows.plot_csv_precision import (
     _create_measurements as _create_measurements,
 )
@@ -262,7 +263,7 @@ def test_dialog_retry_after_partial_csv_write_has_fresh_state(
         assert written_rows == []
         assert errors == []
         dialog.ui.exportBtn.click()  # Approved replacement fails midway.
-        task, = plot._export_tasks
+        task, = owner_export_tasks(plot)
         wait_for(lambda: task.done)
     assert len(written_rows) == 2
     assert isinstance(task.error, OSError)
@@ -272,7 +273,7 @@ def test_dialog_retry_after_partial_csv_write_has_fresh_state(
     assert exporter.params.saveState() == selected_options
 
     dialog.ui.exportBtn.click()  # Retry in the same dialog and exporter.
-    task, = plot._export_tasks
+    task, = owner_export_tasks(plot)
     wait_for(lambda: task.done)
     assert task.error is None and not task.cancelled
     assert len(prompts) == 3

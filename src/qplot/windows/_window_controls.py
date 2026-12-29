@@ -343,15 +343,19 @@ def close_all_warning_enabled(config):
 
 
 def pending_export_message(window, *, plots_only=False):
+    from ._export_tasks import owner_export_tasks
+
     if plots_only:
         return pending_plot_export_message(getattr(window, "windows", ()))
     manager = getattr(window, "_export_task_manager", None)
-    tasks = manager.tasks if manager is not None else getattr(window, "_export_tasks", ())
+    tasks = manager.tasks if manager is not None else owner_export_tasks(window)
     return _unfinished_export_message(tasks)
 
 
 def pending_plot_export_message(plots):
-    return _unfinished_export_message(task for plot in plots for task in getattr(plot, "_export_tasks", ()))
+    from ._export_tasks import owner_export_tasks
+
+    return _unfinished_export_message(task for plot in plots for task in owner_export_tasks(plot))
 
 
 def _unfinished_export_message(tasks):

@@ -135,6 +135,10 @@ class ShutdownCoordinator:
         from ._statistics_task import cancel_statistics
 
         window = self.window
+        with shutdown_step(diagnostics, "launch update check"):
+            retire = getattr(window, "retire_launch_check", None)
+            if callable(retire):
+                retire()
         with shutdown_step(diagnostics, "statistics cancellation"):
             cancel_statistics(window)
         # Fence queued refresh timeouts before asking any worker to cancel.

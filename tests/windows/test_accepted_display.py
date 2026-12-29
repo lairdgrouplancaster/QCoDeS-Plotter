@@ -245,8 +245,15 @@ def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):
     assert tuple(plot.bar.levels()) == (-50., 700.)
     plot.refresh_plot_data()
     wait_for(lambda: loaded(plot))
+    assert plot.color_mode.currentData() == "locked"
+    assert tuple(plot.bar.levels()) == (-50., 700.)
+    assert plot.display_param.unit == "A"
+    # A skipped calculation stays in the editor until explicitly reapplied.
+    previous = plot.worker
+    plot.oper_widget.apply_but.click()
+    wait_for(lambda: plot.worker is not previous and loaded(plot))
     assert plot.color_mode.currentData() == "volume"
-    assert plot.display_param.unit != "A"
+    assert plot.display_param.unit == "A/V"
 
 
 @pytest.mark.parametrize("wait", [False, True], ids=["asynchronous", "nested"])

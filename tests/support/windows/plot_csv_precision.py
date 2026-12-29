@@ -16,6 +16,7 @@ from qcodes.dataset.sqlite.database import connect
 from qcodes.parameters import ManualParameter
 
 from qplot.windows import main as main_window
+from qplot.windows._export_tasks import owner_export_tasks
 from qplot.windows._plot_export import PlotExportMixin
 from qplot.windows._plot_refresh import PlotRefreshMixin
 from tests._window_lifecycle import close_main_window
@@ -134,7 +135,7 @@ def _export_from_dialog(monkeypatch, plot, dialog, target, delimiter):
         lambda *_args, **_kwargs: (str(target), ""),
     )
     dialog.ui.exportBtn.click()
-    tasks = tuple(plot._export_tasks)
+    tasks = tuple(owner_export_tasks(plot))
     wait_for(lambda: all(task.done for task in tasks))
     assert all(task.error is None and not task.cancelled for task in tasks)
     assert errors == []

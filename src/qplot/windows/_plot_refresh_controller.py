@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from qplot.tools.worker import loader
 
     from ._heatmap_viewport import HeatmapOverview
+    from ._widgets.operations import OperationsState
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class PlotRefreshRequest:
     status_message: str | None = None
     heatmap_overview: HeatmapOverview | None = None
     automatic: bool = False
+    operation_state: OperationsState | None = None
+    complex_mode: str | None = None
 
 
 class _Phase(Enum):
@@ -97,6 +100,7 @@ class PlotRefreshHost(Protocol):
     def can_refresh(self) -> bool: ...
     def refresh_required(self) -> bool: ...
     def refresh(self, force: bool) -> None: ...
+    def apply_operations(self, state: OperationsState) -> None: ...
     def schedule(self, callback: Callable[[], None]) -> None: ...
     def publish(self, worker: Any, finished: bool) -> None: ...
     def failed(self, error: Exception, *, startup: bool) -> None: ...
@@ -117,6 +121,7 @@ class PlotRefreshController:
         self._wait_generation: int | None = None
         # None: no request; False: automatic; True: explicitly forced.
         self._pending: bool | None = None
+        self._pending_apply: OperationsState | None = None
         self._scheduled: object | None = None
         self._update = _UpdateState.CURRENT
 
@@ -308,8 +313,7 @@ class PlotRefreshController:
         session = self._session
         was_active = self.busy
         self._fence.advance()
-        self._pending = None
-        self._scheduled = None
+        self.restore_pending(False)
         if session is not None and was_active:
             self._cancel(session.worker)
             # Keep the last worker available to display/export observations.
@@ -359,11 +363,14 @@ class PlotRefreshController:
             else:
                 self.host.error(session.worker, error)
 
-    def queue(self, *, force: bool = False) -> None:
-        self._pending = bool(self._pending or force)
+    def queue(self, *, force: bool = False, submission: OperationsState | None = None) -> None:
+        self._pending = bool(self._pending or force or submission is not None)
+        if submission is not None:
+            self._pending_apply = submission
 
     def restore_pending(self, pending: bool, force: bool = False) -> None:
         self._pending = force if pending else None
+        self._pending_apply = None
         self._scheduled = None
 
     def discard_automatic(self) -> None:
@@ -397,13 +404,16 @@ class PlotRefreshController:
         if not self._fence.current(generation):
             return
         if not allowed:
-            self._pending = None
+            self.restore_pending(False)
             return
         if self.busy:
             # Completion schedules the retained request; never spin a zero timer.
             return
-        force = self._pending
-        self._pending = None
+        force, submission = self._pending, self._pending_apply
+        self.restore_pending(False)
+        if submission is not None:
+            self.host.apply_operations(submission)
+            return
         if not self.allows_refresh(automatic=not force):
             return
         required = force or self.host.refresh_required()

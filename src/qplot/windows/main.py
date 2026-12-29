@@ -39,11 +39,11 @@ from ._database_actions import DatabaseActionsMixin
 from ._dataset_registry import DatasetRegistry
 from ._error_dialog import ErrorDialog
 from ._export_paths import register_database_source_owner
-from ._export_sources import DatabaseSourceOwner
 from ._export_tasks import cancel_owner_exports
 from ._help import add_help_menu
 from ._plot_actions import PlotActionsMixin
 from ._plot_launches import PlotLaunches
+from ._plot_refresh_ui import PlotWorkerRegistry
 from ._preferences import (
     MAX_THREADS_KEY,
     PreferencesDialog,
@@ -215,6 +215,7 @@ class MainWindow(
         self._database_detail_loader = detail_controller(self)
         # The process entry point installs and owns the fail-safe. Embedded
         # windows remain inert at the process boundary.
+        self._update_check_timer: QtCore.QTimer | None = None
         self._shutdown_process_fail_safe = None
         self._shutdown = ShutdownCoordinator(
             self,
@@ -228,8 +229,8 @@ class MainWindow(
             "threadPool",
             max_threads=self.config.get(MAX_THREADS_KEY),
         )
-        self._plot_workers: set[DatabaseSourceOwner] = set()
-        self.threadPool._qplot_workers = self._plot_workers  # type: ignore[attr-defined]
+        self._plot_workers = PlotWorkerRegistry()
+        self.threadPool.plot_workers = self._plot_workers  # type: ignore[attr-defined]
         self.databaseLoadThreadPool = resources.create_pool(
             "databaseLoadThreadPool", parent=self,
         )
@@ -328,7 +329,7 @@ class MainWindow(
         self.startupDatabaseTimer.start(0)
         from ._updates import configure_launch_check
 
-        configure_launch_check(self, self._version_info)
+        self._update_check_timer = configure_launch_check(self, self._version_info)
 
 
     def initMenu(self):
@@ -621,6 +622,12 @@ class MainWindow(
                 return
 
         self._shutdown.begin(event)
+
+
+    def retire_launch_check(self) -> None:
+        """Stop this window's delay without affecting another window's request."""
+        if self._update_check_timer is not None:
+            self._update_check_timer.stop()
 
 
     @property

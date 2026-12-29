@@ -18,7 +18,10 @@ You can also choose **View → Plot settings**, pick a measurement from the list
 and select **Add**. This list also offers [cuts](heatmaps.md#take-a-cut) that are
 open in other windows.
 
-Once you have added a trace, you can close the window it came from.
+Each trace keeps its source window's [Data operations](data-operations.md).
+Changing the panel in the combined plot affects its original measurement.
+To compare like with like, apply the same operations in each source window
+before you close it.
 
 ### Use a second axis
 
@@ -54,7 +57,7 @@ interpolate. If the values do not match, the control reads **Average
 unavailable**.
 
 - Where any trace has no reading, the average has a gap.
-- Any [processing](data-operations.md) is applied to each trace before averaging.
+- Each trace is averaged after its own processing.
   The average of several FFTs is therefore not the FFT of the average.
 - Only average repeats of the same quantity. qPlot checks the units, but cannot
   tell whether two signals mean the same thing.

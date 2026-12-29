@@ -412,7 +412,7 @@ class plotWidget(
     def add_source_warning(self, warning: qtw.QLabel) -> None:
         self._window_layout.insertWidget(0, warning)
 
-    def initialize_plot_window(self) -> None:
+    def initialize_plot_window(self, *, defer_initial_load: bool = False) -> None:
         """Build controls and start reading after every constructor has returned.
 
         The window owner calls this once before registering or showing the plot.
@@ -498,6 +498,9 @@ class plotWidget(
         
         # Read only after the full control tree and its callbacks are ready.
         self._plot_setup_complete = True
+        if defer_initial_load:
+            # A processed overlay must never first publish an unprocessed read.
+            return
         if self.load_data():
             self.show_status(self._initial_load_message, 5000)
 
@@ -1339,7 +1342,8 @@ class plotWidget(
         self.oper_dock.setVisible(False)# Large window so toggle off by default
         
         self.oper_widget = operations_widget(self)
-        self.oper_widget.apply_but.clicked.connect(lambda: self.refreshWindow(force=True))
+        self.oper_widget.requested.connect(self.submit_operations)
+        self.oper_widget.rejected.connect(self.show_operation_error)
         self.oper_dock.addWidget(self.oper_widget)
         
     

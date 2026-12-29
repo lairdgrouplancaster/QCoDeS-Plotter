@@ -354,11 +354,10 @@ def test_deleted_parent_and_settings_write_failure_do_not_break_callback(updates
 def test_startup_schedules_only_when_enabled_and_uses_cached_running_version(updates):
     checker, cfg, window = updates
     cfg.update(CHECK_ON_LAUNCH_KEY, False)
-    configure_launch_check(window, {"version": "1.2"})
-    assert not hasattr(window, "_update_check_timer")
+    assert configure_launch_check(window, {"version": "1.2"}) is None
     cfg.update(CHECK_ON_LAUNCH_KEY, True)
-    configure_launch_check(window, {"version": "1.2"})
-    timer = window._update_check_timer
+    timer = configure_launch_check(window, {"version": "1.2"})
+    assert timer is not None
     assert timer.parent() is window
     assert timer.isActive()
     assert not checker._manager.requests
@@ -366,6 +365,19 @@ def test_startup_schedules_only_when_enabled_and_uses_cached_running_version(upd
     timer.timeout.emit()
     assert len(checker._manager.requests) == 1
     assert checker.info["version"] == "1.2"
+
+
+def test_pending_launch_ignores_shutdown_and_leaves_check_due(updates, monkeypatch):
+    checker, cfg, window = updates
+    cfg.update(CHECK_ON_LAUNCH_KEY, True)
+    cfg.update(LAST_CHECK_KEY, 0)
+    timer = configure_launch_check(window, {"version": "1.2"})
+    assert timer is not None
+    timer.stop()
+    monkeypatch.setattr(window, "shutdown_started", True, raising=False)
+    timer.timeout.emit()
+    assert not checker._manager.requests
+    assert cfg.get(LAST_CHECK_KEY) == 0
 
 
 def test_update_preferences_persist_cancel_and_restore_defaults(updates, monkeypatch):

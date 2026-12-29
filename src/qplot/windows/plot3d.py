@@ -12,6 +12,7 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.datahandling.plot_progress import PlotProgress
+from qplot.diagnostics import log_exception
 from qplot.tools.plot_csv import HeatmapCsv
 from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 
@@ -339,13 +340,13 @@ class plot3d(plot2d):
                 return text
         return repr(value)
 
-    def _create_plot_loader(self, *args, **kwargs):
+    def _create_plot_loader(self, *args, operation_state, **kwargs):
         reuse = self.volume if (self._navigation_only or self._frozen or
                                 self.volume is not None and self.volume.completed) else None
         worker = VolumeLoader(*args, volume=reuse, depth_value=self._depth_value,
                               depth_index=self._depth_index,
                               follow_latest=self.follow_latest.isChecked(), **kwargs)
-        worker.operation_state = self.oper_widget.capture_state()
+        worker.operation_state = operation_state
         return worker
 
     def _navigate(self):
@@ -649,6 +650,26 @@ class plot3d(plot2d):
         self._range_complete = False
         self._shared_levels = None
 
+    def _submit_volume_task(self, task, *, done=None, failed=None) -> bool:
+        """Optional work must never block publication to linked cuts."""
+        registry = getattr(self.threadPool, "plot_workers", None)
+        try:
+            if registry is not None:
+                registry.retain(task)
+            if done is not None:
+                task.emitter.finished.connect(done)
+            if failed is not None:
+                task.emitter.error.connect(failed)
+            task.check()
+            self.threadPool.start(task, -1)
+            return True
+        except Exception as error:
+            if registry is not None:
+                registry.release(task)
+            task.abandon_submission()
+            log_exception("Optional volume processing could not start", error, __name__)
+            return False
+
     def _prefetch_neighbours(self):
         if self._prefetch_task is not None:
             self._prefetch_task.cancel()
@@ -665,11 +686,8 @@ class plot3d(plot2d):
                     volume.plane(x, y, index, check=task.check)
         task = VolumeTask(prefetch)
         self._prefetch_task = task
-        registry = getattr(self.threadPool, "_qplot_workers", None)
-        if registry is not None:
-            registry.add(task)
-            task.emitter.finished.connect(lambda _: registry.discard(task))
-        self.threadPool.start(task, -1)
+        if not self._submit_volume_task(task) and self._prefetch_task is task:
+            self._prefetch_task = None
 
     def _stop_color_scan(self):
         if self._range_task is not None:
@@ -875,12 +893,7 @@ class plot3d(plot2d):
         self._range_task = task
         self._range_timer.start()
         self.stop_range.setVisible(True)
-        registry = getattr(self.threadPool, "_qplot_workers", None)
-        if registry is not None:
-            registry.add(task)
         def done(levels):
-            if registry is not None:
-                registry.discard(task)
             if task is not self._range_task or task.is_cancelled() or self._closed:
                 return
             self._range_timer.stop()
@@ -901,9 +914,12 @@ class plot3d(plot2d):
             if task is self._range_task and not self._closed:
                 self._set_range_status("Provisional range (scan failed)")
                 self.range_status.setToolTip(str(error))
-        task.emitter.finished.connect(done)
-        task.emitter.error.connect(failed)
-        self.threadPool.start(task, -1)
+        if not self._submit_volume_task(task, done=done, failed=failed) and self._range_task is task:
+            self._range_task = self._range_key = None
+            self._range_timer.stop()
+            self.stop_range.setVisible(False)
+            if not self._closed and self._range_task is None:
+                self._set_range_status("Provisional range (scan failed to start)")
 
     def _slice_description(self):
         plane = self._planes.rendering

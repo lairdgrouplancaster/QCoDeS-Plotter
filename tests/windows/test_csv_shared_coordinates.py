@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows._export_tasks import owner_export_tasks
 from tests.support.windows.plot_csv_precision import _open_csv_dialog
 from tests.support.windows.plot_csv_precision import (
     precision_plot as _precision_plot_fixture,
@@ -35,7 +36,7 @@ def test_shared_coordinates_refuse_mismatched_traces_and_allow_retry(precision_p
     monkeypatch.setattr(plot, "show_error", lambda *args: errors.append(args))
     monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *_a, **_kw: (str(target), "CSV files (*.csv)"))
     dialog.ui.exportBtn.click()
-    task, = plot._export_tasks
+    task, = owner_export_tasks(plot)
     wait_for(lambda: task.done)
     assert not target.exists(), "Shared-X CSV must not relabel a trace against another trace's coordinates"
     assert isinstance(task.error, ValueError)
@@ -45,7 +46,7 @@ def test_shared_coordinates_refuse_mismatched_traces_and_allow_retry(precision_p
     errors.clear()
     dialog.currentExporter.params["columnMode"] = "(x,y) per plot"
     dialog.ui.exportBtn.click()
-    task, = plot._export_tasks
+    task, = owner_export_tasks(plot)
     wait_for(lambda: task.done)
     assert task.error is None and not task.cancelled
     assert not errors

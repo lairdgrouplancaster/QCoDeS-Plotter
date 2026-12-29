@@ -20,8 +20,28 @@ If you use both, the panel's operations are applied first.
    order can change the result.
 4. Select **Apply/Refresh**.
 
-Nothing changes until you select **Apply/Refresh**. To remove all the operations,
-select **Clear**, then **Apply/Refresh**. They stay in force as new data arrives.
+Edits stay in the panel until you select **Apply/Refresh**. New data and other
+refreshes use the last settings you successfully applied, even if an edit is
+incomplete. A failed or cancelled calculation leaves the previous settings in
+effect. To retry an edit, select **Apply/Refresh** again. To remove all
+operations, select **Clear**, then **Apply/Refresh**.
+
+The plot title lists the operations on the primary measurement. The source
+annotation identifies the processing of each visible measurement, including
+overlays. Descriptive plot CSV headings include the applied operations and,
+for combined cuts, each cut's fixed coordinates. When a plot includes runs
+from different databases, the headings include their paths. Slice exports
+use separate columns for processing and, for complex readings, the component.
+A frozen slice records operations before and after freezing in the orientation
+of the exported grid.
+
+A limit belongs to the physical quantity you applied it to. If you change a
+complex component or change the physical axis of a derivative before a limit,
+the plot keeps the previous result. This includes a component used as the
+denominator of a derivative on a swapped line or cut. A limit on the setpoint
+alone still applies if only the measured signal changes. Review affected
+limits in the new units, then select **Apply/Refresh** to calculate the new
+result.
 
 ### All plots
 
@@ -36,7 +56,17 @@ select **Clear**, then **Apply/Refresh**. They stay in force as new data arrives
 | --- | --- |
 | **dy/dx** | Differentiates the trace. |
 
+Before swapping axes on a line plot, remove any applied minimum or maximum
+limits and select **Apply/Refresh**. Otherwise a limit could clip a different
+quantity. Volume cuts and profiles from frozen slices keep the same input
+quantity when you swap their display axes.
+
 ### Heatmaps
+
+On an ordinary heatmap, **Swap X/Y** recalculates operations in screen
+coordinates. For example, **Subtract Row Mean** now acts along the new
+horizontal axis. A live 3D slice and its frozen 2D snapshot keep each
+operation bound to its original physical axis when you swap the display.
 
 | Operation | Effect |
 | --- | --- |
@@ -83,7 +113,7 @@ on every trace in the window.
 | **Power Spectrum (FFT)** | Shows the Fourier transform. Despite the name, this is a magnitude, not a power. [See below](#fourier-transform). |
 | **dy/dx** | Plots the slope between each pair of neighbouring points. |
 | **Y vs. Y'** | Plots the slope against the value of the trace. |
-| **Subtract Mean** | Subtracts the mean of each trace. |
+| **Subtract Mean** | Subtracts the mean of the available readings in each trace. Missing points stay missing. |
 | **Log X**, **Log Y** | Uses logarithmic axes. |
 
 Turning on the FFT turns off **dy/dx**, and the other way round.

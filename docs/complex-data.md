@@ -37,7 +37,17 @@ with its setpoint.
 When several readings fall in one cell of a heatmap or slice, qPlot averages the
 complex numbers first, then finds the magnitude or phase. Readings with different
 phases can therefore cancel. Two readings of equal size at +179° and −179° give
-a phase near 180°, as you would expect, not 0°.
+a phase near 180°.
+
+When qPlot combines **displayed phases**, each direction has equal weight.
+This applies to trace averages, selection means, slice regions, thumbnails
+and pixels that cover several cells. Opposite directions can cancel exactly.
+Without a resolvable direction the average is missing. This differs from
+the zero-amplitude convention for the original complex reading.
+
+Subtracting a mean produces offsets. Differentiating produces slopes.
+Their averages use ordinary arithmetic, even when an offset is in degrees.
+qPlot does not wrap an offset of 198° back to −162°.
 
 ## Export complex data
 

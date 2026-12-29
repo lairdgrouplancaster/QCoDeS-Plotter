@@ -11,7 +11,7 @@ from PyQt6 import QtCore, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.windows import _database_actions
-from qplot.windows._export_tasks import start_export_task
+from qplot.windows._export_tasks import owner_export_tasks, start_export_task
 from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES, CSV_UNDERLYING_VALUES
 from qplot.windows._widgets.operations import OperationEntry, OperationsState
 from tests.support.windows.mixed_plot_drops import _added, _drop, _wait_for
@@ -174,7 +174,7 @@ def _save(target, dialog, path, monkeypatch):
         return str(path), "CSV files (*.csv)"
     monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", destination)
     dialog.ui.exportBtn.click()
-    _wait_for(lambda: not target._export_tasks)
+    _wait_for(lambda: not owner_export_tasks(target))
     with path.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.reader(stream))
     return rows[0], np.asarray(rows[1:], dtype=float), choices
@@ -393,7 +393,7 @@ def test_missing_trace_samples_cannot_replace_csv(mixed_plot, tmp_path, monkeypa
     if scope != "during save":
         line.clear()
     dialog.ui.exportBtn.click()
-    _wait_for(lambda: not target.__dict__.get("_export_tasks"))
+    _wait_for(lambda: not owner_export_tasks(target))
     assert destination.read_bytes() == original
     assert len(choices) == int(scope == "during save")
     assert errors and "no samples" in errors[-1][-1].lower()
@@ -430,7 +430,7 @@ def test_single_sample_secant_cannot_replace_csv(mixed_plot, tmp_path, monkeypat
         if individual:
             _select(dialog, line)
         dialog.ui.exportBtn.click()
-        _wait_for(lambda: not target.__dict__.get("_export_tasks"))
+        _wait_for(lambda: not owner_export_tasks(target))
         assert destination.read_bytes() == original
         assert len(errors) == 1
         assert "two samples" in errors[0][-1]
@@ -461,7 +461,7 @@ def test_removed_selection_does_not_export_another_measurement(mixed_plot, tmp_p
     monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", unexpected_destination)
     dialog.ui.exportBtn.click()
     assert errors and "removed" in errors[-1][-1].lower()
-    assert not target.__dict__.get("_export_tasks")
+    assert not owner_export_tasks(target)
 
 
 def test_switching_between_trace_and_grid_preserves_trace_options(mixed_plot, monkeypatch):

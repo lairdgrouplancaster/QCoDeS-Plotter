@@ -34,11 +34,11 @@ def _run_ranges(run_ids):
 
 
 def format_plot_sources(sources, *, rich_text=False):
-    """Group (database path, run ID, parameter label) in encounter order."""
+    """Group runs only when their parameters and processing descriptions agree."""
     databases = {}
-    for database, run_id, parameter in sources:
+    for database, run_id, parameter, *details in sources:
         parameters = databases.setdefault(database, {})
-        parameters.setdefault(parameter, set()).add(run_id)
+        parameters.setdefault((parameter, *details), set()).add(run_id)
     names = [Path(database).stem for database in databases]
     lines = []
     for database, parameters in databases.items():
@@ -46,8 +46,8 @@ def format_plot_sources(sources, *, rich_text=False):
         if names.count(name) > 1:
             name = str(database)
         groups = "; ".join(
-            f"{_run_ranges(runs)} ({parameter})"
-            for parameter, runs in parameters.items()
+            " · ".join((f"{_run_ranges(runs)} ({parameter})", *details))
+            for (parameter, *details), runs in parameters.items()
         )
         lines.append(
             f"<b>{escape(name)}:</b> {escape(groups)}"
@@ -212,18 +212,32 @@ class PlotAnnotationMixin(PlotHost):
             return
         sources = []
         if "lines" not in self.__dict__ and self.__dict__.get("line") is not None:
-            sources.append(self)  # A standalone heatmap cut has no trace registry.
+            # A standalone heatmap cut has no trace registry.
+            sources.append((self, self.processing_description))
         for line in self.__dict__.get("lines", {}).values():
             if line is None or not visible_trace(line):
                 continue
             source = self if line is self.__dict__.get("line") else line.from_win
-            sources.append(source)
+            provider = self if source is self else line
+            details = getattr(provider, "processing_description", "")
+            if provider is not self:
+                cut = getattr(provider, "cut_csv_metadata", None)
+                if cut and cut.label:
+                    details = " · ".join(part for part in (cut.label, details) if part)
+            sources.append((source, details))
         for layer in self.__dict__.get("heatmaps", {}).values():
             if self.heatmap_contributes(layer):
-                sources.append(self if layer is self else layer.from_win)
-        # Keep the primary source first even when appearance rows are reordered.
-        sources.sort(key=lambda source: source is not self)
-        source_info = [source._plot_source_info for source in sources]
+                if layer is self:
+                    sources.append((self, self.processing_description))
+                else:
+                    sources.append((layer.from_win, layer.csv_metadata.processing))
+        # Order and describe the installed samples, even if an overlay has
+        # retained an earlier publication from its source window.
+        sources.sort(key=lambda pair: pair[0] is not self)
+        source_info = []
+        for source, details in sources:
+            info = source._plot_source_info
+            source_info.append((*info, details) if details else info)
         text = format_plot_sources(source_info)
         rich_text = format_plot_sources(source_info, rich_text=True)
         if self.plot.ctrl.averageGroup.isChecked():

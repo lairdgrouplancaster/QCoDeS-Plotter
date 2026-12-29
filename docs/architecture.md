@@ -557,6 +557,9 @@ display. Concrete renderers share a publication scope with separate successful
 and exceptional exits. Lines and heatmaps notify overlay consumers only after
 the current publication commits, including empty or unsupported-data results.
 Heatmaps rotate cut markers before installing geometry and restoring interactions.
+The plot pool's `PlotWorkerRegistry` retains jobs through completion even if
+their windows close. The volume window rolls back rejected prefetch and colour
+scan submissions so that linked cuts still receive the committed plane.
 Volume annotations, navigation feedback and cut coverage metadata finish
 inside that scope. `StagedDisplay` in `windows/_plot_publication.py` makes
 the candidate available to the renderer and promotes it only on commit.
@@ -844,6 +847,8 @@ cleanup.
 
 `src/qplot/windows/_source_consumer.py` owns each secondary trace or heatmap's
 shared source-consumer registration and hidden-source interval connection.
+A new secondary line owns rollback until it is attached. Its host then owns
+rollback of the picker, line and dataset lease until registration completes.
 Release is idempotent. The line and heatmap owners decide when their final
 consumer should stop refreshing. The registration then asks the source's
 `cancel_plot_refresh` to stop its monitor once, reset dependent timers and
@@ -952,7 +957,11 @@ Numerical preview generation, cache policy
 and the trusted derived-data bridge remain separate from this ownership change.
 
 `src/qplot/windows/_widgets/operations.py` defines the operation panel widgets
-that collect user-selected data operations before refresh processing. Operation
+that own the draft editors and an immutable applied `OperationsState`.
+Only a validated Apply replaces the applied state. Passive refreshes and queued
+loads consume that state, including the physical input captured by cut panels.
+Volume and frozen slice axis swaps transpose draft and applied state separately.
+Operation
 identity, input types, help, defaults and heatmap transposition pairs live in
 `tools/operation_registry.py`. The editor uses the specification even when the
 display label or placeholder changes. Its validated value is bound on Apply.
@@ -1007,13 +1016,21 @@ Filename allocation disambiguates collisions before any writer starts,
 including measurements sharing the optional QCoDeS run-based filename format.
 
 `windows/_export_tasks.py` owns one bounded serialisation pool and a nonmodal
-progress window. Writers receive only frozen inputs, cancellation, progress,
+progress window. The manager's active tasks protect queued destinations and
+sources during registration. Workers become eligible for dispatch only after
+signal and row setup succeeds. Cancellation and window-close warnings use
+the same per-owner view of active tasks.
+Writers receive only frozen inputs, cancellation, progress,
 and the owned stage path. `StagedExport` in `_export_paths.py` separates worker
 serialisation from GUI-thread publication. It revalidates the source, destination
 and active database protections before publishing the file. Cancellation
 discards the stage and retains an existing destination. Shutdown counts tasks
 until GUI cleanup finishes, including cancelled queued tasks; completed history
-releases callbacks and Qt/data owners.
+releases callbacks and Qt/data owners. A completed error retains a bounded
+diagnostic after handing the original exception to the failure callback.
+Registration follows construction of all controls. Rollback and completion
+use the same summary update. Publication checks cancellation under the task
+lock after the final validators and before either atomic name operation.
 
 `windows/_export_sources.py` defines the `DatabaseSourceOwner` contract.
 The main window, plots and export manager register weakly with
@@ -2173,8 +2190,13 @@ and uses the same derivative axis for execution and metadata. An
 `OperationSpec` converts inputs, applies defaults and binds a call independently
 of its display label. `windows/_widgets/operations.py` retains Qt syntax checks,
 draft text and order, and updates slice labels without exposing rows to the
-volume window. Source promotion can query enabled rows without validating
-unfinished edits or applying a cut.
+volume window. Applying captures a request. Only a successfully published
+result advances the accepted state. A passive refresh, overlay, promotion or
+export takes its operations from that state. Promotion can retain an
+independent unfinished draft. Limits remember the parameter, component and
+ordered quantity changes, including physical derivative axes. Reapplying is
+required when that input changes. A frozen slice retains its accepted
+parent processing and orients its description with the displayed grid.
 
 `execute_operations` runs an ordered sequence on private arrays and
 checks cancellation before consuming each returned mapping. Lines pass

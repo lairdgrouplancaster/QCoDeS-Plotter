@@ -621,7 +621,10 @@ class plot2d(
             # observed after completion before this plot can stop polling.
             final_bounds = overview.completed if overview is not None else self._viewport_state.full_completed
             if result.dataset_completed and not final_bounds:
-                controller.start(PlotRefreshRequest(request.operations, automatic=request.automatic))
+                controller.start(PlotRefreshRequest(
+                    request.operations, automatic=request.automatic,
+                    operation_state=request.operation_state, complex_mode=request.complex_mode,
+                ))
                 return True
             return False
         if request.force_sql_heatmap:  # Explicit return to the full scan.

@@ -14,6 +14,7 @@ from PyQt6 import (
 from qplot.tools.operation_registry import (
     OperationCall,
     OperationKind,
+    OperationQuantity,
     OperationSpec,
     OperationValidationError,
     derivative_label,
@@ -36,6 +37,59 @@ class OperationsState:
     entries: tuple[OperationEntry, ...]
     apply_generation: int
     cut_input_x: str | None = None
+    draft: tuple[OperationEntry, ...] | None = None
+    limit_quantity: OperationQuantity | None = None
+
+    def transposed(self, kind: OperationKind) -> "OperationsState":
+        """Retain physical operations, including drafts, in the opposite view."""
+        keys = {s.key: s.transposed_key or s.key for s in operation_specs_for(kind)}
+
+        def transpose(entries: tuple[OperationEntry, ...]) -> tuple[OperationEntry, ...]:
+            return tuple(replace(e, key=keys[e.key]) for e in entries)
+
+        return replace(self, entries=transpose(self.entries),
+                       draft=None if self.draft is None else transpose(self.draft))
+
+    def description(self, kind: OperationKind) -> str:
+        """Describe only accepted entries, including the defaults used for blank inputs."""
+        specs = {s.key: s for s in operation_specs_for(kind)}
+        labels = []
+        for entry in self.entries:
+            spec = specs[entry.key]
+            label = spec.name
+            if spec.input_type is not None:
+                label += f" ({spec.resolve_input(entry.value, label=label)})"
+            labels.append(label)
+        return " then ".join(labels)
+
+    def for_input(
+        self, kind: OperationKind, axes: Mapping[str, str], quantity: OperationQuantity,
+    ) -> "OperationsState":
+        """Bind each limit to the input and the physical derivatives before it."""
+        specs = {spec.key: spec for spec in operation_specs_for(kind)}
+        # A derivative consumes a physical denominator, potentially a
+        # projected and already processed signal. A preceding setpoint
+        # limit, by contrast, does not depend on that signal.
+        physical = {axis: OperationQuantity(name) for axis, name in axes.items()}
+        if kind == "plot1d" and quantity.component != "imag_vs_real":
+            if self.cut_input_x is not None and self.cut_input_x != axes["x"]:
+                # Live and frozen cuts retain their original computation axes.
+                physical["x"], physical["y"] = physical["y"], physical["x"]
+            if physical["x"].parameter == quantity.parameter:
+                physical["x"], quantity = quantity, physical["y"]
+        expected = None
+        for entry in self.entries:
+            spec = specs[entry.key]
+            if spec.requires_same_quantity:
+                # Each successive signature includes all earlier derivatives.
+                expected = quantity
+            quantity = quantity.after(spec, physical)
+        if self.limit_quantity is not None and self.limit_quantity != expected:
+            raise OperationValidationError(
+                "The measured quantity has changed. Review the limits and select "
+                "Apply/Refresh to use the new quantity. The previous result is still shown."
+            )
+        return self if expected == self.limit_quantity else replace(self, limit_quantity=expected)
 
 
 class OperationsDock(Protocol):
@@ -79,6 +133,8 @@ def operations_widget(window: OperationsWindow) -> "operations_options_base":
 class operations_options_base(qtw.QWidget):
     """Own the ordered editors for a registered set of operations."""
 
+    requested = QtCore.pyqtSignal(object)
+    rejected = QtCore.pyqtSignal(str)
     operation_kind: OperationKind
 
     def __init__(self, main: OperationsWindow):
@@ -103,7 +159,8 @@ class operations_options_base(qtw.QWidget):
         but_l = self._window.oper_dock.HBox_context(self.filter)
         self.apply_but = qtw.QPushButton("Apply/Refresh")
         self.apply_but.setToolTip("Apply selected operations and refresh the plot")
-        self._apply_generation = 0
+        self._applied = OperationsState((), 0)
+        self._generation = 0
         self.apply_but.clicked.connect(self._record_apply_request)
         but_l.addWidget(self.apply_but)
         clear_but = qtw.QPushButton("Clear")
@@ -135,11 +192,25 @@ class operations_options_base(qtw.QWidget):
 
 
     def _record_apply_request(self) -> None:
-        """Identify refreshes explicitly requested from the operations panel."""
+        """Validate before queuing work. Subsequent edits do not replace the request."""
+        try:
+            calls = self.bind_draft()
+        except OperationValidationError as error:
+            self.rejected.emit(str(error))
+            return
+        self._generation += 1
+        self.requested.emit(OperationsState(
+            self._draft_entries(), self._generation, self._operation_input() if calls else None,
+        ))
 
-        self._apply_generation += 1
-        
-        
+    def accept_state(self, state: OperationsState) -> None:
+        """Keep the committed calculation, leaving any subsequent edits alone."""
+        self._applied = state
+        self._generation = max(self._generation, state.apply_generation)
+
+    def _operation_input(self) -> str | None:
+        return None
+
     def add_option(self, spec: OperationSpec) -> None:
         """Create an enable toggle and editor for one registered operation."""
         row = optionToggleRowItem(spec)
@@ -173,7 +244,18 @@ class operations_options_base(qtw.QWidget):
 
     def has_enabled_operations(self) -> bool:
         """Include draft operations, even if their inputs are incomplete."""
-        return next(self._enabled_rows(), None) is not None
+        return bool(self._applied.entries) or next(self._enabled_rows(), None) is not None
+
+    def blocks_quantity_change(self) -> bool:
+        """Protect numerical limits when a line is reprocessed against a different Y."""
+        if self._applied.cut_input_x is not None:
+            return False  # Cut calculations retain their original physical inputs.
+        return self.protects_quantity(self._applied)
+
+    def protects_quantity(self, state: OperationsState) -> bool:
+        protected = {spec.key for spec in operation_specs_for(self.operation_kind)
+                     if spec.requires_same_quantity}
+        return any(entry.key in protected for entry in state.entries)
 
     def _options(self) -> Iterator["optionToggleRowItem"]:
         for index in range(self.list_options.count()):
@@ -187,29 +269,39 @@ class operations_options_base(qtw.QWidget):
                      else option.spec.name)
             option.set_label(label)
 
+    def _draft_entries(self) -> tuple[OperationEntry, ...]:
+        return tuple(OperationEntry(row.spec.key, row.editor_value()) for row in self._enabled_rows())
+
+    @property
+    def applied_state(self) -> OperationsState:
+        """Only a published calculation may become the next passive request."""
+        return self._applied
+
     def capture_state(self, *, transpose: bool = False) -> OperationsState:
-        entries = []
-        for row in self._enabled_rows():
-            key = row.spec.transposed_key if transpose else None
-            entries.append(OperationEntry(key or row.spec.key, row.editor_value()))
-        return OperationsState(tuple(entries), self._apply_generation)
+        """Keep a separate editor draft when moving or transposing a plot."""
+        entries = self._applied.entries
+        draft = self._draft_entries()
+        state = replace(self._applied, draft=None if draft == entries else draft)
+        return state.transposed(self.operation_kind) if transpose else state
 
     def restore_state(self, state: OperationsState) -> None:
-        """Replace panel contents without parsing or rounding input text."""
-        specs = {spec.key for spec in operation_specs_for(self.operation_kind)}
-        if any(entry.key not in specs for entry in state.entries):
+        """Restore the applied calculation without validating an unfinished edit."""
+        specs = {spec.key: spec for spec in operation_specs_for(self.operation_kind)}
+        draft = state.entries if state.draft is None else state.draft
+        if any(entry.key not in specs for entry in (*state.entries, *draft)):
             raise ValueError("The target plot does not support an operation in this state.")
+        self.get_data(state)  # Validate before replacing any editor.
         # Rebuild the rows so prior hidden/reordered entries cannot change the
         # restored execution order. No caller owns the panel's individual rows.
         self.list_order.clear()
         self.list_options.clear()
         self.add_all_options()
         options = {item.spec.key: item for item in self._options()}
-        for entry in state.entries:
+        for entry in draft:
             option = options[entry.key]
             option.input.setChecked(True)
             option.operation_row.restore_editor_value(entry.value)
-        self._apply_generation = state.apply_generation
+        self.accept_state(replace(state, draft=None))
 
     @QtCore.pyqtSlot()
     def hide_all(self) -> None:
@@ -217,16 +309,14 @@ class operations_options_base(qtw.QWidget):
             item.input.setChecked(False)
             
     
-    def get_data(self) -> list[OperationCall]:
-        """
-        Bind each enabled operation to its validated input in display order.
+    def get_data(self, state: OperationsState | None = None) -> list[OperationCall]:
+        """Compile an immutable submission or the last successfully applied state."""
+        specs = {spec.key: spec for spec in operation_specs_for(self.operation_kind)}
+        return [specs[e.key].bind(e.value, label=specs[e.key].name)
+                for e in (state or self._applied).entries]
 
-        Returns
-        -------
-        operations : list[callable]
-            List of functions to be performed on the data during refresh.
-
-        """
+    def bind_draft(self) -> list[OperationCall]:
+        """Validate the editor without committing it."""
         return [row.spec.bind(row.accepted_input(), label=row.label) for row in self._enabled_rows()]
 
 
@@ -407,46 +497,13 @@ class CutOperations(operations_options_1d):
 
     def __init__(self, main: OperationsWindow):
         super().__init__(main)
-        self._applied = OperationsState((), 0)
-        self._calls: tuple[OperationCall, ...] = ()
-        self._apply_error: str | None = None
         self.apply_but.setToolTip(
             "Recalculate from the original cut samples using the current X and Y axes. "
             "Swap X/Y alone moves the calculated values without changing them."
         )
 
-    def _record_apply_request(self) -> None:
-        super()._record_apply_request()
-        # A frozen cut may queue this refresh behind another worker. Bind
-        # the rows and the axes together now, before any further edits.
-        try:
-            calls = super().get_data()
-        except OperationValidationError as error:
-            self._apply_error = str(error)
-            return
-        self._apply_error = None
-        input_x = self._window.axis_options["x"] if calls else None
-        self._applied = replace(super().capture_state(), cut_input_x=input_x)
-        self._calls = tuple(calls)
-
-    def get_data(self) -> list[OperationCall]:
-        # Report validation through the standard refresh path. An invalid
-        # draft cannot replace the calculation on the next passive update.
-        if self._apply_error is not None:
-            message, self._apply_error = self._apply_error, None
-            raise OperationValidationError(message)
-        return list(self._calls)
-
-    def capture_state(self, *, transpose: bool = False) -> OperationsState:
-        # A promoted frozen cut keeps its physical input even if displayed
-        # on different sides. Only Apply/Refresh selects a different input.
-        return self._applied
-
-    def restore_state(self, state: OperationsState) -> None:
-        super().restore_state(state)
-        self._apply_error = None
-        self._calls = tuple(super().get_data())
-        self._applied = state
+    def _operation_input(self) -> str:
+        return self._window.axis_options["x"]
 
 
 class operations_options_2d(operations_options_common):

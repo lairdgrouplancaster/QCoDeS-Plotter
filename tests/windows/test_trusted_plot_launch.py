@@ -666,8 +666,9 @@ def test_retirement_during_synchronous_launch_cannot_publish(
         if message == "Opening plots...":
             retire()
 
-    def construction(plot):
-        initialise(plot)
+    def construction(plot, *, defer_initial_load=False):
+        assert not defer_initial_load
+        initialise(plot, defer_initial_load=defer_initial_load)
         retire()
 
     if stage == "feedback":

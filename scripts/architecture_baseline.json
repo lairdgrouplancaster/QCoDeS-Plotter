@@ -149,7 +149,7 @@
     "cross-package-private-import": 1
   },
   "src/qplot/windows/_export_tasks.py": {
-    "foreign-private-access": 24
+    "foreign-private-access": 19
   },
   "src/qplot/windows/_generation_dialog.py": {
     "foreign-private-access": 1
@@ -266,7 +266,7 @@
     "self-getattr-default": 1
   },
   "src/qplot/windows/_plot_refresh_ui.py": {
-    "foreign-private-access": 13
+    "foreign-private-access": 11
   },
   "src/qplot/windows/_plot_source_promotion.py": {
     "foreign-private-access": 10
@@ -321,7 +321,7 @@
   },
   "src/qplot/windows/_updates.py": {
     "cross-package-private-import": 4,
-    "foreign-private-access": 4
+    "foreign-private-access": 2
   },
   "src/qplot/windows/_volume_cut.py": {
     "foreign-private-access": 19,
@@ -343,11 +343,10 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_window_controls.py": {
-    "foreign-private-access": 12
+    "foreign-private-access": 10
   },
   "src/qplot/windows/main.py": {
     "cross-package-private-import": 2,
-    "foreign-private-access": 1,
     "manual-signal-blocking": 2,
     "self-dict-get": 1,
     "self-getattr-default": 8,
@@ -363,7 +362,7 @@
     "self-hasattr": 3
   },
   "src/qplot/windows/plot3d.py": {
-    "foreign-private-access": 6,
+    "foreign-private-access": 4,
     "self-dict-get": 12
   },
   "tests/_database_load_fakes.py": {
@@ -521,9 +520,6 @@
   },
   "tests/support/widgets/preview_jobs.py": {
     "test-private-write": 1
-  },
-  "tests/support/windows/plot_integration.py": {
-    "test-private-default-lookup": 1
   },
   "tests/support/windows/run_selection.py": {
     "test-private-default-lookup": 1
@@ -700,14 +696,11 @@
   "tests/windows/test_plot_appearance_layout.py": {
     "test-private-monkeypatch": 2
   },
-  "tests/windows/test_plot_csv_selection.py": {
-    "test-private-default-lookup": 3
-  },
   "tests/windows/test_plot_hover_exports.py": {
     "test-private-write": 2
   },
   "tests/windows/test_plot_integration.py": {
-    "test-private-default-lookup": 2,
+    "test-private-default-lookup": 1,
     "test-private-monkeypatch": 4,
     "test-private-write": 5
   },
@@ -802,11 +795,7 @@
   "tests/windows/test_trusted_plot_launch.py": {
     "test-private-monkeypatch": 1
   },
-  "tests/windows/test_unloaded_database_export.py": {
-    "test-private-default-lookup": 4
-  },
   "tests/windows/test_update_checks.py": {
-    "test-private-default-lookup": 1,
     "test-private-monkeypatch": 1,
     "test-private-write": 2
   },

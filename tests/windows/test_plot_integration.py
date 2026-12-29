@@ -56,6 +56,7 @@ from qplot.windows import main as main_window
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import database_file_identity
+from qplot.windows._export_tasks import owner_export_tasks
 from tests._database_load_fakes import seed_load
 from tests._window_lifecycle import close_main_window
 from tests.support.heatmap_resolution import set_resolution
@@ -859,7 +860,7 @@ def test_real_plot_export_format_controls_suffix_and_delimiter(
             assert len(prompts) == 1
 
             assert plot_window._export_pyqtgraph_exporter(exporter)
-            tasks = tuple(getattr(plot_window, "_export_tasks", ()))
+            tasks = tuple(owner_export_tasks(plot_window))
             wait_for(lambda pending=tasks: all(task.done for task in pending))
             assert all(task.error is None and not task.cancelled for task in tasks)
             assert len(prompts) == 2
