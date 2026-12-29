@@ -10,7 +10,7 @@ import numpy as np
 
 from qplot.tools.finite_means import (
     COUNTER_FLOAT_LIMIT,
-    nonbinary_quotient,
+    counter_quotient_needs_decimal,
     plot_cell_value,
 )
 from qplot.tools.heatmap_geometry import SpatialBins
@@ -286,7 +286,7 @@ def grouped_means(
                 replay[x, y] = (number, count, integer)
             elif extra_replay is not None:
                 candidates[x, y] = (number, count, integer)
-            elif integer and nonbinary_quotient(total, count):
+            elif integer and counter_quotient_needs_decimal(total, count):
                 value = plot_cell_value(Fraction(int(total), count), integer=True)
         if extra_replay is not None and isinstance(value, (int, float)) and math.isfinite(value):
             low, high = min(low, value), max(high, value)

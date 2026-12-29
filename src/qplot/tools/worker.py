@@ -755,7 +755,7 @@ class loader(QtCore.QRunnable):
                     cache, self.param.name,
                 )
                 data = cached_data[self.param.name]
-            return PlotProcessingInput(data, write_status, self._parameter_shape())
+            return PlotProcessingInput(data, write_status, self._parameter_shape(), from_cache=True)
         finally:
             self._plot_snapshot = None
             snapshot.cleanup()

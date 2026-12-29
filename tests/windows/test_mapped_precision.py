@@ -156,13 +156,18 @@ def test_narrow_manual_colour_range_cannot_hide_merged_steps(main, tmp_path):
     assert plot.bar.levels() == previous
 
 
-@pytest.mark.parametrize("base,count", [(2**42, 3000), (2**51, 3)])
+@pytest.mark.parametrize("base,count,offset", [
+    (2**42, 3000, 0), (2**51, 3, 0),
+    # A quarter rounds to ".2" in shortest binary64 text here. Its neighbour
+    # really is a fifth. Exercise both an exact total and a replayed total.
+    (2**50, 4, 0), (2**50, 20, 4),
+])
 @pytest.mark.parametrize("reduced", [True, False])
-def test_fractional_count_steps_survive_grid_and_plot_csv(main, tmp_path, monkeypatch, base, count, reduced):
+def test_fractional_count_steps_survive_grid_and_plot_csv(main, tmp_path, monkeypatch, base, count, offset, reduced):
     window, errors = main
     path = tmp_path / "averages.db"
     values = np.full((2, 2, count), base, dtype=np.int64)
-    values[:, 1, -1] += 1
+    values[:, :, -1] += [offset, offset + 1]
     if reduced:
         window.config.config["runtime_settings"]["max_full_heatmap_points"] = count
     guid = _record_grid(path, values)
@@ -181,7 +186,7 @@ def test_fractional_count_steps_survive_grid_and_plot_csv(main, tmp_path, monkey
     for i, j in np.ndindex(2, 2):
         x, y, exported = rows[2 * i + j]
         assert (float(x), float(y)) == (j, i)
-        expected = base + Fraction(j, count)
+        expected = base + Fraction(offset + j, count)
         for result in (plot.dataGrid[i, j], exported):
             assert abs(Fraction(result) - expected) < Fraction(1, 10**18)
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)

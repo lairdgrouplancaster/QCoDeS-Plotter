@@ -92,6 +92,9 @@ class PlotProcessingInput:
     data: Mapping[str, np.ndarray]
     write_status: Mapping[str, int | None]
     planned_shape: tuple[int, ...] | None = None
+    # A dense QCoDeS NUMERIC cache may store integer readings as floats.
+    # Direct arrays and typed SQL records retain their own dtype contract.
+    from_cache: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +169,7 @@ class PlotProcessor:
         self.max_decode_bytes = spec.max_decode_bytes
         self.is_cancelled = cancelled
         self.planned_shape: tuple[int, ...] | None = None
+        self._numeric_cache = False
         self.complex_samples: ComplexSamples | None = None
         self._complex_parts: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
         self._complex_parts_bytes = 0
@@ -218,6 +222,7 @@ class PlotProcessor:
     def prepare(self, acquired_input: PlotProcessingInput) -> None:
         """Build private plot geometry from captured measurement arrays."""
         self.planned_shape = acquired_input.planned_shape
+        self._numeric_cache = acquired_input.from_cache and getattr(self.param, "type", None) == "numeric"
         data = self._normalise_array_records(acquired_input.data)
         values = data[self.param.name]
         acquired = self._acquired_sample_mask(values, acquired_input.write_status)
@@ -1021,7 +1026,7 @@ class PlotProcessor:
             "check_cancelled": self._check_cancelled,
             "chunk_size": self.chunk_size,
             "complex_mode": self.complex_mode,
-            "scalar_numeric": getattr(self.param, "type", None) == "numeric",
+            "scalar_numeric": self._numeric_cache,
         }
 
     def heatmap_bin_means(self, shape: tuple[int, int], dtype: np.dtype | None = None) -> BinMeans:

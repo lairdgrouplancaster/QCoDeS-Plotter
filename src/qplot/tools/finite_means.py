@@ -11,13 +11,21 @@ from .sample_statistics import exact_cell_value, sample_fraction
 COUNTER_FLOAT_LIMIT = 2**53
 
 
-def nonbinary_quotient(total, count):
-    """Does a safe integer total need a non-binary fractional mean?
+def counter_quotient_needs_decimal(total, count):
+    """Select exact integer totals that need protection through decimal CSV.
 
-    Remove powers of two from the count. Any remaining factor must
-    divide the total exactly for the mean to have a finite binary form.
+    The odd part of the count must divide the total for an exact binary
+    result. Even then, a dyadic mean with denominator at most 2**k can
+    need k decimal places. When the float spacing reaches that last place,
+    shortest round-trip text can name a different count (e.g. .2 for .25).
     """
-    return total % (count // (count & -count)) != 0
+    power = count & -count
+    nonbinary = total % (count // power) != 0
+    if np.isscalar(power) and power < 4:
+        return nonbinary  # Safe totals give exact whole or half counts here.
+    places = np.frexp(power)[1] - 1
+    spacing = np.spacing(np.abs(total / count))
+    return nonbinary | ((total % count != 0) & (spacing >= np.power(0.1, places)))
 
 
 def plot_cell_value(mean: Fraction | int | float, *, integer: bool) -> int | float | Decimal:
@@ -29,7 +37,10 @@ def plot_cell_value(mean: Fraction | int | float, *, integer: bool) -> int | flo
     """
     if isinstance(mean, (int, float)):
         return mean if abs(mean) >= COUNTER_FLOAT_LIMIT else float(mean)
-    if integer and (abs(mean) >= COUNTER_FLOAT_LIMIT or mean != float(mean)):
+    if integer and (
+        abs(mean) >= COUNTER_FLOAT_LIMIT or mean != float(mean)
+        or (mean.denominator != 1 and mean != Decimal(repr(float(mean))))
+    ):
         return exact_cell_value(mean)
     return float(mean)
 
@@ -46,7 +57,7 @@ def finish_cell_means(sums, counts, constants, totals, promoted, integers, check
     # be replayed, but division can still lose a fractional counter step.
     selected = np.flatnonzero(integers & ~promoted & (counts > 1))
     if selected.size:
-        selected = selected[nonbinary_quotient(sums.ravel()[selected], counts.ravel()[selected])]
+        selected = selected[counter_quotient_needs_decimal(sums.ravel()[selected], counts.ravel()[selected])]
     if selected.size:
         grid = grid.astype(object)
         for index, target in enumerate(selected):
@@ -125,7 +136,11 @@ class FiniteBinMeans:
             if self._scalar_numeric:
                 # QCoDeS NUMERIC records can reach the dense cache as floats.
                 # Their whole samples may be counts even below 2**53.
-                np.logical_or.at(self._integer.ravel(), targets, ~fractional)
+                # Values outside SQLite's signed integer domain can only be
+                # REAL, even when their binary spacing exceeds one.
+                lowest = np.iinfo(np.int64).min
+                possible_counts = ~fractional & (values >= lowest) & (values < -lowest)
+                np.logical_or.at(self._integer.ravel(), targets, possible_counts)
         # Several individually exact integers can have an inexact total.
         # Retain the accumulated absolute bound and integer presence across
         # chunks, including a later floating record in the same bin.

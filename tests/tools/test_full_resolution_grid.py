@@ -26,7 +26,7 @@ def _plot(x, y, values, *, parameter_type="array"):
         cancelled=lambda: False,
     )
     arrays = {"x": np.array(x), "y": np.array(y), "signal": values}
-    result = processor.process(PlotProcessingInput(arrays, {"signal": len(values)}))
+    result = processor.process(PlotProcessingInput(arrays, {"signal": len(values)}, from_cache=True))
     assert result.heatmap_full_resolution
     return result
 

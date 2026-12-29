@@ -2027,6 +2027,12 @@ pass over original samples and shares grouped means between snapshot plots
 and spatial previews. The trusted reader retains its bounded query pages.
 The trusted completed-prefix cache charges exact numeric grids for the arrays
 and retained scalar objects. It checks the run and watermark on reuse.
+Acquisition marks dense QCoDeS cache input explicitly. Its scalar NUMERIC
+columns can contain integer counts stored as floats. Direct floating arrays
+and SQL records with their storage types intact keep their own semantics.
+An exact fractional count can need decimal text even when it fits in a
+binary float. The cell reduction preserves that precision when a shorter
+round-trip string could coincide with another count.
 Relative preview colours can preserve steps in a large integer counter even
 when a physical plot must reject unrepresentable coordinates.
 
