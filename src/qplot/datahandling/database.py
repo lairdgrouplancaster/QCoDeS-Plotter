@@ -173,6 +173,9 @@ class _DatabaseAccessErrorMessage(str):
 
 def _database_access_error_message(output, database_path):
     """Decode a probe error without exposing its transport marker to users."""
+    if isinstance(output, bytes):
+        # TimeoutExpired can carry byte streams even for text-mode probes.
+        output = output.decode("utf-8", errors="replace")
     output = (output or "").strip()
     for line in reversed(output.splitlines()):
         if not line.startswith(_DATABASE_ACCESS_ERROR_PREFIX):
@@ -278,15 +281,17 @@ def database_access_error(
                 )
             probe_started_at = perf_counter()
             while True:
-                if cancelled_callback():
-                    process.kill()
-                    process.communicate()
-                    raise InterruptedError("Database access check cancelled.")
+                cancelled = cancelled_callback()
                 remaining = timeout - (perf_counter() - probe_started_at)
-                if remaining <= 0:
+                if cancelled or remaining <= 0:
                     process.kill()
-                    process.communicate()
-                    raise subprocess.TimeoutExpired(command, timeout)
+                    # An already completed child can have reported a different
+                    # main file before we decided to abandon this request.
+                    stdout, stderr = process.communicate()
+                    if cancelled:
+                        _database_access_error_message(stderr or stdout, database_path)
+                        raise InterruptedError("Database access check cancelled.")
+                    raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
                 try:
                     stdout, stderr = process.communicate(
                         timeout=min(0.05, remaining),
@@ -297,7 +302,8 @@ def database_access_error(
                 break
     except InterruptedError:
         raise
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
+        _database_access_error_message(expired.stderr or expired.output, database_path)
         if deadline is not None and monotonic() >= deadline:
             raise TimeoutError("Database access check deadline exceeded.") from None
         return (

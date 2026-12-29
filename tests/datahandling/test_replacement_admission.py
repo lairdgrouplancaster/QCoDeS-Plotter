@@ -116,7 +116,7 @@ def test_backup_rejection_is_visible_to_parent_callbacks_before_pipe_drain(tmp_p
     for route in ("reader", "copy", "snapshot_copy", "probe")
     for change in ("replacement", "replacement_exit", "missing")
     if route != "probe" or change != "replacement_exit"
-])
+] + [("probe", stop) for stop in ("cancel", "timeout", "run_timeout")])
 def test_child_observation_survives_restoration_before_the_parent_receives_it(
     tmp_path, monkeypatch, route, change,
 ):
@@ -157,17 +157,47 @@ def test_child_observation_survives_restoration_before_the_parent_receives_it(
             assert process.exitcode == (73 if change == "replacement_exit" else 0)
 
     with monkeypatch.context() as fault:
-        if route == "probe":
+        if route == "probe" and change in ("cancel", "timeout"):
+            popen = database.subprocess.Popen
+
+            def completed_child(*args, **kwargs):
+                with changed_source():
+                    child = popen(*args, **kwargs)
+                    assert child.wait(timeout=20) == 1
+                    return child
+
+            fault.setattr(database.subprocess, "Popen", completed_child)
+            elapsed = iter((0.0, 21.0))
+            fault.setattr(database, "perf_counter", lambda: next(elapsed))
+            check = partial(
+                database_access_error, str(path), timeout=20, expected_database_identity=selected.identity,
+                cancelled_callback=lambda: change == "cancel" and bool(observations),
+            )
+            if change == "cancel":
+                with pytest.raises(InterruptedError, match="cancelled"):
+                    check()
+            else:
+                assert "Timed out" in check()
+        elif route == "probe":
             run = database.subprocess.run
 
             def probe(*args, **kwargs):
                 with changed_source():
-                    return run(*args, **kwargs)
+                    result = run(*args, **kwargs)
+                    if change == "run_timeout":
+                        # TimeoutExpired can carry bytes even with text=True.
+                        raise database.subprocess.TimeoutExpired(
+                            args[0], kwargs["timeout"], stderr=result.stderr.encode(),
+                        )
+                    return result
 
             fault.setattr(database.subprocess, "run", probe)
-            failure = database_access_error(str(path), expected_database_identity=selected.identity)
-            assert failure.error_type == ("FileNotFoundError" if change == "missing"
-                                          else "DatabaseInstanceChangedError")
+            failure = database_access_error(str(path), timeout=20, expected_database_identity=selected.identity)
+            if change == "run_timeout":
+                assert "Timed out" in failure
+            else:
+                assert failure.error_type == ("FileNotFoundError" if change == "missing"
+                                              else "DatabaseInstanceChangedError")
         else:
             fault.setattr(context.Process, "start", start_while_changed)
             if change == "replacement_exit":
@@ -206,7 +236,7 @@ def test_child_observation_survives_restoration_before_the_parent_receives_it(
 
     # A returns before the parent learns of the failure. B's WAL is retained
     # or arrives only afterwards. A fresh stat cannot prove what the child saw.
-    if change == "replacement_exit":
+    if change != "replacement":
         _new_file(wal, other_frames)
     assert wal.read_bytes() == other_frames
     before = _state(path, wal)
