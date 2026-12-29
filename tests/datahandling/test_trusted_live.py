@@ -1311,17 +1311,32 @@ def test_open_reader_rejects_source_file_replacement(
 def test_actual_main_handle_rejects_deterministic_aba_replacement(
     tmp_path: Path,
 ) -> None:
+    from contextlib import closing
+
     from qcodes.dataset import initialise_or_create_database_at
+
+    from qplot.datahandling.readonly import sqlite_read_only_connection
 
     selected = tmp_path / "aba-main.db"
     replacement = tmp_path / "aba-main-b.db"
     initialise_or_create_database_at(selected, journal_mode="DELETE")
     initialise_or_create_database_at(replacement, journal_mode="DELETE")
+    approved = database_instance(selected)
+    protected = {path: path.read_bytes() for path in (selected, replacement)}
 
     _exercise_native_aba_race(selected, replacement, "main")
 
-    with TrustedLiveReader.open(selected) as reader:
+    # The native open proved B existed. Restoring A does not establish
+    # ownership of a WAL that could arrive after this check.
+    assert database_instance(selected) == approved
+    with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(selected):
+        pytest.fail("A confirmed native main replacement must survive restoration")
+    with closing(sqlite_read_only_connection(selected, expected_database_identity=approved.identity)) as snapshot:
+        assert snapshot.execute("SELECT count(*) FROM runs").fetchall() == [(0,)]
+    # Refusal is path-local. The failed native session released its resources.
+    with TrustedLiveReader.open(replacement) as reader:
         assert reader.query("SELECT count(*) FROM runs").rows == ((0,),)
+    assert all(path.read_bytes() == content for path, content in protected.items())
 
 
 @pytest.mark.parametrize("artifact", ["wal", "shm"])

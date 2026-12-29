@@ -2766,7 +2766,12 @@ class DatabaseAccessProbeTestCase(unittest.TestCase):
             )
         )
 
-        error = database_module._database_access_error_message(output)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "probe.db"
+            path.touch()
+            reply = SimpleNamespace(returncode=1, stderr=output, stdout="")
+            with patch.object(database_module.subprocess, "run", return_value=reply):
+                error = database_module.database_access_error(str(path))
 
         self.assertEqual(str(error), "useful details")
         self.assertEqual(error.error_type, "ExpectedError")
@@ -4880,46 +4885,51 @@ class DatabaseLoadWorkerTestCase(unittest.TestCase):
         self.assertEqual(connection.interrupts, 1)
         self.assertTrue(worker.trusted_service.wait_closed(5))
 
+    def _snapshot_source(self, name):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(directory) / name
+        path.touch()
+        self.assertIsNotNone(database_file_identity(path))
+        return logical_database_path(path)
+
     def test_database_load_worker_opens_database_read_only_and_returns_runs(self):
-        old_access_error = database_module.database_access_error
-        old_get_runs = database_module.get_runs_basic_via_sql
+        path = self._snapshot_source("example.db")
+        identity = database_file_identity(path)
         calls = []
 
-        def access_error(database_path, **_kwargs):
+        def access_error(database_path, *, expected_database_identity, **_kwargs):
+            self.assertEqual(expected_database_identity, identity)
             calls.append(("access", database_path))
             return None
 
         def get_runs(
             database_path,
+            *,
+            expected_database_identity,
             cancelled_callback=None,
             connection_callback=None,
         ):
+            self.assertEqual(expected_database_identity, identity)
             self.assertTrue(callable(cancelled_callback))
             self.assertTrue(callable(connection_callback))
             calls.append(("basic_runs", database_path))
             return {1: {"guid": "guid-1", "run_timestamp": 123.0}}
 
-        database_module.database_access_error = access_error
-        database_module.get_runs_basic_via_sql = get_runs
-        try:
-            worker = main_window.DatabaseLoadWorker(7, "example.db")
+        with (
+            patch.object(database_module, "database_access_error", access_error),
+            patch.object(database_module, "get_runs_basic_via_sql", get_runs),
+        ):
+            service = _RejectedTrustedService()
+            worker = main_window.DatabaseLoadWorker(7, path, trusted_service=service)
             statuses = []
             finished = []
             worker.signals.status.connect(lambda *args: statuses.append(args))
             worker.signals.finished.connect(lambda *args: finished.append(args))
 
             worker.run()
-        finally:
-            database_module.database_access_error = old_access_error
-            database_module.get_runs_basic_via_sql = old_get_runs
 
-        self.assertEqual(
-            calls,
-            [
-                ("access", "example.db"),
-                ("basic_runs", "example.db"),
-            ],
-        )
+        self.assertTrue(service.closed)
+        self.assertEqual(calls, [("access", path), ("basic_runs", path)])
         self.assertEqual(
             statuses,
             [
@@ -4931,45 +4941,37 @@ class DatabaseLoadWorkerTestCase(unittest.TestCase):
         )
         self.assertEqual(
             finished,
-            [(7, "example.db", {1: {"guid": "guid-1", "run_timestamp": 123.0}}, None)],
+            [(7, path, {1: {"guid": "guid-1", "run_timestamp": 123.0}}, None)],
         )
 
     def test_database_load_worker_reports_access_error(self):
-        old_access_error = database_module.database_access_error
-
-        database_module.database_access_error = lambda _path, **_kwargs: (
-            "locked database"
-        )
-        try:
-            worker = main_window.DatabaseLoadWorker(3, "locked.db")
+        path = self._snapshot_source("locked.db")
+        with patch.object(database_module, "database_access_error", return_value="locked database"):
+            worker = main_window.DatabaseLoadWorker(3, path, trusted_service=_RejectedTrustedService())
             finished = []
             worker.signals.finished.connect(lambda *args: finished.append(args))
 
             worker.run()
-        finally:
-            database_module.database_access_error = old_access_error
 
         self.assertEqual(len(finished), 1)
-        self.assertEqual(finished[0][:3], (3, "locked.db", {}))
+        self.assertEqual(finished[0][:3], (3, path, {}))
         self.assertEqual(finished[0][3], "locked database")
 
     def test_database_load_worker_preserves_unverifiable_wal_error_type(self):
-        old_access_error = database_module.database_access_error
+        path = self._snapshot_source("unverifiable.db")
         access_error = database_module._DatabaseAccessErrorMessage(
             "unverifiable WAL with owner-checkpoint guidance",
             UnverifiableDatabaseWalError.__name__,
         )
-        database_module.database_access_error = lambda _path, **_kwargs: access_error
-        try:
-            worker = main_window.DatabaseLoadWorker(3, "unverifiable.db")
+        with patch.object(database_module, "database_access_error", return_value=access_error):
+            worker = main_window.DatabaseLoadWorker(3, path, trusted_service=_RejectedTrustedService())
             finished = []
             worker.signals.finished.connect(lambda *args: finished.append(args))
 
             worker.run()
-        finally:
-            database_module.database_access_error = old_access_error
 
         self.assertEqual(len(finished), 1)
+        self.assertEqual(finished[0][:3], (3, path, {}))
         self.assertIsInstance(finished[0][3], UnverifiableDatabaseWalError)
         self.assertEqual(str(finished[0][3]), str(access_error))
 
@@ -5086,36 +5088,33 @@ class DatabaseLoadWorkerTestCase(unittest.TestCase):
 
     def test_current_successful_database_load_commits_database(self):
         active_database = get_DB_location()
-        old_access_error = database_module.database_access_error
-        old_get_runs = database_module.get_runs_basic_via_sql
+        path = self._snapshot_source("committed.db")
         runs = {1: {"guid": "guid-1", "run_timestamp": 123.0}}
 
+        self.addCleanup(set_qcodes_database_location, active_database)
         set_qcodes_database_location("active.db")
-        database_module.database_access_error = lambda _path, **_kwargs: None
-        database_module.get_runs_basic_via_sql = lambda _path, **_kwargs: runs
-        try:
+        with (
+            patch.object(database_module, "database_access_error", return_value=None),
+            patch.object(database_module, "get_runs_basic_via_sql", return_value=runs),
+        ):
             harness = DatabaseLoadUiTestCase.Harness()
             seed_load(harness, generation=14)
             seed_load(harness, active=True)
             seed_load(harness, state=DatabaseLoadSession(
-                abspath="committed.db",
-                load_instance=database_instance("committed.db"),
+                abspath=path,
+                load_instance=database_instance(path),
             ))
             harness.fileTextbox.setText("active.db")
-            worker = main_window.DatabaseLoadWorker(14, "committed.db")
+            worker = main_window.DatabaseLoadWorker(14, path, trusted_service=_RejectedTrustedService())
             worker.signals.finished.connect(
                 lambda *args: harness.database_load_finished(*args)
             )
 
             worker.run()
 
-            self.assertEqual(get_DB_location(), "committed.db")
-            self.assertEqual(harness.remembered_databases, ["committed.db"])
-            self.assertEqual(harness.detail_loads, [("committed.db", runs)])
-        finally:
-            database_module.database_access_error = old_access_error
-            database_module.get_runs_basic_via_sql = old_get_runs
-            set_qcodes_database_location(active_database)
+            self.assertEqual(get_DB_location(), path)
+            self.assertEqual(harness.remembered_databases, [path])
+            self.assertEqual(harness.detail_loads, [(path, runs)])
 
     def test_database_load_worker_does_not_start_when_cancelled(self):
         old_placeholder = database_module.database_is_likely_cloud_placeholder
