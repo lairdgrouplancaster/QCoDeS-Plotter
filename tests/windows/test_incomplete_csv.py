@@ -67,3 +67,42 @@ def test_replacement_snapshot_warning(main, tmp_path, monkeypatch, replacement, 
         assert task.result.may_be_incomplete is replacement
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+
+
+def test_refresh_warns_when_a_previously_complete_plot_excludes_wal(main, tmp_path, monkeypatch):
+    window, errors = main
+    path = tmp_path / "writer.db"
+    other = tmp_path / "other.db"
+    _, guid, table = build_line_database(path, 4, journal_mode="WAL")
+    build_line_database(other, 6, journal_mode="WAL")
+    with closing(sqlite3.connect(path)) as writer:
+        assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+        # An empty regular journal selects a protected snapshot from the start.
+        Path(f"{path}-journal").touch(exist_ok=False)
+        assert window.load_file(str(path))
+        wait_for(lambda: window.run_selection.guid == guid)
+        assert not window.trusted_live
+        window.openPlot(guid=guid, show=True)
+        wait_for(lambda: window.windows and window.windows[0].display_synchronized)
+        plot, = window.windows
+        assert not plot.source_may_be_incomplete
+        initial = database_instance(path)
+        writer.execute(f'INSERT INTO "{table}" (gate, signal) VALUES (4, 14)')
+        writer.commit()
+        assert writer.execute(f'SELECT count(*) FROM "{table}"').fetchone() == (5,)
+        assert initial.sidecar_identities == database_instance(path).sidecar_identities
+        before = trusted_database_artifact_state(path)
+        assert quarantine_wal_for_replaced_database(path, previous=database_instance(other))
+        previous = plot.worker
+        plot.refresh_plot_data()
+        wait_for(lambda: plot.worker is not previous and plot.display_synchronized and not plot.worker.running)
+        assert list(plot.line.getOriginalDataset()[1]) == [10, 11, 12, 13]
+        target = tmp_path / "late.csv"
+        assert export_real_plot_csv(monkeypatch, plot, target)
+        manager = export_task_manager(window)
+        wait_for(lambda: manager.history and manager.history[-1].done)
+        assert [float(row[1]) for row in csv_rows(target)[1:]] == [10, 11, 12, 13]
+        assert manager.history[-1].result.may_be_incomplete
+        assert any("incomplete" in label.text() for label in plot.findChildren(QLabel) if label.isVisible())
+        assert not errors
+        assert_database_artifacts_unchanged_except_trusted_shm(path, before)

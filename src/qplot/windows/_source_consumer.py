@@ -20,7 +20,7 @@ class _SourceWarning(QtWidgets.QLabel):
     def __init__(self, source, parent):
         super().__init__(parent)
         self.source = source
-        self.warn_incomplete = source.source_may_be_incomplete and source.dataset_key != parent.dataset_key
+        self.sync_shared_warning = parent.sync_source_warning if source.dataset_key == parent.dataset_key else None
         self.setObjectName("plotSourceStartFailure")
         self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.setWordWrap(True)
@@ -38,7 +38,9 @@ class _SourceWarning(QtWidgets.QLabel):
     @QtCore.pyqtSlot()
     def sync(self):
         messages = []
-        if self.warn_incomplete:
+        if self.sync_shared_warning is not None:
+            self.sync_shared_warning()
+        elif self.source.source_may_be_incomplete:
             messages.append(f"{self.source.name} · {INCOMPLETE_VIEW_WARNING}")
         if self.source.plot_update_failed:
             messages.append(self.failure)

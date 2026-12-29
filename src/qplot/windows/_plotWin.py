@@ -376,7 +376,7 @@ class plotWidget(
         ### CORE VARIABLES
         self._dataset_holder = dataset_holder
         self._dataset_key = dataset_key
-        self.source_may_be_incomplete = snapshot_may_be_incomplete(dataset_key.database_instance)
+        self._incomplete_view_seen = False
         self._guid = dataset_key.guid
         self.param = param
         self._plot_source_info = (
@@ -413,6 +413,16 @@ class plotWidget(
     @final
     def add_source_warning(self, warning: qtw.QLabel) -> None:
         self._window_layout.insertWidget(0, warning)
+
+    @property
+    def source_may_be_incomplete(self) -> bool:
+        """An older publication may still omit rows after a failed refresh."""
+        return self._incomplete_view_seen or snapshot_may_be_incomplete(self.dataset_key.database_instance)
+
+    @QtCore.pyqtSlot()
+    def sync_source_warning(self) -> None:
+        self._incomplete_view_seen = self.source_may_be_incomplete
+        self._incomplete_warning.setVisible(self._incomplete_view_seen)
 
     def initialize_plot_window(self, *, defer_initial_load: bool = False) -> None:
         """Build controls and start reading after every constructor has returned.
@@ -460,11 +470,12 @@ class plotWidget(
         self.vb.set_marquee_owner(self)
         self._init_marquee()
         self._window_layout.addWidget(self.widget)
-        if self.source_may_be_incomplete:
-            warning = qtw.QLabel(INCOMPLETE_VIEW_WARNING, self)
-            warning.setWordWrap(True)
-            warning.setMargin(5)
-            self.add_source_warning(warning)
+        self._incomplete_warning = qtw.QLabel(INCOMPLETE_VIEW_WARNING, self)
+        self._incomplete_warning.setWordWrap(True)
+        self._incomplete_warning.setMargin(5)
+        self.add_source_warning(self._incomplete_warning)
+        self.end_wait.connect(self.sync_source_warning)
+        self.sync_source_warning()
         
         ### CORE INIT FUNCTIONS
         self.initAxes()
