@@ -574,23 +574,74 @@ def _sqlite_shared_lock_bytes(
         yield database_file
 
 
+@dataclass
+class _MainFileBinding:
+    """Keep native observations across a single probe or snapshot's retries.
+
+    The UI identity can have a different representation on Windows. Compare
+    native observations only with each other, and report only the fact of a
+    confirmed change to the shared path history.
+    """
+
+    path: Path
+    identity: DatabaseFileIdentity | None = None
+    changed: bool = False
+    confirmed: bool = False
+
+    def observe(self, identity: DatabaseFileIdentity | None) -> DatabaseFileIdentity | None:
+        if identity is None:
+            return None
+        if self.identity is None:
+            self.identity = identity
+        elif identity != self.identity:
+            self.changed = True
+            # Windows path lookup can fall back to stat or a birth timestamp
+            # when the volume/file index cannot be queried. Different identity
+            # schemes invalidate this attempt without establishing replacement.
+            if (len(identity) == len(self.identity)
+                    and (len(identity) == 2 or identity[0] == self.identity[0])
+                    and not self.confirmed):
+                self.confirmed = True
+                # Capture the evidence immediately, even when cancellation or
+                # an I/O failure interrupts the rest of this inspection.
+                _record_main_identity(self.path, None, confirmed=True)
+        return identity
+
+    def require_copy_handle(self, descriptor: int) -> None:
+        """Bind the actual copy input, even if A brackets an open of B."""
+        observed = open_file_identity(descriptor)
+        if self.identity is None or observed is None:
+            raise DatabaseInstanceChangedError("Cannot verify the database opened for copying.")
+        self.observe(observed)
+        self.require_unchanged()
+
+    def require_unchanged(self) -> None:
+        if self.changed:
+            raise DatabaseInstanceChangedError(
+                "The database was replaced or became unavailable during a read-only check.",
+                main_replaced=self.confirmed,
+            )
+
+
 def _source_matches_under_sqlite_lock(
         database_path,
         expected_source,
         database_file,
         *,
+        binding: _MainFileBinding | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
     """Validate a source while never reopening its locked main file."""
+    observe = binding.observe if binding is not None else lambda identity: identity
     _raise_if_read_interrupted(cancelled_callback, deadline)
     try:
         descriptor_signature_before = _stat_signature(
             os.fstat(database_file.fileno())
         )
-        descriptor_identity_before = open_file_identity(database_file.fileno())
+        descriptor_identity_before = observe(open_file_identity(database_file.fileno()))
         path_signature_before = _file_signature(database_path)
-        path_identity_before = path_bound_file_identity(database_path)
+        path_identity_before = observe(path_bound_file_identity(database_path))
     except (ReadOnlyDatabaseCancelledError, TimeoutError):
         raise
     except OSError as error:
@@ -623,9 +674,9 @@ def _source_matches_under_sqlite_lock(
         descriptor_signature_after = _stat_signature(
             os.fstat(database_file.fileno())
         )
-        descriptor_identity_after = open_file_identity(database_file.fileno())
+        descriptor_identity_after = observe(open_file_identity(database_file.fileno()))
         path_signature_after = _file_signature(database_path)
-        path_identity_after = path_bound_file_identity(database_path)
+        path_identity_after = observe(path_bound_file_identity(database_path))
     except (ReadOnlyDatabaseCancelledError, TimeoutError):
         raise
     except OSError as error:
@@ -634,6 +685,8 @@ def _source_matches_under_sqlite_lock(
             f"SQLite shared lock: {error}"
         ) from error
 
+    if binding is not None:
+        binding.require_unchanged()
     main_file_stable = _path_and_descriptor_observations_match(
         path_signature_before,
         path_identity_before,
@@ -665,15 +718,18 @@ def _copy_file_cooperatively(
         source,
         destination,
         *,
+        binding: _MainFileBinding | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
     """Copy one snapshot artifact in bounded, cooperatively checked chunks."""
     _raise_if_read_interrupted(cancelled_callback, deadline)
-    if _clone_file_if_supported(source, destination):
+    if _clone_file_if_supported(source, destination, binding):
         _raise_if_read_interrupted(cancelled_callback, deadline)
         return destination
     with open(source, "rb") as source_file, open(destination, "wb") as destination_file:
+        if binding is not None:
+            binding.require_copy_handle(source_file.fileno())
         while True:
             _raise_if_read_interrupted(cancelled_callback, deadline)
             chunk = source_file.read(SNAPSHOT_COPY_CHUNK_BYTES)
@@ -690,11 +746,15 @@ def _copy_file_cooperatively(
     return destination
 
 
-def _clone_file_if_supported(source, destination):
+def _clone_file_if_supported(source, destination, binding: _MainFileBinding | None = None):
     """Create a copy-on-write clone without weakening snapshot isolation."""
     destination_path = Path(destination)
     destination_existed = destination_path.exists()
     if sys.platform == "darwin":
+        # clonefile reopens the source by name. For a bound main file use
+        # the cooperative copy, which can verify its actual input handle.
+        if binding is not None:
+            return False
         import ctypes
 
         clonefile = ctypes.CDLL(None, use_errno=True).clonefile
@@ -719,6 +779,8 @@ def _clone_file_if_supported(source, destination):
                 open(source, "rb") as source_file,
                 open(destination, "xb") as destination_file,
             ):
+                if binding is not None:
+                    binding.require_copy_handle(source_file.fileno())
                 fcntl.ioctl(
                     destination_file.fileno(),
                     0x40049409,  # Linux FICLONE
@@ -1520,6 +1582,7 @@ def probe_read_only_database(
             f"Could not inspect the database publication marker: {error}"
         ) from error
 
+    binding = _MainFileBinding(source_path)
     for _attempt in range(WAL_SNAPSHOT_ATTEMPTS):
         _raise_if_read_interrupted(cancelled_callback, deadline)
         _require_expected_database_instance(
@@ -1527,10 +1590,11 @@ def probe_read_only_database(
             expected_database_identity,
         )
         try:
-            before = _source_signature_with_controls(
+            before = _source_signature(
                 source_path,
-                cancelled_callback,
-                deadline,
+                binding=binding,
+                cancelled_callback=cancelled_callback,
+                deadline=deadline,
             )
         except (ReadOnlyDatabaseCancelledError, TimeoutError):
             raise
@@ -1560,6 +1624,7 @@ def probe_read_only_database(
             )
             after = _source_signature_for_validation(
                 source_path,
+                binding=binding,
                 cancelled_callback=cancelled_callback,
                 deadline=deadline,
             )
@@ -1571,6 +1636,7 @@ def probe_read_only_database(
                 source_path,
                 before.database,
                 before.database_identity,
+                binding=binding,
                 cancelled_callback=cancelled_callback,
                 deadline=deadline,
                 ):
@@ -1599,6 +1665,7 @@ def probe_read_only_database(
             )
             after = _source_signature_for_validation(
                 source_path,
+                binding=binding,
                 cancelled_callback=cancelled_callback,
                 deadline=deadline,
             )
@@ -1651,6 +1718,7 @@ def probe_read_only_database(
                         source_path,
                         before,
                         database_file,
+                        binding=binding,
                         cancelled_callback=cancelled_callback,
                         deadline=deadline,
                         ):
@@ -1741,19 +1809,21 @@ def _file_prefix_observation(
         byte_count,
         *,
         include_trailer=False,
+        binding: _MainFileBinding | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
     """Read identifying bytes while proving which path instance supplied them."""
     _raise_if_read_interrupted(cancelled_callback, deadline)
-    path_identity_before = path_bound_file_identity(path)
+    observe = binding.observe if binding is not None else lambda identity: identity
+    path_identity_before = observe(path_bound_file_identity(path))
     path_signature_before = _file_signature(path)
     if path_signature_before is None:
         return None, None, b"", b"", True
     try:
         with path.open("rb") as handle:
             _raise_if_read_interrupted(cancelled_callback, deadline)
-            descriptor_identity_before = open_file_identity(handle.fileno())
+            descriptor_identity_before = observe(open_file_identity(handle.fileno()))
             descriptor_before = _stat_signature(os.fstat(handle.fileno()))
             prefix = handle.read(byte_count)
             _raise_if_read_interrupted(cancelled_callback, deadline)
@@ -1763,12 +1833,12 @@ def _file_prefix_observation(
                 trailer = handle.read(16)
                 _raise_if_read_interrupted(cancelled_callback, deadline)
             descriptor_after = _stat_signature(os.fstat(handle.fileno()))
-            descriptor_identity_after = open_file_identity(handle.fileno())
+            descriptor_identity_after = observe(open_file_identity(handle.fileno()))
     except FileNotFoundError:
         return path_signature_before, path_identity_before, b"", b"", False
     _raise_if_read_interrupted(cancelled_callback, deadline)
     path_signature_after = _file_signature(path)
-    path_identity_after = path_bound_file_identity(path)
+    path_identity_after = observe(path_bound_file_identity(path))
     stable = _path_and_descriptor_observations_match(
         path_signature_before,
         path_identity_before,
@@ -1831,6 +1901,7 @@ def _bounded_artifact_is_current(
         expected_signature,
         expected_identity,
         *,
+        binding: _MainFileBinding | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
@@ -1839,10 +1910,13 @@ def _bounded_artifact_is_current(
         artifact_path,
         _WAL_HEADER_BYTES,
         include_trailer=True,
+        binding=binding,
         cancelled_callback=cancelled_callback,
         deadline=deadline,
     )
     _raise_if_read_interrupted(cancelled_callback, deadline)
+    if binding is not None:
+        binding.require_unchanged()
     return (
         stable
         and signature == expected_signature
@@ -1901,6 +1975,7 @@ def _wal_observation(
 def _source_signature(
         database_path,
         *,
+        binding: _MainFileBinding | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
@@ -1916,10 +1991,13 @@ def _source_signature(
         _file_prefix_observation(
             database_path,
             sqlite_format.MAIN_HEADER_BYTES,
+            binding=binding,
             cancelled_callback=cancelled_callback,
             deadline=deadline,
         )
     )
+    if binding is not None:
+        binding.require_unchanged()
     wal_signature, wal_identity, wal_stable = _wal_observation(
         database_path,
         cancelled_callback=cancelled_callback,
@@ -1943,21 +2021,6 @@ def _source_signature(
             and wal_stable
             and (journal is None or journal.stable)
         ),
-    )
-
-
-def _source_signature_with_controls(
-        database_path,
-        cancelled_callback=None,
-        deadline=None,
-        ):
-    """Keep no-control instrumentation compatible with the legacy call shape."""
-    if cancelled_callback is None and deadline is None:
-        return _source_signature(database_path)
-    return _source_signature(
-        database_path,
-        cancelled_callback=cancelled_callback,
-        deadline=deadline,
     )
 
 
@@ -2037,11 +2100,13 @@ def _prepared_source_is_current(
         deadline=None,
         ):
     """Validate the exact main/journal instance through connection opening."""
+    binding = _MainFileBinding(database_path, prepared_source.database_identity)
     try:
-        current_source = _source_signature_with_controls(
+        current_source = _source_signature(
             database_path,
-            cancelled_callback,
-            deadline,
+            binding=binding,
+            cancelled_callback=cancelled_callback,
+            deadline=deadline,
         )
     except (ReadOnlyDatabaseCancelledError, TimeoutError):
         raise
@@ -2050,15 +2115,10 @@ def _prepared_source_is_current(
             f"Could not validate the database instance and sidecars: {error}"
         ) from error
     if current_source.database_identity != prepared_source.database_identity:
-        # These are native handle identities. A missing path produces no
-        # identity, and must neither erase nor quarantine the approval.
-        confirmed = (current_source.database_identity is not None
-                     and prepared_source.database_identity is not None)
-        if confirmed:
-            quarantine_wal_for_replaced_database(database_path)
+        binding.observe(current_source.database_identity)
+        binding.require_unchanged()
         raise DatabaseInstanceChangedError(
-            "The database was replaced or became unavailable while qPlot was opening its read-only view.",
-            main_replaced=confirmed,
+            "The database was replaced or became unavailable while qPlot was opening its read-only view."
         )
     return (
         current_source == prepared_source
@@ -2075,15 +2135,17 @@ def _prepared_source_is_current(
 def _source_signature_for_validation(
         database_path,
         *,
+        binding: _MainFileBinding | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
     """Read a validation signature while keeping filesystem errors explicit."""
     try:
-        return _source_signature_with_controls(
+        return _source_signature(
             database_path,
-            cancelled_callback,
-            deadline,
+            binding=binding,
+            cancelled_callback=cancelled_callback,
+            deadline=deadline,
         )
     except (ReadOnlyDatabaseCancelledError, TimeoutError):
         raise
@@ -2617,6 +2679,7 @@ def _prepare_read_target(
     wal_path = _wal_path(database_path)
     journal_path = _journal_path(database_path)
 
+    binding = _MainFileBinding(database_path)
     for _attempt in range(WAL_SNAPSHOT_ATTEMPTS):
         _raise_if_read_interrupted(cancelled_callback, deadline)
         _require_expected_database_instance(
@@ -2624,10 +2687,11 @@ def _prepare_read_target(
             expected_database_identity,
         )
         try:
-            before = _source_signature_with_controls(
+            before = _source_signature(
                 database_path,
-                cancelled_callback,
-                deadline,
+                binding=binding,
+                cancelled_callback=cancelled_callback,
+                deadline=deadline,
             )
         except (ReadOnlyDatabaseCancelledError, TimeoutError):
             raise
@@ -2667,6 +2731,7 @@ def _prepare_read_target(
             )
             after = _source_signature_for_validation(
                 database_path,
+                binding=binding,
                 cancelled_callback=cancelled_callback,
                 deadline=deadline,
             )
@@ -2681,6 +2746,7 @@ def _prepare_read_target(
             _copy_file_cooperatively(
                 database_path,
                 snapshot_path,
+                binding=binding,
                 cancelled_callback=cancelled_callback,
                 deadline=deadline,
             )
@@ -2705,7 +2771,7 @@ def _prepare_read_target(
                     cancelled_callback=cancelled_callback,
                     deadline=deadline,
                 )
-        except (ReadOnlyDatabaseCancelledError, TimeoutError):
+        except (ReadOnlyDatabaseCancelledError, TimeoutError, DatabaseInstanceChangedError):
             _cleanup_failed_connection_open(None, snapshot)
             raise
         except FileNotFoundError:
@@ -2718,12 +2784,13 @@ def _prepare_read_target(
                 ) from err
 
         try:
-            after_copy = _source_signature_with_controls(
+            after_copy = _source_signature(
                 database_path,
-                cancelled_callback,
-                deadline,
+                binding=binding,
+                cancelled_callback=cancelled_callback,
+                deadline=deadline,
             )
-        except (ReadOnlyDatabaseCancelledError, TimeoutError):
+        except (ReadOnlyDatabaseCancelledError, TimeoutError, DatabaseInstanceChangedError):
             _cleanup_failed_connection_open(None, snapshot)
             raise
         except OSError as error:
@@ -2758,6 +2825,7 @@ def _prepare_read_target(
                 except (OSError, ValueError) as error:
                     if _source_signature_for_validation(
                             database_path,
+                            binding=binding,
                             cancelled_callback=cancelled_callback,
                             deadline=deadline,
                             ) != before:
@@ -2778,6 +2846,7 @@ def _prepare_read_target(
                 except ReadOnlyDatabaseAccessError:
                     if _source_signature_for_validation(
                             database_path,
+                            binding=binding,
                             cancelled_callback=cancelled_callback,
                             deadline=deadline,
                             ) != before:
@@ -2797,6 +2866,7 @@ def _prepare_read_target(
                 except UnverifiableDatabaseWalError:
                     if _source_signature_for_validation(
                             database_path,
+                            binding=binding,
                             cancelled_callback=cancelled_callback,
                             deadline=deadline,
                             ) != before:
@@ -2809,6 +2879,7 @@ def _prepare_read_target(
 
             if _source_signature_for_validation(
                     database_path,
+                    binding=binding,
                     cancelled_callback=cancelled_callback,
                     deadline=deadline,
                     ) != before:

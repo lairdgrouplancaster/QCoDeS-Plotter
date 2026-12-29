@@ -843,6 +843,7 @@ def test_database_worker_cancel_interrupts_snapshot_preparation_without_results(
         source,
         destination,
         *,
+        binding=None,
         cancelled_callback=None,
         deadline=None,
     ):
@@ -864,6 +865,7 @@ def test_database_worker_cancel_interrupts_snapshot_preparation_without_results(
         return real_copy(
             source,
             destination,
+            binding=binding,
             cancelled_callback=pause_after_partial_chunk,
             deadline=deadline,
         )

@@ -1551,6 +1551,7 @@ def test_main_window_close_completes_promptly_while_snapshot_copy_is_cancelled(
         source,
         destination,
         *,
+        binding=None,
         cancelled_callback=None,
         deadline=None,
     ):
@@ -1572,6 +1573,7 @@ def test_main_window_close_completes_promptly_while_snapshot_copy_is_cancelled(
         return real_copy(
             source,
             destination,
+            binding=binding,
             cancelled_callback=pause_after_partial_chunk,
             deadline=deadline,
         )

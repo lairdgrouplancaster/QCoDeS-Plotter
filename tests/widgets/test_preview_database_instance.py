@@ -689,6 +689,7 @@ def test_preview_cancel_interrupts_snapshot_copy_and_publishes_no_partial_previe
         source,
         destination,
         *,
+        binding=None,
         cancelled_callback=None,
         deadline=None,
     ):
@@ -710,6 +711,7 @@ def test_preview_cancel_interrupts_snapshot_copy_and_publishes_no_partial_previe
         return real_copy(
             source,
             destination,
+            binding=binding,
             cancelled_callback=pause_after_partial_chunk,
             deadline=deadline,
         )

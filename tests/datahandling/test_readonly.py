@@ -1457,7 +1457,7 @@ def test_snapshot_copy_with_worker_controls_prefers_copy_on_write_clone(
     clone_calls = []
     cancellation_checks = []
 
-    def clone_copy(source, destination):
+    def clone_copy(source, destination, binding=None):
         clone_calls.append((Path(source), Path(destination)))
         shutil.copyfile(source, destination)
         return True
@@ -2500,10 +2500,10 @@ def test_unstable_live_wal_fails_instead_of_using_immutable_data(
         real_signature = readonly._source_signature
         signature_call = 0
 
-        def changing_signature(path):
+        def changing_signature(path, **kwargs):
             nonlocal signature_call
             signature_call += 1
-            signature = real_signature(path)
+            signature = real_signature(path, **kwargs)
             wal_signature = signature.wal
             assert wal_signature is not None
             return replace(
@@ -2757,8 +2757,8 @@ def test_source_instance_change_after_connection_open_closes_provisional_connect
     real_source_signature = readonly_module._source_signature
     injected = []
 
-    def source_signature_with_instance_change(path):
-        signature = real_source_signature(path)
+    def source_signature_with_instance_change(path, **kwargs):
+        signature = real_source_signature(path, **kwargs)
         if connection_state["opened"] and not injected:
             injected.append(source_event)
             if source_event == "unlink":
@@ -2811,10 +2811,10 @@ def test_post_open_source_signature_error_closes_connection_and_snapshot(
     )
     real_source_signature = readonly_module._source_signature
 
-    def fail_signature_after_open(path):
+    def fail_signature_after_open(path, **kwargs):
         if connection_state["opened"]:
             raise OSError("injected post-open signature failure")
-        return real_source_signature(path)
+        return real_source_signature(path, **kwargs)
 
     monkeypatch.setattr(
         readonly_module,
