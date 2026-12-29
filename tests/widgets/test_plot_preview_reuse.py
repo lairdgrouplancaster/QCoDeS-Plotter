@@ -1,3 +1,4 @@
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -26,6 +27,16 @@ def _preview(parameter):
         SimpleNamespace(name=parameter, depends_on_=("x",)),
         64,
     )
+
+
+@pytest.mark.parametrize("offset", [32., float(2**51)])
+def test_averaged_counts_make_a_thumbnail_with_the_fractional_step(offset):
+    grid = np.array([[offset, Decimal(offset) + Decimal(".25"), offset + .5]])
+    result = render_displayed_plot_preview(
+        SimpleNamespace(axis_data={"x": [0, 1, 2], "y": [0]}, dataGrid=grid),
+        SimpleNamespace(name="counts", depends_on_=("y", "x")), 30,
+    )
+    assert result["image"] == render_heatmap_grid_preview([[0, .5, 1]], size=30)
 
 
 def test_completed_plot_preview_uses_loaded_line_and_grid():

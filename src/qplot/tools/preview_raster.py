@@ -21,14 +21,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
 
 from qplot.datahandling.complex_data import Quantity, resultant_degrees
 from qplot.datahandling.numeric_samples import numeric_isfinite
+from qplot.tools.finite_means import COUNTER_FLOAT_LIMIT
 from qplot.tools.heatmap_geometry import AxisGeometry, HeatmapPrecisionError
-from qplot.tools.sample_statistics import packed_float_mean
+from qplot.tools.sample_statistics import packed_float_mean, sample_fraction
 
 MISSING_CELL_RGB = (230, 230, 230)
 # Matplotlib's 256-entry viridis table, as packed RGB bytes.
@@ -272,13 +274,13 @@ def normalised_position(value, low, high):
         return 0.
     samples = (value, low, high)
     integer_count = sum(isinstance(sample, int) for sample in samples)
-    if (any(isinstance(sample, Fraction) for sample in samples)
-            or (0 < integer_count < 3 and max(map(abs, samples)) >= 2**53)):
+    if (any(isinstance(sample, (Decimal, Fraction)) for sample in samples)
+            or (0 < integer_count < 3 and max(map(abs, samples)) >= COUNTER_FLOAT_LIMIT)):
         # Mixed array records can retain an integer between adjacent floats.
         # Subtract exactly before normalizing, rather than rounding that
         # integer to its neighbouring float and losing a recorded step.
         # Repeated integer heatmap cells retain their exact fractional means.
-        value, low, high = map(Fraction, samples)
+        value, low, high = map(sample_fraction, samples)
         return float((value - low) / (high - low))
     span = high - low
     if math.isfinite(span):
@@ -364,7 +366,7 @@ def preview_values(values) -> np.ndarray:
     values = np.asarray(values)
     if values.dtype.kind in "iu" and values.size:
         low, high = int(values.min()), int(values.max())
-        if max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53:
+        if max(abs(low), abs(high)) >= COUNTER_FLOAT_LIMIT and high - low <= COUNTER_FLOAT_LIMIT:
             return (values - values.min()).astype(float)
     if values.dtype.kind == "O":
         finite = numeric_isfinite(values)
@@ -373,8 +375,10 @@ def preview_values(values) -> np.ndarray:
             low, high = min(samples), max(samples)
             # Even when both endpoints fit, an exact average halfway between
             # adjacent floats can disappear if we round before normalisation.
+            if isinstance(low, Decimal) or isinstance(high, Decimal):
+                low, high = sample_fraction(low), sample_fraction(high)
             magnitude = max(abs(low), abs(high))
-            if ((magnitude >= 2**53 and high - low <= 2**53)
+            if ((magnitude >= COUNTER_FLOAT_LIMIT and high - low <= COUNTER_FLOAT_LIMIT)
                     or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
                 result = np.full(values.shape, np.nan)
                 result[finite] = [normalised_position(value, low, high) for value in samples]

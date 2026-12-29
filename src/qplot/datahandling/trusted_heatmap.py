@@ -4,8 +4,10 @@ Every source query covers a finite primary-key interval of one fixed prefix.
 Only axis values and spatial sufficient statistics cross the helper boundary.
 """
 
+import sys
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 
 import numpy as np
 
@@ -109,10 +111,15 @@ class NumericHeatmap:
     spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
     membership: CellMembership | None = None
 
-    @property
-    def disk_bytes(self):
-        # Share the broker's bounded cache accounting with private prefixes.
-        return self.grid.nbytes + sum(
+    @cached_property
+    def disk_bytes(self) -> int:
+        """Charge captured arrays and every retained scalar to the prefix cache.
+
+        The immutable capture owns only numbers, including Decimal means.
+        Charging a shared scalar once per reference errs on the safe side.
+        """
+        objects = sum(map(sys.getsizeof, self.grid.flat)) if self.grid.dtype.hasobject else 0
+        return objects + self.grid.nbytes + sum(
             a.nbytes for a in (*self.axes, *self.spatial_edges) if a is not None
         )
 
