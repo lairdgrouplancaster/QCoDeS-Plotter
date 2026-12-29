@@ -2345,10 +2345,15 @@ def test_idle_reader_rejects_in_place_overwrite_of_cached_pages(tmp_path, mode):
             Path(f"{path}-wal").touch(exist_ok=False)
         if mode in ("truncated", "unseen_commit"):
             with closing(sqlite3.connect(path, isolation_level=None)) as writer:
+                # The fixture writer shares the reader's process. On POSIX its
+                # last close can unlink the WAL, invalidating the pinned handle
+                # before we exercise the main-file overwrite.
+                writer.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
                 writer.execute("UPDATE probe SET label=3")
                 if mode == "truncated":
                     assert reader.query("SELECT label FROM probe").rows == ((3,),)
                 assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+            assert Path(f"{path}-wal").stat().st_size == 0
             assert reader.query("SELECT label FROM probe").rows == ((3,),)
         original = path.stat()
         try:
