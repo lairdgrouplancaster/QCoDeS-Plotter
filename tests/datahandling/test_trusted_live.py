@@ -2321,6 +2321,83 @@ def test_mode_probe_does_not_defer_unsafe_journal_paths(tmp_path, when):
         assert not list(journal.iterdir())
 
 
+@pytest.fixture
+def paused_database(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "paused.db"
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE probe(value)")
+    return path
+
+
+@pytest.mark.parametrize("family", ["linked journal", "journal with WAL"])
+def test_mode_probe_rejects_ambiguous_rollback_activity(paused_database, family):
+    path = paused_database
+    journal = Path(f"{path}-journal")
+    with TrustedLiveReader.open(path) as reader:
+        journal.write_bytes(b"protected journal")
+        if family == "linked journal":
+            other = path.with_suffix(".alias")
+            try:
+                other.hardlink_to(journal)
+            except OSError as error:
+                pytest.skip(f"No hard links on this test filesystem: {error}")
+        else:
+            other = Path(f"{path}-wal")
+            other.write_bytes(b"protected WAL")
+        before = {file: file.read_bytes() for file in (path, journal, other)}
+        with pytest.raises(TrustedLiveUnsupportedSourceError):
+            reader.observe_journal_mode()
+    assert {file: file.read_bytes() for file in before} == before
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_mode_probe_requires_positive_replacement_evidence(paused_database, monkeypatch, changed):
+    from qplot.datahandling import trusted_live
+    from qplot.datahandling.file_identity import path_bound_file_identity
+    from qplot.datahandling.readonly import snapshot_may_be_incomplete
+
+    path = paused_database
+    other = path.with_suffix(".other")
+    other.write_bytes(path.read_bytes())
+    observed = path_bound_file_identity(other) if changed else None
+    expected = TrustedLiveSourceChangedError if changed else TrustedLiveSourceIOError
+    with TrustedLiveReader.open(path) as reader:
+        accepted = reader.source_identity.database_instance
+        with monkeypatch.context() as fault:
+            fault.setattr(trusted_live, "open_file_identity", lambda fd: observed)
+            with pytest.raises(expected):
+                reader.observe_journal_mode()
+        assert snapshot_may_be_incomplete(accepted) is changed
+        if not changed:
+            assert reader.observe_journal_mode() == "rollback"
+
+
+def test_mode_probe_holds_descriptor_through_failed_read_until_reader_close(paused_database, monkeypatch):
+    from qplot.datahandling import trusted_live
+
+    descriptors = []
+    with TrustedLiveReader.open(paused_database) as reader:
+        def fail_read(descriptor, length):
+            descriptors.append(descriptor)
+            with pytest.raises(trusted_live.TrustedLiveTransactionError):
+                reader.close()
+            raise OSError("simulated header read failure")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(trusted_live.os, "read", fail_read)
+            with pytest.raises(TrustedLiveSourceIOError):
+                reader.observe_journal_mode()
+        descriptor, = descriptors
+        assert os.path.samestat(os.fstat(descriptor), paused_database.stat())
+        assert reader.observe_journal_mode() == "rollback"
+        assert reader.query("SELECT count(*) FROM probe").rows == ((0,),)
+    with pytest.raises(OSError):
+        os.fstat(descriptor)
+
+
 def test_cancelled_mode_probe_does_not_publish_new_eligibility(tmp_path):
     import sqlite3
     from contextlib import closing
