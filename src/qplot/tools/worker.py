@@ -52,6 +52,7 @@ from qplot.datahandling.readonly import (
     PlotReadSnapshot,
     qcodes_read_only_connection,
     quarantine_wal_for_replaced_database,
+    remember_main_comparison,
     sqlite_read_only_connection,
 )
 from qplot.datahandling.trusted_heatmap import (
@@ -466,14 +467,13 @@ class loader(QtCore.QRunnable):
                 "The retained plot database path resolved to another source."
             )
         expected_identity = getattr(self, "database_identity", None)
-        if (
-                expected_identity is not None
-                and database_file_identity(database_path) != expected_identity
-                ):
-            quarantine_wal_for_replaced_database(database_path)
-            raise DatabaseInstanceChangedError(
-                "The retained plot database was replaced."
-            )
+        if expected_identity is not None:
+            observed = database_file_identity(database_path)
+            if observed != expected_identity:
+                remember_main_comparison(database_path, expected_identity, observed)
+                raise DatabaseInstanceChangedError(
+                    "The retained plot database changed or became unavailable."
+                )
         if not sidecar_identities_match(
                 frozenset(expected_sidecars),
                 database_sidecar_identities(database_path, expected_resolved_path),

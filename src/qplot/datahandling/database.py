@@ -423,7 +423,9 @@ class _InterruptibleSqlWorker:
             self.database_instance = next_instance
             return
 
-        quarantine_wal_for_replaced_database(accepted_instance.logical_path, previous=accepted_instance)
+        quarantine_wal_for_replaced_database(
+            accepted_instance.logical_path, previous=accepted_instance, observed=current_instance,
+        )
         raise DatabaseInstanceChangedError(
             "The database or one of its SQLite sidecars was replaced while "
             "qPlot was loading background metadata."

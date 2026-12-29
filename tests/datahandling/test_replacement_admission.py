@@ -23,6 +23,7 @@ from qplot.datahandling.trusted_live import (
     TrustedLiveDeadlineExceededError,
     TrustedLiveReader,
     TrustedLiveSourceChangedError,
+    TrustedLiveSourceIOError,
     TrustedLiveUnsupportedSourceError,
 )
 from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
@@ -52,6 +53,62 @@ def _new_file(path, contents):
 
 def _state(*paths):
     return [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+
+
+@pytest.mark.parametrize("other", [False, True], ids=["returns", "replaced"])
+@pytest.mark.parametrize("route", ["probe", "reader", "copy", "raw_csv"])
+def test_gap_in_main_identity_retains_the_last_observation(tmp_path, route, other):
+    path = tmp_path / "selected.db"
+    original = tmp_path / "original.db"
+    _writer_image(path, "A", 13)
+    with TrustedLiveReader.open(path) as reader:
+        assert reader.query(READ).rows == (("A", 13),)
+    accepted = database_instance(path)
+    before = _state(path)
+    path.rename(original)
+    if route == "probe":
+        assert database_access_error(str(path))
+    elif route == "reader":
+        with (pytest.raises((TrustedLiveSourceIOError, TrustedLiveUnsupportedSourceError)),
+              TrustedLiveReaderSupervisor.open(path)):
+            pytest.fail("A missing main file cannot back a helper")
+    elif route == "copy":
+        with pytest.raises(RuntimeError, match="no longer available"):
+            require_source(accepted)
+    else:
+        with pytest.raises(DatabaseInstanceChangedError):
+            export_raw_csv(tmp_path / "stage.csv", database_path=path, guid="A",
+                           expected_database_identity=accepted.identity)
+    assert not path.exists()
+    assert _state(original) == before
+    if other:
+        _writer_image(path, "B", 44)
+        assert database_instance(path).identity != accepted.identity
+        old_frames = _writer_image(tmp_path / "unrelated.db", "C", -27)
+        wal = Path(f"{path}-wal")
+        _new_file(wal, old_frames)
+        protected = _state(path, wal)
+        with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(path):
+            pytest.fail("The new file must not take on unrelated measurements")
+        with pytest.raises(UnverifiableDatabaseWalError, match="WAL"):
+            require_source(database_instance(path))
+        assert _state(path, wal) == protected
+    else:
+        original.rename(path)
+        assert database_instance(path).identity == accepted.identity
+        with TrustedLiveReader.open(path) as reader:
+            assert reader.query(READ).rows == (("A", 13),)
+        assert require_source(database_instance(path)).identity == accepted.identity
+        assert _state(path) == before
+
+
+def test_unknown_identity_cannot_authorise_a_reader_or_poison_a_later_retry(tmp_path):
+    path = tmp_path / "selected.db"
+    _writer_image(path, "A", 13)
+    selected = require_source(database_instance(path))
+    with pytest.raises(TrustedLiveSourceIOError):
+        trusted_live.require_trusted_source(replace(selected, identity=None))
+    assert require_source(database_instance(path)) == selected
 
 
 @pytest.mark.parametrize("retained", [True, False], ids=["retained", "late"])

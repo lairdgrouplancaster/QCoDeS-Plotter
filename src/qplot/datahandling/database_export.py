@@ -39,7 +39,7 @@ def require_source(
     accepted = advance_database_observation(instance, observed)
     if instance.identity is None or accepted is None:
         if instance.identity is not None:
-            quarantine_wal_for_replaced_database(instance.logical_path, previous=instance)
+            quarantine_wal_for_replaced_database(instance.logical_path, previous=instance, observed=observed)
         raise RuntimeError(
             "The source database or a SQLite sidecar was replaced or is no longer available. "
             "Reopen the database and try again."

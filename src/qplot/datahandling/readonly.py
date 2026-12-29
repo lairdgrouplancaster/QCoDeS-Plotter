@@ -771,7 +771,9 @@ def set_qcodes_database_location(database_path):
     qcodes.config.core.db_location = str(database_path)
 
 
-def quarantine_wal_for_replaced_database(database_path, *, previous: DatabaseInstance | None = None):
+def quarantine_wal_for_replaced_database(
+    database_path, *, previous: DatabaseInstance | None = None, observed: DatabaseInstance | None = None,
+) -> bool:
     """Keep an unpaired WAL out of a newly replaced database view.
 
     Atomic replacement changes the main database file but can leave an old
@@ -794,14 +796,33 @@ def quarantine_wal_for_replaced_database(database_path, *, previous: DatabaseIns
     # A sidecar change invalidates the read, but does not prove the main
     # file was replaced. Do not suppress future WALs after a clean close.
     # Never clear a quarantine that an earlier main replacement established.
-    if (previous is not None and previous.identity is not None
-            and not database_instances_differ(previous, database_instance(database_path))):
-        return False
-    source_path = _resolved_database_path(database_path)
-    database_identity = database_file_identity(source_path)
-    with _DATABASE_INSTANCE_REGISTRY_LOCK:
-        _DATABASE_INSTANCE_REGISTRY[source_path] = (database_identity, _UNPROVEN_REPLACEMENT)
-    return database_identity is not None
+    if previous is not None:
+        remember_database_instance(previous)
+        if observed is None:
+            observed = database_instance(database_path)
+        if (previous.identity is None or observed.identity is None
+                or not database_instances_differ(previous, observed)):
+            return False
+        source_path = Path(observed.resolved_path)
+        identity = observed.identity
+    else:
+        # A caller without a previous observation has independent proof of
+        # replacement, e.g. different identities on two native main handles.
+        source_path = _resolved_database_path(database_path)
+        identity = database_file_identity(source_path)
+    _record_main_identity(source_path, identity, confirmed=True)
+    return identity is not None
+
+
+def remember_main_comparison(
+    database_path: str | os.PathLike[str], expected: DatabaseFileIdentity,
+    observed: DatabaseFileIdentity | None,
+) -> None:
+    """Preserve an approval and the actual observation, even on failed access."""
+    path = _resolved_database_path(database_path)
+    _record_main_identity(path, expected)
+    if observed != expected:
+        _record_main_identity(path, observed)
 
 
 def _release_wal_quarantine(database_path, expected_database_identity, wal_identity):
@@ -836,17 +857,22 @@ def _observe_database_instance(database_path):
 
 
 def _record_main_identity(
-    source_path: Path, database_identity: DatabaseFileIdentity | None,
+    source_path: Path, database_identity: DatabaseFileIdentity | None, *, confirmed: bool = False,
 ) -> tuple[DatabaseFileIdentity | None, bool]:
     """Share replacement evidence without reopening files under SQLite locks."""
     with _DATABASE_INSTANCE_REGISTRY_LOCK:
         previous, replacement = _DATABASE_INSTANCE_REGISTRY.get(source_path, (None, None))
-        if previous is not None and previous != database_identity:
+        # An unavailable identity blocks this attempt, but cannot replace the
+        # last observation or establish that a different main file ever existed.
+        if confirmed or (previous is not None and database_identity is not None and previous != database_identity):
             replacement = _UNPROVEN_REPLACEMENT
+        elif database_identity is None:
+            return None, replacement == _UNPROVEN_REPLACEMENT
         elif (replacement is not None and replacement.verified_wal is not None
               and path_bound_file_identity(_wal_path(source_path)) != replacement.verified_wal):
             replacement = _UNPROVEN_REPLACEMENT
-        _DATABASE_INSTANCE_REGISTRY[source_path] = database_identity, replacement
+        retained = previous if database_identity is None else database_identity
+        _DATABASE_INSTANCE_REGISTRY[source_path] = retained, replacement
     return database_identity, replacement == _UNPROVEN_REPLACEMENT
 
 
@@ -890,6 +916,8 @@ def require_complete_database(instance: DatabaseInstance) -> None:
     or compare the approved source before publishing. Even an absent WAL cannot
     clear a known replacement. A writer may recreate the old WAL later.
     """
+    if instance.identity is None:
+        raise OSError("The database file identity is unavailable.")
     path = Path(instance.resolved_path)
     _require_single_database_name(path)
     _, quarantined = _record_main_identity(path, instance.identity)
@@ -906,22 +934,23 @@ def _require_expected_database_instance(database_path, expected_database_identit
 
     if expected_database_identity is None:
         return
-    database_identity, _quarantined = _observe_database_instance(database_path)
+    database_identity = database_file_identity(database_path)
+    remember_main_comparison(database_path, expected_database_identity, database_identity)
     if database_identity == expected_database_identity:
         return
-    quarantine_wal_for_replaced_database(database_path)
     raise DatabaseInstanceChangedError(
-        "The database was replaced while qPlot was preparing a read."
+        "The database changed or became unavailable while qPlot was preparing a read."
     )
 
 
 def _require_prepared_database_instance(database_path, prepared_database_identity):
     """Bind publication-marker and sidecar decisions to one main-file identity."""
-    if database_file_identity(database_path) == prepared_database_identity:
+    observed = database_file_identity(database_path)
+    if observed == prepared_database_identity:
         return
-    quarantine_wal_for_replaced_database(database_path)
+    remember_main_comparison(database_path, prepared_database_identity, observed)
     raise DatabaseInstanceChangedError(
-        "The database was replaced while qPlot was selecting a read-only view. "
+        "The database changed or became unavailable while qPlot was selecting a read-only view. "
         "Refresh to retry; qPlot did not combine the replacement with a prior "
         "SQLite sidecar."
     )
