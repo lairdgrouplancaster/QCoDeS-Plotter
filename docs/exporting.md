@@ -9,8 +9,14 @@
 
 ## Export raw measurements as CSV
 
-Raw CSV files contain every recorded value with its setpoints. They ignore zoom
-and processing.
+Raw CSV files contain the available recorded values with their setpoints.
+They ignore zoom and processing.
+
+!!! warning
+    If qPlot warns about an [incomplete replacement view](data-safety.md#when-qplot-refuses-to-open-something),
+    both raw and plot CSV files can omit readings. Check the export receipt
+    before sharing the file. The warning stays in qPlot and is not part of
+    the CSV.
 
 **One run:** select it, set **Measurement** to a number or to `*` for all of
 them, and select **Export CSV**. The button exports the run and measurement in

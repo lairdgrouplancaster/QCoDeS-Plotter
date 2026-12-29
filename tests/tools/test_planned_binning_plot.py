@@ -57,7 +57,7 @@ def test_independent_reverse_sweep_preserves_ambiguity_and_acquisition(n, shaped
         data = {"x": np.tile(np.concatenate((forward, back)), 2), "y": slow, "signal": samples}
         return PlotProcessingInput(data, {"signal": 4 * n}, shape)
 
-    with pytest.raises(HeatmapPrecisionError, match="return sweep"):
+    with pytest.raises(HeatmapPrecisionError, match="return sweep.*raw.*CSV.*main window"):
         _processor().process(acquisition(reverse))
 
     control = _processor().process(acquisition(forward[::-1]))

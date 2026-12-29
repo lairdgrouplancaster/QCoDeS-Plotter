@@ -104,6 +104,14 @@ When neighbouring positions share a cell, the average can hide detail.
 resolution. To work with every reading, [export the raw
 data](exporting.md#export-raw-measurements-as-csv).
 
+If the colour scale would hide significant differences, qPlot can retain
+the grid without drawing it. For example, consecutive large counts may have
+the same colour even over a narrow range. **Ctrl+0** restores the full
+extent before you export the plot grid. To apply an operation such as
+**Subtract Row Mean**, you may need to increase the **Full-resolution
+heatmap limit** first. If the coordinates themselves cannot be displayed,
+use the main window to export the raw measurements.
+
 A very large scan can take tens of seconds to appear, even after the measurement
 has finished. It takes longest where positive and negative readings nearly
 cancel, because qPlot may have to read the data twice to average them accurately.

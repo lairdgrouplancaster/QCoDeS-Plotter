@@ -27,14 +27,17 @@ drag its handles to resize it. Press **Esc** to clear it.
 Right-click inside the rectangle to:
 
 - zoom to it, or zoom only the X or Y axis;
-- see **Selection statistics**, with the average, standard deviation, minimum
-  and maximum of the data inside it;
+- see **Selection statistics** for the data inside it;
 - on a heatmap, **Fit colour range to selection**.
 
 Selection statistics use the points or cells as they are displayed, after any
 processing. On a heatmap [shown at reduced resolution](heatmaps.md#large-heatmaps),
 they describe the averaged cells. If the plot contains several datasets, check
 which one the report names.
+
+For ordinary values the report gives the average, standard deviation, minimum
+and maximum. For phase it gives the circular average. For example, +179° and
+−179° average to 180°. If the directions cancel, the average is undefined.
 
 ## Read coordinates
 
@@ -58,7 +61,9 @@ Double-click an axis, or choose **View → Axis scales**. Choose the axis with t
 - **Autoscale from visible data** fits one axis to the points within the limits
   of the other. It is useful after zooming in along X.
 - **Log scale** uses a base-10 logarithmic axis. Zero and negative values are
-  not shown. It is available on line plots only.
+  not shown. It is available on line plots only. If the logarithm would hide
+  differences the plot needs to show, qPlot explains why it cannot draw the
+  trace. Turn off **Log scale** to return to the linear view.
 - **Reverse axis** changes the direction.
 
 Your changes appear on the plot at once. Select **Keep changes** to accept them,

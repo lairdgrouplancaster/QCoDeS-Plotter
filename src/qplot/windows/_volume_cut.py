@@ -515,9 +515,12 @@ class VolumeCut(plot1d):
         else:
             fixed = ", ".join(f"{name}={value} {self.source.param_dict[name].unit}" for name, value in
                               ((s.x, s.x_value), (s.y, s.y_value), (s.depth, s.depth_value)) if name != s.varying)
-        source = "raw" if self.raw_data.isChecked() else "processed slices"
-        if not self.raw_data.isChecked() and self.slice_operation_state.entries:
-            source += f" ({self.slice_operation_state.description('plot2d')})"
+        if self.raw_data.isChecked():
+            source = "raw"
+        elif self.slice_operation_state.entries:
+            source = f"processed slices ({self.slice_operation_state.description('plot2d')})"
+        else:
+            source = "no slice operations"
         return f"Cut {self.cut_id + 1}: {fixed} · {source}"
 
     def _update_plot_annotation(self):

@@ -49,9 +49,17 @@ A replacement database may have the same name as an earlier database while
 the earlier writer still owns the WAL. Once qPlot detects a replacement, it
 blocks live reading and **Save a copy** unless it can verify the WAL belongs
 to the replacement. A protected view can still show the main file alone.
-The status message and **Database information** warn that this view may be
-incomplete. Recent readings could be missing. A missing WAL does not remove
-the risk because the earlier writer can recreate it.
+The status message, **Database information**, plots and CSV export receipts
+warn that this view may be incomplete. Recent readings could be missing.
+A missing WAL does not remove the risk because the earlier writer can
+recreate it. Ask the measurement owner for a verified standalone copy under
+a new name.
+
+qPlot remembers replacements during the session, including those detected by
+its reader and copy processes. A temporary loss of access alone does not
+prove replacement. If the files already belonged to different databases when
+qPlot first saw them, it may have no way to detect that. Restarting qPlot
+loses the session history and cannot establish that the files belong together.
 
 qPlot also refuses databases with multiple hard links. Different names for
 the same main file can lead to different sets of SQLite sidecars. Ask the

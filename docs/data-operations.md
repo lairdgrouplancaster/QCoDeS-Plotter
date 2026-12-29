@@ -26,6 +26,12 @@ incomplete. A failed or cancelled calculation leaves the previous settings in
 effect. To retry an edit, select **Apply/Refresh** again. To remove all
 operations, select **Clear**, then **Apply/Refresh**.
 
+While a calculation is running, the plot and its CSV still use the previous
+result. You can move to another slice in the same plane. qPlot carries the
+submitted calculation to the new slice and keeps any later edits in the panel
+separate. If a change would apply the calculation to a different quantity,
+qPlot explains why it cannot proceed.
+
 The plot title lists the operations on the primary measurement. The source
 annotation identifies the processing of each visible measurement, including
 overlays. Descriptive plot CSV headings include the applied operations and,
@@ -76,6 +82,12 @@ operation bound to its original physical axis when you swap the display.
 | **dz/dy** | Differentiates along the vertical axis. |
 | **Fill Below** | Fills short gaps in each column by repeating the last value before the gap, counting from the lowest vertical coordinate. |
 | **Fill Right** | Does the same along each row, counting from the lowest horizontal coordinate. |
+
+On phase, **Subtract Row Mean** and **Subtract Column Mean** subtract the
+arithmetic mean of the displayed angles in degrees. They do not unwrap the
+phase or use the circular average from **Selection statistics**. For example,
+the mean of +179°, +179°, +179° and −179° is 89.5°. The last value after
+subtraction is −268.5°.
 
 The number beside a **Fill** operation is the longest gap to fill, in cells. A
 longer gap is left completely empty, and so is one at the edge of the data.

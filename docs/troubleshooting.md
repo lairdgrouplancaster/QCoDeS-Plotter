@@ -97,8 +97,16 @@ allow access to the folder. Do this for **qPlot** if you use the app, or for
 
 - **Busy:** another program was writing at that moment. Wait for a pause in the
   measurement and try again.
-- **Replaced:** the database or one of the files beside it was swapped for
-  another while qPlot had it open. Open the database again.
+- **Replaced:** stop using the old view and check with the measurement owner
+  which database is current. If only the files beside it changed during
+  normal acquisition, reopening the same database starts a fresh reader.
+- **Replacement view may be incomplete:** qPlot cannot verify that the
+  write-ahead log (WAL) belongs to the replacement database. Recent readings
+  may be missing from plots and CSV files. Ask the measurement owner for a
+  verified standalone copy under a new name and open that copy. **F5** and
+  reopening the same path cannot establish which WAL belongs to it.
+  Restarting qPlot discards the history that triggered the warning. It cannot
+  verify the files. Leave the database and its sidecars together.
 
 ### qPlot keeps waiting for OneDrive
 

@@ -309,7 +309,8 @@ class AxisGeometry:
             raise HeatmapPrecisionError(
                 "Heatmap cell boundaries cannot separate the centres at display precision. "
                 "qPlot cannot tell whether nearby positions are distinct setpoints or rounding "
-                "differences, for example on a return sweep. qPlot cannot safely merge these positions."
+                "differences, for example on a return sweep. qPlot cannot safely merge these positions. "
+                "Export the raw readings as CSV from the main window."
             )
 
         uniform = len(deltas) <= 1 or all(

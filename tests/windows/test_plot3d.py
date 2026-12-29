@@ -821,10 +821,12 @@ def test_cuts_follow_pin_processed_depth_and_csv(tmp_path, main):
     assert not errors
     np.testing.assert_array_equal(depth.axis_data["y"], [130, 280, 430])
     np.testing.assert_array_equal(depth.line.getOriginalDataset()[1], [130, 280, 430])
+    assert "no slice operations" in depth.cut_csv_metadata.label
     plot.oper_widget.restore_state(OperationsState((OperationEntry("row_mean", None),), 1))
     plot.refreshWindow(force=True)
     wait_for(lambda: loaded(plot) and plot._applied_operation_state.entries)
     wait_for(lambda: loaded(depth) and depth.slice_operation_state.entries)
+    assert "processed slices (Subtract Row Mean)" in depth.cut_csv_metadata.label
     np.testing.assert_allclose(depth.axis_data["y"], plot.dataGrid[1, 1])
     plot.openSweep("h")
     wait_for(lambda: len(window.windows) == 3 or bool(errors))
