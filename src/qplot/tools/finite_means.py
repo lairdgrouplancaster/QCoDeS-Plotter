@@ -78,7 +78,8 @@ def _two_sum(a, b):
 class FiniteBinMeans:
     """Keep a count and compensated sum per bin, never the original sample history."""
 
-    def __init__(self, shape, check_cancelled=lambda: None, *, dtype=float):
+    def __init__(self, shape, check_cancelled=lambda: None, *, dtype=float, scalar_numeric=False):
+        self._scalar_numeric = scalar_numeric
         self.sums = np.zeros(shape, dtype=dtype)
         self._errors = np.zeros_like(self.sums)
         # The rounded sum divided by its count can differ from a constant
@@ -119,7 +120,12 @@ class FiniteBinMeans:
         elif original.dtype.kind in "biu":
             self._integer.ravel()[targets] = True
         elif original.dtype.kind == "f":
-            np.logical_or.at(self._fractional.ravel(), targets, values != np.trunc(values))
+            fractional = values != np.trunc(values)
+            np.logical_or.at(self._fractional.ravel(), targets, fractional)
+            if self._scalar_numeric:
+                # QCoDeS NUMERIC records can reach the dense cache as floats.
+                # Their whole samples may be counts even below 2**53.
+                np.logical_or.at(self._integer.ravel(), targets, ~fractional)
         # Several individually exact integers can have an inexact total.
         # Retain the accumulated absolute bound and integer presence across
         # chunks, including a later floating record in the same bin.

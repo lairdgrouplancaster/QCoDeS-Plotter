@@ -737,6 +737,7 @@ class PlotProcessor:
             # Operations consume projected values. Preserve any directional
             # components until both have been averaged on the new grid.
             options["complex_mode"] = None
+            options["scalar_numeric"] = False
         bins = self.bounded_heatmap_shape(
             unique_x.size,
             unique_y.size,
@@ -1020,6 +1021,7 @@ class PlotProcessor:
             "check_cancelled": self._check_cancelled,
             "chunk_size": self.chunk_size,
             "complex_mode": self.complex_mode,
+            "scalar_numeric": getattr(self.param, "type", None) == "numeric",
         }
 
     def heatmap_bin_means(self, shape: tuple[int, int], dtype: np.dtype | None = None) -> BinMeans:

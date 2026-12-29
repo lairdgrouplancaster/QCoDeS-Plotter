@@ -2,6 +2,7 @@
 
 import sys
 from decimal import Decimal
+from fractions import Fraction
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,8 +18,8 @@ from qplot.tools.plot_processing import (
 pytestmark = pytest.mark.pure
 
 
-def _plot(x, y, values):
-    signal = SimpleNamespace(name="signal", depends_on_=("y", "x"))
+def _plot(x, y, values, *, parameter_type="array"):
+    signal = SimpleNamespace(name="signal", depends_on_=("y", "x"), type=parameter_type)
     parameters = {name: SimpleNamespace(name=name) for name in ("x", "y")}
     processor = PlotProcessor(
         PlotProcessingSpec(signal, parameters, {"x": "x", "y": "y"}, [], chunk_size=2),
@@ -48,6 +49,23 @@ def test_float_grid_keeps_missing_bands_and_compensated_means_without_pandas(mon
         [largest, 10_000_000_000_000_002 / 3, 5, np.nan],
     ])
     np.testing.assert_array_equal(values, original)
+
+
+@pytest.mark.parametrize("samples", [
+    [2**42] * 2999 + [2**42 + 1],
+    [2**51, 2**51 + .5, 2**51 + .5],
+    [2**51, 1, -(2**51)],
+    [2**51, .125, -(2**51), .125, 0.],
+])
+def test_cached_scalar_revisits_keep_fractional_counts_and_cancellation(samples):
+    # The scalar cache holds ordinary SQL integers in binary64 columns.
+    # Compare with a rational sum of the original visits, including mixed
+    # storage, and keep another occupied cell as an independent control.
+    result = _plot([0] * len(samples) + [1], [0] * (len(samples) + 1),
+                   np.array([*samples, 7.]), parameter_type="numeric")
+    expected = sum(map(Fraction, samples)) / len(samples)
+    assert abs(Fraction(result.dataGrid[0, 0]) - expected) < Fraction(1, 10**18)
+    assert result.dataGrid[0, 1] == 7.
 
 
 def test_duplicate_longdouble_readings_use_a_supported_mean_buffer():

@@ -620,6 +620,7 @@ def bin_means(
     *,
     check_cancelled: CancellationCheck = _not_cancelled,
     complex_mode: str | None = "magnitude",
+    scalar_numeric: bool = False,
 ) -> BinMeans:
     """Return bounded per-cell accumulators for samples of ``dtype``.
 
@@ -629,12 +630,13 @@ def bin_means(
     """
     if dtype.kind == "c":
         return _ComplexBinMeans(shape, check_cancelled, complex_mode, dtype)
-    return FiniteBinMeans(shape, check_cancelled)
+    return FiniteBinMeans(shape, check_cancelled, scalar_numeric=scalar_numeric)
 
 
-def _reduce_means(shape, indices, values, *, check_cancelled, chunk_size, complex_mode):
+def _reduce_means(shape, indices, values, *, check_cancelled, chunk_size, complex_mode, scalar_numeric):
     """Accumulate in chunks, then replay the original samples of risky cells exactly."""
-    means = bin_means(shape, values.dtype, check_cancelled=check_cancelled, complex_mode=complex_mode)
+    means = bin_means(shape, values.dtype, check_cancelled=check_cancelled, complex_mode=complex_mode,
+                      scalar_numeric=scalar_numeric)
     step = max(1, values.size if chunk_size is None else int(chunk_size))
     for start in range(0, values.size, step):
         check_cancelled()
@@ -667,7 +669,7 @@ def finite_samples(
 _CELL_CHECK_INTERVAL = 1024
 
 
-def _place_readings(grid, indices, values, check_cancelled):
+def _place_readings(grid, indices, values, check_cancelled, *, scalar_numeric=False):
     """Place single observations directly, reducing only cells needing a mean."""
     counts = np.bincount(indices)
     check_cancelled()
@@ -675,9 +677,21 @@ def _place_readings(grid, indices, values, check_cancelled):
         grid[indices] = values
         targets = np.flatnonzero(counts > 1)
         if not targets.size:
-            return
+            return grid
         repeated = counts[indices] > 1
         indices, values = indices[repeated], values[repeated]
+        if scalar_numeric and grid.dtype.kind == "f":
+            # Only revisits need an accumulator. Use the same counter-aware
+            # reduction as a bounded read, preserving the fast singleton path.
+            occupied = np.searchsorted(targets, indices)
+            averaged = _reduce_means(
+                targets.shape, (occupied,), values, check_cancelled=check_cancelled,
+                chunk_size=_CELL_CHECK_INTERVAL, complex_mode=None, scalar_numeric=True,
+            )
+            if averaged.dtype.hasobject:
+                grid = grid.astype(object)
+            grid[targets] = averaged
+            return grid
     else:
         # Object records can contain extended floats even in singletons.
         targets = np.flatnonzero(counts)
@@ -706,6 +720,7 @@ def _place_readings(grid, indices, values, check_cancelled):
             else:
                 grid[target] = finite_mean(ordered[start:stop], check_cancelled=check_cancelled)
             start = stop
+    return grid
 
 
 def mean_grid(
@@ -719,6 +734,7 @@ def mean_grid(
     complex_mode: str | None = "magnitude",
     occupied_only: bool = False,
     full_resolution: bool = False,
+    scalar_numeric: bool = False,
 ) -> np.ndarray:
     """Average the values assigned to each ``(row, column)`` cell; empty cells are NaN.
 
@@ -741,7 +757,8 @@ def mean_grid(
     rows, columns, values = finite_samples(rows, columns, np.asarray(values))
     if occupied_only and values.dtype.kind in "cO":
         raise TypeError(f"An occupied-only mean grid needs real numeric values, not {values.dtype}.")
-    options = {"check_cancelled": check_cancelled, "chunk_size": chunk_size, "complex_mode": complex_mode}
+    options = {"check_cancelled": check_cancelled, "chunk_size": chunk_size, "complex_mode": complex_mode,
+               "scalar_numeric": scalar_numeric}
     paired = values.dtype.kind == "c" and values.dtype.itemsize <= 16
     preserve = full_resolution and (values.dtype.kind != "c" or paired)
     if not occupied_only and not preserve:
@@ -760,9 +777,9 @@ def mean_grid(
             return grid if complex_mode is None else project_complex(grid, complex_mode)
         exact = values.dtype.kind in "iuO" or (values.dtype.kind == "f" and values.dtype.itemsize > 8)
         grid = np.full(shape, np.nan, dtype=object if exact else float)
-        _place_readings(grid.ravel(), indices, values, check_cancelled)
+        grid = _place_readings(grid.ravel(), indices, values, check_cancelled, scalar_numeric=scalar_numeric)
         check_cancelled()
-        return grid
+        return grid.reshape(shape)
 
     grid = np.full(shape, np.nan)
     occupied, targets = np.unique(indices, return_inverse=True)
@@ -803,6 +820,7 @@ def unique_coordinate_grid(
     complex_mode: str | None = "magnitude",
     occupied_only: bool = False,
     full_resolution: bool = False,
+    scalar_numeric: bool = False,
 ) -> HeatmapGrid:
     """Give every distinct X and Y coordinate its own column and row.
 
@@ -821,6 +839,7 @@ def unique_coordinate_grid(
         (unique_y.size, unique_x.size), rows, columns, values,
         check_cancelled=check_cancelled, chunk_size=chunk_size,
         complex_mode=complex_mode, occupied_only=occupied_only, full_resolution=full_resolution,
+        scalar_numeric=scalar_numeric,
     )
     check_cancelled()
     membership = _observed_cells(grid.shape, rows, columns, values)
@@ -838,6 +857,7 @@ def binned_grid(
     check_cancelled: CancellationCheck = _not_cancelled,
     chunk_size: int | None = None,
     complex_mode: str | None = "magnitude",
+    scalar_numeric: bool = False,
 ) -> HeatmapGrid:
     """Average samples into at most ``bins = (x_bins, y_bins)`` cells.
 
@@ -860,7 +880,7 @@ def binned_grid(
         check_cancelled=check_cancelled, chunk_size=chunk_size, complex_mode=complex_mode,
         # Verified read-back groups only move coordinates. If neither axis
         # was reduced further, preserve the individual recorded values.
-        full_resolution=x_edges is None and y_edges is None,
+        full_resolution=x_edges is None and y_edges is None, scalar_numeric=scalar_numeric,
     )
     check_cancelled()
     edges = x_edges, y_edges
