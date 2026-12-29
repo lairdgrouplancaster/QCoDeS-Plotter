@@ -928,6 +928,43 @@ def test_rollback_writer_stays_manual_and_ambiguous_spill_explains_reopen(
     assert _artifacts(path) == before
 
 
+def test_rollback_mode_probe_allows_manual_refresh_after_commit(tmp_path, error_window):
+    window, errors, uncaught = error_window
+    path = tmp_path / "rollback-commit.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    with closing(connect(str(path))) as writer:
+        experiment = load_or_create_experiment("probe", "sample", conn=writer)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter("x")
+        measurement.register_custom_parameter("s", setpoints=("x",))
+        with measurement.run(write_in_background=False) as saver:
+            saver.add_result(("x", 0), ("s", 17))
+            saver.flush_data_to_database(block=True)
+            run_id = saver.dataset.run_id
+            assert window.load_file(str(path))
+            _wait_published_metadata(window)
+            service = window.committed_reader
+            assert service.monitoring_mode == "rollback"
+            assert window.RunList.all_run_metadata()[run_id]["result_count"] == 1
+            # Only the synthetic writer touches the source. The broker must
+            # not lose its paused reader while the journal blocks its probe.
+            with closing(sqlite3.connect(path)) as append:
+                append.execute(f'INSERT INTO "{saver.dataset.table_name}" (x, s) VALUES (1, 23)')
+                assert Path(f"{path}-journal").is_file()
+                before = _artifacts(path)
+                with pytest.raises(TrustedLiveBusyTimeoutError):
+                    service.submit_journal_mode().wait(10)
+                assert _artifacts(path) == before
+                append.commit()
+            before = _artifacts(path)
+            window.refreshMain()
+            _process_until(lambda: window.RunList.all_run_metadata()[run_id]["result_count"] == 2)
+            _wait_idle(window)
+            assert window.committed_reader is service
+            assert _artifacts(path) == before
+            assert not errors and not uncaught
+
+
 def test_paused_monitor_tracks_writer_conversion_and_checkpoints(tmp_path, error_window):
     window, errors, _ = error_window
     path = tmp_path / "mode-change.db"

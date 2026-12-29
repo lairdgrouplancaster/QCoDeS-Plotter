@@ -2260,6 +2260,67 @@ def test_abandoned_reader_finalizer_releases_session_and_temp_directory(
         assert _probe_rows(replacement) == ((0, "initial", 0),)
 
 
+@pytest.mark.parametrize("when", ["already present", "during check"])
+def test_rollback_mode_check_defers_to_writer_and_reader_stays_usable(tmp_path, when):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "rollback.db"
+    journal = Path(f"{path}-journal")
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE samples(value)")
+        assert writer.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+
+        class WriterAtCheck(threading.Event):
+            """The probe checks cancellation after inspecting the journal path."""
+
+            def is_set(self):
+                if not writer.in_transaction:
+                    writer.execute("INSERT INTO samples VALUES (37)")
+                    assert journal.is_file()
+                    protected.update(_stable_artifact_state(path, consecutive_observations=1))
+                return super().is_set()
+
+        protected = {}
+        probe = WriterAtCheck()
+        with TrustedLiveReader.open(path) as reader:
+            assert reader.query("SELECT count(*) FROM samples").rows == ((0,),)
+            if when == "already present":
+                assert not probe.is_set()
+            with pytest.raises(TrustedLiveBusyTimeoutError):
+                reader.observe_journal_mode(cancel_event=probe, timeout=20)
+            assert journal.is_file()
+            assert _artifact_state(path) == protected
+            assert not reader.closed
+            writer.commit()
+            assert not journal.exists()
+            assert reader.query("SELECT value FROM samples").rows == ((37,),)
+
+
+@pytest.mark.parametrize("when", ["already present", "during check"])
+def test_mode_probe_does_not_defer_unsafe_journal_paths(tmp_path, when):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "unsafe.db"
+    journal = Path(f"{path}-journal")
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE samples(value)")
+
+    class JournalDirectory(threading.Event):
+        def is_set(self):
+            journal.mkdir(exist_ok=True)
+            return super().is_set()
+
+    with TrustedLiveReader.open(path) as reader:
+        if when == "already present":
+            journal.mkdir()
+        with pytest.raises(TrustedLiveUnsupportedSourceError):
+            reader.observe_journal_mode(cancel_event=JournalDirectory())
+        assert journal.is_dir()
+        assert not list(journal.iterdir())
+
+
 def test_cancelled_mode_probe_does_not_publish_new_eligibility(tmp_path):
     import sqlite3
     from contextlib import closing
