@@ -958,17 +958,24 @@ def _release_wal_quarantine(database_path, expected_database_identity, wal_ident
     source_path = _resolved_database_path(database_path)
     wal = _wal_path(source_path)
     with _DATABASE_INSTANCE_REGISTRY_LOCK:
-        if (database_file_identity(source_path) != expected_database_identity
-                or wal_identity is None or path_bound_file_identity(wal) != wal_identity):
-            return False
+        current = database_file_identity(source_path)
         observed, prior = _DATABASE_INSTANCE_REGISTRY.get(source_path, (None, None))
-        if observed != expected_database_identity or _child_detected_replacement(source_path):
-            return False
-        if prior is not None:
-            _DATABASE_INSTANCE_REGISTRY[source_path] = (
-                expected_database_identity, _Replacement(wal_identity),
-            )
-    return True
+        if current is not None and current != expected_database_identity:
+            # Retain the exact observation before another reader can enter.
+            _record_replacement_locked(source_path, current)
+        elif (current == expected_database_identity == observed
+                and wal_identity is not None and path_bound_file_identity(wal) == wal_identity
+                and not _child_detected_replacement(source_path)):
+            if prior is not None:
+                _DATABASE_INSTANCE_REGISTRY[source_path] = (
+                    expected_database_identity, _Replacement(wal_identity),
+                )
+            return
+
+    raise DatabaseInstanceChangedError(
+        "The database was replaced or became unavailable while qPlot was validating its WAL provenance.",
+        main_replaced=current is not None and current != expected_database_identity,
+    )
 
 
 def _observe_database_instance(database_path):
@@ -984,6 +991,14 @@ def _observe_database_instance(database_path):
     return _record_main_identity(source_path, database_file_identity(source_path))
 
 
+def _record_replacement_locked(source_path: Path, identity: DatabaseFileIdentity | None) -> None:
+    """Publish confirmed evidence while the caller holds the registry lock."""
+    report = _CHILD_REPLACEMENT_REPORTERS.get(source_path)
+    if report is not None:
+        report()
+    _DATABASE_INSTANCE_REGISTRY[source_path] = identity, _UNPROVEN_REPLACEMENT
+
+
 def _record_main_identity(
     source_path: Path, database_identity: DatabaseFileIdentity | None, *, confirmed: bool = False,
 ) -> tuple[DatabaseFileIdentity | None, bool]:
@@ -994,17 +1009,14 @@ def _record_main_identity(
         # last observation or establish that a different main file ever existed.
         if (confirmed or _child_detected_replacement(source_path)
                 or (previous is not None and database_identity is not None and previous != database_identity)):
-            report = _CHILD_REPLACEMENT_REPORTERS.get(source_path)
-            if report is not None:
-                report()
-            replacement = _UNPROVEN_REPLACEMENT
-        elif database_identity is None:
+            _record_replacement_locked(source_path, previous if database_identity is None else database_identity)
+            return database_identity, True
+        if database_identity is None:
             return None, replacement == _UNPROVEN_REPLACEMENT
         elif (replacement is not None and replacement.verified_wal is not None
               and path_bound_file_identity(_wal_path(source_path)) != replacement.verified_wal):
             replacement = _UNPROVEN_REPLACEMENT
-        retained = previous if database_identity is None else database_identity
-        _DATABASE_INSTANCE_REGISTRY[source_path] = retained, replacement
+        _DATABASE_INSTANCE_REGISTRY[source_path] = database_identity, replacement
     return database_identity, replacement == _UNPROVEN_REPLACEMENT
 
 
@@ -1069,14 +1081,24 @@ def _require_expected_database_instance(database_path, expected_database_identit
 
     if expected_database_identity is None:
         return
-    database_identity = database_file_identity(database_path)
-    remember_main_comparison(database_path, expected_database_identity, database_identity)
-    if database_identity == expected_database_identity:
-        return
-    raise DatabaseInstanceChangedError(
-        "The database was replaced or became unavailable while qPlot was preparing a read.",
-        main_replaced=database_identity is not None,
-    )
+    _approved_main_identity(database_path, expected_database_identity)
+
+
+def _approved_main_identity(database_path, expected_database_identity):
+    """Bind the actual observation before a marker read or interruptible work."""
+    observed = database_file_identity(database_path)
+    if expected_database_identity is None:
+        if observed is None:
+            raise FileNotFoundError(database_path)
+        _record_main_identity(database_path, observed)
+    else:
+        remember_main_comparison(database_path, expected_database_identity, observed)
+        if observed != expected_database_identity:
+            raise DatabaseInstanceChangedError(
+                "The database was replaced or became unavailable while qPlot was preparing a read.",
+                main_replaced=observed is not None,
+            )
+    return observed
 
 
 def _require_prepared_database_instance(database_path, prepared_database_identity):
@@ -1565,13 +1587,7 @@ def probe_read_only_database(
     if not source_path.is_file():
         raise FileNotFoundError(source_path)
 
-    _require_expected_database_instance(
-        source_path,
-        expected_database_identity,
-    )
-    prepared_database_identity = database_file_identity(source_path)
-    if prepared_database_identity is None:
-        raise FileNotFoundError(source_path)
+    prepared_database_identity = _approved_main_identity(source_path, expected_database_identity)
 
     try:
         generation_marker = database_has_qplot_generation_marker(source_path)
@@ -2663,9 +2679,7 @@ def _prepare_read_target(
         expected_database_identity,
     )
     _raise_if_read_interrupted(cancelled_callback, deadline)
-    prepared_database_identity = database_file_identity(database_path)
-    if prepared_database_identity is None:
-        raise FileNotFoundError(database_path)
+    prepared_database_identity = _approved_main_identity(database_path, expected_database_identity)
 
     try:
         generation_marker = database_has_qplot_generation_marker(database_path)
@@ -2886,15 +2900,7 @@ def _prepare_read_target(
                 _cleanup_failed_connection_open(None, snapshot)
                 continue
             if include_wal and generation_marker:
-                if not _release_wal_quarantine(
-                        database_path,
-                        prepared_database_identity,
-                        before.wal_identity,
-                        ):
-                    raise DatabaseInstanceChangedError(
-                        "The database was replaced while qPlot was validating "
-                        "its WAL provenance."
-                    )
+                _release_wal_quarantine(database_path, prepared_database_identity, before.wal_identity)
             _raise_if_read_interrupted(cancelled_callback, deadline)
             return snapshot_path, not include_wal, snapshot, ignore_wal, before
         except Exception:

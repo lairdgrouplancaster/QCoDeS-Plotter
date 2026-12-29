@@ -159,3 +159,97 @@ def test_private_copy_rejects_a_different_open_main_while_the_path_is_unchanged(
     with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(path):
         pytest.fail("A foreign main descriptor must keep its WAL out of a subsequent live read")
     assert all(file.read_bytes() == content for file, content in protected.items())
+
+
+@pytest.mark.parametrize("method", ["probe", "snapshot"])
+@pytest.mark.parametrize("changed", [True, False])
+def test_marker_observation_precedes_cancellation(tmp_path, monkeypatch, method, changed):
+    from qplot.datahandling.file_identity import database_file_identity
+
+    path, original, other = (tmp_path / name for name in ("source.db", "saved.db", "other.db"))
+    _synthetic_measurement(path, "A", 11)
+    foreign = _synthetic_measurement(other, "B", 22)
+    approved = database_instance(path)
+    seen = []
+
+    def observe(file):
+        if file != path:
+            return database_file_identity(file)
+        if len(seen) == 1:
+            path.rename(original)
+            if changed:
+                other.rename(path)
+        identity = database_file_identity(file)
+        seen.append(identity)
+        if original.exists():
+            if changed:
+                path.rename(other)
+            original.rename(path)
+        return identity
+
+    with monkeypatch.context() as fault:
+        fault.setattr(readonly, "database_file_identity", observe)
+        with pytest.raises((readonly.ReadOnlyDatabaseCancelledError, readonly.DatabaseInstanceChangedError,
+                            FileNotFoundError)):
+            _capture(path, method, approved.identity, lambda: len(seen) >= 2)
+    assert seen == [approved.identity, database_file_identity(other) if changed else None]
+    assert database_instance(path) == approved
+    if not changed:
+        with TrustedLiveReader.open(path) as reader:
+            assert reader.query(_READ).rows == (("A", 11),)
+        return
+
+    with Path(f"{path}-wal").open("xb") as output:
+        output.write(foreign)
+    with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(path) as reader:
+        pytest.fail(f"Attached a foreign measurement to A: {reader.query(_READ).rows}")
+
+
+def test_changed_main_at_generated_wal_release_blocks_later_foreign_reads(tmp_path, monkeypatch):
+    from qplot.datahandling.file_identity import database_file_identity
+    from qplot.testdata import (
+        AxisSpecification,
+        MeasurementSpecification,
+        RunSpecification,
+        generate_database,
+    )
+
+    def detached_pair(name):
+        source = tmp_path / f"writer-{name}.db"
+        axis = AxisSpecification("gate", "Gate", "V", -1.0, 1.0, 2)
+        measurement = MeasurementSpecification("current", "Current", "A", (axis,))
+        generate_database([RunSpecification((measurement,))], source)
+        with closing(sqlite3.connect(source)) as writer:
+            assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+            writer.execute("UPDATE runs SET name=?", (name,))
+            writer.commit()
+            target = tmp_path / f"{name}.db"
+            target.write_bytes(source.read_bytes())
+            return target, Path(f"{source}-wal").read_bytes()
+
+    path, own = detached_pair("selected")
+    other, foreign = detached_pair("foreign")
+    wal = Path(f"{path}-wal")
+    wal.write_bytes(own)
+    seen = []
+
+    def observe(file):
+        if file != path:
+            return database_file_identity(file)
+        # Initial approval, policy, post-copy approval, then final release.
+        value = database_file_identity(other if len(seen) == 3 else file)
+        seen.append(value)
+        return value
+
+    with monkeypatch.context() as fault:
+        fault.setattr(readonly, "database_file_identity", observe)
+        with pytest.raises(readonly.DatabaseInstanceChangedError, match="WAL"):
+            with closing(readonly.sqlite_read_only_connection(path)):
+                pytest.fail("Published a stale WAL proof")
+    assert seen == [database_file_identity(path)] * 3 + [database_file_identity(other)]
+    assert wal.read_bytes() == own
+    wal.rename(tmp_path / "original.wal")
+    with wal.open("xb") as output:
+        output.write(foreign)
+    with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(path) as reader:
+        pytest.fail(f"Attached a foreign run: {reader.query('SELECT name FROM runs').rows}")
