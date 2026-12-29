@@ -523,7 +523,10 @@ class plot2d(
 
                 viewbox = self._primary_heatmap_viewbox()
                 if not heatmap_display_range_is_finite(geometry, (viewbox.width(), viewbox.height())):
-                    self._viewport_controller().cancel_pending()
+                    # No Qt range can represent this grid. Keep explicit reads
+                    # available, but never refine it from an empty ViewBox.
+                    if publication is not None:
+                        self._viewport_controller().stage(publication, HeatmapViewportState())
                     self._reject_heatmap_color_range(
                         message=HEATMAP_DISPLAY_RANGE_MESSAGE,
                         title="Unsupported heatmap coordinate range",
@@ -592,10 +595,24 @@ class plot2d(
             if viewport is not None:
                 viewport.finish(publication)
             self._sync_heatmap_resolution_warning()
-            if (self._committed_display(publication)
-                    and (viewport is None or not viewport.pending)
-                    and overview_refresh and not self._heatmap_color_range_rejected):
-                self._schedule_visible_heatmap_reload()
+            if self._committed_display(publication) and overview_refresh:
+                if self._heatmap_color_range_rejected:
+                    self._restore_refused_overview()
+                elif viewport is None or not viewport.pending:
+                    self._schedule_visible_heatmap_reload()
+
+    def _restore_refused_overview(self) -> None:
+        """Give automatic axes bounds even when there is no visible image."""
+        bounds = self._viewport_state.full_view
+        if bounds is None:
+            return
+        x = bounds.x if self._axis_automatic("x") else None
+        y = bounds.y if self._axis_automatic("y") else None
+        if x is not None or y is not None:
+            self._discard_layout_restore()
+            self._primary_heatmap_viewbox().setRange(
+                xRange=x, yRange=y, padding=0, disableAutoRange=False,
+            )
 
 
     def _refine_heatmap_refresh(self, worker: Any) -> bool:
