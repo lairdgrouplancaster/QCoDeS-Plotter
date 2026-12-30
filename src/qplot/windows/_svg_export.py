@@ -18,6 +18,8 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtSvg
 from pyqtgraph.exporters import SVGExporter
 
+from ._heatmap_image import HeatmapMesh
+
 _NUMBER = r"[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?"
 _TOKEN = re.compile(rf"[A-Za-z]|{_NUMBER}")
 
@@ -47,7 +49,7 @@ def _relative_item(item: Any, x: float, y: float) -> Any:
 
     if item.z is None:
         return None
-    mesh = pg.PColorMeshItem(
+    mesh = HeatmapMesh(
         levels=item.getLevels(), enableAutoLevels=False,
         edgecolors=item.edgecolors, antialiasing=item.antialiasing,
     )

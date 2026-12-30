@@ -2,11 +2,12 @@
 
 import csv
 import sys
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
 from PyQt6 import QtGui, QtTest, QtWidgets
-from pyqtgraph.exporters import CSVExporter
+from pyqtgraph.exporters import CSVExporter, SVGExporter
 
 import qplot.windows._plot_refresh_ui as refresh_module
 from qplot.windows._plot2d_layers import HeatmapLayer
@@ -14,6 +15,7 @@ from tests.support.windows.mixed_plot_drops import _added, _drop
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
 from tests.support.windows.numeric_sample_preservation import array_plot
 from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.svg_export_integration import select_exporter
 
 
 def _paint(plot, application):
@@ -274,12 +276,13 @@ def test_palette_does_not_saturate_intermediate_tiny_values(qapplication, manual
     assert render(2.**-1020) == reference
 
 
-def test_irregular_tiny_mesh_colours_match_unit_scale(tmp_path, monkeypatch, qapplication):
+@pytest.mark.parametrize("offset", [0., 100.])
+def test_irregular_tiny_mesh_colours_match_unit_scale(tmp_path, monkeypatch, qapplication, offset):
     from PyQt6.QtCore import QPointF
 
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args[:2]))
-    x = np.array([0., 1., 2., 4., 5.])
+    x = np.array([0., 1., 2., 4., 5.]) + offset
     ramps = []
     for index, scale in enumerate((1., 2.**-1020)):
         path = tmp_path / str(index)
@@ -295,6 +298,16 @@ def test_irregular_tiny_mesh_colours_match_unit_scale(tmp_path, monkeypatch, qap
                 point = plot.widget.mapFromScene(plot.vb.mapViewToScene(QPointF(value, 0.)))
                 colours.append(image.pixelColor(point * image.devicePixelRatio()).name())
             ramps.append(colours)
+            # A translated SVG uses a local-coordinate copy of the mesh.
+            destination = path / "mesh.svg"
+            dialog = select_exporter(plot, SVGExporter)
+            monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                                lambda *_args, path=destination, **_kwargs: (str(path), ""))
+            dialog.ui.exportBtn.click()
+            dialog.close()
+            fills = {node.get("fill") for node in ET.parse(destination).iter()}
+            assert not errors
+            assert set(colours) - {colours[2]} <= fills
             np.testing.assert_array_equal(plot.dataGrid[0], signal)
     assert not errors
     assert len(set(ramps[0])) == 5 and ramps[0] == ramps[1]
