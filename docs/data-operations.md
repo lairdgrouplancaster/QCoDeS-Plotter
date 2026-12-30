@@ -32,6 +32,11 @@ submitted calculation to the new slice and keeps any later edits in the panel
 separate. If a change would apply the calculation to a different quantity,
 qPlot explains why it cannot proceed.
 
+If a change of axes or slice would invalidate a physical limit, the figure
+and CSV keep the last accepted result. Check the limit and select
+**Apply/Refresh** to try the new selection. A cut marker disappears if its
+accepted position is outside the displayed plane.
+
 The plot title lists the operations on the primary measurement. The source
 annotation identifies the processing of each visible measurement, including
 overlays. Descriptive plot CSV headings include the applied operations and,
@@ -153,6 +158,9 @@ high frequencies. If the spacing varies too much, or readings are missing, qPlot
 refuses and explains why.
 
 The FFT always uses the whole trace, not just the part you have zoomed in to.
+Very small components can disappear through rounding when the same trace
+contains much larger values. Subtracting the mean can also lose these
+components. The transformed CSV uses the same calculation as the plot.
 
 ## Check what you are exporting
 

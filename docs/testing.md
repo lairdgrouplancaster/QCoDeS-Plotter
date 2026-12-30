@@ -368,7 +368,7 @@ file protection, cleanup and writer checkpoint progress after termination.
 
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 215 of the 239 application
+The explicit mypy targets in `pyproject.toml` cover 216 of the 240 application
 modules. The other 24 have individual reasons in `[tool.qplot.typing.deferred]`.
 `follow_imports = "silent"` allows mypy to use imported types while suppressing
 diagnostics from modules outside the explicit targets; this is partial coverage,

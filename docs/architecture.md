@@ -121,6 +121,13 @@ after the first error dialog returns. The broker retains the first terminal
 error and logs its operation and exception types without values. Plot timers
 check their own retained readers, which can outlive the main view.
 
+The run controls display the committed view's `replacement_warning()`
+above the run list independently of transient status messages. The load
+session carries the source change notice from admission to publication.
+`_dataset_handle.source_change_notice` uses the existing main-file and
+sidecar comparisons to explain plot closure. Only a confirmed change of
+main file warrants reporting replacement.
+
 Protocol version 3 returns the current journal mode from the pinned handle
 on successful database reads. The supervisor clears that observation on retirement.
 The GUI reads the broker's observation without waiting for the helper. While
@@ -486,6 +493,17 @@ failure observation. Neither a new load nor a successful worker callback is
 sufficient. Each source-consumer registration uses this observation for a
 persistent warning on the consuming window, independent of its own loads.
 
+The primary heatmap publishes the physical axes used by layers, cut
+markers, axis assignments and view limits. A draft swap can be retried
+without transposing the dependants of the retained result. A volume cut
+draws its marker from the accepted cut on the displayed plane and hides it
+when that plane does not contain the cut. Worker generation alone cannot
+indicate acceptance because a physical limit can prevent submission.
+
+Load status uses the reader's aggregation flag to distinguish input points
+from pre-aggregated cells. Resolution and coverage describe the grid after
+processing, which can also aggregate raw points.
+
 The plot's refresh monitor stops even for a running measurement. A queued
 heatmap zoom cannot restart it. Automatic volume publications update a failed
 cut's inputs without restarting the cut. A manual refresh of the volume can
@@ -761,7 +779,8 @@ trace for axis and CSV labels and owns PyQtGraph display checks. Snapping
 and averaging use its physical trace adapter to apply `TransformedTrace`
 without constructing a second renderer. A logarithmic axis excludes
 nonpositive samples from the display precision check. The logarithmic and
-heatmap renderers use the scale test in `windows/_display_precision.py`.
+heatmap renderers and projected thumbnails use the scale test in
+`tools/display_precision.py`.
 For a rounded collision they compare binary64 spacing with one part in
 65,536 of the mapped span, including active manual colour limits. The
 conservative margin is independent of any measurement units. Lost whole
@@ -1111,6 +1130,10 @@ observation. This rejects a different set of already accepted sidecars even
 when the main file still matches. Native proof of SQLite's open handles and
 the separate snapshot reader's consistency and WAL provenance checks remain
 mandatory on their respective paths.
+
+For selected runs the table supplies each run ID together with its GUID
+before the Save dialogue. The export checks the pairs in the private backup
+before filtering it. New runs can be appended without changing those pairs.
 
 The copy watchdog measures page progress within each backup attempt.
 A backward jump starts a new attempt. The restart cap, silence deadline,
@@ -1533,8 +1556,12 @@ and each private snapshot is removed after failure or when its owner closes.
 An access probe or snapshot keeps a native main-file identity across
 attempts. Signature checks and the handle used to copy the main file must
 agree with it. A changed identity scheme blocks the attempt without proving
-replacement. On macOS, a bound main file uses the cancellable copy path
-because the path-based clone cannot verify the opened handle. Native
+replacement. Each WAL or journal copy checks its own open descriptor
+against the observation for that attempt, including before a Linux clone.
+A mismatch discards the attempt and withholds WAL clearance. Sidecar
+turnover permits bounded reobservation without marking the main replaced.
+On macOS, all bound inputs use the cancellable copy path because the
+path-based clone cannot verify the opened handle. Native
 identities and the GUI's file identities are compared within their own
 domains.
 
@@ -2227,6 +2254,9 @@ row or column mean instead uses arithmetic on the wrapped degrees and
 produces offsets. The operation
 registry supplies the same transitions to the physical limit signature and
 the displayed parameter. An overlay retains its own quantity with its grid.
+Native line rendering consults the effective quantity of each source or
+generated trace before PyQtGraph can cache a downsampled curve. Arithmetic
+Mean downsampling is suppressed for wrapped directions.
 The image retains one reduced array until the pixels or footprint change.
 The image and mesh share render-only scaling. The measurement buffers, level
 values and exported grid keep their original units.
@@ -2343,6 +2373,10 @@ They share these rules:
 * **One colour scale.** `tools/preview_raster.py` owns the 256-entry Viridis
   table, min–max normalisation over finite cells, and the missing colour.
   Equal normalised values have identical colours in every renderer.
+  For a plot-derived thumbnail the sampled range determines whether the
+  projected floating-point buffer has enough precision. Narrow ranges
+  and large counters retain the exact path. This display decision is
+  independent of the palette check for grouped SQL means.
   Grouped snapshot previews compare the range of the cell means with the
   spacing of representable numbers. If rounding could lose a colour step,
   the reader recomputes the means exactly before normalising. Constant cells

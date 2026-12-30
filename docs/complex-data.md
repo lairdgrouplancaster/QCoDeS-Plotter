@@ -45,6 +45,11 @@ and pixels that cover several cells. Opposite directions can cancel exactly.
 Without a resolvable direction the average is missing. This differs from
 the zero-amplitude convention for the original complex reading.
 
+The **Mean** option under line downsampling would average degrees directly.
+For example, it would draw +179° and −179° at 0°. qPlot keeps the full
+resolution of wrapped phase traces when you select **Mean**, including
+traces produced by **Average**.
+
 Subtracting a mean produces offsets. Differentiating produces slopes.
 Their averages use ordinary arithmetic, even when an offset is in degrees.
 qPlot does not wrap an offset of 198° back to −162°.

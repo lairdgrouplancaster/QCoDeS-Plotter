@@ -38,6 +38,11 @@ reader and closes its old plots. Use **F5** for an ordinary refresh.
 A cancelled write can also change the file even after SQLite has restored
 the original data. In this case qPlot cannot tell why the file changed.
 
+If an SQLite sidecar appears, disappears or changes identity, qPlot closes
+the affected plots when it next checks their source. This can happen when a
+writer starts a measurement in an idle database. A sidecar change alone
+does not establish that the main file was replaced.
+
 Automatic refresh with the trusted reader requires WAL mode. For a database
 in rollback mode, use **F5** when the writer is idle. With automatic refresh
 enabled, qPlot checks the file header at the selected interval and resumes
@@ -49,7 +54,7 @@ A replacement database may have the same name as an earlier database while
 the earlier writer still owns the WAL. Once qPlot detects a replacement, it
 blocks live reading and **Save a copy** unless it can verify the WAL belongs
 to the replacement. A protected view can still show the main file alone.
-The status message, **Database information**, plots and CSV export receipts
+The warning above the run list, **Database information**, plots and CSV export receipts
 warn that this view may be incomplete. Recent readings could be missing.
 A missing WAL does not remove the risk because the earlier writer can
 recreate it. Ask the measurement owner for a verified standalone copy under

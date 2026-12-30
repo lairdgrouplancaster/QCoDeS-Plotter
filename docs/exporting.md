@@ -106,7 +106,9 @@ is not changed. Run IDs and GUIDs stay the same.
   miss recent data.
 - **File → Export selected runs as database** copies only the runs selected in
   the table, with all their measurements and metadata. It needs enough free disk
-  space for a temporary copy of the whole database.
+  space for a temporary copy of the whole database. qPlot checks each
+  selected run ID and GUID in that copy. If a run has disappeared or its
+  number now belongs to another run, the export stops without saving a file.
 
 Choose a new filename. qPlot does not overwrite an existing database.
 
