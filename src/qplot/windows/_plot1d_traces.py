@@ -1069,7 +1069,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         if previous == {"x": target["y"], "y": target["x"]}:
             self._transpose_trace_axis_assignments()
-            self._apply_trace_axis_assignments()
             self._swap_loaded_plot_axes()
         self._update_axis_context_message()
 
@@ -1087,7 +1086,10 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
     def _transpose_trace_axis_assignments(self) -> None:
         """Keep every trace attached to the equivalent axis after X/Y swap."""
+        self._transpose_trace_sides()
+        self._apply_trace_axis_assignments()
 
+    def _transpose_trace_sides(self) -> None:
         styles = self._ensure_trace_styles()
         for style in styles.values():
             self._transpose_trace_axis_style(style)

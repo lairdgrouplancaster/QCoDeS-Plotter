@@ -462,8 +462,8 @@ class plot2d(
             nonlocal sides_changed
             # Change both sets of assignments before moving any graphics item.
             # Either move can synchronously cancel or supersede this worker.
-            self._transpose_heatmap_axis_assignments()
-            self._transpose_trace_axis_assignments()
+            self._transpose_heatmap_sides()
+            self._transpose_trace_sides()
             sides_changed = not sides_changed
 
         def linked_updates():

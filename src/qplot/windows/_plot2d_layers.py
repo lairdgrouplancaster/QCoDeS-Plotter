@@ -873,7 +873,10 @@ class Plot2DLayerMixin(PlotHost):
 
     def _transpose_heatmap_axis_assignments(self) -> None:
         """Keep heatmaps on equivalent physical sides after swapping X/Y."""
+        self._transpose_heatmap_sides()
+        self._apply_heatmap_axis_assignments()
 
+    def _transpose_heatmap_sides(self) -> None:
         assignments = self.__dict__.get("_heatmap_axis_assignments", {})
         for assignment in assignments.values():
             assignment["x"], assignment["y"] = transposed_sides(assignment["x"], assignment["y"])
