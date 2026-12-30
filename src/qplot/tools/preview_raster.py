@@ -408,3 +408,27 @@ def relative_preview_signal(values: np.ndarray) -> np.ndarray:
     if low < high and high - low <= max(abs(low), abs(high)) / 2:
         return values - low
     return values
+
+
+def preview_grid(
+    values, size: int, *, x=None, y=None, quantity: Quantity = Quantity.SCALAR,
+    projected: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """Reduce an autoscaled thumbnail, checking precision at its final pixel scale."""
+    samples = preview_values(values, projected=projected)
+    if not samples.size or np.all(np.isnan(samples)):
+        return None
+    signal = samples if quantity is Quantity.DIRECTION else relative_preview_signal(samples)
+    pixels = display_grid(signal, size, x=x, y=y, quantity=quantity)
+    # The helpers return their inputs unchanged when no offset was removed
+    # or no reduction took place. Only recheck a projection after both.
+    if samples is projected and signal is not samples and pixels is not signal:
+        # Averaging adjacent cells can leave a much narrower range. Restore
+        # the subtracted background for the scale test. If the projection
+        # is too coarse, repeat once from the original cells.
+        finite = pixels[np.isfinite(pixels)]
+        if finite.size > 1:
+            low = float(np.nanmin(samples))
+            if coarse_display_scale(low + float(finite.min()), low + float(finite.max())):
+                return preview_grid(values, size, x=x, y=y, quantity=quantity)
+    return pixels

@@ -39,6 +39,20 @@ def test_averaged_counts_make_a_thumbnail_with_the_fractional_step(offset):
     assert result["image"] == render_heatmap_grid_preview([[0, .5, 1]], size=30)
 
 
+def test_plot_thumbnail_protects_steps_revealed_by_pixel_averaging():
+    # The projected cells span 131,072 floating steps. After reducing the
+    # two pairs, the means differ by just 1/6,000 of a count.
+    low = Decimal(2**42)
+    grid = np.array([[low, low + 128, low + Decimal(1) / 3000, low + 128]])
+    projected = grid.astype(float)
+    assert projected[0, 0] == projected[0, 2]
+    result = render_displayed_plot_preview(
+        SimpleNamespace(axis_data={}, dataGrid=grid, colour_grid=projected),
+        SimpleNamespace(name="counts", depends_on_=("y", "x")), 2,
+    )
+    assert result["image"] == render_heatmap_grid_preview([[0., 1.]], size=2)
+
+
 def test_completed_plot_preview_uses_loaded_line_and_grid():
     line = _preview("signal")
     assert line["parameter"] == "signal"

@@ -31,9 +31,8 @@ from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
 from qplot.tools import preview_gridding
 from qplot.tools.preview_raster import (
-    display_grid,
+    preview_grid,
     preview_values,
-    relative_preview_signal,
     sampled_line_indices,
     viridis_rgb_grid,
 )
@@ -1870,11 +1869,9 @@ def render_displayed_plot_preview(worker, parameter, size):
         max_axis = max(1, 4 * size)
         row_step = max(1, (grid.shape[0] + max_axis - 1) // max_axis)
         column_step = max(1, (grid.shape[1] + max_axis - 1) // max_axis)
-        sample = grid[::row_step, ::column_step]
-        if projected is not None:
-            sample = preview_values(sample, projected=projected[::row_step, ::column_step])
+        sample = np.s_[::row_step, ::column_step]
         image = render_heatmap_grid_preview(
-            sample, size=size,
+            grid[sample], size=size, projected=projected[sample] if projected is not None else None,
             quantity=quantity_of(getattr(worker, "display_param", None)),
             x=None if x_centres is None else x_centres[::column_step],
             y=None if y_centres is None else y_centres[::row_step],
@@ -1974,7 +1971,7 @@ def _render_preview_cells(cells: preview_gridding.PreviewGrid | None, size: int)
     return render_heatmap_grid_preview(cells.values, size=size, x=cells.x, y=cells.y)
 
 
-def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, quantity=Quantity.SCALAR, x=None, y=None):
+def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, quantity=Quantity.SCALAR, x=None, y=None, projected=None):
     """Draw a ``(rows, columns)`` grid with row 0 at the bottom.
 
     ``x`` and ``y`` are the column and row cell centres, when known, so a
@@ -1984,13 +1981,10 @@ def render_heatmap_grid_preview(grid, size=PREVIEW_SIZE, *, quantity=Quantity.SC
     image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(PREVIEW_BACKGROUND_COLOR))
 
-    grid = preview_values(grid)
-    if grid.size == 0 or np.all(np.isnan(grid)):
+    grid = preview_grid(grid, size, x=x, y=y, quantity=quantity, projected=projected)
+    if grid is None:
         return image
 
-    if quantity is not Quantity.DIRECTION:
-        grid = relative_preview_signal(grid)
-    grid = display_grid(grid, size, x=x, y=y, quantity=quantity)
     rgb = viridis_rgb_grid(grid)
     rgb = np.flipud(rgb)
     rgb_bytes = rgb.tobytes()
