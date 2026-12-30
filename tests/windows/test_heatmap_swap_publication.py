@@ -36,8 +36,10 @@ def _apply_derivative_limit(plot):
     assert apply_operations(plot)[1:] == ([True], [])
 
 
-def _check_exported_marker(plot, path, monkeypatch, *, vertical):
+def _check_exported_marker(plot, path, monkeypatch, *, vertical, fraction):
     dialog = select_exporter(plot, ImageExporter)
+    source = dialog.currentExporter.getSourceRect()
+    box = plot.vb.sceneBoundingRect()
     with monkeypatch.context() as save:
         save.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(path), ""))
         dialog.ui.exportBtn.click()
@@ -50,6 +52,12 @@ def _check_exported_marker(plot, path, monkeypatch, *, vertical):
     y, x = np.where((r > g.astype(int) + 25) & (r > b.astype(int) + 25) & (alpha > 160))
     along, across = (y, x) if vertical else (x, y)
     assert along.size > 100 and np.ptp(along) > 100 and np.ptp(across) < 5
+    # Locate the line against the ruler, independently of its drawing view.
+    if vertical:
+        expected = (box.left() + fraction * box.width() - source.left()) * image.width() / source.width()
+    else:
+        expected = (box.bottom() - fraction * box.height() - source.top()) * image.height() / source.height()
+    assert np.median(across) == pytest.approx(expected, abs=2)
 
 
 def test_refused_swap_keeps_cut_and_figure_on_the_original_grid(tmp_path, monkeypatch):
@@ -90,8 +98,33 @@ def test_refused_swap_keeps_cut_and_figure_on_the_original_grid(tmp_path, monkey
             assert "dz/dx" in plot.source_annotation.text
             bounds = [[9., 14.], [0., 4.]]
             assert plot.vb.viewRange() == (bounds[::-1] if swapped else bounds)
-            _check_exported_marker(plot, tmp_path / f"plot_{name}.png", monkeypatch, vertical=swapped)
+            _check_exported_marker(plot, tmp_path / f"plot_{name}.png", monkeypatch, vertical=swapped, fraction=3/4)
             assert marker.isVisible() and marker.value() == 3. and marker.angle == (90 if swapped else 0)
+
+
+def test_top_heatmap_cut_aligns_with_the_left_ruler_after_appearance_change(tmp_path, monkeypatch):
+    x = np.arange(10., 14.)
+    rows = [dict(x=x, slow=np.full(4, y), signal=(x - 10)**2 + 6*y) for y in (31., 32., 33.)]
+    with array_plot(tmp_path, monkeypatch, rows, heatmap=True) as (window, plot):
+        plot.resize(850, 600)
+        _apply_derivative_limit(plot)
+        original_top = plot.vb.sceneBoundingRect().top()
+        dialog = plot.open_plot_appearance_dialog()
+        dialog.table.selectRow(0)
+        dialog.heatmap_controls.x_axis.setCurrentText("Top")
+        dialog.accept()
+        wait_for(lambda: plot.vb.sceneBoundingRect().top() > original_top)
+        plot.vb.setRange(yRange=(30., 35.), padding=0)
+        plot.top_vb.setRange(xRange=(9., 14.), padding=0)
+        plot.show_hover_pixel_outline(1, 1)
+        plot.openSweep("h")
+        wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
+        cut = window.windows[-1]
+        assert cut.fixed_value == 32.
+        assert plot.set_plot_axes_swapped(True)
+        assert "Apply/Refresh" in plot.plot_status.message
+        _check_exported_marker(plot, tmp_path / "top.png", monkeypatch, vertical=False, fraction=2/5)
+        np.testing.assert_allclose(plot.top_vb.viewRange()[1], plot.plot.getAxis("left").range)
 
 
 @pytest.mark.parametrize("dropped", [False, True])

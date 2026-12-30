@@ -482,12 +482,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             view.sigRangeChanged.connect(self._heatmap_overlay_range_changed)
         if first and created:
             self.vb.main_moved.connect(self.updateViews)
-            if self.operation_kind == "plot1d":
-                # Moving the only trace to Right can move the scene origin
-                # by an axis width without resizing the primary view.
-                self.vb.geometryChanged.connect(self.updateViews)
-            else:
-                self.vb.sigResized.connect(self.updateViews)
+            # Changing sides can move the scene origin without resizing.
+            # PyQtGraph uses the screen offset when linking the next range.
+            self.vb.geometryChanged.connect(self.updateViews)
+            if self.operation_kind != "plot1d":
                 self.plot.autoBtn.clicked.connect(self._overlay_auto_button_clicked)
                 self.vb.autoRange_triggered.connect(self._overlay_auto_range_requested)
         for view in created:
