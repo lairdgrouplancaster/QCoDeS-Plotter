@@ -47,6 +47,10 @@ def visible_trace(curve: pg.PlotDataItem) -> bool:
 class _AveragePlotDataItem(NativePlotDataItem):
     """Apply only display controls to the already transformed physical mean."""
 
+    def __init__(self, quantity: Quantity):
+        super().__init__()
+        self.display_quantity = lambda _: quantity
+
 
 def is_native_source_curve(item: object) -> bool:
     """Generated averages are render results, never transform/validation inputs."""
@@ -70,6 +74,11 @@ class NativePlotItem(pg.PlotItem):
         self._qplot_average_display_sources = ()
         self._skipped: set[Any] = set()
         self._set_average_error("")
+        self.ctrl.meanRadio.setText("Mean (except wrapped phase)")
+        self.ctrl.meanRadio.setToolTip(
+            "Average each group of samples. Arithmetic means can reverse the direction "
+            "of wrapped phase, so these traces are drawn without downsampling."
+        )
         # An owned timer is cancelled with the plot's QObject, including a
         # close before the queued display update reaches the event loop.
         self._qplot_average_refresh_timer = QtCore.QTimer(self)
@@ -78,6 +87,8 @@ class NativePlotItem(pg.PlotItem):
 
     def addItem(self, item, *args, **kwargs):
         if is_native_source_curve(item) and item not in self.items:
+            if isinstance(item, NativePlotDataItem):
+                item.display_quantity = self.average_quantity
             if "skipAverage" in kwargs:
                 self._skipped.add(item)
             super().addItem(item, *args, **kwargs)
@@ -183,9 +194,9 @@ class NativePlotItem(pg.PlotItem):
                 self._set_average_error(str(error))
                 return
             self._set_average_error("")
-            for key, (x, y) in means.items():
+            for key, (x, y, quantity) in means.items():
                 curves = groups[key]
-                average = _AveragePlotDataItem()
+                average = _AveragePlotDataItem(quantity)
                 average.setPen(self.avgPen)
                 average.setShadowPen(self.avgShadowPen)
                 average.setZValue(100)
@@ -221,8 +232,8 @@ class NativePlotItem(pg.PlotItem):
             traces.append(physical_trace_samples(x, y, curve.opts))
         x, y = physical_average(traces, quantity=quantity)
         if displays_spectrum(first.opts) and first.opts["logMode"][0]:
-            return x[1:], y[1:]
-        return x, y
+            x, y = x[1:], y[1:]
+        return x, y, quantity
 
     def _average_display_sources(self):
         # Data changes use sigPlotChanged. A viewport change only needs a

@@ -173,6 +173,21 @@ def test_complex_cuts_keep_original_values(complex_window, name):
         assert "i" in cut.pos_labels["y"].text()
 
 
+@pytest.mark.parametrize("name", ["S21", "S12"], ids=["2D", "3D"])
+def test_mean_downsampling_keeps_the_phase_of_a_cut(complex_window, name):
+    window, guid, params, values = complex_window
+    window.config.update(COMPLEX_ND_KEY, "phase")
+    plot = open_plot(window, guid, params[name])
+    plot.show_hover_pixel_outline(0, 0)
+    plot.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
+    cut = window.windows[-1]
+    expected = np.angle(values, deg=True)
+    np.testing.assert_allclose(cut.line.curve.getData()[1], expected)
+    cut.plot.setDownsampling(ds=2, auto=False, mode="mean")
+    np.testing.assert_allclose(cut.line.curve.getData()[1], expected)
+
+
 @pytest.mark.timing
 @pytest.mark.parametrize("run_name", ["complex_response", "complex_gate_map"])
 @pytest.mark.parametrize("surface", ["thumbnail", "preview"])

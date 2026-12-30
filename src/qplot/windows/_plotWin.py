@@ -464,6 +464,7 @@ class plotWidget(
                 "right": _PowerScaledAxisItem("right"),
                 },
             )
+        self.plot.average_quantity = lambda trace: self._trace_axis_parameter(trace, "y").qplot_quantity
         self.widget.addItem(self.plot)
         self.apply_axis_major_tick_count_preference()
         self.vb.setParent(self.plot)

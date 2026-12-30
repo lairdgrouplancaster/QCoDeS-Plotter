@@ -1,10 +1,14 @@
 """qPlot's coordinate-safe mapping for PyQtGraph's native line controls."""
 
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore
 from pyqtgraph.graphicsItems.PlotDataItem import PlotDataset
 
+from qplot.datahandling.complex_data import Quantity
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.display_precision import coarse_display_scale
 from qplot.tools.native_transform_math import _fft_sample_ratio as _fft_sample_ratio
@@ -75,6 +79,7 @@ class NativePlotDataItem(pg.PlotDataItem):
     """Keep acquisition order while preparing native derivatives and FFTs."""
 
     sigDisplayChanged = QtCore.pyqtSignal(object)
+    display_quantity: Callable[[Any], Quantity] = staticmethod(lambda _: Quantity.SCALAR)
     _datasetMapped: PlotDataset | None
     _qplot_fft_error: str | None = None
     _qplot_precision_error: str | None = None
@@ -259,13 +264,23 @@ class NativePlotDataItem(pg.PlotDataItem):
     def _get_coordinate_safe_display_dataset(self) -> PlotDataset | None:
         """Use native viewport slicing only for ordered mapped coordinates."""
         clipping = self.opts["clipToView"]
-        reducing = self.opts["downsample"] > 1 or self.opts["autoDownsample"]
-        if self._datasetMapped is None:
-            dataset = super()._getDisplayDataset()
-            if self._datasetMapped is None or not (clipping or reducing):
-                return dataset
-        mapped = self._datasetMapped
-        if clipping or reducing:
+        downsample, auto = self.opts["downsample"], self.opts["autoDownsample"]
+        reducing = downsample > 1 or auto
+        if self._dataset is None or not (clipping or reducing):
+            return super()._getDisplayDataset()
+        try:
+            # The first upstream call can both map and reduce the data.
+            # Suppress arithmetic averaging before it can cache a false
+            # direction. Preserve the user's choice for offsets and scalars.
+            if (reducing and self.opts["downsampleMethod"] == "mean"
+                    and self.display_quantity(self) is Quantity.DIRECTION):
+                self.opts["downsample"], self.opts["autoDownsample"] = 1, False
+                reducing = False
+            if self._datasetMapped is None:
+                dataset = super()._getDisplayDataset()
+                if self._datasetMapped is None or not (clipping or reducing):
+                    return dataset
+            mapped = self._datasetMapped
             if self._qplot_clip_dataset is not mapped:
                 x = mapped.x
                 finite_x = bool(np.all(numeric_isfinite(x)))
@@ -277,16 +292,13 @@ class NativePlotDataItem(pg.PlotDataItem):
             # PyQtGraph bisects X assuming increasing order. A stride may
             # skip missing Y, and mean/peak select one X per block even
             # when a different sample has no valid coordinate.
-            downsample, auto = self.opts["downsample"], self.opts["autoDownsample"]
-            try:
-                self.opts["clipToView"] = clipping and self._qplot_clip_ordered
-                if reducing and self._qplot_has_gaps:
-                    self.opts["downsample"], self.opts["autoDownsample"] = 1, False
-                return super()._getDisplayDataset()
-            finally:
-                self.opts["clipToView"] = clipping
-                self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
-        return super()._getDisplayDataset()
+            self.opts["clipToView"] = clipping and self._qplot_clip_ordered
+            if reducing and self._qplot_has_gaps:
+                self.opts["downsample"], self.opts["autoDownsample"] = 1, False
+            return super()._getDisplayDataset()
+        finally:
+            self.opts["clipToView"] = clipping
+            self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
 
     def _get_mapped_display_dataset(self) -> PlotDataset | None:
         # Isolate the private PyQtGraph mapping hook here. Seed only the mapped

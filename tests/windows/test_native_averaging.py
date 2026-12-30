@@ -1,12 +1,15 @@
 """Average real QCoDeS traces through the actual native Qt controls."""
 
+import xml.etree.ElementTree as ET
 from dataclasses import replace
 
 import numpy as np
 import pyqtgraph as pg
 import pytest
 from PyQt6 import QtCore, QtWidgets
+from pyqtgraph.exporters import SVGExporter
 
+from qplot.datahandling.complex_data import COMPLEX_1D_KEY
 from qplot.windows._native_averaging import NativePlotItem
 from tests.support.windows.merged_trace_metadata import assert_samples, merge
 from tests.support.windows.mixed_plot_drops import _added, _drop
@@ -30,7 +33,13 @@ from tests.support.windows.native_transform_labels import (
 from tests.support.windows.native_transform_labels import (
     no_callback_errors as _no_callback_errors_fixture,
 )
-from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.numeric_sample_preservation import array_plot
+from tests.support.windows.plot_integration import (
+    csv_rows,
+    export_real_plot_csv,
+    wait_for,
+)
+from tests.support.windows.svg_export_integration import select_exporter
 
 fft_plots = _fft_plots_fixture
 no_callback_errors = _no_callback_errors_fixture
@@ -341,6 +350,73 @@ def test_average_paints_above_opaque_map_on_other_axes(mixed_plot, no_callback_e
     assert stack.index(average.curve) < stack.index(host.image)
     click_average(host)
     assert not average.isVisible()
+
+
+def test_mean_downsampling_preserves_wrapped_phase_and_its_exports(tmp_path, monkeypatch, no_callback_errors):
+    angles = np.array([179., -179., 175., -173., 170., -174.])
+    signal = np.exp(1j * np.deg2rad(angles))
+    x = np.arange(len(signal), dtype=float)
+    with array_plot(tmp_path, monkeypatch, [dict(x=x, signal=signal)]) as (window, plot):
+        def project(mode):
+            worker = plot.worker
+            window.config.update(COMPLEX_1D_KEY, mode)
+            window.apply_current_settings()
+            wait_for(lambda: plot.worker is not worker and not plot.worker.running)
+
+        project("phase")
+        plot.plot.setDownsampling(ds=2, auto=False, mode="mean")
+        np.testing.assert_allclose(plot.line.curve.getData()[1], angles)
+        control = plot.plot.ctrl.meanRadio
+        assert control.isChecked() and "phase" in control.text().lower()
+        assert "arithmetic" in control.toolTip().lower()
+
+        plot.line.setPen(pg.mkPen("#e01020", width=3))
+        target = tmp_path / "phase.svg"
+        dialog = select_exporter(plot, SVGExporter)
+        monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(target), ""))
+        dialog.ui.exportBtn.click()
+        dialog.close()
+        points = {
+            tuple(map(float, point.split(",")))
+            for group in ET.parse(target).iter() if group.get("stroke") == "#e01020"
+            for line in group.iter() for point in line.get("points", "").split()
+        }
+        np.testing.assert_allclose(sorted(points), np.column_stack((x, angles)))
+        target = tmp_path / "phase.csv"
+        assert export_real_plot_csv(monkeypatch, plot, target)
+        np.testing.assert_allclose([float(row[1]) for row in csv_rows(target)[1:]], angles)
+
+        # The same control becomes applicable to offsets and real components.
+        click_control(plot, "subtractMeanCheck")
+        offsets = angles - angles.mean()
+        np.testing.assert_allclose(plot.line.curve.getData()[1], offsets.reshape(-1, 2).mean(axis=1))
+        click_control(plot, "subtractMeanCheck")
+        np.testing.assert_allclose(plot.line.curve.getData()[1], angles)
+        project("real")
+        np.testing.assert_allclose(plot.line.curve.getData()[1], signal.real.reshape(-1, 2).mean(axis=1))
+        project("phase")
+        np.testing.assert_allclose(plot.line.curve.getData()[1], angles)
+
+
+def test_mean_downsampling_respects_the_generated_trace_quantity(qapplication, no_callback_errors):
+    from qplot.datahandling.complex_data import Quantity
+
+    plot = NativePlotItem()
+    try:
+        plot.average_quantity = lambda _: Quantity.DIRECTION
+        for angles in ([177., -179., 170., -176.], [179., -177., 176., -170.]):
+            plot.plot(np.arange(4.), np.asarray(angles))
+        plot.ctrl.averageGroup.setChecked(True)
+        plot.setDownsampling(ds=2, auto=False, mode="mean")
+        (count, average), = plot.avgCurves.values()
+        assert count == 2
+        np.testing.assert_allclose(average.curve.getData()[1], [178., -178., 173., -173.])
+        plot.average_quantity = lambda _: Quantity.OFFSET
+        plot.recomputeAverages()
+        (_, average), = plot.avgCurves.values()
+        np.testing.assert_allclose(average.curve.getData()[1], [0., 0.])
+    finally:
+        plot.clear()
 
 
 def test_visible_phase_traces_use_directional_means(qapplication):
