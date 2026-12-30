@@ -615,6 +615,16 @@ operations and depth parameter. A requested depth belongs to navigation
 until rendering succeeds. A skipped render keeps the accepted plane, while
 clearing the image also invalidates the plane. Dependent cuts follow the
 committed result. Capturing a CSV or freezing a slice detaches its buffers.
+
+In `plot3d`, operation drafts follow the selectors. The displayed ranges and
+marquee follow the accepted slice. Before rendering, the viewer remembers
+each parameter's range mode, limits and selection within the plane identified
+by its depth parameter. A direct transpose moves the axis settings through
+the shared heatmap renderer. A different plane restores its own limits and
+fits automatic axes to the new grid. Cancellation during rendering restores
+the outgoing view. The saved views survive a cleared image for explicit retry.
+Horizontal and vertical cuts are pinned when a change of plane commits.
+
 For volume cuts and frozen slice profiles, `CutOperations` captures the
 operation order, validated calls and physical X input together on Apply.
 Both loaders use `_process_cut_line` in `windows/_volume_cut.py` to run that
@@ -652,6 +662,11 @@ direct SQL reads and bounded cached grids with reloadable source extents.
 Operations that expand a grid cannot be replayed on a cropped input.
 Immutable ranges distinguish full source extents,
 full-image view bounds, the last accepted image range and the requested range.
+For a viewport reload, `plot2d` matches the visible limits, source extent and
+cell edges to the requested axes by displayed parameter name. The worker uses
+the parameter order captured with that overview, even if the selectors change
+again. Only the primary renderer fits its automatic axes to staged extents.
+Layers and navigation continue to use the last accepted viewport.
 A staged viewport follows its `RefreshPublication` outcome: only a committed
 image advances accepted ranges; a failed render remains retryable at the same
 range. Nested newer publications retain ownership through outer finalisation.

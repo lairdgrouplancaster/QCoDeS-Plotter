@@ -90,6 +90,10 @@ class PlotRefreshUi:
         # A replacement can be admitted inside a display callback. Its result
         # may arrive much later, after the older callback has lost ownership.
         window.supersede_pending_display()
+        # The overview binds the axes and extent together. A newer selection
+        # may already be queued by the time this viewport read starts.
+        overview = request.heatmap_overview
+        axes = window.axis_options if overview is None else overview.axis_options()
         kwargs = {
             "read_data": True,
             "operations": request.operations,
@@ -97,7 +101,7 @@ class PlotRefreshUi:
             "max_full_heatmap_points": window.config.get(FULL_HEATMAP_POINTS_KEY),
             "max_heatmap_grid_cells": window.config.get(HEATMAP_GRID_CELLS_KEY),
             "heatmap_axis_ranges": request.heatmap_axis_ranges,
-            "heatmap_full_axis_ranges": request.heatmap_full_axis_ranges,
+            "heatmap_full_axis_ranges": overview.full.as_dict() if overview is not None else None,
             "complex_mode": request.complex_mode or configured_complex_mode(window),
         }
         window._requested_complex_mode = kwargs["complex_mode"]
@@ -109,7 +113,7 @@ class PlotRefreshUi:
             factory = loader
         else:
             kwargs["operation_state"] = request.operation_state
-        return factory(window.ds.cache, window.param, window.param_dict, window.axis_options, **kwargs)
+        return factory(window.ds.cache, window.param, window.param_dict, axes, **kwargs)
 
     def prepare_worker(self, worker: Any) -> None:
         window = self.window

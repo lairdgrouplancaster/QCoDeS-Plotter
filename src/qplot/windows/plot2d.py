@@ -686,6 +686,32 @@ class plot2d(
             )
 
 
+    def heatmap_fit_bounds(self, *, cell_edges: bool, rendering: bool) -> dict[str, tuple[float, float]] | None:
+        """Only the primary renderer fits a candidate. Layers still show the accepted grid."""
+        state = self._viewport_controller().rendering if rendering else self._viewport_state
+        bounds = state.full_view if cell_edges else state.full
+        return bounds.as_dict() if state.enabled and bounds is not None else None
+
+    def _bind_viewport_request(
+        self, request: PlotRefreshRequest, full: dict[str, tuple[float, float]],
+    ) -> PlotRefreshRequest:
+        """Translate a viewport on the retained image into the next worker's axes."""
+        shown, target = self._displayed_axes(), self.axis_options
+
+        def remap(bounds: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+            by_name = {shown[axis]: values for axis, values in bounds.items()}
+            return {axis: by_name[name] for axis, name in target.items() if name in by_name}
+
+        visible = request.heatmap_axis_ranges
+        state = self._viewport_state
+        edges = AxisRanges(**remap(state.full_view.as_dict())) if state.full_view is not None else None
+        return replace(
+            request, heatmap_axis_ranges=remap(visible) if visible is not None else None,
+            heatmap_overview=HeatmapOverview(
+                AxisRanges(**remap(full)), edges, state.full_completed, (target["x"], target["y"]),
+            ),
+        )
+
     def _refine_heatmap_refresh(self, worker: Any) -> bool:
         """Keep the committed zoom on screen until its replacement is ready.
 
@@ -739,8 +765,9 @@ class plot2d(
             return False
         controller.start(replace(
             request, force_sql_heatmap=True, heatmap_axis_ranges=ranges.as_dict(),
-            heatmap_full_axis_ranges=full.as_dict(),
-            heatmap_overview=HeatmapOverview(full, edges, bool(result.dataset_completed)),
+            heatmap_overview=HeatmapOverview(
+                full, edges, bool(result.dataset_completed), (result.axis_param["x"].name, result.axis_param["y"].name),
+            ),
             status_message=f"Loading visible data for {self.param.name}...",
         ))
         return True

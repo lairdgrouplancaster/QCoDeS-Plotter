@@ -857,6 +857,15 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             return RangeState(limits=limits, automatic=automatic)
         return replace(previous, limits=limits, automatic=automatic)
 
+    def _restore_axis_range(self, axis: AxisName, saved: RangeState) -> None:
+        """Resume a plane's range, fitting automatic axes against its current data."""
+        self._axis_range_states[axis] = saved
+        if saved.automatic:
+            self._apply_axis_scale_filtered_auto(axis)
+        else:
+            self._apply_axis_scale_manual_limits(axis, saved.limits)
+            self._sync_axis_scale_controls(axis)
+
     def _accept_axis_range(self, axis: AxisName, proposed: RangeState) -> None:
         """Validate a physical edit before changing the semantic axis or its edit history."""
         viewbox = self._axis_scale_viewbox(axis)
@@ -1340,12 +1349,13 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             if not self._heatmap_is_visible(layer):
                 continue
             source = self if layer is self else layer.from_win
-            if not getattr(source, "_large_heatmap_sql_mode", False):
+            fit = getattr(source, "heatmap_fit_bounds", None)
+            if fit is None:
                 continue
             order = ("x", "y") if layer is self else layer.source_axis_order()
             if order is None:
                 continue
-            bounds = getattr(source, "_heatmap_full_view_ranges" if cell_edges else "_heatmap_full_axis_ranges", None)
+            bounds = fit(cell_edges=cell_edges, rendering=layer is self)
             if bounds is not None and order[number] in bounds:
                 yield bounds[order[number]]
 

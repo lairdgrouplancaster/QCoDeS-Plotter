@@ -30,10 +30,10 @@ def reject_next_source_observation(monkeypatch):
 
 
 @contextmanager
-def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False, shaped=False):
+def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False, shaped=False, axes=None):
     configure_temp_qplot(monkeypatch, tmp_path)
     path = tmp_path / "viewport.db"
-    build_synthetic_database(path, shaped_heatmap=shaped)
+    build_synthetic_database(path, shaped_heatmap=shaped, heatmap_axes=axes)
     protected = trusted_database_artifact_state(path)
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args))

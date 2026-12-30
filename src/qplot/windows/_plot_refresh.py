@@ -62,6 +62,10 @@ if TYPE_CHECKING:
         @property
         def axis_options(self) -> dict[str, str]: ...
 
+        def _bind_viewport_request(
+            self, request: PlotRefreshRequest, full: dict[str, tuple[float, float]],
+        ) -> PlotRefreshRequest: ...
+
         def _set_param_axis_labels(self) -> None: ...
         def monitorIntervalChanged(self, interval: float) -> None: ...
 else:
@@ -641,9 +645,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         request = PlotRefreshRequest(
             operations, force_sql_heatmap, heatmap_axis_ranges,
-            heatmap_full_axis_ranges, status_message, automatic=automatic,
+            status_message=status_message, automatic=automatic,
             operation_state=state, complex_mode=mode,
         )
+        if heatmap_full_axis_ranges is not None:
+            request = self._bind_viewport_request(request, heatmap_full_axis_ranges)
         # Connect before submission, and do not enter a nested loop when a
         # synchronous completion or failed startup already settled the job.
         hold_up = QtCore.QEventLoop() if wait_on_thread else None

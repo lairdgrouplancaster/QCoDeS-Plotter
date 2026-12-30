@@ -24,7 +24,6 @@ class PlotRefreshRequest:
     operations: Any
     force_sql_heatmap: bool = False
     heatmap_axis_ranges: dict[str, tuple[float, float]] | None = None
-    heatmap_full_axis_ranges: dict[str, tuple[float, float]] | None = None
     status_message: str | None = None
     heatmap_overview: HeatmapOverview | None = None
     automatic: bool = False
