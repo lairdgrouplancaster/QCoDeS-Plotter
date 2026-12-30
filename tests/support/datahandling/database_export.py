@@ -5,6 +5,28 @@ import threading
 from pathlib import Path
 
 
+def swap_during_snapshot(target, sidecar, *args):
+    """Simulate a writer turning over a disposable sidecar for the entire open."""
+    import pytest
+
+    from qplot.datahandling import database_export
+
+    open_snapshot = database_export.sqlite_read_only_connection
+
+    def swapped(*positional, **options):
+        saved = sidecar.with_suffix(".saved")
+        sidecar.rename(saved)
+        try:
+            sidecar.touch(exist_ok=False)
+            return open_snapshot(*positional, **options)
+        finally:
+            saved.replace(sidecar)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(database_export, "sqlite_read_only_connection", swapped)
+        target(*args)
+
+
 def _private_files(output):
     for suffix in ("", "-wal", "-shm", "-journal"):
         Path(output + suffix).write_bytes(b"private export scratch")

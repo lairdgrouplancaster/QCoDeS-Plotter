@@ -149,7 +149,7 @@ def _backup_child(channel, instance, live, output, deadline, selected_runs, repl
                     target.execute("PRAGMA journal_mode=DELETE").fetchall()
         else:
             with closing(sqlite_read_only_connection(
-                instance.logical_path, expected_database_identity=instance.identity,
+                instance.logical_path, expected_database_instance=instance,
                 deadline=time.monotonic() + SOURCE_PROGRESS_TIMEOUT,
             )) as snapshot, closing(sqlite3.connect(output)) as private_copy:
                 snapshot.backup(private_copy, pages=256, progress=lambda _status, left, total:

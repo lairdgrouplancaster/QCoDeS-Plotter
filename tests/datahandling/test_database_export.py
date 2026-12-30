@@ -21,6 +21,7 @@ from tests.support.datahandling.database_export import (
     blocked_backup,
     exiting_backup,
     scripted_backup,
+    swap_during_snapshot,
 )
 
 
@@ -88,6 +89,37 @@ def test_copy_rejects_a_different_accepted_sidecar_before_start(tmp_path, monkey
     with pytest.raises(RuntimeError, match="sidecar"):
         require_source(accepted)
     assert source.read_bytes() == b"inert source"
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal"])
+def test_backup_rejects_sidecar_swapped_for_the_entire_snapshot(tmp_path, monkeypatch, suffix):
+    path = tmp_path / "source.db"
+    with closing(sqlite3.connect(path)) as writer, writer:
+        writer.execute("CREATE TABLE runs(run_id INTEGER PRIMARY KEY, result_table_name TEXT)")
+        insert_embedded_run(writer, 1, b"first")
+    # Two byte-identical files isolate identity from the recovery contents.
+    sidecar = Path(f"{path}{suffix}")
+    sidecar.touch(exist_ok=False)
+    approved = database_instance(path)
+    assert approved.sidecar_identities
+    stage = tmp_path / "copy.stage"
+    stage.touch()
+    context = multiprocessing.get_context("spawn")
+
+    def process(*, target, args, **kwargs):
+        return context.Process(target=swap_during_snapshot, args=(target, sidecar, *args), **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(database_export, "multiprocessing", SimpleNamespace(
+            get_context=lambda _: SimpleNamespace(Process=process, Pipe=context.Pipe),
+        ))
+        with pytest.raises(RuntimeError, match="sidecar"):
+            export_database_copy(stage, instance=approved, live=False, cancelled=lambda: False,
+                                 progress=lambda *args: None)
+    assert stage.stat().st_size == 0
+    assert database_instance(path).sidecar_identities == approved.sidecar_identities
+    export_database_copy(stage, instance=approved, live=False, cancelled=lambda: False, progress=lambda *args: None)
+    assert stage.stat().st_size > 0
 
 
 @pytest.mark.parametrize("writer_active", [False, True])

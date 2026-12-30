@@ -430,12 +430,14 @@ class loader(QtCore.QRunnable):
 
     def _read_only_open_kwargs(self) -> dict[str, Any]:
         """Return identity and abort controls for snapshot preparation."""
-        self._require_expected_source_current()
+        approved = self._require_expected_source_current()
         kwargs: dict[str, Any] = {
             "cancelled_callback": self.is_cancelled,
         }
         database_identity = getattr(self, "database_identity", None)
-        if database_identity is not None:
+        if approved is not None:
+            kwargs["expected_database_instance"] = approved
+        elif database_identity is not None:
             kwargs["expected_database_identity"] = database_identity
         deadline = getattr(self, "deadline", None)
         if deadline is not None:
@@ -443,12 +445,12 @@ class loader(QtCore.QRunnable):
         return kwargs
 
 
-    def _require_expected_source_current(self) -> None:
+    def _require_expected_source_current(self) -> DatabaseInstance | None:
         """Validate the exact retained-plot main and sidecar identities."""
 
         expected_sidecars = getattr(self, "expected_sidecar_identities", None)
         if expected_sidecars is None:
-            return
+            return None
         database_path = getattr(self, "expected_database_path", None)
         if database_path is None:
             database_path = cache_database_path(self.cache)
@@ -484,6 +486,12 @@ class loader(QtCore.QRunnable):
             raise DatabaseInstanceChangedError(
                 "A retained plot SQLite sidecar was replaced."
             )
+        return DatabaseInstance(
+            logical_database_path(database_path),
+            expected_resolved_path or canonical_database_path(database_path),
+            expected_identity,
+            frozenset(expected_sidecars),
+        )
 
 
     def _set_sql_connection(self, connection) -> None:

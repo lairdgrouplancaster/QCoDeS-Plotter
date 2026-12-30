@@ -485,7 +485,7 @@ def test_preview_rejects_replacement_before_sqlite_open_and_preserves_source(
         accepted_instance.logical_path,
         {
             "timeout": 10,
-            "expected_database_identity": accepted_instance.identity,
+            "expected_database_instance": accepted_instance,
             "cancelled_callback": worker._cancelled.is_set,
         },
     )]

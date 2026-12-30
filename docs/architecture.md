@@ -1565,6 +1565,14 @@ path-based clone cannot verify the opened handle. Native
 identities and the GUI's file identities are compared within their own
 domains.
 
+Before recovery or WAL clearance, both snapshot openers also compare the
+observed WAL and journal with the caller's accepted database instance. A
+substitution lasting for the entire open can evade checks on either side.
+Metadata, previews, dataset loads and exports retain previously accepted
+identities while allowing additions. A retained plot's shared snapshot
+requires an exact match, including an initially empty set. The access
+probe tests availability only and does not supply recovered readings.
+
 During one plot acquisition the worker owns a `PlotReadSnapshot`. Completion,
 point counting and acquisition may share its stable private copy when no
 journal exists and the WAL is absent or empty. Each phase closes its own
@@ -2374,7 +2382,9 @@ They share these rules:
   table, min–max normalisation over finite cells, and the missing colour.
   Equal normalised values have identical colours in every renderer.
   For a plot-derived thumbnail the sampled range determines whether the
-  projected floating-point buffer has enough precision. Narrow ranges
+  projected floating-point buffer has enough precision. Check the range
+  again after averaging pixels as widely separated inputs can produce
+  almost identical means. Narrow ranges
   and large counters retain the exact path. This display decision is
   independent of the palette check for grouped SQL means.
   Grouped snapshot previews compare the range of the cell means with the

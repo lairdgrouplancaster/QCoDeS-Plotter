@@ -30,10 +30,12 @@ from qplot.datahandling.file_identity import (
     database_instance,
     database_observation_invalidated,
     database_publication_guard_path,
+    database_sidecar_identities,
     generation_provenance_trigger,
     main_replacement_confirmed,
     open_file_identity,
     path_bound_file_identity,
+    sidecar_identities_match,
 )
 
 
@@ -847,6 +849,35 @@ class _SourceSignature:
     journal: _RollbackJournalObservation | None
     stable: bool
 
+    def require_approved_sidecars(
+        self, approved: DatabaseInstance | None, *, allow_new_sidecars: bool,
+    ) -> None:
+        """Check the caller's approval before recovery or WAL clearance."""
+        if approved is None or (allow_new_sidecars and not approved.sidecar_identities):
+            return
+
+        def identity(
+            signature: tuple[int, int, int, int, int] | None, native: DatabaseFileIdentity | None,
+        ) -> DatabaseFileIdentity | None:
+            # Match database_file_identity's path stat domain. On Windows
+            # the native identity used to verify the descriptor can differ.
+            if signature is None:
+                return None
+            return signature[:2] if signature[1] else native
+
+        journal = self.journal
+        observed = database_sidecar_identities(
+            approved.logical_path, approved.resolved_path,
+            resolved_inputs={
+                sqlite_format.WAL_SUFFIX: identity(self.wal, self.wal_identity),
+                sqlite_format.JOURNAL_SUFFIX: identity(
+                    journal.file_signature, journal.file_identity,
+                ) if journal else None,
+            },
+        )
+        if not sidecar_identities_match(approved.sidecar_identities, observed, allow_new_sidecars=allow_new_sidecars):
+            raise DatabaseInstanceChangedError("An approved SQLite sidecar changed before the snapshot.")
+
     @property
     def empty_wal(self) -> bool:
         return self.wal is not None and self.wal[2] == 0
@@ -1186,12 +1217,15 @@ class PlotReadSnapshot:
         expected_database_identity: DatabaseFileIdentity | None,
         cancelled_callback: Callable[[], bool] | None,
         deadline: float | None,
+        approved_source: DatabaseInstance | None = None,
     ) -> tuple[Path, bool, tempfile.TemporaryDirectory | Self, bool, _SourceSignature]:
         if self._source is not None and source != self._source:
             raise DatabaseInstanceChangedError("The plot database path resolved to another source.")
         if self._target is None:
             target = _prepare_read_target(
                 source,
+                approved_source=approved_source,
+                allow_new_sidecars=False,
                 ignore_unpaired_wal=ignore_unpaired_wal,
                 expected_database_identity=expected_database_identity,
                 cancelled_callback=cancelled_callback,
@@ -1205,6 +1239,7 @@ class PlotReadSnapshot:
         else:
             _require_publication_complete(source)
             _require_expected_database_instance(source, expected_database_identity)
+            self._target[4].require_approved_sidecars(approved_source, allow_new_sidecars=False)
         path, immutable, _, ignore_wal, signature = self._target
         return path, immutable, self, ignore_wal, signature
 
@@ -1215,11 +1250,23 @@ class PlotReadSnapshot:
             self._target = None
 
 
+def _snapshot_main_identity(
+    source: Path, identity: DatabaseFileIdentity | None, approved: DatabaseInstance | None,
+) -> DatabaseFileIdentity | None:
+    if approved is None:
+        return identity
+    if (approved.identity is None or source != Path(approved.resolved_path)
+            or identity not in (None, approved.identity)):
+        raise DatabaseInstanceChangedError("The snapshot does not match the approved database.")
+    return approved.identity
+
+
 def qcodes_read_only_connection(
         database_path,
         *,
         ignore_unpaired_wal=False,
         expected_database_identity=None,
+        expected_database_instance: DatabaseInstance | None = None,
         cancelled_callback=None,
         deadline=None,
         plot_snapshot: PlotReadSnapshot | None = None,
@@ -1233,6 +1280,9 @@ def qcodes_read_only_connection(
     """
     _raise_if_read_interrupted(cancelled_callback, deadline)
     source_path = _resolved_database_path(database_path)
+    expected_database_identity = _snapshot_main_identity(
+        source_path, expected_database_identity, expected_database_instance,
+    )
     prepare = plot_snapshot.prepare if plot_snapshot is not None else _prepare_read_target
     for _attempt in range(2):
         _raise_if_read_interrupted(cancelled_callback, deadline)
@@ -1244,6 +1294,7 @@ def qcodes_read_only_connection(
             prepared_source,
         ) = prepare(
             source_path,
+            approved_source=expected_database_instance,
             ignore_unpaired_wal=ignore_unpaired_wal,
             expected_database_identity=expected_database_identity,
             cancelled_callback=cancelled_callback,
@@ -1339,6 +1390,7 @@ def load_by_guid_read_only(
         database_path=None,
         *,
         expected_database_identity=None,
+        expected_database_instance: DatabaseInstance | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
@@ -1348,6 +1400,7 @@ def load_by_guid_read_only(
     conn = qcodes_read_only_connection(
         database_path,
         expected_database_identity=expected_database_identity,
+        expected_database_instance=expected_database_instance,
         cancelled_callback=cancelled_callback,
         deadline=deadline,
     )
@@ -1442,6 +1495,7 @@ def sqlite_read_only_connection(
         *,
         ignore_unpaired_wal=False,
         expected_database_identity=None,
+        expected_database_instance: DatabaseInstance | None = None,
         cancelled_callback=None,
         deadline=None,
         plot_snapshot: PlotReadSnapshot | None = None,
@@ -1455,6 +1509,9 @@ def sqlite_read_only_connection(
     """
     _raise_if_read_interrupted(cancelled_callback, deadline)
     source_path = _resolved_database_path(database_path)
+    expected_database_identity = _snapshot_main_identity(
+        source_path, expected_database_identity, expected_database_instance,
+    )
     prepare = plot_snapshot.prepare if plot_snapshot is not None else _prepare_read_target
     kwargs.setdefault("factory", _ManagedSQLiteConnection)
 
@@ -1468,6 +1525,7 @@ def sqlite_read_only_connection(
             prepared_source,
         ) = prepare(
             source_path,
+            approved_source=expected_database_instance,
             ignore_unpaired_wal=ignore_unpaired_wal,
             expected_database_identity=expected_database_identity,
             cancelled_callback=cancelled_callback,
@@ -2680,6 +2738,8 @@ def _prepare_read_target(
         *,
         ignore_unpaired_wal=False,
         expected_database_identity=None,
+        approved_source: DatabaseInstance | None = None,
+        allow_new_sidecars: bool = True,
         cancelled_callback=None,
         deadline=None,
     ):
@@ -2733,6 +2793,7 @@ def _prepare_read_target(
         if not before.stable:
             continue
 
+        before.require_approved_sidecars(approved_source, allow_new_sidecars=allow_new_sidecars)
         policy = _source_read_policy(
             database_path,
             before,

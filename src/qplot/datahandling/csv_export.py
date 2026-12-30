@@ -24,6 +24,7 @@ from ._numeric_arrays import ArrayBlob, ArraySliceReader, read_npy_header
 from ._sqlite_identifiers import quote_identifier_text as identifier
 from .export_data import exportable_measurement_params
 from .file_identity import (
+    DatabaseInstance,
     database_instance,
     database_instances_differ,
     logical_database_path,
@@ -34,6 +35,7 @@ from .readonly import (
     quarantine_wal_for_replaced_database,
     remember_main_comparison,
     snapshot_may_be_incomplete,
+    source_binding_invalidated,
 )
 from .trusted_live_service import wait_for_trusted_read
 
@@ -285,6 +287,7 @@ def export_raw_csv(
     measurement_index: int | None = None,
     service=None,
     expected_database_identity=None,
+    expected_database_instance: DatabaseInstance | None = None,
     cancelled: Callable[[], bool] = _never_cancelled,
     progress: Callable[[str, int, int | None], None] = _noop_progress,
     separator: str = ",",
@@ -305,6 +308,8 @@ def export_raw_csv(
 
     check_cancelled()
     accepted = database_instance(database_path)
+    if source_binding_invalidated(expected_database_instance, accepted):
+        raise DatabaseInstanceChangedError("The export source or a SQLite sidecar changed before capture.")
     if expected_database_identity is not None and accepted.identity != expected_database_identity:
         remember_main_comparison(database_path, expected_database_identity, accepted.identity)
         raise DatabaseInstanceChangedError("The export source database was replaced or became unavailable.")
@@ -336,7 +341,7 @@ def export_raw_csv(
         else:
             dataset = load_by_guid_read_only(
                 guid, database_path,
-                expected_database_identity=expected_database_identity,
+                expected_database_instance=accepted,
                 cancelled_callback=cancelled,
             )
             stack.callback(dataset.conn.close)

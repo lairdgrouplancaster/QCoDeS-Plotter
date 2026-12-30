@@ -277,6 +277,42 @@ def test_snapshot_disappearance_during_private_open_preserves_the_approval(tmp_p
     assert before == _state(path)
 
 
+def test_run_refresh_binds_accepted_sidecars_inside_metadata_snapshot(tmp_path, monkeypatch):
+    from qplot.datahandling import readSQL
+    from tests.support.datahandling.trusted_plot import make_run
+
+    path = tmp_path / "scan.db"
+    run_id, guid, _ = make_run(path)
+    journal = Path(f"{path}-journal")
+    journal.touch(exist_ok=False)
+    approved = database_instance(path)
+    original = readSQL.qcodes_read_only_connection
+
+    def open_during_turnover(*args, **kwargs):
+        saved = tmp_path / "saved"
+        journal.rename(saved)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            saved.rename(journal)
+
+    def refresh():
+        worker = database.DatabaseRefreshWorker(1, path, 0, (), expected_database_instance=approved)
+        received = []
+        worker.signals.finished.connect(lambda *args: received.append(args))
+        worker.run()
+        (outcome,) = received
+        return outcome[2], outcome[-1]
+
+    with monkeypatch.context() as fault:
+        fault.setattr(readSQL, "qcodes_read_only_connection", open_during_turnover)
+        rows, error = refresh()
+    assert isinstance(error, DatabaseInstanceChangedError)
+    assert not rows and not replacement_wal_is_quarantined(path)
+    rows, error = refresh()
+    assert error is None and rows[run_id]["guid"] == guid
+
+
 def _exercise_retained_plot(path, previous):
     from qplot.tools.worker import loader
 

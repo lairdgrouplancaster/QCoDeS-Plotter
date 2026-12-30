@@ -98,10 +98,14 @@ RunStatuses = dict[str, dict[str, Any]]
 WatchedRun = str | tuple[int, str] | tuple[int, str, str]
 
 
-class _ReadControls(TypedDict, total=False):
+class _ProbeControls(TypedDict, total=False):
     expected_database_identity: DatabaseFileIdentity
     cancelled_callback: Callable[[], bool]
     deadline: float
+
+
+class _ReadControls(_ProbeControls, total=False):
+    expected_database_instance: DatabaseInstance
 
 
 class _InterruptibleConnection(Protocol):
@@ -407,19 +411,21 @@ class _InterruptibleSqlWorker:
         return self.database_instance.sidecar_identities
 
 
-    def _expected_database_identity_kwargs(self) -> _ReadControls:
-        """Keep legacy direct worker callers working when identity is unavailable."""
-        if self.database_identity is None:
-            return {}
-        return {"expected_database_identity": self.database_identity}
+    def _probe_control_kwargs(self) -> _ProbeControls:
+        """The isolated lock probe never recovers data or clears a WAL."""
+        kwargs: _ProbeControls = {"cancelled_callback": self._cancelled.is_set}
+        if self.database_identity is not None:
+            kwargs["expected_database_identity"] = self.database_identity
+        if self.deadline is not None:
+            kwargs["deadline"] = self.deadline
+        return kwargs
 
 
     def _read_control_kwargs(self) -> _ReadControls:
-        """Forward cancellation, identity, and an optional absolute deadline."""
-        kwargs = self._expected_database_identity_kwargs()
-        kwargs["cancelled_callback"] = self._cancelled.is_set
-        if self.deadline is not None:
-            kwargs["deadline"] = self.deadline
+        """Bind every snapshot to the worker's latest accepted observation."""
+        kwargs: _ReadControls = {**self._probe_control_kwargs()}
+        if self.database_identity is not None and self.sidecar_identities:
+            kwargs["expected_database_instance"] = self.database_instance
         return kwargs
 
 
@@ -989,7 +995,7 @@ class DatabaseLoadWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
         self._emit_status("Checking database access for snapshot fallback...")
         access_error = database_access_error(
             self._read_database_path,
-            **self._read_control_kwargs(),
+            **self._probe_control_kwargs(),
             )
         if self._is_cancelled():
             raise InterruptedError("Database load cancelled.")
@@ -1009,7 +1015,7 @@ class DatabaseLoadWorker(_InterruptibleSqlWorker, QtCore.QRunnable):
             self._emit_status("Checking database access for snapshot fallback...")
             access_error = database_access_error(
                 self._read_database_path,
-                **self._read_control_kwargs(),
+                **self._probe_control_kwargs(),
                 )
 
         if access_error:

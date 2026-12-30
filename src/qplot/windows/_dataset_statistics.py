@@ -145,7 +145,7 @@ def read_measurement_statistics(key, parameter_name, service, cancelled):
     with ExitStack() as stack:
         if service is None:
             dataset = load_by_guid_read_only(
-                key.guid, key.database_path, expected_database_identity=key.database_identity,
+                key.guid, key.database_path, expected_database_instance=key.database_instance,
                 cancelled_callback=cancelled,
             )
             stack.callback(close_dataset_connection, dataset)

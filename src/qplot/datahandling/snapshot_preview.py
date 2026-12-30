@@ -85,7 +85,7 @@ def read_snapshot_previews(
     dependencies = _dependencies_from_metadata(metadata)
     if not table_name or not dependencies:
         return
-    options: dict[str, Any] = {"timeout": 10, "expected_database_identity": database.identity}
+    options: dict[str, Any] = {"timeout": 10, "expected_database_instance": database}
     if control.is_cancelled is not None:
         options["cancelled_callback"] = control.is_cancelled
     if control.deadline is not None:

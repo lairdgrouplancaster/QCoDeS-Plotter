@@ -999,15 +999,10 @@ class PlotActionsMixin(_PlotActionsBase):
     def _load_run_csv_dataset(self, dataset_key):
         """Fresh-load one export view for an exact database instance."""
         self._require_run_csv_source_current(dataset_key)
-        load_kwargs = {}
-        if dataset_key.database_identity is not None:
-            load_kwargs["expected_database_identity"] = (
-                dataset_key.database_identity
-            )
         dataset = load_by_guid_read_only(
             dataset_key.guid,
             dataset_key.database_path,
-            **load_kwargs,
+            expected_database_instance=dataset_key.database_instance,
         )
         try:
             self._require_run_csv_source_current(dataset_key)
@@ -2136,15 +2131,10 @@ class PlotActionsMixin(_PlotActionsBase):
             raise RuntimeError("Trusted plot metadata must be requested asynchronously.")
 
         try:
-            load_kwargs = {}
-            if dataset_key.database_identity is not None:
-                load_kwargs["expected_database_identity"] = (
-                    dataset_key.database_identity
-                )
             dataset = load_by_guid_read_only(
                 dataset_key.guid,
                 dataset_key.database_path,
-                **load_kwargs,
+                expected_database_instance=dataset_key.database_instance,
             )
         except Exception:
             # A replacement can race the check above. The read layer rejects

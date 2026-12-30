@@ -5,6 +5,7 @@ import threading
 import time
 from contextlib import closing, contextmanager
 from decimal import Decimal
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -48,6 +49,31 @@ def source(tmp_path, parameters, records, *, trusted=True, complete=True):
 def contents(path):
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
+
+
+def test_raw_snapshot_checks_the_sidecar_present_during_open(tmp_path, monkeypatch):
+    parameters = [("scalar", "numeric", (), ())]
+    with source(tmp_path, parameters, [{"scalar": 7}], trusted=False) as (path, saver, _, _):
+        guid = saver.dataset.guid
+    journal = Path(f"{path}-journal")
+    journal.touch(exist_ok=False)
+    target = tmp_path / "readings.csv"
+    original = readonly.qcodes_read_only_connection
+
+    def open_without_journal(*args, **kwargs):
+        saved = tmp_path / "saved"
+        journal.rename(saved)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            saved.rename(journal)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(readonly, "qcodes_read_only_connection", open_without_journal)
+        with pytest.raises(readonly.DatabaseInstanceChangedError, match="sidecar"):
+            export_raw_csv(target, database_path=path, guid=guid)
+    assert not target.exists()
+    assert export_raw_csv(target, database_path=path, guid=guid).row_count == 1
 
 
 @pytest.mark.parametrize("trusted", [False, True], ids=["snapshot", "trusted"])

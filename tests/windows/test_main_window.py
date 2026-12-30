@@ -506,10 +506,9 @@ class DatasetHandleTestCase(unittest.TestCase):
             def load_and_replace(guid, path, **kwargs):
                 self.assertEqual(guid, "selected-guid")
                 self.assertEqual(path, logical_database_path(database_path))
-                self.assertEqual(
-                    kwargs["expected_database_identity"],
-                    accepted.identity,
-                )
+                approved = kwargs["expected_database_instance"]
+                self.assertEqual(approved, accepted)
+                self.assertEqual(approved.sidecar_identities, accepted.sidecar_identities)
                 os.replace(replacement_wal, wal_path)
                 return loaded
 

@@ -79,7 +79,7 @@ def _writer_for(window, key, selector):
         export_raw_csv, database_path=key.database_path, guid=key.guid,
         parameter_names=tuple(selector) if isinstance(selector, (tuple, list)) else None,
         measurement_index=selector if isinstance(selector, int) else None,
-        service=service, expected_database_identity=key.database_identity,
+        service=service, expected_database_instance=key.database_instance,
     )
 
 
