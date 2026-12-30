@@ -58,6 +58,8 @@ TRUSTED_READER_SQLITE_SOURCE_ID = (
 TRUSTED_READER_VFS_NAME = "qplot-trusted-live-v2"
 _NATIVE_ENTRYPOINT = "sqlite3_qplot_trusted_vfs_init"
 DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS = 5.0
+DEFAULT_TRUSTED_BUSY_TIMEOUT_MS = 5_000
+_MAX_BUSY_TIMEOUT_MS = (1 << 31) - 1
 TRUSTED_LIVE_MAX_REPLY_BYTES = 32 * 1024 * 1024
 TRUSTED_LIVE_MAX_BATCH_QUERIES = 128
 TRUSTED_LIVE_MAX_COLUMNS_PER_RESULT = 4_096
@@ -95,6 +97,13 @@ _PROCESS_SESSION_OWNER: object | None = None
 _PROCESS_SESSION_QUARANTINE_REASON: str | None = None
 SqliteBinding: TypeAlias = Any
 SqliteBindings: TypeAlias = Sequence[SqliteBinding] | Mapping[str, SqliteBinding] | None
+
+
+def validate_busy_timeout_ms(value: object, *, description: str = "busy_timeout_ms") -> int:
+    """SQLite accepts a non-negative signed 32-bit count of milliseconds."""
+    if type(value) is not int or not 0 <= value <= _MAX_BUSY_TIMEOUT_MS:
+        raise ValueError(f"{description} must be an integer from 0 through {_MAX_BUSY_TIMEOUT_MS}.")
+    return value
 
 
 class TrustedLiveReaderError(RuntimeError):
@@ -1019,7 +1028,7 @@ class TrustedLiveReader:
         database_path: str | os.PathLike[str],
         *,
         expected_database_instance: DatabaseInstance | None = None,
-        busy_timeout_ms: int = 5_000,
+        busy_timeout_ms: int = DEFAULT_TRUSTED_BUSY_TIMEOUT_MS,
         operation_timeout_seconds: float = (DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS),
         _test_race_artifact: str | None = None,
         _test_cleanup_fault: str | None = None,
@@ -1058,15 +1067,7 @@ class TrustedLiveReader:
             description="default trusted-reader operation timeout",
             allow_zero=False,
         )
-        if (
-            type(busy_timeout_ms) is not int
-            or busy_timeout_ms < 0
-            or busy_timeout_ms > 2_147_483_647
-        ):
-            raise ValueError(
-                "busy_timeout_ms must be an integer from 0 through 2147483647."
-            )
-        self._busy_timeout_seconds = busy_timeout_ms / 1_000
+        self._busy_timeout_seconds = validate_busy_timeout_ms(busy_timeout_ms) / 1_000
         if _test_race_artifact not in {None, "main", "wal", "shm"}:
             raise ValueError(
                 "_test_race_artifact must be None, 'main', 'wal', or 'shm'."
@@ -1318,7 +1319,7 @@ class TrustedLiveReader:
         database_path: str | os.PathLike[str],
         *,
         expected_database_instance: DatabaseInstance | None = None,
-        busy_timeout_ms: int = 5_000,
+        busy_timeout_ms: int = DEFAULT_TRUSTED_BUSY_TIMEOUT_MS,
         operation_timeout_seconds: float = (DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS),
         _test_race_artifact: str | None = None,
         _test_cleanup_fault: str | None = None,

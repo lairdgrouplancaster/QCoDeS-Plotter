@@ -1643,6 +1643,12 @@ constructs, queries, rolls back, and closes `TrustedLiveReader` on its main
 thread. Its control thread may only signal generation-bound cancellation and
 call the reader's cross-thread-safe `interrupt()` method.
 
+`trusted_live.py` owns the SQLite busy timeout default and validation. The
+supervisor checks the same rule before spawning. Both ends of the startup
+protocol validate all three durations together, keeping the operation deadline
+and orphan grace period independent of the busy timeout. The supervisor's
+path preflight uses the protocol's UTF-8 byte limit.
+
 Parent and child communicate through a bounded, explicitly versioned protocol
 containing only validated primitive values. All application startup
 configuration is carried in the same session-bound, generation-zero `startup`

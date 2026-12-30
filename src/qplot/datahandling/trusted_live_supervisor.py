@@ -26,6 +26,7 @@ from qplot.datahandling._trusted_live_helper import trusted_live_helper_main
 from qplot.datahandling._trusted_live_protocol import (
     MAX_GENERATION,
     MAX_OPERATION_TIMEOUT_MS,
+    MAX_PATH_BYTES,
     MAX_REPLY_BYTES,
     ProtocolEnvelope,
     TrustedLiveProtocolValidationError,
@@ -52,6 +53,7 @@ from qplot.datahandling.readonly import (
     quarantine_wal_for_replaced_database,
 )
 from qplot.datahandling.trusted_live import (
+    DEFAULT_TRUSTED_BUSY_TIMEOUT_MS,
     DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS,
     SqliteBindings,
     TrustedLiveBusyTimeoutError,
@@ -75,6 +77,7 @@ from qplot.datahandling.trusted_live import (
     TrustedQuery,
     TrustedQueryResult,
     require_trusted_source,
+    validate_busy_timeout_ms,
 )
 
 _T = TypeVar("_T")
@@ -482,7 +485,7 @@ class TrustedLiveReaderSupervisor:
         database_path: str | os.PathLike[str],
         *,
         expected_database_instance: DatabaseInstance | None = None,
-        busy_timeout_ms: int = 5_000,
+        busy_timeout_ms: int = DEFAULT_TRUSTED_BUSY_TIMEOUT_MS,
         operation_timeout_seconds: float = DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS,
         startup_timeout_seconds: float = _DEFAULT_STARTUP_TIMEOUT_SECONDS,
         reply_timeout_seconds: float = _DEFAULT_REPLY_TIMEOUT_SECONDS,
@@ -510,7 +513,7 @@ class TrustedLiveReaderSupervisor:
             raise ValueError(
                 "database_path must contain valid Unicode text."
             ) from error
-        if len(path_bytes) > 32 * 1024:
+        if len(path_bytes) > MAX_PATH_BYTES:
             raise ValueError("database_path exceeds the bounded helper path limit.")
         if expected_database_instance is not None and not isinstance(
             expected_database_instance, DatabaseInstance
@@ -518,14 +521,7 @@ class TrustedLiveReaderSupervisor:
             raise TypeError(
                 "expected_database_instance must be a DatabaseInstance or None."
             )
-        if (
-            type(busy_timeout_ms) is not int
-            or busy_timeout_ms < 0
-            or busy_timeout_ms > 2_147_483_647
-        ):
-            raise ValueError(
-                "busy_timeout_ms must be an integer from 0 through 2147483647."
-            )
+        validate_busy_timeout_ms(busy_timeout_ms)
         if _test_fault is not None and (
             type(_test_fault) is not str or _test_fault not in _PRIVATE_TEST_FAULTS
         ):
@@ -606,7 +602,7 @@ class TrustedLiveReaderSupervisor:
         database_path: str | os.PathLike[str],
         *,
         expected_database_instance: DatabaseInstance | None = None,
-        busy_timeout_ms: int = 5_000,
+        busy_timeout_ms: int = DEFAULT_TRUSTED_BUSY_TIMEOUT_MS,
         operation_timeout_seconds: float = DEFAULT_TRUSTED_OPERATION_TIMEOUT_SECONDS,
         startup_timeout_seconds: float = _DEFAULT_STARTUP_TIMEOUT_SECONDS,
         reply_timeout_seconds: float = _DEFAULT_REPLY_TIMEOUT_SECONDS,
