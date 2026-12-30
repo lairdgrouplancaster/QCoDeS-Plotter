@@ -81,6 +81,7 @@ class NativePlotDataItem(pg.PlotDataItem):
     sigDisplayChanged = QtCore.pyqtSignal(object)
     display_quantity: Callable[[Any], Quantity] = staticmethod(lambda _: Quantity.SCALAR)
     _datasetMapped: PlotDataset | None
+    _adsLastValue: int
     _qplot_fft_error: str | None = None
     _qplot_precision_error: str | None = None
 
@@ -295,7 +296,20 @@ class NativePlotDataItem(pg.PlotDataItem):
             self.opts["clipToView"] = clipping and self._qplot_clip_ordered
             if reducing and self._qplot_has_gaps:
                 self.opts["downsample"], self.opts["autoDownsample"] = 1, False
-            return super()._getDisplayDataset()
+            dataset = super()._getDisplayDataset()
+            # Auto estimates a group from the current view, which can still
+            # be in the previous domain. Fewer than two groups leave no X
+            # span for autoscale. Retry at full-trace pixel density, keeping
+            # the selected method and the mapped samples.
+            if self.opts["autoDownsample"] and 1 < len(mapped.x) < 2 * self._adsLastValue:
+                view = self.getViewBox()
+                if view is not None:
+                    target = max(2., view.width() * self.opts["autoDownsampleFactor"])
+                    self._adsLastValue = max(1, int((len(mapped.x) - 1) / target))
+                    self.opts["downsample"], self.opts["autoDownsample"] = self._adsLastValue, False
+                    self._datasetDisplay = None
+                    dataset = super()._getDisplayDataset()
+            return dataset
         finally:
             self.opts["clipToView"] = clipping
             self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
