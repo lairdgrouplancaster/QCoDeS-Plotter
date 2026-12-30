@@ -283,9 +283,8 @@ class PlotActionsMixin(_PlotActionsBase):
             return
 
         self._request_plot_source_recovery(dataset_key)
-        raise RuntimeError(
-            "The database or its SQLite sidecars were replaced before the "
-            "plot could use its dataset."
+        raise DatabaseInstanceChangedError(
+            "The database or its SQLite sidecars changed before the plot could use its dataset."
         )
 
 
@@ -524,6 +523,7 @@ class PlotActionsMixin(_PlotActionsBase):
         # MainWindow. A replacement there must not switch the main UI back to
         # that path; discard only those stale runtime objects instead.
         self._invalidate_database_runtime_state(source_key or database_path)
+        self.show_status("Database or SQLite sidecars changed. Affected plots closed.", 5000)
         return False
 
     @QtCore.pyqtSlot(object)
@@ -609,6 +609,14 @@ class PlotActionsMixin(_PlotActionsBase):
             # Physical rows identify the displayed prefix, not the setpoint count.
             plot_preview["_completed_result_count"] = getattr(result, "dataset_length_at_start", None)
         preview.publish_plot_preview(key.guid, plot_preview)
+
+    def _open_subplot(self, widget, key, args, source):
+        try:
+            self.openWin(widget, key, args, sweep_source=source)
+        except DatabaseInstanceChangedError:
+            # The binding check has already requested recovery. Do not let
+            # the refusal escape the Qt signal handler.
+            return
 
     @QtCore.pyqtSlot(object, object, tuple)
     def openWin(
@@ -717,9 +725,7 @@ class PlotActionsMixin(_PlotActionsBase):
                 elif window_type == "plot2d":
                     win.get_mergables.connect(lambda: self.get_1d_wins(win))
                     win.open_subplot.connect(
-                        lambda widget, key, args, source=win: self.openWin(
-                            widget, key, args, sweep_source=source,
-                        )
+                        lambda widget, key, args, source=win: self._open_subplot(widget, key, args, source)
                     )
                     win.close_sweeps_requested.connect(self.close_sweeps_from_plot)
                     remove_dataset = getattr(win, "remove_dataset", None)

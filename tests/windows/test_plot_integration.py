@@ -1804,7 +1804,7 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
         assert len(replacement_loads) == 1
         assert replacement_loads[0][1] == {"force": True, "replacement": True}
         assert any(
-            "Database was replaced and reloaded" in message
+            "Database was replaced. Affected plots closed. Reloaded" in message
             for message, _timeout in status_messages
         )
         assert database_artifact_state(database_path) == replacement_artifacts
@@ -3695,7 +3695,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
         metadata = next(iter(window.RunList.all_run_metadata().values()))
         assert metadata["result_count"] == 4
         assert any(
-            "Database was replaced and reloaded" in message
+            "Database was replaced. Affected plots closed. Reloaded" in message
             for message, _timeout in status_messages
         )
         assert database_artifact_state(database_path) == generated_artifacts

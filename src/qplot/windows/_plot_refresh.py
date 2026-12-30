@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.qcodes_cache import (
     cache_has_no_written_data,
     cache_is_live,
@@ -21,7 +22,12 @@ from qplot.tools.operation_registry import OperationQuantity, OperationValidatio
 from qplot.tools.plot_result import PlotLoadResult
 
 from ._complex_plots import configured_complex_mode, sync_complex_axes
-from ._dataset_handle import DatasetKey, dataset_key_matches_current_source
+from ._dataset_handle import (
+    DatasetKey,
+    dataset_key_matches_current_source,
+    dataset_key_matches_database_instance,
+    source_change_notice,
+)
 from ._plot_host import PlotHost
 from ._plot_publication import (
     DisplaySamples,
@@ -237,17 +243,18 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         dataset_key = self.__dict__.get("_dataset_key")
         database_path = getattr(dataset_key, "database_path", None)
-        if not isinstance(dataset_key, DatasetKey) or self._source_database_matches_key():
+        if not isinstance(dataset_key, DatasetKey) or not database_path:
+            return True
+        observed = database_instance(database_path)
+        if dataset_key_matches_database_instance(dataset_key, observed):
             return True
 
+        reason = source_change_notice(dataset_key.database_instance, observed)
         self.cancel_plot_refresh()
-        self.show_status(
-            "Database or SQLite sidecar was replaced; reloading source data.",
-            5000,
-        )
+        self.show_status(f"{reason}. Closing affected plots.", 5000)
         self.show_plot_state(
-            "Database replaced",
-            "qPlot is reloading the replacement before this plot can refresh.",
+            reason,
+            "qPlot is closing affected plots to avoid mixing data.",
             kind="info",
         )
         replacement_signal = getattr(self, "database_replaced", None)
@@ -874,7 +881,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             )
             if result.loaded_from_sql_heatmap:
                 loaded_points = result.loaded_point_count
-                if (result.heatmap_downsample_info or {}).get("source_aggregated"):
+                if result.aggregated_heatmap_source:
                     point_text = (
                         f"{loaded_points:,} aggregated cells"
                         if loaded_points is not None

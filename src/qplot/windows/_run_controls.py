@@ -255,6 +255,10 @@ class RunControlsMixin(_RunControlsBase):
 
         self.l.addLayout(self.targetLayout)
         self.l.addWidget(self.databaseLoadFrame)
+        self.incompleteViewLabel = qtw.QLabel()
+        self.incompleteViewLabel.setWordWrap(True)
+        self.incompleteViewLabel.hide()
+        self.l.addWidget(self.incompleteViewLabel)
         self.l.addLayout(sublayout)
 
         self.RunList = RunList(config=self.config)
@@ -325,6 +329,9 @@ class RunControlsMixin(_RunControlsBase):
     def apply_database_availability(self, *, reads_enabled: bool, generation_enabled: bool) -> None:
         """Enable commands only when their database or run target is available."""
         has_database = self._committed_refresh_database_instance() is not None
+        warning = self.replacement_warning().strip()
+        self.incompleteViewLabel.setText(warning)
+        self.incompleteViewLabel.setVisible(bool(warning))
         database_ready = reads_enabled and has_database
         run_list = self.RunList
         has_runs = bool(database_ready and run_list.topLevelItemCount())

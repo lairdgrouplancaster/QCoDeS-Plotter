@@ -39,6 +39,10 @@ def test_replacement_snapshot_warning(main, tmp_path, monkeypatch, replacement, 
     before = trusted_database_artifact_state(path)
     assert window.load_file(str(path), force=True, replacement=replacement)
     wait_for(lambda: window.run_selection.guid == guid)
+    window.spinBox.setValue(0)
+    window.show_status("Loading run details...", 0)
+    labels = [label.text() for label in window.centralWidget().findChildren(QLabel) if label.isVisibleTo(window)]
+    assert any("incomplete" in text and "WAL" in text for text in labels) is replacement
     expected = [10, 11, 12, 13] if replacement else [10, 11, 12, 13, 14]
     target = tmp_path / "readings.csv"
     manager = export_task_manager(window)
@@ -67,6 +71,10 @@ def test_replacement_snapshot_warning(main, tmp_path, monkeypatch, replacement, 
         assert task.result.may_be_incomplete is replacement
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+    window.closeAll()
+    window.close_database(status=False)
+    assert not any("incomplete" in label.text() for label in window.centralWidget().findChildren(QLabel)
+                   if label.isVisibleTo(window))
 
 
 def test_refresh_warns_when_a_previously_complete_plot_excludes_wal(main, tmp_path, monkeypatch):

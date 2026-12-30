@@ -1077,7 +1077,7 @@ def test_replacement_status_describes_the_committed_reader(
     _wait_published_metadata(window)
     assert not errors and not uncaught
     assert not window.trusted_live
-    reloaded = next(message for message in statuses if "reloaded:" in message)
+    reloaded = next(message for message in statuses if "Reloaded source.db" in message)
     assert "incomplete" in reloaded and "WAL" in reloaded
     statuses.clear()
     window.refreshMain()

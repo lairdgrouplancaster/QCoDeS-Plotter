@@ -1393,7 +1393,7 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
             self.assertEqual(replacements, [os.path.normcase(str(database_path))])
             self._assert_prior_state_and_single_slider_update(
                 cut,
-                overlay_title="Database replaced",
+                overlay_title="Database was replaced",
                 )
 
     def test_second_axis_change_supersedes_first_without_stale_finalization(self):

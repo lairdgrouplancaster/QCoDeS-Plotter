@@ -11,12 +11,24 @@ from qplot.datahandling.file_identity import (
     database_instance,
     database_sidecar_identities,
     logical_database_path,
+    main_replacement_confirmed,
     sidecar_identities_match,
 )
 from qplot.datahandling.readonly import source_binding_invalidated
 
 _CAPTURE_CURRENT_SIDECARS: frozenset[DatabaseFileIdentity] = frozenset()
 INCOMPLETE_VIEW_WARNING = "Replacement view may be incomplete. Unverified WAL data excluded."
+
+
+def source_change_notice(previous: DatabaseInstance | None, current: DatabaseInstance) -> str:
+    """Explain invalidation without inferring replacement from sidecars or missing evidence."""
+    if previous is not None and previous.logical_path == current.logical_path:
+        if main_replacement_confirmed(previous, current):
+            return "Database was replaced"
+        if (current.identity is not None and current == previous
+                and not sidecar_identities_match(previous.sidecar_identities, current.sidecar_identities)):
+            return "SQLite sidecars changed"
+    return "Database or SQLite sidecars changed or became unavailable"
 
 
 def close_dataset_connection(dataset: object) -> bool:

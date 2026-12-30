@@ -2,11 +2,15 @@
 
 import csv
 import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 
 import numpy as np
 import pytest
 from PyQt6 import QtWidgets
 
+from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.trusted_plot import TrustedPlotDataset
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._heatmap_viewport import AxisRanges
@@ -137,6 +141,7 @@ def test_zoom_from_buffered_overview_retains_every_edge(tmp_path, main, monkeypa
     assert isinstance(plot.ds, TrustedPlotDataset) == live
     assert plot.worker.result.loaded_from_sql_heatmap and not plot.worker.result.aggregated_heatmap_source
     assert plot.dataGrid.size <= 36
+    assert plot.plot_status.message.startswith(f"Loaded {len(z)} points in ")
 
     for left, bottom in [(0, 0), (10, 0), (10, 8), (0, 8)]:
         view(plot, AxisRanges((left - .5, left + 3.5), (bottom - .5, bottom + 3.5)))
@@ -181,6 +186,7 @@ def test_reduced_hover_uses_physical_edge_before_rounding_centres(tmp_path, main
     idle(plot)
     assert plot.heatmap_sample_at(prior, 1.)[0] == 0
     assert plot.heatmap_sample_at(midpoint, 1.)[0] == 1
+    assert plot.plot_status.message.startswith("Loaded 2 aggregated cells in ")
     np.testing.assert_array_equal(plot.dataGrid, [[30., 0.]])
     target = tmp_path / "midpoint.csv"
     assert export_real_plot_csv(monkeypatch, plot, target)
@@ -188,3 +194,45 @@ def test_reduced_hover_uses_physical_edge_before_rounding_centres(tmp_path, main
                                   np.column_stack((plot.axis_data["x"], [30., 0.])))
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+@pytest.mark.parametrize("action", ["run list", "plot", "cut"])
+def test_first_wal_closes_plots_without_claiming_main_replacement(main, tmp_path, monkeypatch, action):
+    window, errors = main
+    path = tmp_path / "idle.db"
+    _, guid = write_scan(path, scan(), "scalar", live=True)
+    window.spinBox.setValue(0)
+    assert window.load_file(str(path))
+    wait_for(lambda: window.run_selection.guid == guid)
+    window.openPlot(guid=guid, show=True)
+    wait_for(lambda: len(window.windows) == 1)
+    plot, = window.windows
+    idle(plot)
+    before = database_instance(path)
+    assert not Path(f"{path}-wal").exists()
+    messages = []
+    show = window.show_status
+
+    def record(message, timeout=5000):
+        messages.append(message)
+        show(message, timeout)
+
+    monkeypatch.setattr(window, "show_status", record)
+    # A second application can create sidecars simply by reading the same file.
+    with closing(sqlite3.connect(path)) as visitor:
+        visitor.execute("SELECT count(*) FROM runs").fetchone()
+        assert Path(f"{path}-wal").exists() and database_instance(path).identity == before.identity
+        if action == "run list":
+            window.refreshDatabaseButton.click()
+        elif action == "plot":
+            plot.refreshWindow(force=True)
+        else:
+            plot.show_hover_pixel_outline(1, 1)
+            plot.openSweep("h")
+        wait_for(lambda: not window.windows and window.run_selection.guid == guid
+                 and not window._database_load_active)
+        assert not errors
+        assert not any("replaced" in message.lower() for message in messages)
+        assert any("SQLite sidecars changed" in message and "plots closed" in message.lower()
+                   and "reloaded" in message.lower() for message in messages)
+        assert not window.replacement_warning()

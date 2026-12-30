@@ -58,7 +58,7 @@ from ._database_refresh_controller import (
     RunStatuses,
 )
 from ._database_refresh_ui import DatabaseRefreshUi, refresh_reader
-from ._dataset_handle import INCOMPLETE_VIEW_WARNING
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING, source_change_notice
 from ._export_sources import database_observations
 from ._fenced_work import run_startup
 from ._reader_retirement import ReaderRetirement
@@ -1609,10 +1609,12 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         if replacement and same_loaded_database:
             self._release_database_runtime_state(abspath)
 
+        reload_notice = None
         if replacement:
-            load_message = (
-                f"Database was replaced; reloading {os.path.basename(abspath)}..."
-            )
+            released = self.database_generation.replacement if generation_recovery else None
+            previous = released.original_instance if released is not None else loaded_instance
+            reload_notice = f"{source_change_notice(previous, current_instance)}. Affected plots closed."
+            load_message = f"{reload_notice} Reloading {os.path.basename(abspath)}..."
         else:
             load_message = f"Loading database {os.path.basename(abspath)}..."
 
@@ -1621,7 +1623,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             load_started_at=load_started_at,
             reload_same_path=force or same_loaded_database,
             load_instance=current_instance,
-            replacement_reload=replacement,
+            reload_notice=reload_notice,
             generation_recovery=generation_recovery,
         )
         if self._shutdown_started or self._shutdown_ready:
@@ -2009,7 +2011,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             return
         self._advance_loaded_database_sidecar_baseline(final_instance)
 
-        if state.reload_same_path and not state.replacement_reload:
+        if state.reload_same_path and state.reload_notice is None:
             self._invalidate_database_runtime_state(publication_snapshot.database_instance or abspath)
         recovered = self.database_generation.committed(abspath, accepted_instance)
 
@@ -2042,9 +2044,9 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self.remember_loaded_database(abspath)
         run_count = self.RunList.topLevelItemCount()
         run_word = "run" if run_count == 1 else "runs"
-        if state.replacement_reload:
+        if state.reload_notice is not None:
             status = (
-                f"Database was replaced and reloaded: "
+                f"{state.reload_notice} Reloaded "
                 f"{os.path.basename(abspath)} ({run_count} {run_word})."
             )
         elif run_count == 0:
