@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any
 
@@ -49,9 +50,11 @@ from ._heatmap_viewport_ui import HeatmapViewportUi
 from ._mixed_plots import MixedPlotMixin
 from ._plot1d_snap import Plot1DSnapMixin
 from ._plot2d_sweeps import Plot2DSweepMixin
+from ._plot_axes import displayed_axis_names
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
 from ._plot_data_viewbox import LinkedViewBox
 from ._plot_marquee import _snapped_span
+from ._plot_publication import RefreshPublication
 from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
 from ._signal_blocking import blocked_signals
@@ -96,7 +99,6 @@ class plot2d(
         super().__init__(*args, **kargs)
         self.sweep_lines: dict[int, Any] = {}
         self.active_sweep_line_id = None
-        self.__dict__["rotate"] = None # FOR SUBPLOT CURSOR
         self.__dict__["_colorbar_manual_levels"] = None
 
         
@@ -105,6 +107,9 @@ class plot2d(
         """Use snap-to-trace readout before the base plot's free cursor."""
         super().mouseMoved(pos)
 
+
+    def _displayed_axes(self) -> dict[str, str]:
+        return displayed_axis_names(self, self._axis_selection)
 
     def _prepare_heatmap_swap(self) -> bool:
         previous = self._axis_selection
@@ -419,6 +424,12 @@ class plot2d(
         
 ###############################################################################
     
+    def _axes_exchanged(self, publication: RefreshPublication | None) -> bool:
+        previous = publication.plot.axis_param if publication is not None else None
+        return (isinstance(previous, dict)
+                and self.axis_param["x"].name == previous["y"].name
+                and self.axis_param["y"].name == previous["x"].name)
+
     def refreshPlot(self, finished: bool = True, worker: Any = None) -> None:
         """
         Updates plot based on data produced by the thread worker. Data is 
@@ -442,9 +453,52 @@ class plot2d(
             and plot_worker.result.heatmap_axis_ranges is None
         )
         publication = self._refresh_publication_for(plot_worker)
+        exchanged = self._axes_exchanged(publication)
+        prior_orientation = self._axis_scale_transposed if exchanged else None
+        sides_changed = False
+        preview_ready = False
+
+        def transpose_sides():
+            nonlocal sides_changed
+            # Change both sets of assignments before moving any graphics item.
+            # Either move can synchronously cancel or supersede this worker.
+            self._transpose_heatmap_axis_assignments()
+            self._transpose_trace_axis_assignments()
+            sides_changed = not sides_changed
+
+        def linked_updates():
+            return (self._apply_heatmap_axis_assignments, self._apply_trace_axis_assignments,
+                    self.refresh_secondary_heatmaps, self.refresh_secondary_lines)
+
+        def finish_heatmap():
+            # A secondary trace can synchronously request an automatic fit.
+            # Wait for matching geometry, but retain rollback and export fences.
+            if exchanged and self._refresh_publication_source_is_current(plot_worker):
+                with self._transposing_axis_scales(exchanged=lambda: sides_changed):
+                    if not self._refresh_publication_source_is_current(plot_worker):
+                        return False
+                    transpose_sides()
+                    for update in linked_updates():
+                        if not self._publication_step(plot_worker, update):
+                            return False
+                if self._publication_step(plot_worker, self.refresh_auto_ranges):
+                    self._publication_step(plot_worker, self._sync_secondary_heatmap_view_ranges)
+            return preview_ready
+
+        def restore_sides():
+            if not sides_changed:
+                return
+            # During a nested cancellation the outer context still owns the
+            # original ranges. Only undo an exchange which already finished.
+            moved = self._axis_scale_transposed != prior_orientation
+            with self._transposing_axis_scales(exchanged=lambda: True) if moved else nullcontext():
+                transpose_sides()
+                for update in linked_updates():
+                    update()
 
         def clear_display():
             self._invalidate_heatmap_geometry()
+            restore_sides()
             bar = self.__dict__.get("bar")
             hide = getattr(bar, "hide", None)
             if callable(hide):
@@ -459,6 +513,7 @@ class plot2d(
                 clear_display()
                 return
             self._install_heatmap_geometry(prior_geometry)
+            restore_sides()
             self._heatmap_color_range_rejected = prior_rejected
             self._heatmap_publication_color_levels = prior_levels
             try:
@@ -473,7 +528,7 @@ class plot2d(
 
         try:
             with self._render_publication(plot_worker, clear_display, self._emit_heatmap_trace_updated,
-                                          restore_renderer=restore_heatmap):
+                                          restore_renderer=restore_heatmap, finish_renderer=finish_heatmap):
                 self._stage_heatmap_resolution(plot_worker.result)
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
@@ -482,7 +537,8 @@ class plot2d(
                     return
                 # Marker orientation must follow the newly published parameter
                 # axes before geometry restoration clamps their coordinates.
-                self.rotate_sweeps()
+                if exchanged:
+                    self.rotate_sweeps()
                 if not self._refresh_publication_source_is_current(
                         plot_worker, clear_display=clear_display):
                     return
@@ -492,10 +548,11 @@ class plot2d(
                         clear_display=clear_display,
                         ):
                     return
-                for refresh in (self.refresh_secondary_heatmaps, self.refresh_secondary_lines):
-                    refresh()
-                    if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
-                        return
+                if not exchanged:
+                    for refresh in (self.refresh_secondary_heatmaps, self.refresh_secondary_lines):
+                        refresh()
+                        if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
+                            return
                 if not self._has_plottable_heatmap_data():
                     self._invalidate_heatmap_geometry()
                     if not self._refresh_publication_source_is_current(
@@ -573,7 +630,8 @@ class plot2d(
 
                 # A trace dropped before this first image can already have put
                 # the shared axes into qPlot-managed Auto with empty image bounds.
-                self.refresh_auto_ranges()
+                if not exchanged:
+                    self.refresh_auto_ranges()
 
                 # Produce color bar on first run
                 if not hasattr(self, "bar"):
@@ -602,7 +660,7 @@ class plot2d(
                         clear_display=clear_display,
                         ):
                     return
-                self._commit_refresh_publication(plot_worker, preview_ready=True, clear_display=clear_display)
+                preview_ready = True
         finally:
             viewport = self.__dict__.get("_heatmap_viewport_controller")
             if viewport is not None:

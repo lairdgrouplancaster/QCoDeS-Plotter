@@ -10,6 +10,7 @@ from PyQt6 import QtWidgets as qtw
 from ._plot1d_traces import TraceStyle
 from ._plot2d_layers import DEFAULT_OVERLAY_OPACITY, HeatmapStyle
 from ._plot_appearance import PlotEntry
+from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import DropAxisPlan, approved_drop_axes, heatmap_colour_source
 from ._plot_title import inherit_plot_title
 from ._refresh_interval import refresh_interval_value
@@ -113,7 +114,7 @@ def _restore_source_controls(replacement: Any, primary: _DatasetAppearance) -> N
         transpose=primary.plan.axis_order == ("y", "x"),
     ))
     order = primary.plan.axis_order
-    axis_options = dict(source.axis_options)
+    axis_options = displayed_axis_names(source)
     for dimension, source_axis in zip(("x", "y"), order, strict=True):
         combo = replacement.axis_dropdown[dimension]
         with blocked_signals(combo):

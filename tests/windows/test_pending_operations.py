@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from PyQt6 import QtCore
 
 from qplot.datahandling.complex_data import COMPLEX_1D_KEY, COMPLEX_ND_KEY
 from qplot.windows._complex_plots import apply_complex_preference
@@ -38,6 +39,88 @@ def volume(main, tmp_path):
     yield window, plot
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
+
+
+@pytest.mark.parametrize("side", ["h", "v"])
+def test_refused_cut_navigation_keeps_accepted_marker_and_csv(volume, tmp_path, monkeypatch, side):
+    window, plot = volume
+    plot.show_hover_pixel_outline(1, 0)
+    plot.openSweep(side)
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[1]))
+    cut = window.windows[1]
+    limit = operation_option(cut, "Limit Maximum")
+    limit.input.click()
+    limit.operation_row.input.setText("125")
+    accepted, finished, errors = apply_operations(cut)
+    assert (finished, errors) == ([True], [])
+    horizontal = side == "h"
+    fixed = "bias" if horizontal else "gate"
+    operation_option(plot, f"d(signal)/d({'gate' if horizontal else 'bias'})").input.click()
+    assert apply_operations(plot)[1:] == ([True], [])
+    if horizontal:
+        entry = cut.position_controls[fixed]
+        entry.setText("3")
+        entry.returnPressed.emit()
+    else:
+        plot.select_slice(1)
+        wait_for(lambda: loaded(plot) and plot.slice_frame.depth == 2.5)
+        plot.move_sweep_with_arrow_key(QtCore.Qt.Key.Key_Right)
+
+    # The parent now measures A/V. The old limit applies only to amperes.
+    assert cut.worker is accepted
+    assert "Apply/Refresh" in cut.plot_status.message
+    requested = 3. if horizontal else 5.
+    assert float(cut.position_controls[fixed].text()) == requested
+    expected = [104., 100., 125.] if horizontal else [100., 125.]
+    np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], expected)
+    assert cut.axis_param["y"].unit == "A"
+    assert f"{fixed}=0.0 V" in cut.source_annotation.text
+    original = tmp_path / "original.csv"
+    assert export_real_plot_csv(monkeypatch, cut, original)
+    headers, *rows = csv_rows(original)
+    assert [float(row[1]) for row in rows] == expected
+    assert all(f"{fixed}=0.0 V" in row[headers.index("cut")] and
+               "field=1.0 V" in row[headers.index("cut")] for row in rows)
+    assert cut.marker.isVisible() == horizontal
+    if horizontal:
+        assert cut.marker.value() == 0.
+
+    assert apply_operations(cut)[1:] == ([True], [])
+    assert cut.marker.isVisible() and cut.marker.value() == requested
+    assert f"{fixed}={requested} V" in cut.source_annotation.text
+    assert cut.axis_param["y"].unit == "A/V"
+    # The measured signal is 100 field + 10 bias + gate**2.
+    derivative = [-2., 0., 5.] if horizontal else [10., 10.]
+    np.testing.assert_allclose(cut.line.getOriginalDataset()[1], derivative, atol=1.e-12)
+    current = tmp_path / "current.csv"
+    assert export_real_plot_csv(monkeypatch, cut, current)
+    headers, *rows = csv_rows(current)
+    np.testing.assert_allclose([float(row[1]) for row in rows], derivative, atol=1.e-12)
+    assert all(f"{fixed}={requested} V" in row[headers.index("cut")] for row in rows)
+
+
+def test_cut_marker_tracks_only_published_navigation(volume, monkeypatch):
+    window, plot = volume
+    plot.show_hover_pixel_outline(1, 0)
+    plot.openSweep("v")
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[1]))
+    cut = window.windows[1]
+    with held_load(cut, monkeypatch, False):
+        plot.move_sweep_with_arrow_key(QtCore.Qt.Key.Key_Right)
+        assert cut.marker.value() == 0.
+        superseded = cut.worker
+        entry = cut.position_controls["gate"]
+        entry.setText("-2")
+        entry.returnPressed.emit()
+        assert superseded.is_cancelled()
+        assert cut.marker.value() == 0.
+        cut.worker.cancel()
+    assert cut.marker.isVisible() and cut.marker.value() == 0.
+    assert "gate=0.0 V" in cut.cut_csv_metadata.label
+    cut.refresh_plot_data()
+    wait_for(lambda: loaded(cut))
+    assert cut.marker.isVisible() and cut.marker.value() == -2.
+    assert "gate=-2.0 V" in cut.cut_csv_metadata.label
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["running", "queued"])

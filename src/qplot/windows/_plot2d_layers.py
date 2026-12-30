@@ -50,6 +50,7 @@ from ._plot_axes import (
     Y_SIDES,
     AxisName,
     axis_pair,
+    displayed_axis_names,
     normalised_sides,
     transposed_sides,
 )
@@ -137,8 +138,8 @@ def _heatmap_layer_compatibility(
     """Return source-axis mapping and any reason the maps cannot share a view."""
 
     try:
-        parent_options = parent.axis_options
-        source_options = source.axis_options
+        parent_options = displayed_axis_names(parent)
+        source_options = displayed_axis_names(source)
     except (AttributeError, RuntimeError):
         return None, "the heatmap axes are unavailable"
 
@@ -855,20 +856,15 @@ class Plot2DLayerMixin(PlotHost):
             if swapped
             else {"x": default_x, "y": default_y}
         )
-        previous = dict(self.axis_options)
-        if previous == target:
+        if self.axis_options == target:
             return True
         for axis, name in target.items():
             dropdown = self.axis_dropdown[axis]
             with blocked_signals(dropdown):
                 dropdown.setCurrentIndex(dropdown.findText(name))
         self._axis_selection = dict(target)
-        if previous == {"x": target["y"], "y": target["x"]}:
-            # Blocked dropdown signals bypass the ordinary axis-change handler.
-            # Its pending rotation keeps existing cut markers on their fixed
-            # parameter when the refreshed heatmap exchanges X and Y.
-            self.__dict__["rotate"] = True
-            self._transpose_heatmap_axis_assignments()
+        # This is a draft. Only the heatmap publication can exchange the
+        # displayed sides and view ranges together with the rendered grid.
         self.refreshWindow(force=True)
         dialog = self.__dict__.get("_heatmap_appearance_dialog")
         if dialog is not None:
@@ -881,6 +877,8 @@ class Plot2DLayerMixin(PlotHost):
         assignments = self.__dict__.get("_heatmap_axis_assignments", {})
         for assignment in assignments.values():
             assignment["x"], assignment["y"] = transposed_sides(assignment["x"], assignment["y"])
+
+    def _apply_heatmap_axis_assignments(self) -> None:
         for layer in self.__dict__.get("heatmaps", {}).values():
             self._apply_heatmap_axis_assignment(layer, auto_range=False)
 

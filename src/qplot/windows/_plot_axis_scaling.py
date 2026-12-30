@@ -1055,7 +1055,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 window.resume_axis_link(axis, destination)
 
     @contextmanager
-    def _transposing_axis_scales(self) -> Iterator[None]:
+    def _transposing_axis_scales(self, *, exchanged: Callable[[], bool] | None = None) -> Iterator[None]:
         """Move the view with the data, detaching links before either axis changes."""
         if self.vbMenu is None:
             yield
@@ -1090,7 +1090,9 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             finally:
                 try:
                     # A refresh can fail after the new orientation has taken effect.
-                    transposed = self._axis_selection == reversed_selection
+                    # Heatmap samples change asynchronously. The selectors can
+                    # already request a different orientation at publication.
+                    transposed = exchanged() if exchanged is not None else self._axis_selection == reversed_selection
                     if transposed:
                         self._axis_scale_transposed = not self._axis_scale_transposed
                         if session is not None:

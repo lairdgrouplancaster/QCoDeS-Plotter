@@ -1,7 +1,6 @@
 """A coordinate-preserving 3D slice viewer built on the normal heatmap UI."""
 
 from collections.abc import Callable
-from contextlib import nullcontext
 from functools import partial
 from typing import Any
 
@@ -14,6 +13,7 @@ from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.datahandling.plot_progress import PlotProgress
 from qplot.diagnostics import log_exception
 from qplot.tools.plot_csv import HeatmapCsv
+from qplot.tools.volume_cuts import CutSelection
 from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 
 from ._commands import command_spec, create_action
@@ -438,8 +438,7 @@ class plot3d(plot2d):
             with blocked_signals(self.axis_dropdown[key]):
                 self.axis_dropdown[key].setCurrentText(previous[key])
             return
-        with self._transposing_axis_scales() if pair == old_pair[::-1] else nullcontext():
-            self._change_slice_plane(old_pair, pair)
+        self._change_slice_plane(old_pair, pair)
 
     def _change_slice_plane(self, old_pair, pair):
         # Either orientation must restore the last edits to this physical plane.
@@ -463,13 +462,11 @@ class plot3d(plot2d):
         if rect is not None:
             # The previous plane's grid is still displayed until navigation completes.
             self._draw_marquee_rect(rect)
-        if pair == old_pair[::-1]:
-            self._transpose_heatmap_axis_assignments()
-            self._transpose_trace_axis_assignments()
-        elif ranges is not None:
-            self.vb.setRange(xRange=ranges[0], yRange=ranges[1], padding=0)
-        else:
-            self.vb.enableAutoRange()
+        if pair != old_pair[::-1]:
+            if ranges is not None:
+                self.vb.setRange(xRange=ranges[0], yRange=ranges[1], padding=0)
+            else:
+                self.vb.enableAutoRange()
         depth = self._selected_coordinates.get(self._depth_name())
         if depth is None and self.volume is not None:
             depths = self.volume.axes[self._depth_name()]
@@ -979,12 +976,16 @@ class plot3d(plot2d):
         items.extend(cut.marker for cut in self.__dict__.get("_cuts", ()) if cut.marker is not None)
         return items
 
+    def displays_cut_plane(self, selection: CutSelection) -> bool:
+        """A depth probe crosses every depth of this pair of axes."""
+        plane = self._planes.accepted
+        return (plane is not None and plane.axes == {"x": selection.x, "y": selection.y}
+                and (selection.kind == "d" or plane.frame.depth == selection.depth_value))
+
     def openSweep(self, side):
         plane = self._planes.accepted
         if plane is None or self._refresh_controller().busy:
             return
-        from qplot.tools.volume_cuts import CutSelection
-
         from ._volume_cut import VolumeCut
         axes = plane.axes
         x, y = axes["x"], axes["y"]

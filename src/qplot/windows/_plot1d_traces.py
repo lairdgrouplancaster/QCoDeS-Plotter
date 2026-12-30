@@ -1069,6 +1069,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         if previous == {"x": target["y"], "y": target["x"]}:
             self._transpose_trace_axis_assignments()
+            self._apply_trace_axis_assignments()
             self._swap_loaded_plot_axes()
         self._update_axis_context_message()
 
@@ -1090,6 +1091,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         styles = self._ensure_trace_styles()
         for style in styles.values():
             self._transpose_trace_axis_style(style)
+
+    def _apply_trace_axis_assignments(self) -> None:
         for trace_key, line in self.__dict__.get("lines", {}).items():
             self._apply_trace_style(trace_key, line)
 

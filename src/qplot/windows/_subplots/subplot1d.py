@@ -4,6 +4,7 @@ from PyQt6 import QtCore
 from PyQt6.QtGui import QColor
 
 from .._native_transforms import NativePlotDataItem
+from .._plot_axes import displayed_axis_names
 from .._plot_data_viewbox import LinkedViewBox
 from .._plot_drop_axes import DroppedAxisMapping
 from .._plot_export import CutCsvMetadata
@@ -155,8 +156,8 @@ class subplot1d(NativePlotDataItem):
         if self._dropped_axis_mapping is not None:
             return self._dropped_axis_mapping.axis_order()
         return _subplot_axis_order(
-            self.parent.axis_options,
-            self.from_win.axis_options,
+            displayed_axis_names(self.parent),
+            displayed_axis_names(self.from_win),
             source_is_cut=hasattr(self.from_win, "sweep_id"),
             shared_parameter=_subplot_shared_parameter(self.parent),
             )

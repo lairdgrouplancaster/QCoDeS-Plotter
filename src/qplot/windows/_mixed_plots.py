@@ -431,14 +431,12 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def set_plot_axes_swapped(self, swapped):
         mixin = Plot1DTraceMixin if self.operation_kind == "plot1d" else Plot2DLayerMixin
-        if not self.can_swap_plot_axes() or self.plot_axes_swapped() == swapped:
+        if self.operation_kind != "plot1d" or not self.can_swap_plot_axes() or self.plot_axes_swapped() == swapped:
             return mixin.set_plot_axes_swapped(self, swapped)
         with self._transposing_axis_scales():
             result = mixin.set_plot_axes_swapped(self, swapped)
-            if self.operation_kind == "plot1d":
-                self._transpose_heatmap_axis_assignments()
-            else:
-                self._transpose_trace_axis_assignments()
+            self._transpose_heatmap_axis_assignments()
+            self._apply_heatmap_axis_assignments()
             self.refresh_secondary_lines()
             self.refresh_secondary_heatmaps()
         return result

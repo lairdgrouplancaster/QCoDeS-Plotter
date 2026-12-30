@@ -50,6 +50,7 @@ from ._dataset_registry import (
 from ._export_names import suggested_export_filename
 from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
+from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import approved_drop_axes, window_display_unit
 from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
@@ -2172,8 +2173,8 @@ class PlotActionsMixin(_PlotActionsBase):
         for item in self.windows:
             try:
                 compatible = _subplot_axis_order(
-                    win.axis_options,
-                    item.axis_options,
+                    displayed_axis_names(win),
+                    displayed_axis_names(item),
                     source_is_cut=(
                         getattr(item, "operation_kind", item.__class__.__name__)
                         == "sweeper"

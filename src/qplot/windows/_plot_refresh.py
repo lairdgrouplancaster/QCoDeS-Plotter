@@ -97,6 +97,10 @@ def plot_refresh_required(source: Any) -> bool:
 
 def overlay_waiting_for_worker(source: Any, *, source_ready: bool) -> bool:
     """A retained source can outlive its worker and still have accepted data."""
+    # A host can change axes while its source is loading a replacement.
+    # Reorient its stable, already published samples until the new ones arrive.
+    if isinstance(source, PlotRefreshMixin) and source.overlay_source_ready and source.displayed_operations is not None:
+        return False
     worker = getattr(source, "worker", None)
     return not source_ready and bool(getattr(worker, "running", False))
 
@@ -377,6 +381,11 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if state is not None:
             self.oper_widget.accept_state(state)
         controller.record_display_outcome(worker, committed=True)
+        if not self._committed_display(publication):
+            return
+        self._display_committed(publication)
+        if not self._committed_display(publication):
+            return
         if "source_annotation" in self.__dict__ and state != previous:
             # The renderer can signal while the previous processing is still
             # authoritative. Publish the new description only after commit.
@@ -418,10 +427,14 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _complete_plot_publication(self, worker: Any) -> None:
         """Renderer-specific dependent views finish before the publication commits."""
 
+    def _display_committed(self, publication: RefreshPublication) -> None:
+        """Synchronise linked controls before publishing previews or overlays."""
+
     @contextmanager
     def _render_publication(
             self, worker: Any, clear_display: Callable[[], None], notify: Callable[[], None],
             *, restore_renderer: Callable[[], None],
+            finish_renderer: Callable[[], bool] | None = None,
             ) -> Iterator[None]:
         """Separate accepted display outcomes from interrupted rendering.
 
@@ -437,7 +450,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
         try:
             yield
             if self._refresh_publication_for(worker) is not None:
-                self._commit_refresh_publication(worker, clear_display=clear_display)
+                preview_ready = finish_renderer() if finish_renderer is not None else False
+                self._commit_refresh_publication(worker, preview_ready=preview_ready, clear_display=clear_display)
             # Overlays can synchronously export a cut or start another refresh.
             # Only announce a fully committed, still current display.
             if (self._publication_owner().committed(publication)

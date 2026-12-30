@@ -25,6 +25,7 @@ from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_export import CutCsvMetadata
 from ._plot_host import PlotHost
 from ._plot_publication import Absent, PlotSnapshot, StagedDisplay
+from ._signal_blocking import blocked_signals
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
 from ._source_consumer import SourceConsumerRegistration
 from ._volume_publication import (
@@ -202,9 +203,10 @@ class VolumeCut(plot1d):
         if self.selection.kind == "mean":
             names = []
         for name in names:
-            self.cut_toolbar.addWidget(qtw.QLabel(f" {name}: "))
+            self.cut_toolbar.addWidget(qtw.QLabel(f" Requested {name}: "))
             entry = qtw.QLineEdit()
-            entry.setToolTip("Enter the fixed coordinate for this cut, then press Return.")
+            entry.setToolTip("Enter the fixed coordinate and press Return. "
+                             "The cut annotation identifies the displayed data.")
             entry.setMaximumWidth(120)
             entry.setText(repr(self.selection.x_value if name == self.selection.x else self.selection.y_value))
             entry.returnPressed.connect(lambda name=name: self._position_entered(name))
@@ -238,6 +240,7 @@ class VolumeCut(plot1d):
                                         pen=pg.mkPen(self.cut_color), label=str(self.cut_id + 1))
             self.marker.sigPositionChangeFinished.connect(self._marker_moved)
         if self.marker is not None:
+            self.marker.hide()
             self.source._add_plot_overlay(self.marker)
             self.marker.sigClicked.connect(lambda *_: self.source.activate_volume_cut(self))
         if s.kind in ("d", "mean"):
@@ -260,7 +263,6 @@ class VolumeCut(plot1d):
         if values.size:
             self.selection = replace(self.selection, **{
                 "x_value" if name == self.selection.x else "y_value": float(values[index])})
-            self._sync_marker()
             self._reload_cut()
 
     def _marker_moved(self):
@@ -279,27 +281,29 @@ class VolumeCut(plot1d):
             if values.size:
                 changes["x_value" if name == s.x else "y_value"] = float(values[index])
         self.selection = replace(s, **changes)
-        self._sync_marker()
         self._reload_cut()
 
     def _sync_marker(self):
-        s = self.selection
-        for name, entry in self.position_controls.items():
-            entry.setText(repr(s.x_value if name == s.x else s.y_value))
+        """Only the published cut can supply a position for the source figure."""
         if self.marker is None:
             return
-        plane = self.source._planes.accepted
-        visible = (plane is not None and plane.axes == {"x": s.x, "y": s.y}
-                   and (s.kind == "d" or plane.frame.depth == s.depth_value))
-        self.marker.setVisible(visible and not self._closed)
-        with QtCore.QSignalBlocker(self.marker):
+        cut = self._cut.accepted
+        if self._closed or self.plot_retry_required or cut is None or not self.source.displays_cut_plane(cut.selection):
+            self.marker.hide()
+            return
+        s = cut.selection
+        with blocked_signals(self.marker):
             if s.kind == "d":
                 self.marker.setPos(s.x_value, s.y_value)
             else:
+                self.marker.setAngle(0 if s.kind == "h" else 90)
                 self.marker.setValue(s.y_value if s.kind == "h" else s.x_value)
+        self.marker.show()
 
     def move_marker(self, key):
-        if self.marker is None or not self.marker.isVisible() or self._closed:
+        # A following cut can still edit its new position while its previous
+        # samples belong to another depth. Pinned cuts there cannot move.
+        if self.marker is None or self._closed or not self.source.displays_cut_plane(self.selection):
             return False
         s = self.selection
         movement = CUT_MOVEMENTS.get(key)
@@ -313,7 +317,6 @@ class VolumeCut(plot1d):
         value = s.x_value if horizontal else s.y_value
         index = min(max(0, self.volume.nearest_index(name, value) + movement.step), len(values) - 1)
         self.selection = replace(s, **{"x_value" if horizontal else "y_value": float(values[index])})
-        self._sync_marker()
         self._reload_cut()
         return True
 
@@ -404,8 +407,6 @@ class VolumeCut(plot1d):
             self.selection = replace(s, x=s.y, y=s.x, x_value=s.y_value, y_value=s.x_value,
                                      kind={"h": "v", "v": "h"}.get(s.kind, s.kind),
                                      bounds=None if s.bounds is None else (*s.bounds[2:], *s.bounds[:2]))
-            if self.marker is not None and s.kind in ("h", "v"):
-                self.marker.setAngle(90 if self.selection.kind == "v" else 0)
         same_plane = axes == {"x": self.selection.x, "y": self.selection.y}
         if same_plane:
             self.slice_operations = plane.operations
@@ -414,11 +415,11 @@ class VolumeCut(plot1d):
                 self.selection = replace(self.selection, depth_value=plane.frame.depth)
         # Keep the latest inputs for a manual retry, without showing a marker
         # for data that the cut has not displayed.
+        self._sync_depth_marker()
+        self._sync_marker()
         controller = self._refresh_controller()
         if not controller.allows_refresh(automatic=automatic):
             return
-        self._sync_depth_marker()
-        self._sync_marker()
         # Coalesce a matching in-flight cut, but only reuse a settled request
         # if its publication succeeded. A failed request must remain retryable.
         worker = controller.worker
@@ -442,16 +443,17 @@ class VolumeCut(plot1d):
         self.coverage_label.setText(
             f" Valid cells per depth: {cut.counts.min()}–{cut.counts.max()}"
             if cut is not None and cut.selection.kind == "mean" and cut.counts.size else "")
-        if self.marker is None:
-            return
-        if not self._cut_is_current():
-            self.marker.hide()
-        elif not self.marker.isVisible():
-            self._sync_marker()
+        self._sync_marker()
 
     def _reload_cut(self, *, automatic=False):
         if not self._plot_setup_complete or self._closed:
             return
+        s = self.selection
+        for name, entry in self.position_controls.items():
+            entry.setText(repr(s.x_value if name == s.x else s.y_value))
+        # A drag already moved the marker. Restore it before admission, since
+        # refusing a changed physical input need not start or settle a worker.
+        self._sync_marker()
         self._load_navigation(automatic=automatic)
 
     def operation_quantity(self, state, mode, result=None):
@@ -507,6 +509,10 @@ class VolumeCut(plot1d):
         if not self._publication_step(worker, self._update_plot_annotation):
             return
         self._sync_depth_marker()
+
+    def _display_committed(self, publication):
+        # A trace_updated observer may export the parent before end_wait.
+        self._sync_marker()
 
     def _requested_description(self):
         s = self.selection
