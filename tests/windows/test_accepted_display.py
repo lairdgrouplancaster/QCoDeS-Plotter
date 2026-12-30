@@ -240,6 +240,7 @@ def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):
         fault.setattr(_plot_refresh, "sync_complex_axes", interrupt)
         apply_operation(plot)
     assert plot.plot_state_overlay.title_label.text() == "Refresh skipped"
+    assert plot.manual_colour_limits == (-50., 700.)
     assert plot.dataGrid is prior_grid
     assert plot.color_mode.currentData() == "locked"
     assert tuple(plot.bar.levels()) == (-50., 700.)
@@ -253,6 +254,7 @@ def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):
     plot.oper_widget.apply_but.click()
     wait_for(lambda: plot.worker is not previous and loaded(plot))
     assert plot.color_mode.currentData() == "volume"
+    assert plot.manual_colour_limits is None
     assert plot.display_param.unit == "A/V"
 
 

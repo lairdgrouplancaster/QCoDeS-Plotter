@@ -186,7 +186,7 @@ def test_show_in_list_clears_hiding_filters_and_preserves_plot_and_sort(heatmap,
     assert table.horizontalHeader().sortIndicatorOrder() == QtCore.Qt.SortOrder.DescendingOrder
     assert heatmap._current_colorbar_colormap_name() == "viridis"
     assert tuple(heatmap.bar.levels()) == levels
-    assert heatmap._colorbar_manual_levels == levels
+    assert heatmap.manual_colour_limits == levels
 
 
 def test_show_in_list_keeps_filters_that_already_include_current_map(qapplication, picker):
@@ -242,7 +242,7 @@ def test_search_and_filters_combine_without_changing_plot(heatmap, picker):
     assert window._current_colorbar_colormap_name() == "viridis"
     assert window.bar.colorMap() is initial_map
     assert tuple(window.bar.levels()) == initial_levels
-    assert window._colorbar_manual_levels is None
+    assert window.manual_colour_limits is None
 
 
 @pytest.mark.parametrize("source, category, expected", [

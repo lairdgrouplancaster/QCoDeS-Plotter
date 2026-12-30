@@ -26,6 +26,7 @@ from qplot.tools.heatmap_geometry import (
 
 from ._appearance_feedback import mixed_values
 from ._colorbar import _colorbar_colormap_for_name
+from ._colour_limits import ColourLimits
 from ._colour_map_picker import ColourMapButton, ColourMapDialog
 from ._display_precision import (
     HEATMAP_DISPLAY_RANGE_MESSAGE,
@@ -61,7 +62,6 @@ from ._plot_drop_axes import (
     heatmap_colour_units,
 )
 from ._plot_export import HeatmapCsvMetadata, capture_heatmap_csv_metadata
-from ._plot_host import PlotHost
 from ._plot_refresh import (
     PlotRefreshMixin,
     overlay_waiting_for_worker,
@@ -360,7 +360,7 @@ class HeatmapLayer:
         display_error = (
             HEATMAP_DISPLAY_RANGE_MESSAGE if not heatmap_display_range_is_finite(geometry, pixel_size)
             else HEATMAP_PRECISION_MESSAGE if colour_loses_distinctions(
-                self.data_grid, getattr(self.parent, "manual_colour_limits", None),
+                self.data_grid, self.parent.manual_colour_limits,
             )
             else None
         )
@@ -562,11 +562,8 @@ class HeatmapLayer:
     def _sync_parent_colorbar(self) -> None:
         sync = getattr(self.parent, "_sync_heatmap_colorbar_items", None)
         if callable(sync):
-            sync(rescale=self._parent_refresh_colorbar_enabled())
+            sync(rescale=self.parent.uses_automatic_colour_limits)
         self.parent.refresh_auto_ranges()
-
-    def _parent_refresh_colorbar_enabled(self) -> bool:
-        return getattr(self.parent, "manual_colour_limits", None) is None
 
     def source_axis_order(self) -> tuple[str, str] | None:
         if self._dropped_axis_mapping is not None:
@@ -590,7 +587,7 @@ class HeatmapStyle:
     visible: bool
 
 
-class Plot2DLayerMixin(PlotHost):
+class Plot2DLayerMixin(ColourLimits):
     """Registry, controls, colour-bar sync, and cleanup for heatmap layers."""
 
     heatmaps: dict[Any, Any]
@@ -610,7 +607,7 @@ class Plot2DLayerMixin(PlotHost):
     def _schedule_visible_colour_fit(self, *_args):
         entry = self.__dict__.get("colorbar_range_entry")
         if (entry is None or not self._colour_fit_options()[0]
-                or self.__dict__.get("_colorbar_manual_levels") is not None):
+                or not self.uses_automatic_colour_limits):
             return
         timer = self.__dict__.get("_visible_colour_fit_timer")
         if timer is None:
@@ -622,7 +619,7 @@ class Plot2DLayerMixin(PlotHost):
 
     def _fit_visible_colour(self):
         if (self._colour_fit_options()[0]
-                and self.__dict__.get("_colorbar_manual_levels") is None and self.__dict__.get("bar") is not None):
+                and self.uses_automatic_colour_limits and self.__dict__.get("bar") is not None):
             self.scaleColorbar()
 
     def _schedule_heatmap_view_validation(self, *_args):
@@ -768,7 +765,7 @@ class Plot2DLayerMixin(PlotHost):
         if changed:
             self.refresh_auto_ranges()
         if (changed and self.__dict__.get("bar") is not None
-                and self.__dict__.get("_colorbar_manual_levels") is None):
+                and self.uses_automatic_colour_limits):
             self.scaleColorbar()
 
     def heatmap_style(self, key: Any) -> HeatmapStyle:
@@ -1254,7 +1251,7 @@ class Plot2DLayerMixin(PlotHost):
                 set_image_item(items)
             self.__dict__["_heatmap_colorbar_item_ids"] = item_ids
 
-        manual_levels = self.__dict__.get("_colorbar_manual_levels")
+        manual_levels = self.manual_colour_limits
         levels = None
         if manual_levels is not None:
             levels = self._normalise_colorbar_levels(manual_levels)

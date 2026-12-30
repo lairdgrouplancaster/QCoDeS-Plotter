@@ -83,7 +83,6 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
     filtering, and the color scale dialog.
     """
 
-    _colorbar_manual_levels: tuple[float, float] | None = None
     _colorbar_last_levels: tuple[float, float] | None = None
 
     colour_projection: tuple[np.ndarray, np.ndarray] | None = None
@@ -93,10 +92,6 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         if self.colour_projection is not None and data is self.colour_projection[0]:
             return self.colour_projection[1]
         return np.asarray(data, dtype=float)
-
-    @property
-    def manual_colour_limits(self) -> tuple[float, float] | None:
-        return self._colorbar_manual_levels
 
     def _accept_colour_precision(self, levels: tuple[float, float]) -> bool:
         """Refuse a proposed range before changing the accepted colour controls."""
@@ -165,7 +160,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         if not self._accept_colour_precision(levels):
             return
-        self._colorbar_manual_levels = None
+        self.release_colour_limits()
         minimum, maximum = levels
         self._set_colorbar_levels(minimum, maximum)
 
@@ -1120,7 +1115,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
             return
 
         self._colorbar_last_levels = levels
-        self._colorbar_manual_levels = levels
+        self.retain_colour_limits(levels)
         self._sync_colorbar_level_fields(*levels)
 
     def _current_colorbar_levels(self):

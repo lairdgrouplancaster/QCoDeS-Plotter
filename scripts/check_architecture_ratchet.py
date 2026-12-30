@@ -71,6 +71,7 @@ STATE_OWNERS = {
     "_paused_axis_links": "qplot.windows._plot_axis_scaling",
     "_plot_item_order": "qplot.windows._mixed_plots",
     "_trace_controls": "qplot.windows._plot1d_traces",
+    "_colorbar_manual_levels": "qplot.windows._colour_limits",
     "_heatmap_renderer_viewboxes": "qplot.windows._plot2d_layers",
     "_plot_refresh_controller": "qplot.windows._plot_refresh",
     "_plot_publication_owner": "qplot.windows._plot_refresh",

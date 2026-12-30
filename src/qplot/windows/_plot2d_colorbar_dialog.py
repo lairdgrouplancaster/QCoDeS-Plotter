@@ -5,14 +5,13 @@ import numpy as np
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
+from ._colour_limits import ColourLimits
 from ._colour_map_picker import ColourMapDialog, CurrentColourMap
-from ._plot_host import PlotHost
 from ._range_controls import RangeControls, RangeState
 
 if TYPE_CHECKING:
-    class _ColorbarScaleDialogBase(PlotHost):
+    class _ColorbarScaleDialogBase(ColourLimits):
         _colorbar_colormap_name: str
-        _colorbar_manual_levels: tuple[float, float] | None
         bar: Any
         colorbar_auto_radio: qtw.QRadioButton
         colorbar_manual_radio: qtw.QRadioButton
@@ -36,7 +35,7 @@ if TYPE_CHECKING:
         def _set_colorbar_levels(self, vmin: float, vmax: float) -> bool: ...
         def scaleColorbar(self, event: Any = None) -> None: ...
 else:
-    class _ColorbarScaleDialogBase(PlotHost):
+    class _ColorbarScaleDialogBase(ColourLimits):
         pass
 
 
@@ -137,7 +136,7 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
                 self._colour_range_state = previous
                 self._sync_colorbar_scale_controls()
                 return
-            self._colorbar_manual_levels = None
+            self.release_colour_limits()
             self._set_colorbar_levels(*state.limits)
             if self.__dict__.get("_heatmap_color_range_rejected", False):
                 self.refreshWindow(force=True)
@@ -149,7 +148,7 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         entry = self.colorbar_range_entry
         self._colour_filter_settings = entry.visible_only.isChecked(), entry.percent.value()
         entry.show_error("")
-        if self.__dict__.get("_colorbar_manual_levels") is None:
+        if self.uses_automatic_colour_limits:
             self.scaleColorbar()
 
     @property
@@ -221,7 +220,7 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         if entry is None or not (vmin < vmax and np.isfinite(float(vmax) - float(vmin))):
             return
         state = replace(self._colour_range_state, limits=(float(vmin), float(vmax)),
-                        automatic=self.__dict__.get("_colorbar_manual_levels") is None)
+                        automatic=self.uses_automatic_colour_limits)
         self._colour_range_state = state
         provider = getattr(self, "_colorbar_display_parameter", None)
         param = provider() if callable(provider) else self.__dict__.get("display_param", self.__dict__.get("param"))
@@ -331,10 +330,8 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         if not self._accept_colour_precision(levels):
             self._sync_colorbar_scale_controls()
             return False
-        self._colorbar_manual_levels = levels
-
-        minimum, maximum = self._colorbar_manual_levels
-        self._set_colorbar_levels(minimum, maximum)
+        self.retain_colour_limits(levels)
+        self._set_colorbar_levels(*levels)
         if self.__dict__.get("_heatmap_color_range_rejected", False):
             self.refreshWindow(force=True)
         return True
@@ -348,6 +345,6 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         entry = self.__dict__.get("colorbar_range_entry")
         if entry is not None:
             entry.restore()
-        self._colorbar_manual_levels = None
+        self.release_colour_limits()
         self._sync_colorbar_scale_mode()
         self.scaleColorbar()

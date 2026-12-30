@@ -485,7 +485,7 @@ def _install_test_colorbar(host):
     bar.setImageItem(items)
     host.bar = bar
     host._heatmap_colorbar_item_ids = tuple(id(item) for item in items)
-    host._colorbar_manual_levels = (0., 10.)
+    assert host.setColorbarManualRange(0., 10.)
     return bar
 
 
@@ -513,9 +513,11 @@ def test_source_refresh_respects_colour_range_mode(tmp_path):
         source.trace_updated.emit()
         assert bar.levels() == (0.0, 10.0)
 
-        host._colorbar_manual_levels = None
+        host.setColorbarAuto()
+        assert host.manual_colour_limits is None
+        source.dataGrid = np.array([[301.0, 302.0], [303.0, 304.0]])
         source.trace_updated.emit()
-        assert bar.levels() == (1.0, 204.0)
+        assert bar.levels() == (1.0, 304.0)
     finally:
         host.close()
         source.spinBox.deleteLater()

@@ -910,6 +910,14 @@ consumer should stop refreshing. The registration then asks the source's
 fence the worker. Heatmaps also cancel a standalone worker when the source has
 no refresh controller.
 
+`windows/_colour_limits.py` owns the accepted manual colour limits and the
+snapshot field used to restore them on volume rollback. Heatmaps, overlays
+and the range editor read the same automatic-mode decision. Retaining or
+releasing limits does not redraw the bar. The caller still controls when to
+fit, render or retry a rejected display. A frozen slice retains the limits
+shown at capture. The volume window separately remembers which automatic
+scope to resume after unlocking.
+
 `src/qplot/windows/_plot2d_colorbar.py` contains the heatmap colour bar mixin. It
 owns colour autoscaling, colour bar interaction handlers, and colour-map selection
 state used by `plot2d.py`.
@@ -2464,7 +2472,7 @@ complexity patterns from growing. `qplot.datahandling`, `qplot.tools` and
 counts of patterns such as `self.__dict__.get`, private access to other
 objects, explicit mixin dispatch, manual signal blocking and hand-built SQLite
 URIs are frozen in `scripts/architecture_baseline.json`, so they can only fall.
-The `STATE_OWNERS` map also reserves specific rendering and run publication
+The `STATE_OWNERS` map also reserves specific colour, rendering and run publication
 fields for one module, including accesses through a shared mixin receiver.
 When a fix seems to need another counted pattern, move the invariant into the
 object that owns it: `blocked_signals` in `windows/_signal_blocking.py` for

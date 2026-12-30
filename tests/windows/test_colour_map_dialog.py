@@ -38,7 +38,7 @@ def test_map_preview_and_exit_preserve_scaling(heatmap, qapplication, manual, ex
         assert heatmap.setColorbarManualRange(-1.2345678901234567, 2.345678901234567)
     entry.locks["centre"].click()
     before_levels = heatmap._current_colorbar_levels()
-    before_manual = heatmap._colorbar_manual_levels
+    before_manual = heatmap.manual_colour_limits
     dialog = ColourMapDialog(heatmap, heatmap)
     dialog.open()
     try:
@@ -62,7 +62,7 @@ def test_map_preview_and_exit_preserve_scaling(heatmap, qapplication, manual, ex
         expected = "plasma" if exit_action == "ok" else "viridis"
         assert not dialog.isVisible()
         assert heatmap._current_colorbar_colormap_name() == expected
-        assert heatmap._colorbar_manual_levels == before_manual
+        assert heatmap.manual_colour_limits == before_manual
         np.testing.assert_array_equal(heatmap._current_colorbar_levels(), before_levels)
         assert entry.state.lock == "centre"
         assert entry.percent.value() == 60

@@ -534,14 +534,12 @@ class plot3d(plot2d):
             if changed_operations or changed_volume:
                 self._range_key = None
                 self._range_complete = False
-            if old_unit is not None and old_unit != result.display_param.unit:
-                self._colorbar_manual_levels = None
-                if self._color_mode == "locked":
-                    # Keep controls and the previous range scan untouched until
-                    # the new units actually belong to the committed plane.
-                    self._color_mode = self._last_auto_mode = "volume"
+            if self._color_mode == "locked" and old_unit is not None and old_unit != result.display_param.unit:
+                # Keep controls and the previous range scan untouched until
+                # the new units actually belong to the committed plane.
+                self._color_mode = self._last_auto_mode = "volume"
             if self._color_mode != "locked":
-                self._colorbar_manual_levels = None
+                self.release_colour_limits()
 
     def _complete_plot_publication(self, worker):
         result = worker.result
@@ -830,10 +828,10 @@ class plot3d(plot2d):
             self._set_range_status("")
         if mode == "locked":
             if "bar" in self.__dict__:
-                self._colorbar_manual_levels = tuple(self.bar.levels())
+                self.retain_colour_limits(tuple(self.bar.levels()))
         else:
             self._last_auto_mode = mode
-            self._colorbar_manual_levels = None
+            self.release_colour_limits()
             self._sync_color_mode_controls()
             self.scaleColorbar()
         self._start_volume_range()
@@ -877,7 +875,7 @@ class plot3d(plot2d):
         self._start_volume_range()
 
     def setColorbarAuto(self):
-        self._colorbar_manual_levels = None
+        self.release_colour_limits()
         self._color_mode = self._last_auto_mode
         with QtCore.QSignalBlocker(self.color_mode):
             self.color_mode.setCurrentIndex(0 if self._color_mode == "volume" else 1)
@@ -886,14 +884,15 @@ class plot3d(plot2d):
     def setColorbarManualRange(self, vmin, vmax):
         success = super().setColorbarManualRange(vmin, vmax)
         if success:
-            self._set_locked_mode()
+            self.lock_displayed_colour_limits()
         return success
 
     def _colorbar_interactive_levels_finished(self, bar):
         super()._colorbar_interactive_levels_finished(bar)
-        self._set_locked_mode()
+        self.lock_displayed_colour_limits()
 
-    def _set_locked_mode(self):
+    def lock_displayed_colour_limits(self) -> None:
+        """Keep the current bar limits across slice changes."""
         self._color_mode = "locked"
         with QtCore.QSignalBlocker(self.color_mode):
             self.color_mode.setCurrentIndex(2)
