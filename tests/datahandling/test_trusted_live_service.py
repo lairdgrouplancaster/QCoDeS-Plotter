@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from queue import SimpleQueue
 from types import SimpleNamespace
 
 import pytest
@@ -418,6 +419,25 @@ def test_plot_descriptor_handoff_only_defers_background_previews(
 ):
     from qplot.datahandling import trusted_plot
 
+    preview = None
+    handoff_waits = SimpleQueue()
+
+    class BrokerCondition(threading.Condition):
+        def wait(self, timeout=None):
+            # The broker clock is frozen but Condition.wait uses real time.
+            # Hold the handoff until the caller submits work, even if it is
+            # descheduled. After an abandoned launch let the real timer fire.
+            if preview is not None and not preview.done:
+                handoff_waits.put(timeout)
+                if follow_up != "abandoned" or harness.supervisor.job("refresh") is None:
+                    timeout = 5.0  # Stuck-test guard only.
+            return super().wait(timeout)
+
+    monkeypatch.setattr(service_module, "threading", SimpleNamespace(
+        Condition=BrokerCondition, RLock=threading.RLock, Event=threading.Event,
+        Thread=threading.Thread, current_thread=threading.current_thread,
+    ))
+
     class PreviewAdapter(_FakeMetadataAdapter):
         def derived_source_observation(self, run_id, **kwargs):
             self._touch("preview")
@@ -451,16 +471,17 @@ def test_plot_descriptor_handoff_only_defers_background_previews(
     dataset = request.wait(2)
     expected = ["descriptor"]
     if follow_up != "short-deadline":
-        # Give the dispatcher a chance to claim the queued preview before
-        # the caller is ready. An unrelated refresh can still run immediately.
-        with pytest.raises(TimeoutError):
-            preview.wait(0.02)
-        service.submit_refresh().wait(1)
+        # Observe the documented 150 ms window, not the runner's speed.
+        assert handoff_waits.get(timeout=2) == pytest.approx(0.15)
+        assert not preview.done
+        service.submit_refresh().wait(2)
         expected.append("refresh")
         if follow_up == "capture":
             assert service.submit_plot_prefix(dataset).wait(2) == "complete"
             expected.append("capture")
-    assert preview.wait(0.1 if follow_up == "short-deadline" else 2) == 1
+    assert preview.wait(2) == 1
+    if follow_up == "short-deadline":
+        assert handoff_waits.empty()
     assert harness.supervisor.labels_submitted() == [*expected, "preview"]
 
 
