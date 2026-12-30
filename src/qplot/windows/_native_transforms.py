@@ -6,6 +6,7 @@ from PyQt6 import QtCore
 from pyqtgraph.graphicsItems.PlotDataItem import PlotDataset
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
+from qplot.tools.display_precision import coarse_display_scale
 from qplot.tools.native_transform_math import _fft_sample_ratio as _fft_sample_ratio
 
 # Keep the existing helper import surface while arithmetic lives separately.
@@ -26,7 +27,6 @@ from qplot.tools.plot_csv import TransformedTrace
 
 from ._display_precision import (
     DISPLAY_PRECISION_MESSAGE,
-    coarse_display_scale,
     float_display_loses_distinctions,
 )
 

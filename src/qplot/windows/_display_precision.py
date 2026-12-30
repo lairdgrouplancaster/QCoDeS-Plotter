@@ -1,10 +1,9 @@
 """Reject renderer conversions that merge distinct recorded values."""
 
-import math
-
 import numpy as np
 import numpy.typing as npt
 
+from qplot.tools.display_precision import coarse_display_scale
 from qplot.tools.finite_means import COUNTER_FLOAT_LIMIT
 from qplot.tools.heatmap_geometry import HeatmapGeometry
 
@@ -70,15 +69,6 @@ def _has_collision(original: np.ndarray, rendered: np.ndarray, selected: np.ndar
         return False
     source = original[selected]
     return bool(np.any(source[order[ties]] != source[order[ties + 1]]))
-
-
-def coarse_display_scale(low: float, high: float) -> bool:
-    """One rounded step must be smaller than a 16-bit display interval.
-
-    This leaves a margin over typical pixel and colour counts. It governs
-    display only, independently of the units, sample count or data storage.
-    """
-    return high - low <= (1 << 16) * math.ulp(max(abs(low), abs(high)))
 
 
 def colour_loses_distinctions(

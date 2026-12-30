@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import numpy as np
 import pytest
 
@@ -20,6 +22,7 @@ from qplot.tools.preview_raster import (
     nearest_coordinate_bins,
     non_uniform_axis,
     planned_axis_frame,
+    preview_values,
     sweep_direction,
     viridis_rgb,
     viridis_rgb_grid,
@@ -98,6 +101,35 @@ def test_non_finite_cells_take_the_missing_colour_and_leave_the_scale_alone():
     assert tuple(rgb[0, 0]) == viridis_rgb(0.0, 0.0, 1.0)
     assert tuple(rgb[1, 1]) == viridis_rgb(1.0, 0.0, 1.0)
     assert tuple(viridis_rgb_grid(np.full((2, 2), np.nan))[0, 0]) == MISSING_CELL_RGB
+
+
+def test_plot_thumbnail_reuses_projected_means_on_a_background():
+    # Reduced cells mix exact thirds, whole counts and missing readings.
+    counts = np.arange(90).reshape(9, 10)
+    cells = np.array([200. + i // 3 if i % 3 == 0 else Decimal(200) + Decimal(i) / 3
+                      for i in range(90)]).reshape(counts.shape)
+    cells[2, 4] = np.nan
+    projected = cells.astype(float)
+    sample = np.s_[::2, 2::2]
+    shown = preview_values(cells[sample], projected=projected[sample])
+    assert np.shares_memory(shown, projected)
+    reference = counts.astype(float)
+    reference[2, 4] = np.nan
+    np.testing.assert_array_equal(viridis_rgb_grid(shown), viridis_rgb_grid(reference[sample]))
+
+
+@pytest.mark.parametrize("background, divisor", [(2**42, 3000), (2**60, 1)])
+def test_plot_thumbnail_protects_close_steps_in_the_selected_region(background, divisor):
+    low = Decimal(background)
+    high = low + Decimal(1) / divisor
+    cells = np.array([[0., low, np.nan, high, 2 * background]], dtype=object)
+    projected = cells.astype(float)
+    assert projected[0, 1] == projected[0, 3]
+    for sample in (np.s_[:, 1:-1], np.s_[:, 1::2]):
+        shown = preview_values(cells[sample], projected=projected[sample])
+        assert shown[0, 0] < shown[0, -1]
+        np.testing.assert_array_equal(np.isnan(shown), np.isnan(projected[sample]))
+    assert cells[0, 1] == low and cells[0, 3] == high
 
 
 def test_table_is_matplotlib_viridis_with_the_documented_end_points():

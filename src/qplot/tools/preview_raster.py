@@ -28,6 +28,7 @@ import numpy as np
 
 from qplot.datahandling.complex_data import Quantity, resultant_degrees
 from qplot.datahandling.numeric_samples import numeric_isfinite
+from qplot.tools.display_precision import coarse_display_scale
 from qplot.tools.finite_means import COUNTER_FLOAT_LIMIT
 from qplot.tools.heatmap_geometry import AxisGeometry, HeatmapPrecisionError
 from qplot.tools.sample_statistics import packed_float_mean, sample_fraction
@@ -370,14 +371,14 @@ def preview_values(values, *, projected: np.ndarray | None = None) -> np.ndarray
             return (values - values.min()).astype(float)
     if values.dtype.kind == "O":
         if projected is not None and not np.isinf(projected).any():
-            # Reuse the worker's painting buffer only when neither branch
-            # below could need relative units. A thumbnail may be sampled,
-            # so measure this particular selection, not the whole plot.
+            # Judge the sampled region on its own scale. Rounded fractions
+            # can use the painting buffer on a broad display scale. A lost
+            # whole count still needs the exact path.
             finite_values = projected[np.isfinite(projected)]
             if finite_values.size:
                 lo, hi = float(finite_values.min()), float(finite_values.max())
                 scale = max(abs(lo), abs(hi))
-                if scale < COUNTER_FLOAT_LIMIT and hi - lo > scale / 2:
+                if scale < COUNTER_FLOAT_LIMIT and not coarse_display_scale(lo, hi):
                     return projected
         finite = numeric_isfinite(values)
         samples = values[finite].tolist()

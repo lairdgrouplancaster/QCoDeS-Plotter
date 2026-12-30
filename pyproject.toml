@@ -206,6 +206,7 @@ files = [
     "src/qplot/datahandling/trusted_snapshot.py",
     "src/qplot/diagnostics.py",
     "src/qplot/tools/__init__.py",
+    "src/qplot/tools/display_precision.py",
     "src/qplot/tools/general.py",
     "src/qplot/tools/heatmap_geometry.py",
     "src/qplot/tools/heatmap_gridding.py",

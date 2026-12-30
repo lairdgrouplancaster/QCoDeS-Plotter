@@ -5,12 +5,14 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore
 
+from qplot.tools.display_precision import coarse_display_scale
+
 from ._colorbar import (
     _colorbar_colormap_for_name,
     _colorbar_colormaps,
     _config_value,
 )
-from ._display_precision import coarse_display_scale, colour_loses_distinctions
+from ._display_precision import colour_loses_distinctions
 from ._plot2d_colorbar_dialog import ColorbarScaleDialogMixin
 from ._plot_axis_scaling import (
     _axis_scale_power_text,
