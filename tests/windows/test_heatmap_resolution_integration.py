@@ -11,7 +11,13 @@ from qplot.tools.heatmap_resolution import (
     resolution_details,
     resolution_summary,
 )
-from tests.support.windows.sql_heatmap import idle, sql_heatmap, subset, view
+from tests.support.windows.sql_heatmap import (
+    idle,
+    reject_next_source_observation,
+    sql_heatmap,
+    subset,
+    view,
+)
 
 
 def test_single_bin_preserves_both_extents_across_automatic_reload(tmp_path, monkeypatch):
@@ -182,7 +188,7 @@ def test_source_rejection_during_completion_clears_warning(tmp_path, monkeypatch
 
         def reject(worker):
             original(worker)
-            monkeypatch.setattr(plot, "_source_database_matches_key", lambda: False)
+            reject_next_source_observation(monkeypatch)
 
         monkeypatch.setattr(plot, "_complete_plot_publication", reject)
         assert plot.load_data(force_sql_heatmap=True)

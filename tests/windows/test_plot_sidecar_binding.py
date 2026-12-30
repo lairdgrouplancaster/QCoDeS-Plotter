@@ -615,7 +615,6 @@ def test_old_invalid_heatmap_callback_cannot_overwrite_reentrant_newer_state(
     plot.renderer_state = "older geometry"
     plot.statuses = []
     plot.states = []
-    plot._source_database_matches_key = lambda: True
     plot._update_large_heatmap_state = lambda _worker: None
     plot.refresh_secondary_heatmaps = lambda: None
     plot._has_plottable_heatmap_data = lambda: True

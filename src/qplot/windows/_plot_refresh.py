@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
-from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.qcodes_cache import (
     cache_has_no_written_data,
     cache_is_live,
@@ -22,12 +21,7 @@ from qplot.tools.operation_registry import OperationQuantity, OperationValidatio
 from qplot.tools.plot_result import PlotLoadResult
 
 from ._complex_plots import configured_complex_mode, sync_complex_axes
-from ._dataset_handle import (
-    DatasetKey,
-    dataset_key_matches_current_source,
-    dataset_key_matches_database_instance,
-    source_change_notice,
-)
+from ._dataset_handle import DatasetKey, dataset_key_change_notice
 from ._plot_host import PlotHost
 from ._plot_publication import (
     DisplaySamples,
@@ -231,29 +225,26 @@ class PlotRefreshMixin(_PlotRefreshBase):
         """Require a retained plot owner before checking the selected source."""
         return self._can_process_refresh() and self._source_database_is_current()
 
-    def _source_database_matches_key(self) -> bool:
-        """Return whether the retained key still exactly names its source."""
+    def _source_database_change(self) -> tuple[str, str] | None:
+        """Retain the affected path and reason even if a callback restores the source."""
         dataset_key = self.__dict__.get("_dataset_key")
-        if not isinstance(dataset_key, DatasetKey):
-            return True
-        database_path = getattr(dataset_key, "database_path", None)
-        if not database_path:
-            return True
-        return dataset_key_matches_current_source(dataset_key)
+        if not isinstance(dataset_key, DatasetKey) or not dataset_key.database_path:
+            return None
+        reason = dataset_key_change_notice(dataset_key)
+        return None if reason is None else (dataset_key.database_path, reason)
 
 
     def _source_database_is_current(self) -> bool:
         """Stop before a replaced main, WAL, or SHM can back this plot."""
 
-        dataset_key = self.__dict__.get("_dataset_key")
-        database_path = getattr(dataset_key, "database_path", None)
-        if not isinstance(dataset_key, DatasetKey) or not database_path:
+        change = self._source_database_change()
+        if change is None:
             return True
-        observed = database_instance(database_path)
-        if dataset_key_matches_database_instance(dataset_key, observed):
-            return True
+        self._retire_changed_source(*change)
+        return False
 
-        reason = source_change_notice(dataset_key.database_instance, observed)
+
+    def _retire_changed_source(self, database_path: str, reason: str) -> None:
         self.cancel_plot_refresh()
         self.show_status(f"{reason}. Closing affected plots.", 5000)
         self.show_plot_state(
@@ -265,7 +256,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
         emit = getattr(replacement_signal, "emit", None)
         if callable(emit):
             emit(str(database_path))
-        return False
 
 
     def _begin_refresh_publication(self, worker: Any) -> RefreshPublication:
@@ -316,7 +306,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             try:
                 owner.restore_display(self._restore_display_labels)
             except Exception as error:
-                if self._source_database_matches_key():
+                if self._source_database_change() is None:
                     raise
                 # The replacement guard must still retire the invalid source.
                 # Capture remains disabled until the next accepted publication.
@@ -340,13 +330,14 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 self.show_plot_state("Plot load cancelled")
             return False
 
-        if self._source_database_matches_key():
+        change = self._source_database_change()
+        if change is None:
             return True
         self._rollback_refresh_publication(worker, replaced=True)
         if worker is controller.worker and callable(clear_display):
             clear_display()
         if worker is controller.worker:
-            self._source_database_is_current()
+            self._retire_changed_source(*change)
         return False
 
 
@@ -399,7 +390,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             and callable(publish_preview)
             and not getattr(worker, "operations", None)
             and getattr(worker, "heatmap_axis_ranges", None) is None
-            and self._source_database_matches_key()
+            and self._source_database_change() is None
         ):
             try:
                 publish_preview(self, result)
@@ -895,16 +886,17 @@ class PlotRefreshMixin(_PlotRefreshBase):
             )
             if result.loaded_from_sql_heatmap:
                 loaded_points = result.loaded_point_count
-                if result.aggregated_heatmap_source:
+                reduction = result.heatmap_downsample_info or {}
+                # A grouped read can return one reading per cell. A buffered
+                # read can load all readings before reducing the display.
+                if result.aggregated_heatmap_source and reduction.get("source_aggregated"):
                     point_text = (
                         f"{loaded_points:,} aggregated cells"
                         if loaded_points is not None
                         else "aggregated cells"
                         )
                 else:
-                    sampled = result.sampled_heatmap_source or bool(
-                        (result.heatmap_downsample_info or {}).get("source_sampled")
-                    )
+                    sampled = result.sampled_heatmap_source or bool(reduction.get("source_sampled"))
                     point_kind = "sampled points" if sampled else "points"
                     point_text = (
                         f"{loaded_points:,} {point_kind}"

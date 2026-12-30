@@ -262,7 +262,7 @@
   },
   "src/qplot/windows/_plot_refresh.py": {
     "foreign-private-access": 1,
-    "self-dict-get": 14,
+    "self-dict-get": 13,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_plot_refresh_ui.py": {
@@ -618,13 +618,13 @@
   },
   "tests/windows/test_heatmap_resolution_integration.py": {
     "test-private-default-lookup": 1,
-    "test-private-monkeypatch": 4
+    "test-private-monkeypatch": 3
   },
   "tests/windows/test_heatmap_viewport.py": {
     "test-private-write": 2
   },
   "tests/windows/test_heatmap_viewport_integration.py": {
-    "test-private-monkeypatch": 5
+    "test-private-monkeypatch": 4
   },
   "tests/windows/test_hover_axis_hit_testing.py": {
     "test-private-monkeypatch": 3
@@ -721,7 +721,7 @@
   },
   "tests/windows/test_plot_sidecar_binding.py": {
     "test-private-monkeypatch": 5,
-    "test-private-write": 39
+    "test-private-write": 38
   },
   "tests/windows/test_plot_title.py": {
     "test-private-write": 4

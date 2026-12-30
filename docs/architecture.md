@@ -125,8 +125,9 @@ The run controls display the committed view's `replacement_warning()`
 above the run list independently of transient status messages. The load
 session carries the source change notice from admission to publication.
 `_dataset_handle.source_change_notice` uses the existing main-file and
-sidecar comparisons to explain plot closure. Only a confirmed change of
-main file warrants reporting replacement.
+sidecar comparisons to explain plot closure. A retained plot carries the
+failed observation's path and reason through display rollback. Only a
+confirmed change of main file warrants reporting replacement.
 
 Protocol version 3 returns the current journal mode from the pinned handle
 on successful database reads. The supervisor clears that observation on retirement.
@@ -500,9 +501,11 @@ draws its marker from the accepted cut on the displayed plane and hides it
 when that plane does not contain the cut. Worker generation alone cannot
 indicate acceptance because a physical limit can prevent submission.
 
-Load status uses the reader's aggregation flag to distinguish input points
-from pre-aggregated cells. Resolution and coverage describe the grid after
-processing, which can also aggregate raw points.
+Load status reports aggregated cells only when the reader grouped the
+input and the reduction report confirms that readings were combined.
+One reading per cell still counts as individual points. Resolution and
+coverage describe the grid after processing, which can also aggregate
+buffered raw points.
 
 The plot's refresh monitor stops even for a running measurement. A queued
 heatmap zoom cannot restart it. Automatic volume publications update a failed

@@ -136,11 +136,15 @@ def dataset_key_matches_current_source(
         ) -> bool:
     """Inspect only filesystem identity metadata for a dataset source."""
 
-    return dataset_key_matches_database_instance(
-        dataset_key,
-        database_instance(dataset_key.database_path),
-        allow_new_sidecars=allow_new_sidecars,
-    )
+    return dataset_key_change_notice(dataset_key, allow_new_sidecars=allow_new_sidecars) is None
+
+
+def dataset_key_change_notice(dataset_key: DatasetKey, *, allow_new_sidecars: bool = False) -> str | None:
+    """Use the same observation for the binding decision and its explanation."""
+    observed = database_instance(dataset_key.database_path)
+    if dataset_key_matches_database_instance(dataset_key, observed, allow_new_sidecars=allow_new_sidecars):
+        return None
+    return source_change_notice(dataset_key.database_instance, observed)
 
 
 def bind_dataset_key_to_current_source(

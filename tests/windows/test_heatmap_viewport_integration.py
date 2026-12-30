@@ -7,6 +7,7 @@ from tests.support.windows.plot_integration import build_synthetic_database, wai
 from tests.support.windows.sql_heatmap import (
     assert_source_values,
     idle,
+    reject_next_source_observation,
     sql_heatmap,
     subset,
     view,
@@ -154,7 +155,7 @@ def test_retired_viewport_callback_cannot_start_another_read(tmp_path, monkeypat
             plot.database_replaced.connect(replacements.append)
             # Inject rejection at the identity boundary, exercising the real
             # cancellation path without modifying the protected source file.
-            monkeypatch.setattr(plot, "_source_database_matches_key", lambda: False)
+            reject_next_source_observation(monkeypatch)
             current = plot._source_database_is_current()
             assert not current
             assert replacements == [plot._dataset_key.database_path]
