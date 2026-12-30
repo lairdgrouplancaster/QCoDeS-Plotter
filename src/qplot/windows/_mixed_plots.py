@@ -208,7 +208,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         return replace(
             super().capture_appearance(), order=self.plot_item_order,
             heatmaps=tuple((key, self.heatmap_style(key)) for key in self.heatmap_keys),
-            colour=self._current_colorbar_colormap_name(),
+            colour=self.current_colour_map_name(),
             colour_scale=self._capture_colour_range_settings() if "colorbar_range_entry" in self.__dict__ else None,
         )
 

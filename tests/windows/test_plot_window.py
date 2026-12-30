@@ -3524,7 +3524,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
                 )
             self.assertEqual(
                 picker.table.rowCount(),
-                len(host._available_colorbar_colormaps()),
+                len(host.available_colour_maps()),
                 )
             type_item = picker.table.item(
                 picker.row_for_name("viridis"),
@@ -3555,7 +3555,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
             self.assertTrue(picker.table.isRowHidden(picker.row_for_name("PAL-relaxed")))
             self.assertTrue(picker.table.isRowHidden(picker.row_for_name("CET-L1")))
             self.assertFalse(picker.table.isRowHidden(picker.row_for_name("CET-C1")))
-            self.assertEqual(host._current_colorbar_colormap_name(), "Purples")
+            self.assertEqual(host.current_colour_map_name(), "Purples")
             self.assertEqual(host.colorbar_current_map.name.text(), "Purples")
             self.assertEqual(host.config.updates, [])
 

@@ -11,7 +11,6 @@ from ._range_controls import RangeControls, RangeState
 
 if TYPE_CHECKING:
     class _ColorbarScaleDialogBase(ColourLimits):
-        _colorbar_colormap_name: str
         bar: Any
         colorbar_auto_radio: qtw.QRadioButton
         colorbar_manual_radio: qtw.QRadioButton
@@ -24,9 +23,8 @@ if TYPE_CHECKING:
         _colour_range_state: RangeState
         colorbar_quantity: qtw.QLabel
 
-        def _available_colorbar_colormaps(self) -> tuple[str, ...]: ...
+        def _accept_colour_map(self, name: str) -> bool: ...
         def _colorbar_colormap(self, name: str | None = None) -> Any: ...
-        def _current_colorbar_colormap_name(self) -> str: ...
         def _current_colorbar_levels(self) -> tuple[float, float] | None: ...
         def _data_colorbar_levels(self) -> tuple[float, float] | None: ...
         def _finite_data_colorbar_range(self) -> tuple[float, float] | None: ...
@@ -151,10 +149,6 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         if self.uses_automatic_colour_limits:
             self.scaleColorbar()
 
-    @property
-    def colour_map_name(self) -> str | None:
-        return self._colorbar_colormap_name if "_colorbar_colormap_name" in self.__dict__ else None
-
     def shared_colour_range(self) -> tuple[RangeState, bool, int] | None:
         if "colorbar_range_entry" not in self.__dict__:
             return None
@@ -193,7 +187,7 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
     def _sync_current_colorbar_map(self):
         current = self.__dict__.get("colorbar_current_map")
         if current is not None:
-            name = self._current_colorbar_colormap_name()
+            name = self.current_colour_map_name()
             current.set_colormap(name)
             dialog = self.colorbar_map_dialog
             if dialog is not None:
@@ -280,18 +274,17 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         if self.colorbar_map_dialog is not None:
             self.colorbar_map_dialog.reject()
 
-    def setColorbarColorMap(self, name):
+    def setColorbarColorMap(self, name: str) -> bool:
         """
         Apply the colour map to this plot without saving a default.
 
         """
-        if name not in self._available_colorbar_colormaps():
+        if not self._accept_colour_map(name):
             show_status = getattr(self, "show_status", None)
             if show_status is not None:
                 show_status("Unknown colour map.", 5000)
             return False
 
-        self._colorbar_colormap_name = name
         bar = self.__dict__.get("bar")
         if bar is not None:
             bar.setColorMap(self._colorbar_colormap(name))

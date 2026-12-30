@@ -1098,7 +1098,7 @@ def test_removing_source_promotes_bottom_remaining_dataset(
         layer = replacement if bottom_kind == "heatmap" else replacement.heatmaps[heatmap_key]
         assert replacement._heatmap_axis_sides(layer) == expected_sides
         assert replacement._heatmap_opacity(layer) == 0.43
-        assert replacement._current_colorbar_colormap_name() == "magma"
+        assert replacement.current_colour_map_name() == "magma"
         assert replacement.manual_colour_limits == (9., 30.)
     if bottom_kind == "heatmap":
         csv_path = tmp_path / "promoted.csv"

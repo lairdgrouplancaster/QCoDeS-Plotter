@@ -462,16 +462,16 @@ def test_cancel_prevents_deferred_addition_from_publishing(mixed_plot, monkeypat
 
 def test_default_colour_preference_keeps_existing_plot_map(mixed_plot):
     main, target, runs = mixed_plot
-    original = target._current_colorbar_colormap_name()
+    original = target.current_colour_map_name()
     preferences = PreferencesDialog(target.config)
     preferences.preferencesApplied.connect(main.apply_current_settings)
     preferences.defaultColourMapButton.setValue("plasma")
     assert preferences.defaultColourMapButton.text() == "Plasma"
     assert preferences.apply_preferences()
-    assert target._current_colorbar_colormap_name() == original
+    assert target.current_colour_map_name() == original
     main.openPlot(runs["other_heatmap"].guid)
     _wait_for(lambda: main.windows[-1] is not target and not main.windows[-1].worker.running)
-    assert main.windows[-1]._current_colorbar_colormap_name() == "plasma"
+    assert main.windows[-1].current_colour_map_name() == "plasma"
     preferences.close()
 
 

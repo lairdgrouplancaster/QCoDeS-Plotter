@@ -25,7 +25,7 @@ from qplot.tools.heatmap_geometry import (
 )
 
 from ._appearance_feedback import mixed_values
-from ._colorbar import _colorbar_colormap_for_name
+from ._colorbar import FALLBACK_COLOUR_MAP, _colorbar_colormap_for_name
 from ._colour_limits import ColourLimits
 from ._colour_map_picker import ColourMapButton, ColourMapDialog
 from ._display_precision import (
@@ -1763,8 +1763,7 @@ class _HeatmapAppearanceControls(qtw.QWidget):
     def refresh_color_scale(self, *, refresh_rows: bool = True) -> None:
         """Refresh the shared color-map name and both kinds of preview."""
 
-        name_getter = getattr(self.owner, "_current_colorbar_colormap_name", None)
-        name = str(name_getter()) if callable(name_getter) else "viridis"
+        name = self.owner.current_colour_map_name()
         self.color_scale_button.set_colormap(name)
         if refresh_rows:
             self.refresh_rows()
@@ -1950,11 +1949,10 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         else:
             normalised = np.zeros(sampled.shape)
 
-        name_getter = getattr(self.owner, "_current_colorbar_colormap_name", None)
-        name = str(name_getter()) if callable(name_getter) else "viridis"
+        name = self.owner.current_colour_map_name()
         color_map = _colorbar_colormap_for_name(name)
         if not isinstance(color_map, pg.ColorMap):
-            color_map = _colorbar_colormap_for_name("viridis")
+            color_map = _colorbar_colormap_for_name(FALLBACK_COLOUR_MAP)
         lookup = color_map.getLookupTable(nPts=256, alpha=True)
         image = QtGui.QImage(
             size.width(),

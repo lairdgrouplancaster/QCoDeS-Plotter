@@ -110,7 +110,6 @@
     "foreign-private-access": 7
   },
   "src/qplot/windows/_colour_map_picker.py": {
-    "foreign-private-access": 3,
     "manual-signal-blocking": 1,
     "self-getattr-default": 2
   },
@@ -196,7 +195,7 @@
     "self-getattr-default": 7
   },
   "src/qplot/windows/_plot2d_layers.py": {
-    "foreign-private-access": 30,
+    "foreign-private-access": 28,
     "self-dict-get": 63,
     "self-getattr-default": 14
   },
@@ -576,7 +575,7 @@
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_config_transactions.py": {
-    "test-private-write": 6
+    "test-private-write": 5
   },
   "tests/windows/test_csv_filenames.py": {
     "test-private-write": 1

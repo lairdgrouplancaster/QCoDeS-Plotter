@@ -47,7 +47,7 @@ def test_map_preview_and_exit_preserve_scaling(heatmap, qapplication, manual, ex
         assert isinstance(dialog.picker, ColourMapPicker)
         assert dialog.picker.current.name.text() == "Viridis"
         select_map(dialog.picker, "plasma", qapplication)
-        assert heatmap._current_colorbar_colormap_name() == "plasma"
+        assert heatmap.current_colour_map_name() == "plasma"
         assert heatmap.colorbar_current_map.name.text() == "Plasma"
         assert dialog.picker.current.name.text() == "Plasma"
         np.testing.assert_array_equal(heatmap.image.getColorMap().color, heatmap.bar.colorMap().color)
@@ -61,7 +61,7 @@ def test_map_preview_and_exit_preserve_scaling(heatmap, qapplication, manual, ex
             dialog.close()
         expected = "plasma" if exit_action == "ok" else "viridis"
         assert not dialog.isVisible()
-        assert heatmap._current_colorbar_colormap_name() == expected
+        assert heatmap.current_colour_map_name() == expected
         assert heatmap.manual_colour_limits == before_manual
         np.testing.assert_array_equal(heatmap._current_colorbar_levels(), before_levels)
         assert entry.state.lock == "centre"
@@ -108,7 +108,7 @@ def test_preview_gradients_fill_resized_cells_without_selection_tint(heatmap, qa
 @pytest.mark.parametrize("keep_parent", [False, True])
 def test_parent_appearance_owns_accepted_map_changes(dialog_plot, keep_parent):
     _window, plot, app, _guids = dialog_plot
-    before = plot._current_colorbar_colormap_name()
+    before = plot.current_colour_map_name()
     default = plot.config.get("user_preference.bar_colour")
     plot.open_plot_appearance_dialog()
     appearance = plot._plot_appearance_dialog
@@ -118,7 +118,7 @@ def test_parent_appearance_owns_accepted_map_changes(dialog_plot, keep_parent):
     select_map(plot.colorbar_map_dialog.picker, "plasma", app)
     plot.colorbar_map_dialog.accept()
     assert controls.color_scale_button.text() == "Plasma"
-    assert plot._current_colorbar_colormap_name() == "plasma"
+    assert plot.current_colour_map_name() == "plasma"
     plot.open_plot_appearance_dialog()
     controls.color_scale_button.click()
     assert plot.colorbar_map_dialog.picker.current.name.text() == "Plasma"
@@ -130,14 +130,14 @@ def test_parent_appearance_owns_accepted_map_changes(dialog_plot, keep_parent):
         appearance.accept()
     else:
         appearance.reject()
-    assert plot._current_colorbar_colormap_name() == ("plasma" if keep_parent else before)
+    assert plot.current_colour_map_name() == ("plasma" if keep_parent else before)
     assert plot.config.get("user_preference.bar_colour") == default
 
 
 @pytest.mark.parametrize("exit_action", ["parent_cancel", "plot_close"])
 def test_closing_parent_also_cancels_open_map_preview(dialog_plot, exit_action):
     _window, plot, app, _guids = dialog_plot
-    before = plot._current_colorbar_colormap_name()
+    before = plot.current_colour_map_name()
     plot.open_plot_appearance_dialog()
     appearance = plot._plot_appearance_dialog
     appearance.heatmap_controls.color_scale_button.click()
@@ -150,7 +150,7 @@ def test_closing_parent_also_cancels_open_map_preview(dialog_plot, exit_action):
     app.processEvents()
     assert not appearance.isVisible()
     if exit_action == "parent_cancel":
-        assert plot._current_colorbar_colormap_name() == before
+        assert plot.current_colour_map_name() == before
 
 
 def test_whole_plot_picker_opens_with_a_trace_selected(mixed_plot, qapplication):
@@ -158,7 +158,7 @@ def test_whole_plot_picker_opens_with_a_trace_selected(mixed_plot, qapplication)
     kind = "heatmap" if plot.operation_kind == "plot1d" else "line"
     _drop(plot, runs[kind])
     _added(plot, runs[kind])
-    before = plot._current_colorbar_colormap_name()
+    before = plot.current_colour_map_name()
     plot.open_plot_appearance_dialog()
     appearance = plot._plot_appearance_dialog
     appearance.select_trace(next(iter(plot.lines)))
@@ -171,4 +171,4 @@ def test_whole_plot_picker_opens_with_a_trace_selected(mixed_plot, qapplication)
     select_map(plot.colorbar_map_dialog.picker, "plasma", qapplication)
     assert controls.color_scale_button.text() == "Plasma"
     appearance.reject()
-    assert plot._current_colorbar_colormap_name() == before
+    assert plot.current_colour_map_name() == before

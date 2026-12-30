@@ -919,8 +919,12 @@ shown at capture. The volume window separately remembers which automatic
 scope to resume after unlocking.
 
 `src/qplot/windows/_plot2d_colorbar.py` contains the heatmap colour bar mixin. It
-owns colour autoscaling, colour bar interaction handlers, and colour-map selection
-state used by `plot2d.py`.
+owns colour autoscaling, colour bar interaction handlers and the selected
+colour map. The picker and layer previews use the same public map queries.
+`colour_map_name` observes an existing selection without making one during
+plot promotion. `current_colour_map_name()` resolves the saved choice on
+demand. A bundled map can be checked against exclusions without enumerating
+external catalogues. Opening the chooser still requests the full list.
 
 `src/qplot/windows/_plot2d_colorbar_dialog.py` owns the colour scale dialog,
 colour-map chooser table, and persistent colour-map filter controls used by the

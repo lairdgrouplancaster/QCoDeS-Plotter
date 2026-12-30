@@ -24,6 +24,17 @@ def test_rendered_colour_stops_match_the_original_matplotlib_map(name, monkeypat
     np.testing.assert_array_equal(actual.color, reference.color)
 
 
+def test_rejected_map_preserves_selection_preview_and_limits(heatmap):
+    assert heatmap.setColorbarColorMap("plasma")
+    assert heatmap.setColorbarManualRange(-2., 4.)
+    before = heatmap.bar.colorMap().color.copy()
+    assert not heatmap.setColorbarColorMap("not-a-qplot-map")
+    assert heatmap.colour_map_name == "plasma"
+    assert heatmap.colorbar_current_map.name.text() == "Plasma"
+    np.testing.assert_array_equal(heatmap.bar.colorMap().color, before)
+    assert heatmap.manual_colour_limits == heatmap.bar.levels() == (-2., 4.)
+
+
 def test_initial_colour_map_honours_exclusions_before_opening_the_chooser():
     bar = Plot2DColorbarMixin()
     bar.config = {
@@ -31,7 +42,9 @@ def test_initial_colour_map_honours_exclusions_before_opening_the_chooser():
         "user_preference.bar_colour_excluded": ["viridis"],
         "user_preference.bar_colour_excluded_prefixes": ["pla"],
     }
+    assert bar.colour_map_name is None
     assert bar._colorbar_colormap().name == "inferno"
+    assert bar.colour_map_name == "inferno"
 
 
 @pytest.fixture(autouse=True)
@@ -97,9 +110,9 @@ def test_search_enter_requires_a_match_and_applies_the_only_result(heatmap, pick
     QtTest.QTest.keyClick(picker.search, QtCore.Qt.Key.Key_Return)
     assert dialog.isVisible()
     picker.search.setText("plasma")
-    assert heatmap._current_colorbar_colormap_name() == "viridis"
+    assert heatmap.current_colour_map_name() == "viridis"
     QtTest.QTest.keyClick(picker.search, QtCore.Qt.Key.Key_Return)
-    assert not dialog.isVisible() and heatmap._current_colorbar_colormap_name() == "plasma"
+    assert not dialog.isVisible() and heatmap.current_colour_map_name() == "plasma"
 
 
 def test_down_moves_from_search_to_filtered_results(heatmap, picker):
@@ -108,7 +121,7 @@ def test_down_moves_from_search_to_filtered_results(heatmap, picker):
     dialog = heatmap.colorbar_map_dialog
     assert dialog.focusWidget() is picker.table
     item = picker.table.item(picker.table.currentRow(), 0)
-    assert item.data(QtCore.Qt.ItemDataRole.UserRole) == heatmap._current_colorbar_colormap_name()
+    assert item.data(QtCore.Qt.ItemDataRole.UserRole) == heatmap.current_colour_map_name()
     QtTest.QTest.keyClick(picker.table, QtCore.Qt.Key.Key_Return)
     assert not dialog.isVisible()
 
@@ -146,7 +159,7 @@ def test_source_offers_only_present_categories_and_resets_invalid_choice(heatmap
     choose(picker.source_combo, "custom")
     assert [combo.itemData(index) for index in range(combo.count())] == ["all", "sequential"]
     assert visible_names(picker)
-    assert heatmap._current_colorbar_colormap_name() == "viridis"
+    assert heatmap.current_colour_map_name() == "viridis"
 
 
 def test_source_retains_supported_category_and_search_does_not_change_choices(heatmap, picker):
@@ -162,7 +175,7 @@ def test_source_retains_supported_category_and_search_does_not_change_choices(he
     picker.search.setText("no such map")
     assert [combo.itemData(index) for index in range(combo.count())] == categories
     assert combo.currentData() == "cyclic"
-    assert heatmap._current_colorbar_colormap_name() == "viridis"
+    assert heatmap.current_colour_map_name() == "viridis"
 
 
 def test_show_in_list_clears_hiding_filters_and_preserves_plot_and_sort(heatmap, qapplication, picker):
@@ -184,7 +197,7 @@ def test_show_in_list_clears_hiding_filters_and_preserves_plot_and_sort(heatmap,
     assert table.viewport().rect().contains(table.visualItemRect(table.item(row, 0)).center())
     assert table.horizontalHeader().sortIndicatorSection() == 2
     assert table.horizontalHeader().sortIndicatorOrder() == QtCore.Qt.SortOrder.DescendingOrder
-    assert heatmap._current_colorbar_colormap_name() == "viridis"
+    assert heatmap.current_colour_map_name() == "viridis"
     assert tuple(heatmap.bar.levels()) == levels
     assert heatmap.manual_colour_limits == levels
 
@@ -239,7 +252,7 @@ def test_search_and_filters_combine_without_changing_plot(heatmap, picker):
     assert window.colorbar_current_map.name.text() == "Viridis"
     assert not window.colorbar_current_map.preview.pixmap().isNull()
     assert not picker.table.selectedItems()
-    assert window._current_colorbar_colormap_name() == "viridis"
+    assert window.current_colour_map_name() == "viridis"
     assert window.bar.colorMap() is initial_map
     assert tuple(window.bar.levels()) == initial_levels
     assert window.manual_colour_limits is None
@@ -255,7 +268,7 @@ def test_source_and_category_find_expected_maps(heatmap, source, category, expec
     choose(picker.source_combo, source)
     choose(picker.category_combo, category)
     assert expected in visible_names(picker)
-    assert heatmap._current_colorbar_colormap_name() == "viridis"
+    assert heatmap.current_colour_map_name() == "viridis"
 
 
 def test_empty_results_and_clearing_search_preserve_active_selection(heatmap, picker):
@@ -316,7 +329,7 @@ def test_selecting_search_result_updates_persistent_preview(heatmap, qapplicatio
     qapplication.processEvents()
     QtTest.QTest.mouseClick(table.viewport(), QtCore.Qt.MouseButton.LeftButton,
                            pos=table.visualItemRect(table.item(row, 0)).center())
-    assert heatmap._current_colorbar_colormap_name() == "plasma"
+    assert heatmap.current_colour_map_name() == "plasma"
     assert heatmap.colorbar_current_map.name.text() == "Plasma"
     assert heatmap.colorbar_current_map.preview.pixmap().toImage() != original_preview
     picker.search.setText("viridis")

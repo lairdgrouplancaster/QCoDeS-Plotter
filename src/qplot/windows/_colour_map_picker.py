@@ -18,6 +18,7 @@ from ._colorbar import (
     _colorbar_colormap_type_label,
     _ColorbarColormapTableItem,
 )
+from ._plot_host import PlotHost
 
 
 @lru_cache(maxsize=512)
@@ -494,9 +495,9 @@ class ColourMapChooser(qtw.QDialog):
 class ColourMapDialog(ColourMapChooser):
     """Preview a map on the owner; cancelling restores only the original map."""
 
-    def __init__(self, owner, parent):
-        opening_map = owner._current_colorbar_colormap_name()
-        super().__init__(owner._available_colorbar_colormaps(), opening_map, parent)
+    def __init__(self, owner: PlotHost, parent: qtw.QWidget | None) -> None:
+        opening_map = owner.current_colour_map_name()
+        super().__init__(owner.available_colour_maps(), opening_map, parent)
         self.owner = owner
         self._opening_map = opening_map
         self._preview_active = True
@@ -506,7 +507,7 @@ class ColourMapDialog(ColourMapChooser):
     def _preview(self, name):
         if self._preview_active:
             if not self.owner.setColorbarColorMap(name):
-                self.picker.set_current_map(self.owner._current_colorbar_colormap_name())
+                self.picker.set_current_map(self.owner.current_colour_map_name())
 
     def _finish_preview(self, result):
         if not self._preview_active:

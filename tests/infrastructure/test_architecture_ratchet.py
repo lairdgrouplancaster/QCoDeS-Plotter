@@ -66,6 +66,7 @@ def run(root, *args):
         ("self._plot_item_order = ()", "_mixed_plots"),
         ("class OtherMixin: _plot_item_order = ()", "_mixed_plots"),
         ("class Host: _plot_refresh_controller: object = None", "_plot_refresh"),
+        ("self._colorbar_colormap_name = 'plasma'", "_plot2d_colorbar"),
         ("self._colorbar_manual_levels = None", "_colour_limits"),
         ("self.__dict__.get('_colorbar_manual_levels')", "_colour_limits"),
         ("self._trace_controls.clear()", "_plot1d_traces"),

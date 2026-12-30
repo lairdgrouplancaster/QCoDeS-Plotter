@@ -5,6 +5,8 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
+FALLBACK_COLOUR_MAP = "viridis"
+
 _COLORBAR_SOURCES = (
     ("cet", "CET"),
     ("matplotlib", "Matplotlib"),

@@ -3184,7 +3184,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         applied = window.setColorbarColorMap("Purples")
 
         self.assertTrue(applied)
-        self.assertEqual(window._colorbar_colormap_name, "Purples")
+        self.assertEqual(window.colour_map_name, "Purples")
         self.assertEqual(
             window.config.updates,
             [],
@@ -3236,7 +3236,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
         window = plot2d.__new__(plot2d)
         window.config = Config()
-        available = window._available_colorbar_colormaps()
+        available = window.available_colour_maps()
         for name in ("Purples", "CET-D1", "gist_yerg", "gray", "grey", "Grays", "Grays_r"):
             self.assertNotIn(name, available)
         for name in ("viridis", "PAL-relaxed", "Greys", "CET-C1"):
@@ -3253,8 +3253,8 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
         window = plot2d.__new__(plot2d)
         window.config = Config()
-        self.assertEqual(window._available_colorbar_colormaps(), ())
-        self.assertEqual(window._fallback_colorbar_colormap_name(), "viridis")
+        self.assertEqual(window.available_colour_maps(), ())
+        self.assertEqual(window.current_colour_map_name(), "viridis")
 
     def test_colorbar_tick_formatter_uses_scaled_ticks_and_unit_label(self):
         class Param:
