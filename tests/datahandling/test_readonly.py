@@ -2597,6 +2597,46 @@ def _install_detached_hot_rollback_journal(template_path, database_path):
     return journal_path
 
 
+@pytest.mark.parametrize("opener", [sqlite_read_only_connection, qcodes_read_only_connection])
+@pytest.mark.parametrize("turnover", [False, True], ids=["wrong-handle", "new-journal"])
+def test_snapshot_binds_journal_input_without_recording_main_replacement(
+    tmp_path, monkeypatch, latest_schema_rollback_template, opener, turnover,
+):
+    import builtins
+
+    source = tmp_path / "source.db"
+    journal = _install_detached_hot_rollback_journal(latest_schema_rollback_template, source)
+    other = tmp_path / "other.journal"
+    # Even identical bytes cannot prove that the observed journal supplied them.
+    shutil.copy2(journal, other)
+    assert database_file_identity(journal) != database_file_identity(other)
+    protected = _sqlite_artifact_state(source)
+    original = builtins.open
+    inputs = []
+
+    def substitute(file, mode="r", *args, **kwargs):
+        if file == journal and mode == "rb":
+            if turnover and not inputs:
+                # A writer changes the journal before the copier opens it.
+                other.replace(journal)
+            file = journal if turnover else other
+            inputs.append(database_file_identity(file))
+        return original(file, mode, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(builtins, "open", substitute)
+        if turnover:
+            assert _run_names_from_connection(opener, source) == _COMMITTED_RUN_NAMES
+        else:
+            with pytest.raises(ReadOnlyDatabaseAccessError, match="changed continuously"), closing(opener(source)):
+                pytest.fail("Accepted a different rollback journal descriptor")
+    assert len(inputs) >= 2
+    assert not replacement_wal_is_quarantined(source)
+    if not turnover:
+        assert _sqlite_artifact_state(source) == protected
+    assert _run_names_without_source_changes(opener, source) == _COMMITTED_RUN_NAMES
+
+
 @pytest.mark.parametrize("race_kind", ["mutate", "replace"])
 def test_continuously_changing_rollback_journal_fails_closed_and_cleans_snapshots(
     tmp_path,

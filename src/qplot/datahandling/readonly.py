@@ -714,11 +714,26 @@ def _source_matches_under_sqlite_lock(
     )
 
 
+class _SidecarInputChanged(Exception):
+    """Discard this attempt and reobserve the sidecar without marking the main replaced."""
+
+
+@dataclass(frozen=True, slots=True)
+class _SidecarBinding:
+    """Bind one source sidecar to its observation for this snapshot attempt."""
+
+    identity: DatabaseFileIdentity | None
+
+    def require_copy_handle(self, descriptor: int) -> None:
+        if self.identity is None or open_file_identity(descriptor) != self.identity:
+            raise _SidecarInputChanged
+
+
 def _copy_file_cooperatively(
         source,
         destination,
         *,
-        binding: _MainFileBinding | None = None,
+        binding: _MainFileBinding | _SidecarBinding | None = None,
         cancelled_callback=None,
         deadline=None,
         ):
@@ -746,13 +761,13 @@ def _copy_file_cooperatively(
     return destination
 
 
-def _clone_file_if_supported(source, destination, binding: _MainFileBinding | None = None):
+def _clone_file_if_supported(source, destination, binding: _MainFileBinding | _SidecarBinding | None = None):
     """Create a copy-on-write clone without weakening snapshot isolation."""
     destination_path = Path(destination)
     destination_existed = destination_path.exists()
     if sys.platform == "darwin":
-        # clonefile reopens the source by name. For a bound main file use
-        # the cooperative copy, which can verify its actual input handle.
+        # clonefile reopens by name. Only a private copy can be cloned here.
+        # For every bound input, verify the handle in the cooperative copy.
         if binding is not None:
             return False
         import ctypes
@@ -2775,6 +2790,7 @@ def _prepare_read_target(
                 _copy_file_cooperatively(
                     wal_path,
                     _wal_path(snapshot_path),
+                    binding=_SidecarBinding(before.wal_identity),
                     cancelled_callback=cancelled_callback,
                     deadline=deadline,
                 )
@@ -2782,13 +2798,14 @@ def _prepare_read_target(
                 _copy_file_cooperatively(
                     journal_path,
                     _journal_path(snapshot_path),
+                    binding=_SidecarBinding(journal.file_identity),
                     cancelled_callback=cancelled_callback,
                     deadline=deadline,
                 )
         except (ReadOnlyDatabaseCancelledError, TimeoutError, DatabaseInstanceChangedError):
             _cleanup_failed_connection_open(None, snapshot)
             raise
-        except FileNotFoundError:
+        except (FileNotFoundError, _SidecarInputChanged):
             _cleanup_failed_connection_open(None, snapshot)
             continue
         except OSError as err:

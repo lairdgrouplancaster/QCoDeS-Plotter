@@ -205,8 +205,7 @@ def test_marker_observation_precedes_cancellation(tmp_path, monkeypatch, method,
         pytest.fail(f"Attached a foreign measurement to A: {reader.query(_READ).rows}")
 
 
-def test_changed_main_at_generated_wal_release_blocks_later_foreign_reads(tmp_path, monkeypatch):
-    from qplot.datahandling.file_identity import database_file_identity
+def _detached_pair(tmp_path, name):
     from qplot.testdata import (
         AxisSpecification,
         MeasurementSpecification,
@@ -214,21 +213,67 @@ def test_changed_main_at_generated_wal_release_blocks_later_foreign_reads(tmp_pa
         generate_database,
     )
 
-    def detached_pair(name):
-        source = tmp_path / f"writer-{name}.db"
-        axis = AxisSpecification("gate", "Gate", "V", -1.0, 1.0, 2)
-        measurement = MeasurementSpecification("current", "Current", "A", (axis,))
-        generate_database([RunSpecification((measurement,))], source)
-        with closing(sqlite3.connect(source)) as writer:
-            assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-            writer.execute("UPDATE runs SET name=?", (name,))
-            writer.commit()
-            target = tmp_path / f"{name}.db"
-            target.write_bytes(source.read_bytes())
-            return target, Path(f"{source}-wal").read_bytes()
+    source = tmp_path / f"writer-{name}.db"
+    axis = AxisSpecification("gate", "Gate", "V", -1.0, 1.0, 2)
+    measurement = MeasurementSpecification("current", "Current", "A", (axis,))
+    generate_database([RunSpecification((measurement,))], source)
+    with closing(sqlite3.connect(source)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("UPDATE runs SET name=?", (name,))
+        writer.commit()
+        target = tmp_path / f"{name}.db"
+        target.write_bytes(source.read_bytes())
+        return target, Path(f"{source}-wal").read_bytes()
 
-    path, own = detached_pair("selected")
-    other, foreign = detached_pair("foreign")
+
+def test_wal_proof_binds_the_open_descriptor_before_live_admission(tmp_path, monkeypatch):
+    import builtins
+
+    path, own = _detached_pair(tmp_path, "selected")
+    _, foreign = _detached_pair(tmp_path, "foreign")
+    wal, good = Path(f"{path}-wal"), tmp_path / "own.wal"
+    wal.write_bytes(foreign)
+    good.write_bytes(own)
+    protected = {file: file.read_bytes() for file in (path, wal, good)}
+    readonly.quarantine_wal_for_replaced_database(path)
+    assert readonly.replacement_wal_is_quarantined(path)
+    original = builtins.open
+    inputs = []
+
+    def substitute(file, mode="r", *args, **kwargs):
+        if file == wal and mode == "rb":
+            inputs.append(good)
+            file = good
+        return original(file, mode, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(builtins, "open", substitute)
+        with pytest.raises(readonly.ReadOnlyDatabaseAccessError, match="changed continuously"), closing(
+            readonly.sqlite_read_only_connection(path),
+        ):
+            pytest.fail("Cleared a foreign WAL using the selected writer's descriptor")
+    assert len(inputs) == readonly.WAL_SNAPSHOT_ATTEMPTS
+    assert readonly.replacement_wal_is_quarantined(path)
+    with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(path):
+        pytest.fail("A foreign WAL became available to the live reader")
+    assert all(file.read_bytes() == content for file, content in protected.items())
+
+    wal.rename(tmp_path / "foreign.wal")
+    good.rename(wal)
+    with closing(readonly.sqlite_read_only_connection(path)) as view:
+        selected = view.execute("SELECT guid, name FROM runs").fetchone()
+        assert selected[1] == "selected"
+    assert not readonly.replacement_wal_is_quarantined(path)
+    with TrustedLiveReader.open(path) as reader:
+        assert reader.query("SELECT guid, name FROM runs").rows == (selected,)
+    assert path.read_bytes() == protected[path] and wal.read_bytes() == own
+
+
+def test_changed_main_at_generated_wal_release_blocks_later_foreign_reads(tmp_path, monkeypatch):
+    from qplot.datahandling.file_identity import database_file_identity
+
+    path, own = _detached_pair(tmp_path, "selected")
+    other, foreign = _detached_pair(tmp_path, "foreign")
     wal = Path(f"{path}-wal")
     wal.write_bytes(own)
     seen = []
