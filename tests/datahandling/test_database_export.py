@@ -402,16 +402,22 @@ def _measurement_database(tmp_path):
     return source
 
 
+def _first_run(source):
+    with closing(sqlite3.connect(sqlite_read_only_uri(source, immutable=True), uri=True)) as copy:
+        return copy.execute("SELECT run_id, guid FROM runs WHERE run_id = 1").fetchone()
+
+
 def _start_export_when_released(release, *args):
     assert release.wait(20)
     database_export._backup_child(*args)
 
 
-@pytest.mark.parametrize("run_ids", [(1,), (999,)], ids=["completed", "child-error"])
+@pytest.mark.parametrize("missing", [False, True], ids=["completed", "child-error"])
 def test_export_collects_messages_from_child_exiting_after_empty_poll(
-    tmp_path, monkeypatch, export_scratch, run_ids,
+    tmp_path, monkeypatch, export_scratch, missing,
 ):
     source = _measurement_database(tmp_path)
+    selected_run = (999, "missing") if missing else _first_run(source)
     before = source.read_bytes()
     stage = tmp_path / "stage.db"
     stage.touch()
@@ -441,10 +447,10 @@ def test_export_collects_messages_from_child_exiting_after_empty_poll(
     ))
 
     def export():
-        export_database_copy(stage, instance=database_instance(source), live=False, run_ids=run_ids,
+        export_database_copy(stage, instance=database_instance(source), live=False, selected_runs=(selected_run,),
                              cancelled=lambda: False, progress=lambda phase, *_: phases.append(phase))
 
-    if run_ids == (1,):
+    if not missing:
         export()
         with closing(sqlite3.connect(stage.as_uri() + "?mode=ro&immutable=1", uri=True)) as copy:
             assert copy.execute("SELECT run_id FROM runs").fetchall() == [(1,)]
@@ -484,13 +490,14 @@ def test_real_qcodes_copy_preserves_metadata_and_measurements(tmp_path):
 @pytest.mark.parametrize("live", [False, True], ids=["snapshot", "live"])
 def test_missing_selected_run_leaves_source_and_stage_unchanged(tmp_path, export_scratch, live):
     source = _measurement_database(tmp_path)
+    selected = (_first_run(source), (999, "missing"))
     before = source.read_bytes()
     stage = tmp_path / "selected.db"
     stage.touch()
 
     with pytest.raises(RuntimeError, match="selected runs are no longer present"):
         export_database_copy(stage, instance=database_instance(source), live=live,
-                             cancelled=lambda: False, progress=lambda *_: None, run_ids=[1, 999])
+                             cancelled=lambda: False, progress=lambda *_: None, selected_runs=selected)
 
     assert stage.read_bytes() == b""
     assert source.read_bytes() == before
@@ -573,10 +580,16 @@ def test_selected_runs_reopen_in_qcodes(tmp_path, live):
         before = {str(p): (digest(p), p.stat().st_mtime_ns) for p in protected}
         stage = tmp_path / "selected.db"
         stage.touch()
+        # Both numbers and both GUIDs are present. Only their pairing is wrong.
+        crossed = ((runs[0][0], runs[2][1]), (runs[2][0], runs[0][1]))
+        with pytest.raises(RuntimeError, match="selected runs"):
+            export_database_copy(stage, instance=database_instance(path), live=live,
+                                 cancelled=lambda: False, progress=lambda *_: None, selected_runs=crossed)
+        assert stage.read_bytes() == b""
         phases = []
         export_database_copy(stage, instance=database_instance(path), live=live,
                              cancelled=lambda: False, progress=lambda phase, *_: phases.append(phase),
-                             run_ids=[runs[0][0], runs[2][0]])
+                             selected_runs=(runs[0][:2], runs[2][:2]))
         assert phases.index("Filtering selected runs") < phases.index("Checking standalone database")
         assert before == {str(p): (digest(p), p.stat().st_mtime_ns) for p in protected}
     with closing(connect(str(stage))) as exported:
@@ -596,4 +609,4 @@ def test_selected_runs_reopen_in_qcodes(tmp_path, live):
 def test_empty_run_selection_rejected(tmp_path):
     with pytest.raises(ValueError, match="Select at least"):
         export_database_copy(tmp_path / "unused", instance=None, live=False,
-                             cancelled=lambda: False, progress=lambda *_: None, run_ids=[])
+                             cancelled=lambda: False, progress=lambda *_: None, selected_runs=())

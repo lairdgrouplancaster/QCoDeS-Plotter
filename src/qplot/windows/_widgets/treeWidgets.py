@@ -1414,14 +1414,15 @@ class RunList(qtw.QTreeWidget):
             if item is not None:
                 item.setSelected(True)
 
+    def selected_run_identities(self) -> tuple[tuple[int | str | None, str], ...]:
+        """Capture each number and GUID from the same selected row."""
+        return tuple(
+            (self._item_run_id(item), item.guid)
+            for item in self.selectedItems() if isinstance(item, SortableTreeWidgetItem)
+        )
+
     def selected_run_ids(self):
-        run_ids = []
-        for item in self.selectedItems():
-            if isinstance(item, SortableTreeWidgetItem):
-                run_id = self._item_run_id(item)
-                if run_id is not None:
-                    run_ids.append(run_id)
-        return run_ids
+        return [run_id for run_id, _guid in self.selected_run_identities() if run_id is not None]
 
     def metadata_for_guid(self, guid: str) -> dict[str, object]:
         """Copy the row's current fields without exposing a mutable tree item."""

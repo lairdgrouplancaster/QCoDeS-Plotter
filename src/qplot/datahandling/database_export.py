@@ -49,16 +49,17 @@ def require_source(
     return accepted
 
 
-def _retain_selected_runs(output, run_ids):
+def _retain_selected_runs(output, selected_runs: tuple[tuple[int, str], ...]):
     """Filter only our private backup, retaining QCoDeS identities and provenance."""
     with closing(sqlite3.connect(output)) as target:
         with target:
             target.execute("CREATE TEMP TABLE selected_runs (run_id INTEGER PRIMARY KEY)")
-            target.executemany("INSERT INTO selected_runs VALUES (?)", ((i,) for i in run_ids))
-            if target.execute(
-                "SELECT COUNT(*) FROM runs JOIN selected_runs USING (run_id)"
-            ).fetchone()[0] != len(run_ids):
-                raise ValueError("Some selected runs are no longer present in the database.")
+            target.executemany("INSERT INTO selected_runs VALUES (?)", ((i,) for i, _guid in selected_runs))
+            # A deleted tail number can be reused without changing the source
+            # file identity. Check the actual backup before filtering any rows.
+            copied = target.execute("SELECT run_id, guid FROM runs JOIN selected_runs USING (run_id)")
+            if set(copied) != set(selected_runs):
+                raise ValueError("Some selected runs are no longer present or have changed. Refresh and try again.")
             tables = target.execute(
                 "SELECT result_table_name FROM runs WHERE run_id NOT IN selected_runs"
             ).fetchall()
@@ -103,7 +104,7 @@ def _require_embedded_results(connection):
         )
 
 
-def _backup_child(channel, instance, live, output, deadline, run_ids, replacement: MainReplacementSignal):
+def _backup_child(channel, instance, live, output, deadline, selected_runs, replacement: MainReplacementSignal):
     """Only this process opens SQLite; the parent owns its temporary folder."""
     # Snapshot-reader and native-VFS scratch files must also be recoverable by
     # the parent after forced child termination.
@@ -160,9 +161,9 @@ def _backup_child(channel, instance, live, output, deadline, run_ids, replacemen
         # Both source handles are closed. VACUUM and quick_check on the
         # private copy can run silently for longer than a source lock may last.
         operation_deadline[0] = deadline
-        if run_ids is not None:
+        if selected_runs is not None:
             channel.send(("filtering",))
-            _retain_selected_runs(output, run_ids)
+            _retain_selected_runs(output, selected_runs)
         # Verify that the published file can be read alone, without sidecars.
         channel.send(("validating",))
         with closing(sqlite3.connect(
@@ -180,12 +181,13 @@ def _backup_child(channel, instance, live, output, deadline, run_ids, replacemen
 
 
 def export_database_copy(filename, *, instance, live, cancelled, progress,
-                         timeout=1800, run_ids=None) -> DatabaseInstance:
+                         timeout=1800, selected_runs: tuple[tuple[int, str], ...] | None = None) -> DatabaseInstance:
     """Write a private export stage, never an existing user database.
 
     The caller supplies an owned empty stage and publishes it atomically only
     after success. A spawned process isolates native locks from other readers.
     Its scratch database and sidecars stay in a parent-owned temporary folder.
+    A selection binds each run ID to the GUID captured before approval.
     """
     def check():
         if cancelled():
@@ -193,9 +195,12 @@ def export_database_copy(filename, *, instance, live, cancelled, progress,
         if time.monotonic() >= deadline:
             raise TimeoutError("Database export timed out. Pause acquisition and retry.")
 
-    if run_ids is not None:
-        run_ids = tuple(dict.fromkeys(run_ids))
-        if not run_ids or any(type(i) is not int or i < 1 for i in run_ids):
+    if selected_runs is not None:
+        selected_runs = tuple(dict.fromkeys(selected_runs))
+        if not selected_runs or any(
+            type(i) is not int or i < 1 or not isinstance(guid, str) or not guid
+            for i, guid in selected_runs
+        ):
             raise ValueError("Select at least one valid run to export.")
     deadline = time.monotonic() + timeout
     check()
@@ -211,8 +216,8 @@ def export_database_copy(filename, *, instance, live, cancelled, progress,
         replacement = MainReplacementSignal()
         receive, send = context.Pipe(duplex=False)
         process = context.Process(
-            target=_backup_child, args=(send, instance, live, output, deadline, run_ids, replacement), daemon=True,
-            name="qplot-database-export",
+            target=_backup_child, args=(send, instance, live, output, deadline, selected_runs, replacement),
+            daemon=True, name="qplot-database-export",
         )
         started = False
         try:
