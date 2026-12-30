@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -17,12 +17,34 @@ from qplot.tools.heatmap_resolution import (
 from qplot.tools.worker import retire_plot_worker
 
 from ._complex_plots import configured_complex_mode
+from ._export_sources import DatabaseSourceOwner
 from ._plot_refresh_controller import PlotRefreshRequest, PlotRefreshSession
 
 if TYPE_CHECKING:
     from ._plot_refresh import PlotRefreshMixin
+    from ._widgets.operations import OperationsState
 
 START_RETRY_HINT = "Refresh the plot to retry."
+
+
+class PlotWorkerRegistry:
+    """Retain submitted work independently of the initiating Qt window."""
+
+    def __init__(self) -> None:
+        self._workers: set[DatabaseSourceOwner] = set()
+
+    def __iter__(self) -> Iterator[DatabaseSourceOwner]:
+        return iter(self._workers)
+
+    def __len__(self) -> int:
+        return len(self._workers)
+
+    def retain(self, worker: Any) -> None:
+        worker.emitter.finished.connect(lambda _finished: self.release(worker))
+        self._workers.add(worker)
+
+    def release(self, worker: Any) -> None:
+        self._workers.discard(worker)
 
 
 class _WorkerCallbacks(QtCore.QObject):
@@ -68,6 +90,10 @@ class PlotRefreshUi:
         # A replacement can be admitted inside a display callback. Its result
         # may arrive much later, after the older callback has lost ownership.
         window.supersede_pending_display()
+        # The overview binds the axes and extent together. A newer selection
+        # may already be queued by the time this viewport read starts.
+        overview = request.heatmap_overview
+        axes = window.axis_options if overview is None else overview.axis_options()
         kwargs = {
             "read_data": True,
             "operations": request.operations,
@@ -75,15 +101,19 @@ class PlotRefreshUi:
             "max_full_heatmap_points": window.config.get(FULL_HEATMAP_POINTS_KEY),
             "max_heatmap_grid_cells": window.config.get(HEATMAP_GRID_CELLS_KEY),
             "heatmap_axis_ranges": request.heatmap_axis_ranges,
-            "heatmap_full_axis_ranges": request.heatmap_full_axis_ranges,
-            "complex_mode": configured_complex_mode(window),
+            "heatmap_full_axis_ranges": overview.full.as_dict() if overview is not None else None,
+            "complex_mode": request.complex_mode or configured_complex_mode(window),
         }
         window._requested_complex_mode = kwargs["complex_mode"]
         identity = getattr(getattr(window, "_dataset_key", None), "database_identity", None)
         if identity is not None:
             kwargs["database_identity"] = identity
-        factory = getattr(window, "_create_plot_loader", loader)
-        return factory(window.ds.cache, window.param, window.param_dict, window.axis_options, **kwargs)
+        factory = getattr(window, "_create_plot_loader", None)
+        if factory is None:
+            factory = loader
+        else:
+            kwargs["operation_state"] = request.operation_state
+        return factory(window.ds.cache, window.param, window.param_dict, axes, **kwargs)
 
     def prepare_worker(self, worker: Any) -> None:
         window = self.window
@@ -105,14 +135,9 @@ class PlotRefreshUi:
         worker.emitter.submissionFailed.connect(callbacks.submission_failed)
         worker.emitter.errorOccurred.connect(callbacks.error)
         worker.emitter.printer.connect(callbacks.status)
-        registry = getattr(getattr(self.window, "threadPool", None), "_qplot_workers", None)
+        registry = getattr(getattr(self.window, "threadPool", None), "plot_workers", None)
         if registry is not None:
-            registry.add(worker)
-            # Pool ownership outlives the window. This cleanup deliberately
-            # captures no widget, so QObject destruction cannot strand a job.
-            worker.emitter.finished.connect(
-                lambda _finished, worker=worker, registry=registry: registry.discard(worker)
-            )
+            registry.retain(worker)
 
     def show_loading(self, session: PlotRefreshSession, request: PlotRefreshRequest) -> None:
         window = self.window
@@ -140,9 +165,9 @@ class PlotRefreshUi:
         retire_plot_worker(worker)
         callbacks = self._callbacks.pop(id(worker), None)
         try:
-            registry = getattr(getattr(self.window, "threadPool", None), "_qplot_workers", None)
+            registry = getattr(getattr(self.window, "threadPool", None), "plot_workers", None)
             if registry is not None:
-                registry.discard(worker)
+                registry.release(worker)
         finally:
             if callbacks is not None:
                 callbacks.deleteLater()
@@ -155,6 +180,9 @@ class PlotRefreshUi:
 
     def refresh(self, force: bool) -> None:
         self.window.refreshWindow(force=force)
+
+    def apply_operations(self, state: OperationsState) -> None:
+        self.window.submit_operations(state)
 
     def schedule(self, callback: Callable[[], None]) -> None:
         timer = QtCore.QTimer(self.window)

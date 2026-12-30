@@ -849,6 +849,8 @@ def test_wal_and_shm_may_appear_between_finite_reader_operations(
             assert appeared["-shm"] is not None
             writer.request("commit", value="after-sidecars-appeared")
             assert _probe_rows(reader)[-1][1] == "after-sidecars-appeared"
+            assert writer.request("checkpoint", mode="TRUNCATE") == (0, 0, 0)
+            assert _probe_rows(reader)[-1][1] == "after-sidecars-appeared"
         finally:
             writer.close()
 
@@ -1306,20 +1308,41 @@ def test_open_reader_rejects_source_file_replacement(
         os.replace(original, source)
 
 
+@pytest.mark.parametrize("restored_lookup", [False, True], ids=["filesystem", "restored-lookup"])
 def test_actual_main_handle_rejects_deterministic_aba_replacement(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restored_lookup: bool,
 ) -> None:
+    from contextlib import closing
+
     from qcodes.dataset import initialise_or_create_database_at
+
+    from qplot.datahandling.readonly import sqlite_read_only_connection
 
     selected = tmp_path / "aba-main.db"
     replacement = tmp_path / "aba-main-b.db"
     initialise_or_create_database_at(selected, journal_mode="DELETE")
     initialise_or_create_database_at(replacement, journal_mode="DELETE")
+    approved = database_instance(selected)
+    protected = {path: path.read_bytes() for path in (selected, replacement)}
 
-    _exercise_native_aba_race(selected, replacement, "main")
+    with monkeypatch.context() as lookup:
+        if restored_lookup:
+            # Windows can keep B pinned until native cleanup. Also exercise
+            # the POSIX ordering where a later pathname check sees A again.
+            lookup.setattr("qplot.datahandling.trusted_live.database_instance", lambda path: approved)
+        _exercise_native_aba_race(selected, replacement, "main")
 
-    with TrustedLiveReader.open(selected) as reader:
+    # The native open proved B existed. Restoring A does not establish
+    # ownership of a WAL that could arrive after this check.
+    assert database_instance(selected) == approved
+    with pytest.raises(TrustedLiveUnsupportedSourceError, match="WAL"), TrustedLiveReader.open(selected):
+        pytest.fail("A confirmed native main replacement must survive restoration")
+    with closing(sqlite_read_only_connection(selected, expected_database_identity=approved.identity)) as snapshot:
+        assert snapshot.execute("SELECT count(*) FROM runs").fetchall() == [(0,)]
+    # Refusal is path-local. The failed native session released its resources.
+    with TrustedLiveReader.open(replacement) as reader:
         assert reader.query("SELECT count(*) FROM runs").rows == ((0,),)
+    assert all(path.read_bytes() == content for path, content in protected.items())
 
 
 @pytest.mark.parametrize("artifact", ["wal", "shm"])
@@ -2258,6 +2281,189 @@ def test_abandoned_reader_finalizer_releases_session_and_temp_directory(
         assert _probe_rows(replacement) == ((0, "initial", 0),)
 
 
+@pytest.mark.parametrize("when", ["already present", "during check"])
+def test_rollback_mode_check_defers_to_writer_and_reader_stays_usable(tmp_path, when):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "rollback.db"
+    journal = Path(f"{path}-journal")
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE samples(value)")
+        assert writer.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+
+        class WriterAtCheck(threading.Event):
+            """The probe checks cancellation after inspecting the journal path."""
+
+            def is_set(self):
+                if not writer.in_transaction:
+                    writer.execute("INSERT INTO samples VALUES (37)")
+                    assert journal.is_file()
+                    protected.update(_stable_artifact_state(path, consecutive_observations=1))
+                return super().is_set()
+
+        protected = {}
+        probe = WriterAtCheck()
+        with TrustedLiveReader.open(path) as reader:
+            assert reader.query("SELECT count(*) FROM samples").rows == ((0,),)
+            if when == "already present":
+                assert not probe.is_set()
+            with pytest.raises(TrustedLiveBusyTimeoutError):
+                reader.observe_journal_mode(cancel_event=probe, timeout=20)
+            assert journal.is_file()
+            assert _artifact_state(path) == protected
+            assert not reader.closed
+            writer.commit()
+            assert not journal.exists()
+            assert reader.query("SELECT value FROM samples").rows == ((37,),)
+
+
+@pytest.mark.parametrize("when", ["already present", "during check"])
+def test_mode_probe_does_not_defer_unsafe_journal_paths(tmp_path, when):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "unsafe.db"
+    journal = Path(f"{path}-journal")
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE samples(value)")
+
+    class JournalDirectory(threading.Event):
+        def is_set(self):
+            journal.mkdir(exist_ok=True)
+            return super().is_set()
+
+    with TrustedLiveReader.open(path) as reader:
+        if when == "already present":
+            journal.mkdir()
+        with pytest.raises(TrustedLiveUnsupportedSourceError):
+            reader.observe_journal_mode(cancel_event=JournalDirectory())
+        assert journal.is_dir()
+        assert not list(journal.iterdir())
+
+
+@pytest.fixture
+def paused_database(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "paused.db"
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE probe(value)")
+    return path
+
+
+@pytest.mark.parametrize("family", ["linked journal", "journal with WAL"])
+def test_mode_probe_rejects_ambiguous_rollback_activity(paused_database, family):
+    path = paused_database
+    journal = Path(f"{path}-journal")
+    with TrustedLiveReader.open(path) as reader:
+        journal.write_bytes(b"protected journal")
+        if family == "linked journal":
+            other = path.with_suffix(".alias")
+            try:
+                other.hardlink_to(journal)
+            except OSError as error:
+                pytest.skip(f"No hard links on this test filesystem: {error}")
+        else:
+            other = Path(f"{path}-wal")
+            other.write_bytes(b"protected WAL")
+        before = {file: file.read_bytes() for file in (path, journal, other)}
+        with pytest.raises(TrustedLiveUnsupportedSourceError):
+            reader.observe_journal_mode()
+    assert {file: file.read_bytes() for file in before} == before
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_mode_probe_requires_positive_replacement_evidence(paused_database, monkeypatch, changed):
+    from qplot.datahandling import trusted_live
+    from qplot.datahandling.file_identity import path_bound_file_identity
+    from qplot.datahandling.readonly import snapshot_may_be_incomplete
+
+    path = paused_database
+    other = path.with_suffix(".other")
+    other.write_bytes(path.read_bytes())
+    observed = path_bound_file_identity(other) if changed else None
+    expected = TrustedLiveSourceChangedError if changed else TrustedLiveSourceIOError
+    with TrustedLiveReader.open(path) as reader:
+        accepted = reader.source_identity.database_instance
+        with monkeypatch.context() as fault:
+            fault.setattr(trusted_live, "open_file_identity", lambda fd: observed)
+            with pytest.raises(expected):
+                reader.observe_journal_mode()
+        assert snapshot_may_be_incomplete(accepted) is changed
+        if not changed:
+            assert reader.observe_journal_mode() == "rollback"
+
+
+def test_mode_probe_holds_descriptor_through_failed_read_until_reader_close(paused_database, monkeypatch):
+    from qplot.datahandling import trusted_live
+
+    descriptors = []
+    with TrustedLiveReader.open(paused_database) as reader:
+        def fail_read(descriptor, length):
+            descriptors.append(descriptor)
+            with pytest.raises(trusted_live.TrustedLiveTransactionError):
+                reader.close()
+            raise OSError("simulated header read failure")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(trusted_live.os, "read", fail_read)
+            with pytest.raises(TrustedLiveSourceIOError):
+                reader.observe_journal_mode()
+        descriptor, = descriptors
+        assert os.path.samestat(os.fstat(descriptor), paused_database.stat())
+        assert reader.observe_journal_mode() == "rollback"
+        assert reader.query("SELECT count(*) FROM probe").rows == ((0,),)
+    with pytest.raises(OSError):
+        os.fstat(descriptor)
+
+
+def test_cancelled_mode_probe_does_not_publish_new_eligibility(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "cancel-mode.db"
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE probe(value)")
+    with TrustedLiveReader.open(path) as reader:
+        with closing(sqlite3.connect(path)) as writer:
+            assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        cancelled = threading.Event()
+        cancelled.set()
+        before = _artifact_state(path)
+        with pytest.raises(TrustedLiveCancelledError):
+            reader.observe_journal_mode(cancel_event=cancelled)
+        assert reader.source_identity.journal_mode == "rollback"
+        assert reader.observe_journal_mode() == "wal"
+        assert _artifact_state(path) == before
+
+
+def test_rollback_spill_is_reported_as_uncertain(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "spill.db"
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("CREATE TABLE probe(padding BLOB)")
+        writer.execute("INSERT INTO probe VALUES (zeroblob(65536))")
+        writer.commit()
+    with TrustedLiveReader.open(path) as reader:
+        assert reader.query("SELECT count(*) FROM probe").rows == ((1,),)
+        stamp = path.stat().st_mtime_ns
+        with closing(sqlite3.connect(path)) as writer:
+            writer.execute("PRAGMA cache_size=4")
+            writer.execute("UPDATE probe SET padding=randomblob(65536)")
+            writer.rollback()
+        assert path.stat().st_mtime_ns != stamp
+        before = _artifact_state(path)
+        with pytest.raises(TrustedLiveSourceChangedError, match="may have rolled back"):
+            reader.query("SELECT count(*) FROM probe")
+    assert _artifact_state(path) == before
+    with TrustedLiveReader.open(path) as reader:
+        assert reader.query("SELECT padding=zeroblob(65536) FROM probe").rows == ((1,),)
+
+
 def test_sidecar_free_qcodes_rollback_database_is_readable(tmp_path: Path) -> None:
     from qcodes.dataset import initialise_or_create_database_at
 
@@ -2274,3 +2480,50 @@ def test_sidecar_free_qcodes_rollback_database_is_readable(tmp_path: Path) -> No
         assert reader.query("SELECT count(*) FROM runs").rows == ((0,),)
 
     assert _artifact_state(database_path) == before
+
+
+@pytest.mark.parametrize("mode", ["idle", "empty", "late_empty", "rollback", "truncated", "unseen_commit"])
+def test_idle_reader_rejects_in_place_overwrite_of_cached_pages(tmp_path, mode):
+    """Use only disposable raw SQLite fixtures, with no measurement data."""
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "idle.db"
+    later = tmp_path / "later.db"
+    for filename, label in ((path, 1), (later, 2)):
+        with closing(sqlite3.connect(filename, isolation_level=None)) as writer:
+            if mode != "rollback":
+                writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE probe(label INTEGER, padding BLOB)")
+            writer.execute("INSERT INTO probe VALUES (?, zeroblob(8192))", (label,))
+    if mode == "empty":
+        Path(f"{path}-wal").touch(exist_ok=False)
+    with TrustedLiveReader.open(path) as reader:
+        assert reader.query("SELECT label FROM probe").rows == ((1,),)
+        if mode == "late_empty":
+            Path(f"{path}-wal").touch(exist_ok=False)
+        if mode in ("truncated", "unseen_commit"):
+            with closing(sqlite3.connect(path, isolation_level=None)) as writer:
+                # The fixture writer shares the reader's process. On POSIX its
+                # last close can unlink the WAL, invalidating the pinned handle
+                # before we exercise the main-file overwrite.
+                writer.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+                writer.execute("UPDATE probe SET label=3")
+                if mode == "truncated":
+                    assert reader.query("SELECT label FROM probe").rows == ((3,),)
+                assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+            assert Path(f"{path}-wal").stat().st_size == 0
+            assert reader.query("SELECT label FROM probe").rows == ((3,),)
+        original = path.stat()
+        try:
+            shutil.copyfile(later, path)
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns + 2_000_000_000))
+        except PermissionError:
+            pytest.skip("Platform prevents overwrite of an open SQLite file")
+        assert path.stat().st_ino == original.st_ino
+        with pytest.raises(TrustedLiveSourceChangedError):
+            reader.query("SELECT label FROM probe")
+        with pytest.raises(TrustedLiveSourceChangedError):
+            reader.query("SELECT 1")
+    with TrustedLiveReader.open(path) as reopened:
+        assert reopened.query("SELECT label FROM probe").rows == ((2,),)

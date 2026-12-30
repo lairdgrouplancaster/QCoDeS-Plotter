@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import datetime
 from typing import cast
 
@@ -11,7 +12,11 @@ from PyQt6 import (
     QtWidgets as qtw,
 )
 
-from qplot.datahandling.run_metadata import logical_point_count
+from qplot.datahandling.run_metadata import (
+    RUN_OBSERVATION_FIELDS,
+    logical_point_count,
+    run_progress_patch,
+)
 from qplot.datahandling.trusted_presentation import (
     TRUSTED_PRESENTATION_MAX_TOOLTIP_BYTES,
     bounded_presentation_error,
@@ -29,6 +34,7 @@ from qplot.datahandling.trusted_query_types import (
 from .._commands import MEASUREMENT_COMMANDS, create_action
 from .._config_persistence import persist_config_value
 from .._run_selection import RunTableSelection
+from .._signal_blocking import blocked_signals
 from ._run_formatting import (
     complete_cell_sort_value,
     format_complete_cell,
@@ -106,25 +112,6 @@ DEFAULT_MEASUREMENTS_COLUMN_WIDTH = (
 RUN_LIST_EVENT_YIELD_ROWS = 250
 RUN_TABLE_COLUMN_WIDTHS_KEY = "GUI.run_table_column_widths"
 RUN_TABLE_VISIBLE_COLUMNS_KEY = "GUI.run_table_visible_columns"
-
-
-def _run_progress_patch(current, incoming):
-    """Reconcile independent detail and refresh reads of one append-only run."""
-    completed = incoming.get("is_completed")
-    if completed is not None and not completed and run_is_complete(current):
-        return None
-    previous = current.get("result_count")
-    count = incoming.get("result_count")
-    if type(previous) is not int or type(count) is not int:
-        return incoming
-    if count < previous:
-        return None
-    # A completed snapshot status can omit the acquired count. The earlier
-    # prefix no longer proves it, and rows need not be points.
-    if (count > previous and current.get("read_setpoint_count") is not None
-            and "read_setpoint_count" not in incoming):
-        return {**incoming, "read_setpoint_count": None}
-    return incoming
 
 
 class RunList(qtw.QTreeWidget):
@@ -458,13 +445,13 @@ class RunList(qtw.QTreeWidget):
                 else:
                     self._items_by_guid[guid] = previous_item
 
+        # Stage new rows compactly when crossing the threshold. Keep existing
+        # previews intact until every page acceptance check has succeeded.
+        crossing_preview_limit = (
+            self._preview_widgets_enabled
+            and self.topLevelItemCount() + len(runs) > MAX_RUN_PREVIEW_WIDGETS
+        )
         try:
-            if (
-                self._preview_widgets_enabled
-                and self.topLevelItemCount() + len(runs) > MAX_RUN_PREVIEW_WIDGETS
-            ):
-                self._disable_measurement_preview_widgets()
-
             # Prevent constant resorting while rows are added.
             self.setSortingEnabled(False)
 
@@ -552,7 +539,7 @@ class RunList(qtw.QTreeWidget):
                 previous_item = self._items_by_guid.get(item.guid)
                 guid_history.append((item.guid, item, previous_item))
                 self._items_by_guid[item.guid] = item
-                if self._preview_widgets_enabled:
+                if self._preview_widgets_enabled and not crossing_preview_limit:
                     previous_cell = self.preview_cells.get(item.guid)
                     try:
                         self._set_measurement_preview_cell(item, measurement_count)
@@ -594,6 +581,11 @@ class RunList(qtw.QTreeWidget):
             self.setSortingEnabled(True)
             if not current():
                 return False
+            if crossing_preview_limit:
+                with blocked_signals(self):
+                    self._disable_measurement_preview_widgets()
+                if self._items_by_guid is not original_index:
+                    return False
             # maxRunId is the accepted GUI cursor.  Publish it only after every
             # row in this page and the final view update have succeeded.
             self.maxRunId = max(previous_max_run_id, max(runs, default=0))
@@ -605,15 +597,27 @@ class RunList(qtw.QTreeWidget):
                 self._setpoints_delegate.invalidate_width_cache()
                 self.setSortingEnabled(True)
 
+    @contextmanager
+    def _updating_columns(self, columns):
+        """Batch sorting only if an edited column owns the current ordering."""
+        index = self.sortColumn()
+        suspend = self.isSortingEnabled() and 0 <= index < len(self.cols) and self.cols[index] in columns
+        if suspend:
+            self.setSortingEnabled(False)
+        try:
+            yield
+        finally:
+            self._setpoints_delegate.invalidate_width_cache()
+            if suspend:
+                self.setSortingEnabled(True)
+
     def set_metadata_loading(self, guids=None, *, run_ids=None, columns=None, loading=True):
         """Present pending work separately from missing measurement metadata."""
         columns = set(self._metadata_loading_columns if columns is None else columns)
         items = (self._items_by_guid.values() if guids is None else
                  (self._item_for_guid(guid) for guid in guids))
         ids = None if run_ids is None else {str(run_id) for run_id in run_ids}
-        sorting_enabled = self.isSortingEnabled()
-        self.setSortingEnabled(False)
-        try:
+        with self._updating_columns(columns):
             for item in items:
                 if item is None or (ids is not None and item.text(0) not in ids):
                     continue
@@ -624,9 +628,6 @@ class RunList(qtw.QTreeWidget):
                 item.loading_columns = updated
                 item.update_tooltip()
                 self._refresh_metadata_loading(item)
-        finally:
-            self._setpoints_delegate.invalidate_width_cache()
-            self.setSortingEnabled(sorting_enabled)
 
     def _refresh_metadata_loading(self, item):
         values = self._run_column_texts(item.text(0), item.run_metadata)
@@ -655,53 +656,21 @@ class RunList(qtw.QTreeWidget):
             return {}
 
         updated = {}
-        sorting_enabled = self.isSortingEnabled()
-        sort_column = self.sortColumn()
-        mutable_columns = {
-            self.cols.index(name)
-            for name in (
-                "Measurements",
-                "Setpoints",
-                "Experiment",
-                "Sample",
-                "Name",
-                "Started",
-                "Status",
-                "Duration",
-                "Size",
-                "Completed",
-                "GUID",
-            )
-        }
-        suspend_sorting = sorting_enabled and sort_column in mutable_columns
-        if suspend_sorting:
-            self.setSortingEnabled(False)
-        for run_id, metadata in runs.items():
-            guid = metadata.get("guid")
-            item = self._item_for_guid(guid)
-            if item is None:
-                continue
+        # Only the run identifier is immutable during detail publication.
+        with self._updating_columns(set(self.cols) - {self.column_labels["run_id"]}):
+            for run_id, metadata in runs.items():
+                guid = metadata.get("guid")
+                item = self._item_for_guid(guid)
+                if item is None:
+                    continue
 
-            patch = _run_progress_patch(item.run_metadata, metadata)
-            if patch is None:
-                continue
-            merged_metadata = dict(patch)
-            if (
-                item.run_metadata.get("storage_bytes") is not None
-                and item.run_metadata.get("storage_bytes_estimated") is False
-                and merged_metadata.get("storage_bytes_estimated") is True
-            ):
-                merged_metadata.pop("storage_bytes", None)
-                merged_metadata.pop("storage_bytes_estimated", None)
-
-            item.run_metadata.update(merged_metadata)
-            self._refresh_run_item(item)
-            self._sync_watching_item(item)
-            updated[run_id] = dict(item.run_metadata)
-
-        self._setpoints_delegate.invalidate_width_cache()
-        if suspend_sorting:
-            self.setSortingEnabled(True)
+                patch = run_progress_patch(item.run_metadata, metadata)
+                if patch is None:
+                    continue
+                item.run_metadata.update(patch)
+                self._refresh_run_item(item)
+                self._sync_watching_item(item)
+                updated[run_id] = dict(item.run_metadata)
         return updated
 
     def _refresh_run_item(self, item):
@@ -1445,14 +1414,15 @@ class RunList(qtw.QTreeWidget):
             if item is not None:
                 item.setSelected(True)
 
+    def selected_run_identities(self) -> tuple[tuple[int | str | None, str], ...]:
+        """Capture each number and GUID from the same selected row."""
+        return tuple(
+            (self._item_run_id(item), item.guid)
+            for item in self.selectedItems() if isinstance(item, SortableTreeWidgetItem)
+        )
+
     def selected_run_ids(self):
-        run_ids = []
-        for item in self.selectedItems():
-            if isinstance(item, SortableTreeWidgetItem):
-                run_id = self._item_run_id(item)
-                if run_id is not None:
-                    run_ids.append(run_id)
-        return run_ids
+        return [run_id for run_id, _guid in self.selected_run_identities() if run_id is not None]
 
     def metadata_for_guid(self, guid: str) -> dict[str, object]:
         """Copy the row's current fields without exposing a mutable tree item."""
@@ -1481,7 +1451,7 @@ class RunList(qtw.QTreeWidget):
         to_remove = []
         updated_runs = {}
         for run in self.watching:
-            status = _run_progress_patch(run.run_metadata, statuses.get(run.guid) or {})
+            status = run_progress_patch(run.run_metadata, statuses.get(run.guid) or {})
             if not status:
                 continue
 
@@ -1497,16 +1467,7 @@ class RunList(qtw.QTreeWidget):
                 run.run_metadata["is_completed"] = bool(status["is_completed"])
 
             shape_metadata_changed = False
-            for field in (
-                "read_setpoint_count",
-                "point_shape",
-                "setpoint_shape",
-                "setpoint_shape_source",
-                "setpoint_count",
-                "setpoint_count_source",
-                "expected_results",
-                "expected_results_source",
-            ):
+            for field in RUN_OBSERVATION_FIELDS:
                 if field not in status:
                     continue
                 if run.run_metadata.get(field) != status[field]:
@@ -1555,6 +1516,8 @@ class RunList(qtw.QTreeWidget):
             if status.get("storage_bytes") is not None:
                 storage_col = self.cols.index("Size")
                 run.run_metadata["storage_bytes"] = status["storage_bytes"]
+                if "storage_bytes_estimated" in status:
+                    run.run_metadata["storage_bytes_estimated"] = status["storage_bytes_estimated"]
                 run.setText(storage_col, format_storage_size(status["storage_bytes"]))
                 run.setData(
                     storage_col,
@@ -2567,8 +2530,8 @@ class moreInfo(qtw.QTabWidget):
 
         summary = setpoint_summaries.get(name, {})
         return common + [
-            summary.get("from", snap.get("value", snap.get("raw_value", ""))),
-            summary.get("to", snap.get("value", snap.get("raw_value", ""))),
+            summary.get("from", ""),
+            summary.get("to", ""),
             summary.get("steps", ""),
             self._parameter_delay(snap),
             instrument,

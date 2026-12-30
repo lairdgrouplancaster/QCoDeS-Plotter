@@ -15,10 +15,13 @@ from qplot.datahandling._trusted_preview_raster import (
     _MISSING_CELL_RGBA,
     TrustedDerivedRenderingError,
     _finite_number,
-    _pixel,
     _render_1d,
+    _render_cells,
+    _spans,
     _UnsupportedNumericData,
-    _viridis_rgba,
+)
+from qplot.datahandling._trusted_preview_raster import (
+    _viridis_rgba as _viridis_rgba,
 )
 from qplot.datahandling.trusted_query_types import (
     Trusted2DGridLayout,
@@ -31,7 +34,7 @@ from qplot.datahandling.trusted_work_scheduler import (
 )
 from qplot.tools.preview_raster import nearest_coordinate_bins, normalised_position
 
-TRUSTED_DERIVED_RENDERER_VERSION = "trusted-derived-renderer-v13"
+TRUSTED_DERIVED_RENDERER_VERSION = "trusted-derived-renderer-v14"
 TRUSTED_DERIVED_MAX_IMAGES = 8
 TRUSTED_DERIVED_MAX_IMAGE_WIDTH = 2_048
 TRUSTED_DERIVED_MAX_IMAGE_HEIGHT = 2_048
@@ -437,25 +440,12 @@ def _render_2d(
             grid_sum[target] = z
         grid_count[target] += 1
         points += 1
-    rgba = bytearray(width * height * 4)
     if points == 0:
-        for offset in range(0, len(rgba), 4):
-            rgba[offset : offset + 4] = bytes(_MISSING_CELL_RGBA)
-        return rgba, 0
+        return bytearray(bytes(_MISSING_CELL_RGBA) * (width * height)), 0
     grid = tuple(
         total / count if count > 1 else total if count else None
         for total, count in zip(grid_sum, grid_count, strict=True)
     )
-    finite = tuple(value for value in grid if value is not None)
-    z_min, z_max = min(finite), max(finite)
-    # Normalise each sampled cell once, even when it covers many pixels.
-    colours = []
-    for index, value in enumerate(grid):
-        if index % 128 == 0:
-            cancel_check()
-        colours.append(
-            _MISSING_CELL_RGBA if value is None else _viridis_rgba(value, z_min, z_max)
-        )
     # Non-uniform axes map pixels by recorded coordinate; any other axis
     # keeps the source-index mapping.
     source_rows = _coordinate_sample_bins(
@@ -472,12 +462,17 @@ def _render_2d(
         horizontal_count,
         sampled_horizontal,
     )
-    for py in range(height):
-        if py % 32 == 0:
-            cancel_check()
-        source_row = source_rows[py]
-        for px, source_column in enumerate(source_columns):
-            _pixel(rgba, width, px, py, colours[source_row * grid_width + source_column])
+    # Only dense axes have contiguous source cells. For sparse captures,
+    # retain the spacing of the representative edge anchors above.
+    def intervals(nearest, samples, count, coordinates, top_down):
+        if len(samples) != count:
+            return tuple(range(index, index + 1) for index in nearest)
+        centres = [coordinates[i] for i in range(count)] if len(coordinates) == count else None
+        return _spans(nearest, count, centres, top_down=top_down)
+
+    rows = intervals(source_rows, sampled_vertical, vertical_count, vertical_coordinates, True)
+    columns = intervals(source_columns, sampled_horizontal, horizontal_count, horizontal_coordinates, False)
+    rgba = _render_cells(grid, grid_width, rows, columns, cancel_check)
     return rgba, points
 
 

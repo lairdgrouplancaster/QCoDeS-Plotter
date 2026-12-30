@@ -41,11 +41,11 @@ def export_database(window, *, selected=False):
     if instance is None:
         window.show_status("Load a database before exporting.", 5000)
         return
-    run_ids = tuple(window.RunList.selected_run_ids()) if selected else None
-    if selected and not run_ids:
+    selected_runs = window.RunList.selected_run_identities() if selected else None
+    if selected and not selected_runs:
         window.show_status("Select runs in the table before exporting.", 5000)
         return
-    title = f"Export {len(run_ids)} selected runs as database" if selected else "Save a copy of the database"
+    title = f"Export {len(selected_runs)} selected runs as database" if selected else "Save a copy of the database"
     generation = window.database_load_generation
     live = getattr(window, "_database_access_mode", None) == TRUSTED_LIVE_MODE
     try:
@@ -76,11 +76,11 @@ def export_database(window, *, selected=False):
             instance = export_database_copy(
                 filename, instance=instance, live=live,
                 cancelled=cancelled, progress=progress,
-                run_ids=run_ids,
+                selected_runs=selected_runs,
             )
 
         start_export_task(
-            window, title=(f"{len(run_ids)} selected runs" if selected else "Database copy")
+            window, title=(f"{len(selected_runs)} selected runs" if selected else "Database copy")
             + f" · {os.path.basename(instance.logical_path)}",
             destination=destination, writer=write, before_publish=validate_source,
             source_keys=(instance,),

@@ -21,7 +21,7 @@ def _process_source(source, operation, value=None):
     option.input.setChecked(True)
     if value is not None:
         option.operation_row.input.setText(value)
-    source.refreshWindow(force=True)
+    source.oper_widget.apply_but.click()
     _wait_for(lambda: not source.worker.running)
 
 

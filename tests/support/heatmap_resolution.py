@@ -11,7 +11,7 @@ def publish_resolution(window, result):
     committed = owner.commit(record, worker)
     assert committed
     window._sync_heatmap_resolution_warning()
-    return window._heatmap_resolution_report
+    return window.heatmap_resolution_report
 
 
 def set_resolution(window, metadata):

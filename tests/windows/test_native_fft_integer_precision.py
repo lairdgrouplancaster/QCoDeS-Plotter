@@ -166,7 +166,9 @@ def test_fft_refuses_to_skip_a_spike_and_preserves_display_and_export(fft_plots,
             export.write(path)
             with path.open(newline="", encoding="utf-8") as stream:
                 rows = list(csv.reader(stream))[1:]
-            np.testing.assert_allclose(np.asarray(rows, dtype=float), expected, rtol=1e-14, atol=0)
+            # An independent cut also carries fixed-coordinate provenance.
+            numeric = np.asarray([row[:2] for row in rows], dtype=float)
+            np.testing.assert_allclose(numeric, expected, rtol=1e-14, atol=0)
         for actual, raw in zip(plot.line.getOriginalDataset(), original, strict=True):
             np.testing.assert_array_equal(actual, raw)
 

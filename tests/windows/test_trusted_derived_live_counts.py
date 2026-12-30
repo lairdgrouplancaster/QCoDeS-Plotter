@@ -91,6 +91,7 @@ def test_background_metadata_clears_unselected_real_qcodes_run(
 
             identity = {"run_id": run_id, "guid": guid}
             regular = publish(fields)
+            regular_fields = dict(fields)
             assert item.text(column) == "6 = 2 × 3"
             assert item in window.RunList.watching
             assert window.RunList.selectedItems() == []
@@ -160,6 +161,14 @@ def test_background_metadata_clears_unselected_real_qcodes_run(
                 for _ in range(3):
                     accepted = publish(fields, observation)
                     assert item.text(column) == "Unknown"
+                    for metadata in (
+                        item.run_metadata,
+                        window.infoBox.preview.run_metadata[guid],
+                    ):
+                        assert metadata["result_count"] == 106
+                        assert all(metadata[name] is None for name in invalidated)
+                    # A later detail response may still describe the earlier prefix.
+                    publish(regular_fields, observation)
                     for metadata in (
                         item.run_metadata,
                         window.infoBox.preview.run_metadata[guid],

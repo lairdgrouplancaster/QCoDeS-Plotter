@@ -1,6 +1,5 @@
 """Shared fixtures and assertions for refresh interval precision."""
 
-import hashlib
 from contextlib import contextmanager
 
 from PyQt6 import QtCore
@@ -17,7 +16,11 @@ from qplot.windows._refresh_interval import (
 )
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
-from tests.support.windows.plot_integration import wait_for
+from tests.support.windows.plot_integration import (
+    assert_database_artifacts_unchanged_except_trusted_shm,
+    trusted_database_artifact_state,
+    wait_for,
+)
 
 __all__ = [
     'assert_interval',
@@ -38,7 +41,7 @@ def live_view(tmp_path, monkeypatch, rate, *, heatmap=False):
         "user_preference.confirm_close_all": False,
     })
     path = tmp_path / "measurement.db"
-    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    initialise_or_create_database_at(str(path), journal_mode="WAL")
     experiment = load_or_create_experiment("refresh_precision", sample_name="test")
     measurement = Measurement(exp=experiment)
     measurement.register_custom_parameter("x")
@@ -58,7 +61,7 @@ def live_view(tmp_path, monkeypatch, rate, *, heatmap=False):
                 saver.add_result(*coordinates, ("signal_a", index + 1.),
                                  ("signal_b", index + 11.))
             saver.flush_data_to_database()
-            before = hashlib.sha256(path.read_bytes()).digest()
+            before = trusted_database_artifact_state(path)
             parameters = {p.name: p for p in saver.dataset.get_parameters()}
             window = MainWindow()
             window.startupDatabaseTimer.stop()
@@ -96,7 +99,7 @@ def live_view(tmp_path, monkeypatch, rate, *, heatmap=False):
                 close_main_window(window)
                 window = None
                 assert errors == []
-                assert hashlib.sha256(path.read_bytes()).digest() == before
+                assert_database_artifacts_unchanged_except_trusted_shm(path, before)
     finally:
         if window is not None:
             close_main_window(window)

@@ -44,6 +44,49 @@ def _assert_no_stage(target):
     assert not list(target.parent.glob(f".{target.name}.*"))
 
 
+@pytest.mark.parametrize("failure", ["connection", "row", "closed"])
+def test_failed_registration_does_not_run_on_retry(export_window, tmp_path, monkeypatch, failure):
+    from qplot.windows._export_tasks import (
+        ExportBatchRow,
+        ExportCancelled,
+        export_task_manager,
+    )
+
+    owner, _errors = export_window
+    manager = export_task_manager(owner)
+    batch = ExportBatchRow("Rejected batch")
+    target = tmp_path / "rejected.csv"
+    called = []
+
+    class FailingSignal:
+        def connect(self, callback):
+            if failure == "closed":
+                callback()
+            else:
+                raise RuntimeError("signal setup failed")
+
+    def fail_install(*_args):
+        manager.poll()
+        raise RuntimeError("row setup failed")
+
+    with monkeypatch.context() as setup:
+        if failure == "row":
+            setup.setattr(manager.tree, "setItemWidget", fail_install)
+        else:
+            setup.setattr(owner, "closed", FailingSignal(), raising=False)
+        with pytest.raises((RuntimeError, ExportCancelled)):
+            _start(owner, target, lambda *_: called.append(True), batch=batch)
+    assert not manager.tasks and not manager.history
+    assert not manager.tree.topLevelItemCount()
+    assert batch.queued == 0
+    manager.poll()
+    for path in (tmp_path / "valid.csv", target):
+        task = _start(owner, path, lambda name, *_: Path(name).write_text("ok"))
+        wait_for(lambda task=task: task.done)
+        assert path.read_text() == "ok"
+    assert not called
+
+
 def test_hidden_selection_protects_absent_sidecars_until_detached(export_window, tmp_path):
     window, _ = export_window
     source = tmp_path / "selection.data"
@@ -651,3 +694,143 @@ def test_completion_callback_can_close_window_with_queued_exports(export_window,
         release.set()
         window._export_task_manager.cancel_all()
         wait_for(lambda: not window._export_task_manager.tasks)
+
+
+def test_partial_manager_does_not_register_a_second_pool(export_window, monkeypatch):
+    from qplot.windows._export_tasks import export_task_manager
+
+    window, _ = export_window
+    resources = window._shutdown.resources
+    previous = resources.pools
+
+    def fail(*_args):
+        raise RuntimeError("tree failed")
+
+    with monkeypatch.context() as setup:
+        setup.setattr(QtWidgets, "QTreeWidget", fail)
+        with pytest.raises(RuntimeError, match="tree failed"):
+            export_task_manager(window)
+    manager = export_task_manager(window)
+    assert resources.pools == (*previous, ("exportThreadPool", manager.pool))
+    QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert [d for d in window.findChildren(QtWidgets.QDialog) if d.windowTitle() == "Exports"] == [manager.dialog]
+
+
+def test_registration_after_success_restores_idle_history(export_window, monkeypatch, tmp_path):
+    window, _ = export_window
+
+    def write(name, *_args):
+        return Path(name).write_bytes(b"data")
+
+    first = _start(window, tmp_path / "first.csv", write)
+    wait_for(lambda: first.done)
+    manager = first.manager
+    previous = manager.summary.text()
+
+    def fail():
+        raise RuntimeError("timer failed")
+
+    with monkeypatch.context() as setup:
+        setup.setattr(manager.timer, "start", fail)
+        with pytest.raises(RuntimeError, match="timer failed"):
+            _start(window, tmp_path / "next.csv", write)
+    assert manager.history == [first]
+    assert manager.summary.text() == previous
+    assert not manager.cancel_button.isEnabled()
+    assert manager.dismiss_button.text() == "Done"
+    retry = _start(window, tmp_path / "next.csv", write)
+    wait_for(lambda: retry.done)
+    assert retry.stage.published
+
+
+def test_failed_queued_destination_does_not_keep_retired_plot(export_window, tmp_path):
+    window, _ = export_window
+    folder = tmp_path / "empty"
+    folder.mkdir()
+
+    def write(name, *_args):
+        return Path(name).write_bytes(b"data")
+
+    first = _start(window, tmp_path / "first.csv", write)
+    owner = _PlotOwner()
+    owner.threadPool = window.threadPool
+    ref = weakref.ref(owner)
+    queued = _start(owner, folder / "second.csv", write)
+    folder.rename(tmp_path / "moved")
+    wait_for(lambda: first.done and queued.done)
+    owner.close()
+    owner.deleteLater()
+    QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    del owner
+    gc.collect()
+    assert queued in first.manager.history and queued.stage.closed
+    assert queued.error and str(queued.error) in queued.row.toolTip(1)
+    assert ref() is None
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_final_validator_cancellation_prevents_publication(export_window, tmp_path, monkeypatch, existing):
+    from qplot.windows._export_paths import ExportDestinationTransaction
+    from qplot.windows._export_tasks import start_export_task
+
+    window, _ = export_window
+    target = tmp_path / "last.csv"
+    validated = []
+    if existing:
+        target.write_bytes(b"original")
+
+    def cancel_if_ready(_filename):
+        if validated:
+            task.cancel()
+
+    destination = prepare_export_destination(
+        window, str(target), replacement_confirmed=existing, existing_target_validator=cancel_if_ready,
+    )
+    if not existing:
+        observe = ExportDestinationTransaction.current_protection
+
+        def check(current):
+            protection = observe(current)
+            cancel_if_ready(current.filename)
+            return protection
+
+        monkeypatch.setattr(ExportDestinationTransaction, "current_protection", check)
+    task = start_export_task(
+        window, title="Export", destination=destination,
+        writer=lambda name, *_: Path(name).write_bytes(b"new"),
+        before_publish=lambda: validated.append(True),
+    )
+    wait_for(lambda: task.done)
+    assert validated and task.cancelled
+    assert not task.stage.published
+    assert target.read_bytes() == b"original" if existing else not target.exists()
+    _assert_no_stage(target)
+
+
+def test_history_bounds_payload_after_typed_notification_and_cleanup_error(export_window, tmp_path, monkeypatch):
+    from qplot.windows._export_paths import StagedExport
+
+    class DetailedError(ValueError):
+        pass
+
+    seen = []
+    close = StagedExport.close
+
+    def fail_cleanup(stage):
+        close(stage)
+        raise DetailedError("Cleanup detail " + "x" * 100_000)
+
+    def notify(error):
+        seen.append((type(error), len(str(error))))
+        raise RuntimeError("notification failed")
+
+    monkeypatch.setattr(StagedExport, "close", fail_cleanup)
+    target = tmp_path / "failed.csv"
+    task = _start(export_window[0], target, lambda *_: False, on_failure=notify)
+    wait_for(lambda: task.done)
+    assert seen == [(DetailedError, 100_015)]
+    assert task.owner is None and not task.stage.published and task.stage.closed
+    assert isinstance(task.error, ValueError)
+    assert str(task.error).startswith("Cleanup detail") and len(str(task.error)) < 100_000
+    assert task.error.__traceback__ is task.error.__context__ is task.error.__cause__ is None
+    _assert_no_stage(target)

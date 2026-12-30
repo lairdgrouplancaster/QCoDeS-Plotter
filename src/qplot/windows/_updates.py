@@ -60,7 +60,8 @@ class UpdateChecker(QtCore.QObject):
         now = time.time()
         if automatic_parent is not None:
             if (
-                not config.get(CHECK_ON_LAUNCH_KEY)
+                getattr(automatic_parent, "shutdown_started", False)
+                or not config.get(CHECK_ON_LAUNCH_KEY)
                 or not check_due(config.get(LAST_CHECK_KEY), now)
                 or not check_due(self._session_last_check, now)
             ):
@@ -180,7 +181,7 @@ class UpdateChecker(QtCore.QObject):
         if (
             not shown and not error and result is not None and result.update_available
             and parent is not None and not sip.isdeleted(parent) and parent.isVisible()
-            and not getattr(parent, "_shutdown_started", False)
+            and not getattr(parent, "shutdown_started", False)
             and self._config.get(CHECK_ON_LAUNCH_KEY)
         ):
             self._new_dialog(parent, message)
@@ -264,7 +265,7 @@ def check_for_updates(window):
     return update_checker().show_manual(window)
 
 
-def configure_launch_check(window, info):
+def configure_launch_check(window, info) -> QtCore.QTimer | None:
     """Keep version lookup cached and run an opted-in check after the window opens."""
     checker = update_checker(info)
     if window.config.get(CHECK_ON_LAUNCH_KEY):
@@ -272,4 +273,5 @@ def configure_launch_check(window, info):
         timer.setSingleShot(True)
         timer.timeout.connect(lambda: checker.check(window.config, automatic_parent=window))
         timer.start(1000)
-        window._update_check_timer = timer
+        return timer
+    return None

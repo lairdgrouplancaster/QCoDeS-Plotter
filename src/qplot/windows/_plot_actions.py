@@ -50,6 +50,7 @@ from ._dataset_registry import (
 from ._export_names import suggested_export_filename
 from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
+from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import approved_drop_axes, window_display_unit
 from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
@@ -234,8 +235,12 @@ class PlotActionsMixin(_PlotActionsBase):
                     and (selection_generation is None or selected.target_generation == selection_generation)
                     and self.plot_source_current(key))
 
+        def superseded() -> None:
+            if selection_generation is not None and selected.target_generation != selection_generation:
+                self.show_status("Plot opening cancelled because the run selection changed.", 5000)
+
         launches.submit(
-            service, key, current=current,
+            service, key, current=current, superseded=superseded,
             paused=lambda: not self.run_action_allowed(key.database_path, notify=False),
             resume=resume,
             failed=lambda error: self.show_error(
@@ -279,9 +284,8 @@ class PlotActionsMixin(_PlotActionsBase):
             return
 
         self._request_plot_source_recovery(dataset_key)
-        raise RuntimeError(
-            "The database or its SQLite sidecars were replaced before the "
-            "plot could use its dataset."
+        raise DatabaseInstanceChangedError(
+            "The database or its SQLite sidecars changed before the plot could use its dataset."
         )
 
 
@@ -520,6 +524,7 @@ class PlotActionsMixin(_PlotActionsBase):
         # MainWindow. A replacement there must not switch the main UI back to
         # that path; discard only those stale runtime objects instead.
         self._invalidate_database_runtime_state(source_key or database_path)
+        self.show_status("Database or SQLite sidecars changed. Affected plots closed.", 5000)
         return False
 
     @QtCore.pyqtSlot(object)
@@ -606,6 +611,14 @@ class PlotActionsMixin(_PlotActionsBase):
             plot_preview["_completed_result_count"] = getattr(result, "dataset_length_at_start", None)
         preview.publish_plot_preview(key.guid, plot_preview)
 
+    def _open_subplot(self, widget, key, args, source):
+        try:
+            self.openWin(widget, key, args, sweep_source=source)
+        except DatabaseInstanceChangedError:
+            # The binding check has already requested recovery. Do not let
+            # the refusal escape the Qt signal handler.
+            return
+
     @QtCore.pyqtSlot(object, object, tuple)
     def openWin(
             self,
@@ -616,6 +629,7 @@ class PlotActionsMixin(_PlotActionsBase):
             dataset_key: DatasetKey | None = None,
             sweep_source=None,
             place: Callable[[object, plotWidget], None] = place_plot_window,
+            defer_initial_load: bool = False,
             launch_current: Callable[[], bool] | None = None,
             **kargs,
             ):
@@ -665,7 +679,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
                         win.inherit_grid_region(sweep_source)
                     win._initial_refresh_rate = refresh_interval_value(self.spinBox)
-                    win.initialize_plot_window()
+                    win.initialize_plot_window(defer_initial_load=defer_initial_load)
                 window_type = getattr(win, "operation_kind", None)
                 if window_type is None:
                     legacy_window_type = win.__class__.__name__
@@ -712,9 +726,7 @@ class PlotActionsMixin(_PlotActionsBase):
                 elif window_type == "plot2d":
                     win.get_mergables.connect(lambda: self.get_1d_wins(win))
                     win.open_subplot.connect(
-                        lambda widget, key, args, source=win: self.openWin(
-                            widget, key, args, sweep_source=source,
-                        )
+                        lambda widget, key, args, source=win: self._open_subplot(widget, key, args, source)
                     )
                     win.close_sweeps_requested.connect(self.close_sweeps_from_plot)
                     remove_dataset = getattr(win, "remove_dataset", None)
@@ -988,15 +1000,10 @@ class PlotActionsMixin(_PlotActionsBase):
     def _load_run_csv_dataset(self, dataset_key):
         """Fresh-load one export view for an exact database instance."""
         self._require_run_csv_source_current(dataset_key)
-        load_kwargs = {}
-        if dataset_key.database_identity is not None:
-            load_kwargs["expected_database_identity"] = (
-                dataset_key.database_identity
-            )
         dataset = load_by_guid_read_only(
             dataset_key.guid,
             dataset_key.database_path,
-            **load_kwargs,
+            expected_database_instance=dataset_key.database_instance,
         )
         try:
             self._require_run_csv_source_current(dataset_key)
@@ -2125,15 +2132,10 @@ class PlotActionsMixin(_PlotActionsBase):
             raise RuntimeError("Trusted plot metadata must be requested asynchronously.")
 
         try:
-            load_kwargs = {}
-            if dataset_key.database_identity is not None:
-                load_kwargs["expected_database_identity"] = (
-                    dataset_key.database_identity
-                )
             dataset = load_by_guid_read_only(
                 dataset_key.guid,
                 dataset_key.database_path,
-                **load_kwargs,
+                expected_database_instance=dataset_key.database_instance,
             )
         except Exception:
             # A replacement can race the check above. The read layer rejects
@@ -2171,8 +2173,8 @@ class PlotActionsMixin(_PlotActionsBase):
         for item in self.windows:
             try:
                 compatible = _subplot_axis_order(
-                    win.axis_options,
-                    item.axis_options,
+                    displayed_axis_names(win),
+                    displayed_axis_names(item),
                     source_is_cut=(
                         getattr(item, "operation_kind", item.__class__.__name__)
                         == "sweeper"

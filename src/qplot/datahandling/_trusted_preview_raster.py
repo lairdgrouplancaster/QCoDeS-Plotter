@@ -13,8 +13,13 @@ from collections.abc import Callable
 from fractions import Fraction
 from typing import TypeAlias
 
-from qplot.tools.preview_raster import MISSING_CELL_RGB, viridis_rgb
+import numpy as np
+
+from qplot.datahandling.complex_data import Quantity, direction_mean
+from qplot.tools.heatmap_geometry import HeatmapPrecisionError
+from qplot.tools.preview_raster import MISSING_CELL_RGB, pixel_spans, viridis_rgb
 from qplot.tools.preview_raster import normalised_position as _normalised_position
+from qplot.tools.sample_statistics import finite_mean
 
 from .trusted_query_types import TrustedDerivedSourceObservation
 
@@ -101,6 +106,72 @@ def _render_line_points(points, width, height, cancel_check):
             _pixel(rgba, width, px, py, (24, 92, 170, 255))
         prior = (px, py)
     return rgba, len(finite)
+
+
+def _cell_mean(samples, check):
+    if len(samples) == 1:
+        return samples[0]
+    if any(isinstance(value, (int, Fraction)) for value in samples):
+        # Preserve offsets between neighbouring integer and extended cells
+        # until colour normalisation.
+        total = Fraction()
+        for index, value in enumerate(samples):
+            if index % 1024 == 0:
+                check()
+            total += Fraction(value)
+        return total / len(samples)
+    return finite_mean(np.array(samples), check_cancelled=check)
+
+
+def _spans(nearest, observed, positions=None, *, top_down=False):
+    """Preserve expansion and use the snapshot's footprints when shrinking."""
+    if observed > len(nearest):
+        try:
+            spans = pixel_spans(positions, observed, len(nearest))
+        except HeatmapPrecisionError as error:
+            raise _UnsupportedNumericData("The preview cannot distinguish the recorded coordinates.") from error
+        if spans is not None:
+            if top_down:
+                return tuple(range(observed - span.stop, observed - span.start) for span in reversed(spans))
+            return tuple(range(span.start, span.stop) for span in spans)
+    return tuple(range(index, index + 1) for index in nearest)
+
+
+def _render_cells(grid, stride, rows, columns, check, *, quantity=Quantity.SCALAR):
+    """Average finite cells in each footprint before choosing the palette range."""
+    # Only store unique footprints. A singleton axis may expand to thousands
+    # of pixels and must not multiply the work for the other axis.
+    unique_columns = tuple(dict.fromkeys(columns))
+    reduced = {}
+    for row in dict.fromkeys(rows):
+        check()
+        for column in unique_columns:
+            samples = [value for y in row for x in column
+                       if (value := grid[y * stride + x]) is not None]
+            if samples:
+                if quantity is Quantity.DIRECTION:
+                    angle = direction_mean(samples, check=check)
+                    if math.isfinite(angle):
+                        reduced[row, column] = angle
+                else:
+                    reduced[row, column] = _cell_mean(samples, check)
+    if not reduced:
+        return bytearray(bytes(_MISSING_CELL_RGBA) * (len(rows) * len(columns)))
+    low, high = min(reduced.values()), max(reduced.values())
+    missing = bytes(_MISSING_CELL_RGBA)
+    rgba = bytearray()
+    last_row = None
+    for row in rows:
+        check()
+        if row != last_row:
+            colours = {}
+            for column in unique_columns:
+                value = reduced.get((row, column))
+                colours[column] = missing if value is None else bytes(_viridis_rgba(value, low, high))
+            line = b"".join(colours[column] for column in columns)
+            last_row = row
+        rgba.extend(line)
+    return rgba
 
 
 def _viridis_rgba(

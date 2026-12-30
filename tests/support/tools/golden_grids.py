@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import struct
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,8 @@ def encode(value: Any) -> Any:
         return f"float:{struct.pack('<d', value).hex()}"
     if isinstance(value, complex):
         return f"complex:{struct.pack('<dd', value.real, value.imag).hex()}"
+    if isinstance(value, Decimal):
+        return f"Decimal:{value}"
     if isinstance(value, Fraction):
         return f"Fraction:{value.numerator}/{value.denominator}"
     if isinstance(value, str):

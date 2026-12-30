@@ -15,6 +15,7 @@ from typing import Any, Literal, TypeAlias
 
 import numpy as np
 
+from qplot.datahandling.complex_data import Quantity
 from qplot.tools.plot_tools import (
     DEFAULT_FILL_DEPTH,
     differentiate,
@@ -37,6 +38,8 @@ class OperationSpec:
     derivative_axis: str | None = None
     transposed_key: str | None = None
     input_help: str = ""
+    requires_same_quantity: bool = False
+    produces_offset: bool = False
 
     def __post_init__(self) -> None:
         # Preserve list inputs from callers without retaining mutable choices.
@@ -65,7 +68,8 @@ class OperationSpec:
         function = self.func
         if self.input_type is not None:
             function = partial(function, self.resolve_input(value, label=label))
-        return OperationCall(label, function, self.derivative_axis, cooperative=True)
+        return OperationCall(label, function, self.derivative_axis, cooperative=True,
+                             produces_offset=self.produces_offset)
 
 
 @dataclass(frozen=True)
@@ -76,6 +80,7 @@ class OperationCall:
     func: Callable
     derivative_axis: str | None = None
     cooperative: bool = False
+    produces_offset: bool = False
 
     def __call__(self, data: OperationArrays) -> Mapping[str, np.ndarray | None]:
         return self.func(data)
@@ -88,6 +93,35 @@ class OperationCall:
         if self.cooperative:
             return self.func(data, cancelled_callback=cancelled_callback)
         return self.func(data)
+
+
+def _quantity_change(operation: Any) -> tuple[Quantity, str | None] | None:
+    """One transition for physical limit signatures and displayed sample semantics."""
+    axis = getattr(operation, "derivative_axis", None)
+    if axis in ("x", "y"):
+        return Quantity.SLOPE, axis
+    if getattr(operation, "produces_offset", False):
+        return Quantity.OFFSET, None
+    return None
+
+
+@dataclass(frozen=True)
+class OperationQuantity:
+    """Physical input to a limit, independent of labels and display orientation."""
+
+    parameter: str
+    component: str | None = None
+    transformations: tuple[tuple[Quantity, "OperationQuantity | None"], ...] = ()
+
+    def after(
+        self, operation: OperationSpec | OperationCall, axes: Mapping[str, "OperationQuantity"],
+    ) -> "OperationQuantity":
+        change = _quantity_change(operation)
+        if change is None:
+            return self
+        quantity, axis = change
+        physical = axes[axis] if axis is not None else None
+        return replace(self, transformations=(*self.transformations, (quantity, physical)))
 
 
 class OperationValidationError(ValueError):
@@ -155,8 +189,11 @@ def operated_parameter(
     """Derive a display parameter from completed operations in execution order."""
     displayed = copy(parameter)
     for operation in operations:
-        axis = getattr(operation, "derivative_axis", None)
-        if axis not in ("x", "y") or axis not in axes:
+        change = _quantity_change(operation)
+        if change is None:
+            continue
+        displayed.qplot_quantity, axis = change
+        if axis is None or axis not in axes:
             continue
         coordinate = axes[axis]
         value_label = getattr(displayed, "label", "") or getattr(displayed, "name", "")
@@ -182,7 +219,7 @@ def _mean(key: str, name: str, axis: Literal["x", "y"]) -> OperationSpec:
         lambda data, cancelled_callback=None: subtract_mean(
             axis, data, cancelled_callback=cancelled_callback,
         ),
-        None,
+        None, produces_offset=True,
     )
 
 
@@ -212,6 +249,7 @@ COMMON_OPERATION_SPECS = (
             "low", limit, data, cancelled_callback=cancelled_callback,
         ),
         Decimal,
+        requires_same_quantity=True,
         input_help="Replace values above this limit with the limit.",
     ),
     OperationSpec(
@@ -220,6 +258,7 @@ COMMON_OPERATION_SPECS = (
             "high", limit, data, cancelled_callback=cancelled_callback,
         ),
         Decimal,
+        requires_same_quantity=True,
         input_help="Replace values below this limit with the limit.",
     ),
 )
@@ -243,10 +282,14 @@ PLOT_OPERATION_SPECS: Mapping[OperationKind, tuple[OperationSpec, ...]] = Mappin
         ),
     ),
     "sweeper": (
-        _mean("cut_mean", "Subtract Cut Mean", "x"),
-        _mean("fixed_mean", "Subtract Fixed Mean", "y"),
-        _derivative("cut_derivative", "Differentiate Cut", "x"),
-        _derivative("fixed_derivative", "Differentiate Fixed", "y"),
+        *_transposed_pair(
+            _mean("cut_mean", "Subtract Cut Mean", "x"),
+            _mean("fixed_mean", "Subtract Fixed Mean", "y"),
+        ),
+        *_transposed_pair(
+            _derivative("cut_derivative", "Differentiate Cut", "x"),
+            _derivative("fixed_derivative", "Differentiate Fixed", "y"),
+        ),
     ),
 })
 

@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import threading
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
@@ -100,31 +101,16 @@ def test_preview_binding_promotes_first_sidecar_then_rejects_its_replacement(
     tmp_path,
     monkeypatch,
 ):
-    logical_path = str(tmp_path / "promoted-sidecar.db")
-    accepted = DatabaseInstance(logical_path, logical_path, (1, 7))
-    first_sidecar = DatabaseInstance(
-        logical_path,
-        logical_path,
-        (1, 7),
-        sidecar_identities=frozenset({(2, 11)}),
-    )
-    replacement = DatabaseInstance(
-        logical_path,
-        logical_path,
-        (1, 7),
-        sidecar_identities=frozenset({(2, 12)}),
-    )
+    path = tmp_path / "promoted-sidecar.db"
+    path.touch()
+    accepted = database_instance(path)
+    first_sidecar = replace(accepted, sidecar_identities=frozenset({(2, 11)}))
+    replacement = replace(accepted, sidecar_identities=frozenset({(2, 12)}))
     observations = iter((first_sidecar, replacement))
-    quarantined = []
     monkeypatch.setattr(
         preview_module,
         "capture_database_instance",
         lambda _path: next(observations),
-    )
-    monkeypatch.setattr(
-        preview_module,
-        "quarantine_wal_for_replaced_database",
-        quarantined.append,
     )
     binding = preview_module._PreviewDatabaseBinding(accepted)
 
@@ -132,8 +118,8 @@ def test_preview_binding_promotes_first_sidecar_then_rejects_its_replacement(
     with pytest.raises(DatabaseInstanceChangedError):
         binding.require_current()
 
-    assert binding.database_instance == first_sidecar
-    assert quarantined == [logical_path]
+    assert binding.database_instance is first_sidecar
+    assert not replacement_wal_is_quarantined(path)
 
 
 @pytest.mark.parametrize("sidecar_suffix", ["-wal", "-shm"])
@@ -179,7 +165,7 @@ def test_preview_rejects_sidecar_swap_before_sqlite_open(
         assert isinstance(completions[0][4], DatabaseInstanceChangedError)
         assert replacements == [accepted_instance.logical_path]
         _assert_replaced_preview_published_nothing(preview, ready)
-        assert replacement_wal_is_quarantined(database_path)
+        assert not replacement_wal_is_quarantined(database_path)
         assert _artifact_state(database_path) == replacement_state
     finally:
         writer.close()
@@ -227,7 +213,7 @@ def test_preview_rejects_sidecar_swap_during_read(
         assert isinstance(completions[0][4], DatabaseInstanceChangedError)
         assert replacements == [accepted_instance.logical_path]
         _assert_replaced_preview_published_nothing(preview, ready)
-        assert replacement_wal_is_quarantined(database_path)
+        assert not replacement_wal_is_quarantined(database_path)
         assert _artifact_state(database_path) == replacement_states[0]
     finally:
         writer.close()
@@ -273,7 +259,7 @@ def test_preview_rejects_sidecar_swap_after_worker_before_ui_publication(
         assert replacements == [worker.database_path]
         _assert_replaced_preview_published_nothing(preview, ready)
         assert preview.findChildren(DraggablePreviewImageLabel) == []
-        assert replacement_wal_is_quarantined(database_path)
+        assert not replacement_wal_is_quarantined(database_path)
         assert _artifact_state(database_path) == replacement_state
     finally:
         writer.close()
@@ -324,7 +310,7 @@ def test_preview_rechecks_sidecars_after_cache_mutation_before_signal(
         assert replacements == [worker.database_path]
         _assert_replaced_preview_published_nothing(preview, ready)
         assert preview.findChildren(DraggablePreviewImageLabel) == []
-        assert replacement_wal_is_quarantined(database_path)
+        assert not replacement_wal_is_quarantined(database_path)
         assert _artifact_state(database_path) == replacement_states[0]
     finally:
         writer.close()
@@ -380,7 +366,7 @@ def test_preview_rechecks_sidecars_after_ready_signal_before_selected_render(
         assert preview.thumbnail_cache == {}
         assert preview.current_guid is None
         assert preview.database_instance is None
-        assert replacement_wal_is_quarantined(database_path)
+        assert not replacement_wal_is_quarantined(database_path)
         assert _artifact_state(database_path) == replacement_states[0]
     finally:
         writer.close()
@@ -439,7 +425,7 @@ def test_preview_rechecks_sidecars_after_selected_render(
             isinstance(preview.content_layout.itemAt(index).widget(), PreviewCard)
             for index in range(preview.content_layout.count())
         )
-        assert replacement_wal_is_quarantined(database_path)
+        assert not replacement_wal_is_quarantined(database_path)
         assert _artifact_state(database_path) == replacement_states[0]
     finally:
         writer.close()
@@ -499,7 +485,7 @@ def test_preview_rejects_replacement_before_sqlite_open_and_preserves_source(
         accepted_instance.logical_path,
         {
             "timeout": 10,
-            "expected_database_identity": accepted_instance.identity,
+            "expected_database_instance": accepted_instance,
             "cancelled_callback": worker._cancelled.is_set,
         },
     )]
@@ -703,6 +689,7 @@ def test_preview_cancel_interrupts_snapshot_copy_and_publishes_no_partial_previe
         source,
         destination,
         *,
+        binding=None,
         cancelled_callback=None,
         deadline=None,
     ):
@@ -724,6 +711,7 @@ def test_preview_cancel_interrupts_snapshot_copy_and_publishes_no_partial_previe
         return real_copy(
             source,
             destination,
+            binding=binding,
             cancelled_callback=pause_after_partial_chunk,
             deadline=deadline,
         )

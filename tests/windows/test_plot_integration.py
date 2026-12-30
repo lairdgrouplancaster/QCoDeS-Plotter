@@ -56,6 +56,7 @@ from qplot.windows import main as main_window
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import database_file_identity
+from qplot.windows._export_tasks import owner_export_tasks
 from tests._database_load_fakes import seed_load
 from tests._window_lifecycle import close_main_window
 from tests.support.heatmap_resolution import set_resolution
@@ -859,7 +860,7 @@ def test_real_plot_export_format_controls_suffix_and_delimiter(
             assert len(prompts) == 1
 
             assert plot_window._export_pyqtgraph_exporter(exporter)
-            tasks = tuple(getattr(plot_window, "_export_tasks", ()))
+            tasks = tuple(owner_export_tasks(plot_window))
             wait_for(lambda pending=tasks: all(task.done for task in pending))
             assert all(task.error is None and not task.cancelled for task in tasks)
             assert len(prompts) == 2
@@ -1550,6 +1551,7 @@ def test_main_window_close_completes_promptly_while_snapshot_copy_is_cancelled(
         source,
         destination,
         *,
+        binding=None,
         cancelled_callback=None,
         deadline=None,
     ):
@@ -1571,6 +1573,7 @@ def test_main_window_close_completes_promptly_while_snapshot_copy_is_cancelled(
         return real_copy(
             source,
             destination,
+            binding=binding,
             cancelled_callback=pause_after_partial_chunk,
             deadline=deadline,
         )
@@ -1765,8 +1768,11 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
             metadata for metadata in runs.values() if metadata["guid"] == guid
         )
         assert replacement_metadata["result_count"] == 4
-        assert window.infoBox.preview.database_path == ""
-        assert window.infoBox.preview._trusted_derived_mode
+        # Losing the original main makes even a later WAL ambiguous. The
+        # replacement must use a protected snapshot, including its preview.
+        assert not window.trusted_live
+        assert "incomplete" in window.replacement_warning()
+        assert Path(window.infoBox.preview.database_path) == database_path
         assert guid in window.infoBox.preview.run_metadata
         assert window.infoBox.preview.cache.get(guid) != stale_preview
         assert "stale" not in window._snapshot_setpoint_summary_cache
@@ -1798,7 +1804,7 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
         assert len(replacement_loads) == 1
         assert replacement_loads[0][1] == {"force": True, "replacement": True}
         assert any(
-            "Database was replaced and reloaded" in message
+            "Database was replaced. Affected plots closed. Reloaded" in message
             for message, _timeout in status_messages
         )
         assert database_artifact_state(database_path) == replacement_artifacts
@@ -3039,7 +3045,6 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         # The production control represents tenths of a second, so keep the
         # test input representable while checking the conversion explicitly.
         window.spinBox.setValue(4.1)
-        expected_monitor_interval = 4100
         assert_same_path_generation_consumers_released(window)
         assert window.testDatabaseGenerationThreadPool.activeThreadCount() == 1
         assert window.loadDatabaseButton.isEnabled()
@@ -3070,8 +3075,9 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         assert window.database_generation.replacement is None
         assert window.generateTestDatabaseAction.isEnabled()
         assert window.spinBox.isEnabled()
-        assert window.monitor.isActive()
-        assert window.monitor.interval() == expected_monitor_interval
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
+        assert window.spinBox.value() == 4.1
         assert window.run_selection.dataset is None
         selected_guid = window.run_selection.guid
         assert selected_guid
@@ -3271,11 +3277,11 @@ def test_same_path_generation_prepublication_failure_restores_static_view(
             )
         )
         window.spinBox.setValue(2.4)
-        expected_monitor_interval = 2400
         selected_run_id = select_nondefault_run_and_finish_previews(window)
         assert window.run_selection.dataset is None
-        assert window.monitor.isActive()
-        assert window.monitor.interval() == expected_monitor_interval
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
+        assert window.spinBox.value() == 2.4
         assert not replacement_wal_is_quarantined(database_path)
 
         original_instance = database_instance(database_path)
@@ -3512,7 +3518,6 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
             )
         )
         window.spinBox.setValue(2.4)
-        expected_monitor_interval = 2400
         assert window.run_selection.dataset is None
         assert window.run_selection.guid == guid
         window.openPlot(guid=guid, show=False)
@@ -3557,8 +3562,9 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         assert window.generateTestDatabaseAction.isEnabled()
         assert not window.database_generation.active
         assert window.database_generation.worker is None
-        assert window.monitor.isActive()
-        assert window.monitor.interval() == expected_monitor_interval
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
+        assert window.spinBox.value() == 2.4
 
         replacement_guid = window.run_selection.guid
         assert replacement_guid
@@ -3689,7 +3695,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
         metadata = next(iter(window.RunList.all_run_metadata().values()))
         assert metadata["result_count"] == 4
         assert any(
-            "Database was replaced and reloaded" in message
+            "Database was replaced. Affected plots closed. Reloaded" in message
             for message, _timeout in status_messages
         )
         assert database_artifact_state(database_path) == generated_artifacts

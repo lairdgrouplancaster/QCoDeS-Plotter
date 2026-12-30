@@ -92,6 +92,7 @@ class PlotLaunches:
         paused: Callable[[], bool],
         resume: Callable[[], None],
         failed: Callable[[Exception], None],
+        superseded: Callable[[], None] | None = None,
     ) -> None:
         """Submit one manual launch and fence both submission and collection."""
         generation = self.generation
@@ -117,6 +118,12 @@ class PlotLaunches:
             timer.stop()
             timer.deleteLater()
 
+        def discard() -> None:
+            retire()
+            quietly(request.cancel, "Cancelling superseded plot metadata", __name__)
+            if self._fence.current(generation) and superseded is not None:
+                superseded()
+
         def poll() -> None:
             if timer not in self._pending:
                 return
@@ -124,11 +131,13 @@ class PlotLaunches:
                 if paused() or (live() and not request.done):
                     return
                 if not live():
-                    retire()
-                    quietly(request.cancel, "Cancelling superseded plot metadata", __name__)
+                    discard()
                     return
                 dataset = request.wait(0)
                 if timer not in self._pending or paused():
+                    return
+                if not live():
+                    discard()
                     return
                 retire()
                 if live():
@@ -148,8 +157,7 @@ class PlotLaunches:
             request = service.submit_plot_dataset(key.guid)
             self._pending[timer] = request
             if not live():
-                retire()
-                quietly(request.cancel, "Cancelling superseded plot metadata", __name__)
+                discard()
                 return
             timer.start(10)
         except Exception as error:

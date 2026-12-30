@@ -18,6 +18,7 @@ from tests.support.datahandling.trusted_plot import (
     prohibit_snapshots,
     protected_state,
 )
+from tests.support.workers.measurement_routes import assert_counter_mean
 from tests.support.workers.tiny_heatmap_bins import _SqlExecutor
 from tests.support.workers.worker_array_heatmaps import (
     heatmap_dataset,
@@ -42,8 +43,7 @@ def test_qcodes_mixed_fractional_bin_mean(tmp_path, monkeypatch, route, integer_
         worker = make_worker(dataset, force_sql_heatmap=route != "memory",
                              max_full_heatmap_points=4, max_heatmap_grid_cells=4)
         run_worker(worker)
-        expected = float(sum(map(Fraction, values), Fraction()) / len(values))
-        assert worker.dataGrid[0, 0] == expected
+        assert_counter_mean(worker.dataGrid[0, 0], values)
         assert np.isnan(worker.dataGrid[0, 1])
         assert worker.dataGrid[1, 1] == 3
         assert worker.aggregated_heatmap_source == (route == "streamed")
@@ -91,7 +91,8 @@ def test_snapshot_scalar_mean_rounds_after_division(tmp_path, monkeypatch, offse
         run_worker(worker)
         assert worker.aggregated_heatmap_source == grouped
         expected = float(sum(map(Fraction, values)) / len(values))
-        np.testing.assert_array_equal(worker.dataGrid, [[expected, np.nan], [np.nan, 5.]])
+        np.testing.assert_array_equal(worker.dataGrid.astype(float), [[expected, np.nan], [np.nan, 5.]])
+        assert_counter_mean(worker.dataGrid[0, 0], values)
 
 
 def test_snapshot_sql_only_replays_risky_multiple_sample_bins(tmp_path, monkeypatch):
@@ -112,7 +113,8 @@ def test_snapshot_sql_only_replays_risky_multiple_sample_bins(tmp_path, monkeypa
         loader = make_worker(dataset, max_full_heatmap_points=1, max_heatmap_grid_cells=4)
         run_worker(loader)
         expected = float(sum(map(Fraction, values)) / len(values))
-        np.testing.assert_array_equal(loader.dataGrid, [[expected, 5.], [.25, 2**53]])
+        np.testing.assert_array_equal(loader.dataGrid.astype(float), [[expected, 5.], [.25, 2**53]])
+        assert_counter_mean(loader.dataGrid[0, 0], values)
         assert sorted(replayed) == sorted(values)
 
 
@@ -135,8 +137,7 @@ def test_sql_mixed_fractional_mean_is_independent_of_pages(
             )
             work = trusted_heatmap.numeric_heatmap(_SqlExecutor(connection), dataset, plan, 3, True)
             heatmap = finish_steps(work)
-        expected = float(sum(map(Fraction, values), Fraction()) / 3)
-        assert heatmap.grid[0, 0] == expected
+        assert_counter_mean(heatmap.grid[0, 0], values)
 
 
 @pytest.mark.parametrize("page_size", [1, 2])
@@ -160,7 +161,7 @@ def test_native_trusted_reader_preserves_mixed_page_mean(tmp_path, monkeypatch, 
         dataset = service.submit_plot_dataset(guid).wait()
         plan = trusted_heatmap.NumericHeatmapPlan("x", "y", "z", 1, 4, (None, None), False)
         result = service.submit_plot_prefix(dataset, heatmap_plan=plan).wait()
-        assert result.grid[0, 0] == float(sum(map(Fraction, values), Fraction()) / 3)
+        assert_counter_mean(result.grid[0, 0], values)
     finally:
         service.close()
     assert protected_state(path) == before

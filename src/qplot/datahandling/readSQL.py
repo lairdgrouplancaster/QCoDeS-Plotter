@@ -19,6 +19,7 @@ from qplot.datahandling.run_metadata import (
     MAX_RUN_DESCRIPTION_SHAPE_DIMENSIONS as MAX_RUN_DESCRIPTION_SHAPE_DIMENSIONS,
 )
 from qplot.datahandling.run_metadata import (
+    RUN_SHAPE_FIELDS,
     _add_completed_observed_result_count,
     _add_run_basic_fields,
     _json_dict,
@@ -133,11 +134,14 @@ def _read_only_connection(
     expected_database_identity,
     cancelled_callback=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """Open a QCoDeS view while retaining optional abort controls."""
     kwargs = {}
     if expected_database_identity is not None:
         kwargs["expected_database_identity"] = expected_database_identity
+    if expected_database_instance is not None:
+        kwargs["expected_database_instance"] = expected_database_instance
     if cancelled_callback is not None:
         kwargs["cancelled_callback"] = cancelled_callback
     if deadline is not None:
@@ -156,6 +160,7 @@ def get_selected_run_setpoint_summaries(
     cancelled_callback=None,
     connection_callback=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """Return bounded, plain summaries for snapshot-mode run details.
 
@@ -187,6 +192,7 @@ def get_selected_run_setpoint_summaries(
                 result_table_name,
                 names,
                 expected_database_identity=expected_database_identity,
+                expected_database_instance=expected_database_instance,
                 cancelled_callback=cancelled_callback,
                 connection_callback=connection_callback,
                 deadline=deadline,
@@ -209,6 +215,7 @@ def _read_selected_run_setpoint_summaries(
     cancelled_callback=None,
     connection_callback=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """Read one bounded snapshot summary batch, degrading to empty on error."""
     conn = None
@@ -218,6 +225,7 @@ def _read_selected_run_setpoint_summaries(
             database_path,
             timeout=2,
             expected_database_identity=expected_database_identity,
+            expected_database_instance=expected_database_instance,
             cancelled_callback=cancelled_callback,
             deadline=deadline,
         )
@@ -396,6 +404,7 @@ def get_snapshot_selected_run_detail(
     cancelled_callback=None,
     connection_callback=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """Return a bounded immutable detail view without constructing a DataSet.
 
@@ -433,6 +442,7 @@ def get_snapshot_selected_run_detail(
         expected_database_identity,
         cancelled_callback,
         deadline,
+        expected_database_instance=expected_database_instance,
     )
     try:
         _notify_connection(connection_callback, conn)
@@ -913,6 +923,7 @@ def get_runs_via_sql(
     connection_callback=None,
     expected_database_identity=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """
     Read from the currently initialised QCoDeS database and fetches all data to
@@ -931,6 +942,7 @@ def get_runs_via_sql(
         expected_database_identity,
         cancelled_callback,
         deadline,
+        expected_database_instance=expected_database_instance,
     )
     try:
         _notify_connection(connection_callback, conn)
@@ -959,6 +971,7 @@ def get_runs_basic_via_sql(
     connection_callback=None,
     expected_database_identity=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """
     Read the run list without scanning result tables.
@@ -975,6 +988,7 @@ def get_runs_basic_via_sql(
         cancelled_callback=cancelled_callback,
         connection_callback=connection_callback,
         expected_database_identity=expected_database_identity,
+        expected_database_instance=expected_database_instance,
         deadline=deadline,
     )
 
@@ -991,6 +1005,7 @@ def iter_run_detail_batches_via_sql(
     connection_callback=None,
     expected_database_identity=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """
     Yield detailed run metadata in small batches.
@@ -1010,6 +1025,7 @@ def iter_run_detail_batches_via_sql(
         expected_database_identity,
         cancelled_callback,
         deadline,
+        expected_database_instance=expected_database_instance,
     )
     try:
         _notify_connection(connection_callback, conn)
@@ -1051,6 +1067,7 @@ def iter_run_shape_batches_via_sql(
     connection_callback=None,
     expected_database_identity=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """
     Yield setpoint-shape metadata for runs that need result-table inference.
@@ -1070,6 +1087,7 @@ def iter_run_shape_batches_via_sql(
         expected_database_identity,
         cancelled_callback,
         deadline,
+        expected_database_instance=expected_database_instance,
     )
     try:
         _notify_connection(connection_callback, conn)
@@ -1120,6 +1138,7 @@ def iter_run_storage_batches_via_sql(
     connection_callback=None,
     expected_database_identity=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """
     Yield per-run storage sizes after the cheap detail pass has completed.
@@ -1140,6 +1159,7 @@ def iter_run_storage_batches_via_sql(
         expected_database_identity,
         cancelled_callback,
         deadline,
+        expected_database_instance=expected_database_instance,
     )
     try:
         _notify_connection(connection_callback, conn)
@@ -1194,6 +1214,7 @@ def find_new_runs(
     connection_callback=None,
     expected_database_identity=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """
     Fetch all runs created after the last seen run ID.
@@ -1218,6 +1239,7 @@ def find_new_runs(
         expected_database_identity,
         cancelled_callback,
         deadline,
+        expected_database_instance=expected_database_instance,
     )
 
     try:
@@ -1813,6 +1835,7 @@ def get_run_status(
     connection_callback=None,
     expected_database_identity=None,
     deadline=None,
+    expected_database_instance=None,
 ):
     """
     Returns completion and result count information for one run.
@@ -1823,6 +1846,7 @@ def get_run_status(
         expected_database_identity,
         cancelled_callback,
         deadline,
+        expected_database_instance=expected_database_instance,
     )
     try:
         _notify_connection(connection_callback, conn)
@@ -1886,15 +1910,7 @@ def get_run_status(
         if not shape_metadata["point_shape"]:
             observed_setpoints = _add_observed_shape_fields(cursor, shape_metadata)
         _add_completed_observed_result_count(shape_metadata)
-        for field in (
-            "point_shape",
-            "setpoint_shape",
-            "setpoint_shape_source",
-            "setpoint_count",
-            "setpoint_count_source",
-            "expected_results",
-            "expected_results_source",
-        ):
+        for field in RUN_SHAPE_FIELDS:
             status[field] = shape_metadata.get(field)
 
         if not bool(value[2]) or is_keyboard_interrupt(

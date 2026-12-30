@@ -9,7 +9,10 @@ import json
 import sys
 from time import monotonic
 
-from qplot.datahandling.readonly import probe_read_only_database
+from qplot.datahandling.readonly import (
+    DatabaseInstanceChangedError,
+    probe_read_only_database,
+)
 
 DATABASE_ACCESS_ERROR_PREFIX = "QPLOT_DATABASE_ACCESS_ERROR:"
 
@@ -30,7 +33,9 @@ def main(argv: list[str] | None = None) -> int:
             _check_sqlite_lock_bytes=True,
         )
     except Exception as err:
-        payload = {"type": type(err).__name__, "message": str(err)}
+        payload: dict[str, str | bool] = {"type": type(err).__name__, "message": str(err)}
+        if isinstance(err, DatabaseInstanceChangedError) and err.main_replaced:
+            payload["main_replaced"] = True
         print(DATABASE_ACCESS_ERROR_PREFIX + json.dumps(payload), file=sys.stderr)
         return 1
     return 0

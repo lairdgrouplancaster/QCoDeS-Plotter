@@ -14,14 +14,23 @@ from qcodes.dataset import (
     load_or_create_experiment,
 )
 
-from qplot.datahandling.complex_data import COMPLEX_ND_KEY
+from qplot.datahandling.complex_data import COMPLEX_1D_KEY, COMPLEX_ND_KEY
+from qplot.windows._export_tasks import owner_export_tasks
 from qplot.windows._refresh_interval import (
     DEFAULT_REFRESH_RATE_KEY,
     refresh_interval_value,
 )
+from tests.support.windows.differentiation_integration import (
+    apply_operations,
+    held_load,
+    operation_option,
+)
+from tests.support.windows.numeric_sample_preservation import array_plot
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
+    csv_rows,
+    export_real_plot_csv,
     trusted_database_artifact_state,
     wait_for,
 )
@@ -124,6 +133,10 @@ def test_projection_change_updates_live_cut_but_preserves_frozen_snapshot(main, 
     np.testing.assert_array_equal(cut.complex_samples.values, recorded)
     np.testing.assert_array_equal(frozen.dataGrid[1], recorded.real)
     assert frozen.display_param.unit == "A"
+    assert dict(frozen._capture_heatmap_csv().constants)["complex_component"] == "real"
+    assert dict(cut.cut_csv_metadata.constants)["complex_component"] == "phase"
+    if not close_source:
+        assert dict(volume._capture_heatmap_csv().constants)["complex_component"] == "phase"
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
@@ -192,7 +205,7 @@ def check_csv(cut, target, guid, coordinates, projected, monkeypatch):
     dialog = select_exporter(cut, CSVExporter)
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), ""))
     dialog.ui.exportBtn.click()
-    wait_for(lambda: target.exists() and not cut._export_tasks)
+    wait_for(lambda: target.exists() and not owner_export_tasks(cut))
     dialog.close()
     with target.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
@@ -346,3 +359,166 @@ def test_duplicate_complex_cursor_and_region_mean(main, tmp_path):
     assert "recorded complex value" not in region.cursor_readout.toolTip()
     assert region.complex_samples is None
     assert not errors
+
+
+def wait_for_load(plot):
+    wait_for(lambda: not plot.refresh_blocks_retirement and not plot.worker.running)
+
+
+@pytest.mark.parametrize("queued", [False, True])
+@pytest.mark.parametrize("limit", [False, True])
+def test_parent_projection_while_applying_to_cut(main, tmp_path, monkeypatch, queued, limit):
+    path = tmp_path / "projected_cut.db"
+    guid, _ = write_volume(path, None, False)
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    window.config.update(COMPLEX_ND_KEY, "real")
+    assert window.load_file(str(path))
+    wait_for(lambda: window.run_selection.guid == guid)
+    window.plotRunButton.click()
+    wait_for(lambda: window.windows and window.windows[0].display_synchronized)
+    parent = window.windows[0]
+    parent.show_hover_pixel_outline(1, 1)
+    parent.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and window.windows[-1].display_synchronized)
+    cut = window.windows[-1]
+    # At field 5 and bias 4 the real part is 54 - 2*delay, the imaginary
+    # part 7 + delay. Only an unbounded derivative can follow the new component.
+    prior = 54. - 2.*np.asarray(DELAYS)
+    np.testing.assert_allclose(cut.line.getOriginalDataset()[1], prior)
+    with held_load(cut, monkeypatch, queued):
+        operation_option(cut, "dy/dx").input.click()
+        if limit:
+            maximum = operation_option(cut, "Limit Maximum")
+            maximum.input.click()
+            maximum.operation_row.input.setText("0.5")
+        cut.oper_widget.apply_but.click()
+        window.config.update(COMPLEX_ND_KEY, "imag")
+        window.apply_current_settings()
+        wait_for(lambda: parent.complex_samples.mode == "imag" and cut.source_complex_mode == "imag")
+    if limit:
+        assert "Apply/Refresh" in cut.plot_status.message
+        assert cut.axis_param["y"].unit == "A"
+        expected = prior
+    else:
+        assert cut.axis_param["y"].unit == "A/s"
+        expected = np.ones(3)
+    np.testing.assert_allclose(cut.line.getOriginalDataset()[1], expected)
+    target = tmp_path / "component.csv"
+    assert export_real_plot_csv(monkeypatch, cut, target)
+    labels, *rows = csv_rows(target)
+    np.testing.assert_allclose([float(row[1]) for row in rows], expected)
+    assert {row[labels.index("complex_component")] for row in rows} == {"real" if limit else "imag"}
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+def apply_inverted_limit(plot, maximum, *, derivative=True):
+    assert plot.set_plot_axes_swapped(True)
+    wait_for_load(plot)
+    if derivative:
+        operation_option(plot, "dy/dx").input.setChecked(True)
+    option = operation_option(plot, "Limit Maximum")
+    option.input.setChecked(True)
+    option.operation_row.input.setText(str(maximum))
+    assert apply_operations(plot)[1:] == ([True], [])
+
+
+@pytest.mark.parametrize("derivative", [True, False])
+def test_limit_accounts_for_component_only_when_it_enters_the_quantity(tmp_path, monkeypatch, derivative):
+    x = np.arange(4.)
+    real = 2 * x + 1
+    samples = real + 1j * (x + 1)
+    with array_plot(tmp_path, monkeypatch, [dict(x=x, signal=samples)]) as (window, plot):
+        window.config.update(COMPLEX_1D_KEY, "real")
+        window.apply_current_settings()
+        wait_for_load(plot)
+        apply_inverted_limit(plot, 0.75, derivative=derivative)
+        before = np.full(4, 0.5) if derivative else np.minimum(x, 0.75)
+        np.testing.assert_allclose(plot.line.getOriginalDataset(), (real, before))
+        window.config.update(COMPLEX_1D_KEY, "imag")
+        window.apply_current_settings()
+        wait_for_load(plot)
+        plot.refresh_plot_data()
+        wait_for_load(plot)
+        if derivative:
+            assert "Apply/Refresh" in plot.plot_status.message
+            np.testing.assert_allclose(plot.line.getOriginalDataset(), (real, before))
+            assert apply_operations(plot)[1:] == ([True], [])
+        expected = np.full(4, 0.75) if derivative else before
+        np.testing.assert_allclose(plot.line.getOriginalDataset(), (samples.imag, expected))
+
+
+def test_inverted_live_cut_retains_derivative_denominator_after_display_swap(main, tmp_path):
+    path = tmp_path / "complex-slope.db"
+    guid, _ = write_volume(path, None, False)
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    window.config.update(COMPLEX_ND_KEY, "real")
+    try:
+        assert window.load_file(str(path))
+        wait_for(lambda: window.run_selection.guid == guid)
+        window.plotRunButton.click()
+        wait_for(lambda: window.windows and window.windows[-1].display_synchronized)
+        parent = window.windows[-1]
+        parent.show_hover_pixel_outline(1, 1)
+        parent.openSweep("h")
+        wait_for(lambda: window.windows[-1] is not parent and window.windows[-1].display_synchronized)
+        cut = window.windows[-1]
+        apply_inverted_limit(cut, 0.25)
+        assert cut.set_plot_axes_swapped(False)
+        wait_for_load(cut)
+        np.testing.assert_allclose(cut.line.getOriginalDataset()[0], [-0.5] * 3)
+        window.config.update(COMPLEX_ND_KEY, "imag")
+        window.apply_current_settings()
+        wait_for(lambda: parent.complex_samples.mode == "imag")
+        wait_for_load(cut)
+        np.testing.assert_allclose(cut.line.getOriginalDataset()[0], [-0.5] * 3)
+        assert "Apply/Refresh" in cut.plot_status.message
+        assert not errors
+    finally:
+        assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+def test_promoting_setpoint_limit_cannot_apply_it_to_imaginary_array_samples(main, tmp_path):
+    path = tmp_path / "promoted-complex.db"
+    initialise_or_create_database_at(str(path), journal_mode="DELETE")
+    experiment = load_or_create_experiment("complex lines", "synthetic")
+    gate = np.arange(4.)
+    guids = []
+    try:
+        for scale in (1, 2):
+            measurement = Measurement(exp=experiment)
+            measurement.register_custom_parameter("gate", paramtype="array", unit="V")
+            measurement.register_custom_parameter("signal", paramtype="array", unit="A", setpoints=("gate",))
+            with measurement.run(write_in_background=False, in_memory_cache=False) as saver:
+                saver.add_result(("gate", gate), ("signal", scale * (gate + 1j * (gate + 1))))
+                guids.append(saver.dataset.guid)
+    finally:
+        experiment.conn.close()
+    protected = trusted_database_artifact_state(path)
+    window, errors = main
+    window.config.update(COMPLEX_1D_KEY, "real")
+    try:
+        assert window.load_file(str(path))
+        wait_for(lambda: window.run_selection.guid in guids)
+        for count, guid in enumerate(guids, 1):
+            window.openPlot(guid)
+            wait_for(lambda count=count: len(window.windows) == count and window.windows[-1].display_synchronized)
+        host, source = window.windows
+        assert host.set_plot_axes_swapped(True)
+        wait_for_load(host)
+        apply_inverted_limit(source, 0.2, derivative=False)
+        assert host.add_preview_trace(source, axis_plan=None)
+        window.config.update(COMPLEX_1D_KEY, "imag_vs_real")
+        window.apply_current_settings()
+        wait_for_load(host)
+        wait_for_load(source)
+        assert "Apply/Refresh" in source.plot_status.message
+        with pytest.raises(ValueError, match="original plot has been kept"):
+            host.remove_plot_items([item for item in host.plot_item_order if host.is_primary(*item)])
+        assert host in window.windows and source in window.windows
+        np.testing.assert_allclose(source.line.getOriginalDataset(), (2 * gate, np.minimum(gate, 0.2)))
+        assert not errors
+    finally:
+        assert_database_artifacts_unchanged_except_trusted_shm(path, protected)

@@ -11,6 +11,7 @@ from qplot.tools.heatmap_resolution import (
     GridSize,
     HeatmapResolutionReport,
     resolution_details,
+    resolution_note,
     resolution_report,
     resolution_summary,
     source_grid_size,
@@ -34,14 +35,14 @@ def test_limit_focus_uses_observed_points_or_display_budget(metadata, expected):
 
 
 @pytest.mark.parametrize("metadata, expected, absent", [
-    ({"grid_binned": True}, "Loaded values were averaged", "All matching"),
+    ({"grid_binned": True}, "spatial bin centres", "averaged"),
     ({"source_sampled": True}, "A subset of source rows was sampled", "uniformly"),
     ({"source_sampled": True, "grid_binned": True},
-     "Sampled values were averaged", "All matching"),
+     "spatial bin centres", "averaged"),
     ({"source_aggregated": True}, "Source rows were aggregated", "spatial means"),
     ({"source_aggregated": True, "source_aggregation_strategy": "spatial mean",
       "aggregated_source_row_count": 200, "loaded_point_count": 20},
-     "Source rows were combined using spatial means", "sampled before plotting"),
+     "Includes spatial averaging", "sampled before plotting"),
     ({"source_sampled": True, "source_aggregated": True,
       "source_aggregation_strategy": "spatial mean", "aggregated_source_row_count": 200},
      "A subset of source rows was sampled", "All 200"),
@@ -54,6 +55,33 @@ def test_heatmap_resolution_wording_follows_metadata(metadata, expected, absent)
     assert absent not in summary + details
     assert "All matching source rows were read" not in details
     assert "does not omit source measurements" not in details
+
+
+@pytest.mark.parametrize("info, label, phrase, absent", [
+    ({"source_aggregated": True, "source_aggregation_strategy": "repeated coordinates",
+      "repeated_site_cells": 2},
+     "Repeated readings averaged", "repeated coordinates", "spatial averaging"),
+    ({"grid_binned": True}, "Spatial bins", "spatial bin centres", "averaged"),
+    ({"grid_binned": True, "planned_group_columns": 1, "grid_columns": 1,
+      "unique_y_count": 8, "grid_rows": 4, "source_aggregated": True,
+      "spatial_mean_cells": 4},
+     "Binned, Inferred groups", "spatial averaging", "repeated coordinates"),
+    ({"grid_binned": True, "planned_group_columns": 1, "grid_columns": 1,
+      "unique_y_count": 4, "grid_rows": 4},
+     "Inferred groups", "inferred groups", "averaged"),
+])
+def test_observed_membership_drives_provenance(info, label, phrase, absent):
+    report = HeatmapResolutionReport.from_metadata({
+        "occupied_cells": 4, "spatial_mean_cells": 0, "repeated_site_cells": 0, **info,
+    })
+    summary, details = resolution_summary(report), resolution_details(report)
+    assert phrase in summary and phrase in details
+    assert absent not in summary + details
+    assert report.grid_label == label
+    assert phrase in resolution_note(report)
+    assert absent not in resolution_note(report)
+    assert report.spatial_placement == (label.startswith(("Binned", "Spatial bins")))
+    assert report.planned_centres_displayed == (label == "Inferred groups")
 
 
 def test_heatmap_resolution_summary_compares_known_dimensions_and_keeps_details_separate():

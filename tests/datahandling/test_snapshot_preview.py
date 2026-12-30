@@ -143,8 +143,12 @@ def test_unrelated_sql_failure_propagates_without_streaming():
         cursor = connection.cursor()
         cursor.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, x REAL, y REAL, signal REAL)")
         cursor.execute("INSERT INTO results (x, y, signal) VALUES (0, 0, 1)")
-        # Override AVG with a failing SQLite function so grouping fails
+        # Override TOTAL with a failing SQLite function so grouping fails
         # independently of the source query, which would still succeed.
-        connection.create_function("AVG", 1, lambda value: 1 / 0)
+        queries = []
+        connection.set_trace_callback(queries.append)
+        connection.create_function("TOTAL", 1, lambda value: 1 / 0)
         with pytest.raises(sqlite3.OperationalError, match="user-defined function"):
             spatial_preview(cursor, "results", "signal", x_axis="x", y_axis="y", grid_shape=None, size=4)
+        assert any("TOTAL(z_value)" in sql and "GROUP BY" in sql for sql in queries)
+        assert not any("x_group" in sql and "GROUP BY" not in sql for sql in queries)

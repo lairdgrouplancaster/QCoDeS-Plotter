@@ -1,21 +1,25 @@
 """qPlot's coordinate-safe mapping for PyQtGraph's native line controls."""
 
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore
 from pyqtgraph.graphicsItems.PlotDataItem import PlotDataset
 
+from qplot.datahandling.complex_data import Quantity
 from qplot.datahandling.numeric_samples import numeric_isfinite
+from qplot.tools.display_precision import coarse_display_scale
+from qplot.tools.native_transform_math import _fft_sample_ratio as _fft_sample_ratio
 
 # Keep the existing helper import surface while arithmetic lives separately.
 from qplot.tools.native_transform_math import (
-    _center_integer_samples,
-    _center_object_samples,
     _FFTCoordinatesError,
     _safe_secant,
+    centred_trace,
     native_spectrum,
 )
-from qplot.tools.native_transform_math import _fft_sample_ratio as _fft_sample_ratio
 from qplot.tools.native_transform_math import (
     _interpolate_fft_samples as _interpolate_fft_samples,
 )
@@ -23,7 +27,7 @@ from qplot.tools.native_transform_math import _safe_difference as _safe_differen
 from qplot.tools.native_transform_math import (
     native_fft_coordinate_error as native_fft_coordinate_error,
 )
-from qplot.tools.plot_tools import _center_float_samples
+from qplot.tools.plot_csv import TransformedTrace
 
 from ._display_precision import (
     DISPLAY_PRECISION_MESSAGE,
@@ -36,13 +40,58 @@ LINE_DISPLAY_RANGE_MESSAGE = (
 )
 
 
+def physical_trace_samples(
+    x: np.ndarray, y: np.ndarray, options: dict,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Apply native processing, independent of view mapping and reduction."""
+    return TransformedTrace(
+        np.asarray(x), np.asarray(y), ("", ""), fft=options.get("fftMode", False),
+        derivative=options.get("derivativeMode", False),
+        phase=options.get("phasemapMode", False),
+        subtract_mean=options.get("subtractMeanMode", False),
+    ).values()
+
+
+def log_coordinates(values: np.ndarray) -> np.ndarray:
+    """Map physical samples at display precision, leaving gaps outside the domain."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mapped = np.log10(np.asarray(values, dtype=float))
+    mapped[~np.isfinite(mapped)] = np.nan
+    return mapped
+
+
+def log_loses_distinctions(visible: np.ndarray) -> bool:
+    """Detect collisions after mapping, including non-adjacent revisits."""
+    values = np.asarray(visible, dtype=float)
+    sites = np.unique(values[(values > 0) & np.isfinite(values)])
+    mapped = log_coordinates(sites)
+    ties = np.flatnonzero(mapped[1:] == mapped[:-1])
+    if not ties.size:
+        return False
+    # A whole count lost to the logarithm is material even alongside an
+    # outlier. Rounded floating revisits on a broad scale need no refusal.
+    return coarse_display_scale(float(mapped[0]), float(mapped[-1])) or bool(
+        np.any(sites[ties + 1] - sites[ties] >= 1)
+    )
+
+
 class NativePlotDataItem(pg.PlotDataItem):
     """Keep acquisition order while preparing native derivatives and FFTs."""
 
     sigDisplayChanged = QtCore.pyqtSignal(object)
+    display_quantity: Callable[[Any], Quantity] = staticmethod(lambda _: Quantity.SCALAR)
     _datasetMapped: PlotDataset | None
+    _adsLastValue: int
     _qplot_fft_error: str | None = None
     _qplot_precision_error: str | None = None
+
+    def setLogMode(self, xState: bool, yState: bool):
+        previous = tuple(self.opts["logMode"])
+        super().setLogMode(xState, yState)
+        # The native setter updates the curve without a data-change signal.
+        # Notify the precision overlay and averages even on fixed axes.
+        if previous != (xState, yState):
+            self.sigDisplayChanged.emit(self)
 
     def clear(self):
         self._qplot_range_dataset = None
@@ -147,7 +196,7 @@ class NativePlotDataItem(pg.PlotDataItem):
 
     def _precision_checked_samples(self, x, y):
         self._qplot_precision_error = None
-        if all(values.dtype.kind not in "iuO"
+        if not any(self.opts["logMode"]) and all(values.dtype.kind not in "iuO"
                and not (values.dtype.kind == "f" and values.dtype.itemsize > 8)
                for values in (x, y)):
             return x, y
@@ -169,6 +218,12 @@ class NativePlotDataItem(pg.PlotDataItem):
                 or float_display_loses_distinctions(visible_y)):
             self._qplot_precision_error = DISPLAY_PRECISION_MESSAGE
             return np.array([], dtype=float), np.array([], dtype=float)
+        for values, logarithmic in zip((visible_x, visible_y), self.opts["logMode"], strict=True):
+            if logarithmic and log_loses_distinctions(values):
+                self._qplot_precision_error = (
+                    "Distinct values coincide on a logarithmic axis. Use a linear axis to inspect them."
+                )
+                return np.array([], dtype=float), np.array([], dtype=float)
         return x, y
 
     def _fourierTransform(self, x, y, *, subtract_mean=False):
@@ -210,13 +265,23 @@ class NativePlotDataItem(pg.PlotDataItem):
     def _get_coordinate_safe_display_dataset(self) -> PlotDataset | None:
         """Use native viewport slicing only for ordered mapped coordinates."""
         clipping = self.opts["clipToView"]
-        reducing = self.opts["downsample"] > 1 or self.opts["autoDownsample"]
-        if self._datasetMapped is None:
-            dataset = super()._getDisplayDataset()
-            if self._datasetMapped is None or not (clipping or reducing):
-                return dataset
-        mapped = self._datasetMapped
-        if clipping or reducing:
+        downsample, auto = self.opts["downsample"], self.opts["autoDownsample"]
+        reducing = downsample > 1 or auto
+        if self._dataset is None or not (clipping or reducing):
+            return super()._getDisplayDataset()
+        try:
+            # The first upstream call can both map and reduce the data.
+            # Suppress arithmetic averaging before it can cache a false
+            # direction. Preserve the user's choice for offsets and scalars.
+            if (reducing and self.opts["downsampleMethod"] == "mean"
+                    and self.display_quantity(self) is Quantity.DIRECTION):
+                self.opts["downsample"], self.opts["autoDownsample"] = 1, False
+                reducing = False
+            if self._datasetMapped is None:
+                dataset = super()._getDisplayDataset()
+                if self._datasetMapped is None or not (clipping or reducing):
+                    return dataset
+            mapped = self._datasetMapped
             if self._qplot_clip_dataset is not mapped:
                 x = mapped.x
                 finite_x = bool(np.all(numeric_isfinite(x)))
@@ -228,20 +293,30 @@ class NativePlotDataItem(pg.PlotDataItem):
             # PyQtGraph bisects X assuming increasing order. A stride may
             # skip missing Y, and mean/peak select one X per block even
             # when a different sample has no valid coordinate.
-            downsample, auto = self.opts["downsample"], self.opts["autoDownsample"]
-            try:
-                self.opts["clipToView"] = clipping and self._qplot_clip_ordered
-                if reducing and self._qplot_has_gaps:
-                    self.opts["downsample"], self.opts["autoDownsample"] = 1, False
-                return super()._getDisplayDataset()
-            finally:
-                self.opts["clipToView"] = clipping
-                self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
-        return super()._getDisplayDataset()
+            self.opts["clipToView"] = clipping and self._qplot_clip_ordered
+            if reducing and self._qplot_has_gaps:
+                self.opts["downsample"], self.opts["autoDownsample"] = 1, False
+            dataset = super()._getDisplayDataset()
+            # Auto estimates a group from the current view, which can still
+            # be in the previous domain. Fewer than two groups leave no X
+            # span for autoscale. Retry at full-trace pixel density, keeping
+            # the selected method and the mapped samples.
+            if self.opts["autoDownsample"] and 1 < len(mapped.x) < 2 * self._adsLastValue:
+                view = self.getViewBox()
+                if view is not None:
+                    target = max(2., view.width() * self.opts["autoDownsampleFactor"])
+                    self._adsLastValue = max(1, int((len(mapped.x) - 1) / target))
+                    self.opts["downsample"], self.opts["autoDownsample"] = self._adsLastValue, False
+                    self._datasetDisplay = None
+                    dataset = super()._getDisplayDataset()
+            return dataset
+        finally:
+            self.opts["clipToView"] = clipping
+            self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
 
     def _get_mapped_display_dataset(self) -> PlotDataset | None:
         # Isolate the private PyQtGraph mapping hook here. Seed only the mapped
-        # cache; upstream still owns log scaling, clipping, downsampling, curve
+        # cache; upstream still owns clipping, downsampling, curve
         # updates and cache invalidation through its ordinary native setters.
         source = self._dataset
         if source is None:
@@ -259,25 +334,20 @@ class NativePlotDataItem(pg.PlotDataItem):
                 x, y = self._fourierTransform(source.x, source.y, subtract_mean=True)
                 if self.opts["logMode"][0]:
                     x, y = x[1:], y[1:]
-            elif self.opts["subtractMeanMode"] and source.y.dtype.kind in "iu":
-                x = source.x
-                y = _center_integer_samples(source.y)
-            elif self.opts["subtractMeanMode"] and source.y.dtype.kind == "f":
-                x = source.x
-                y = _center_float_samples(source.y)
+            elif self.opts["subtractMeanMode"] and source.y.dtype.kind in "iufO":
+                x, y = source.x, centred_trace(source.y)
             elif source.y.dtype.kind == "O" or source.x.dtype.kind == "O":
                 # PyQtGraph's painter cannot call isfinite on object cells.
                 # Keep the original dataset exact for CSV/cursor access and
                 # map only the on-screen values to float.
                 x = source.x
                 y = source.y
-                if self.opts["subtractMeanMode"]:
-                    y = (_center_object_samples(source.y) if source.y.dtype.kind == "O"
-                         else _center_float_samples(y))
                 if self.opts["fftMode"]:
                     x, y = self._fourierTransform(x, y)
                     if self.opts["logMode"][0]:
                         x, y = x[1:], y[1:]
+            elif any(self.opts["logMode"]) and not self.opts["fftMode"]:
+                x, y = source.x, source.y
             else:
                 # Upstream retains dense integer samples until QPainter
                 # converts them to doubles. Reject only conversions that
@@ -293,8 +363,9 @@ class NativePlotDataItem(pg.PlotDataItem):
                 x = x.astype(np.float64)
             if y.dtype.kind == "O":
                 y = y.astype(np.float64)
-            mapped = PlotDataset(x, y)
-            if True in self.opts["logMode"]:
-                mapped.applyLogMapping(self.opts["logMode"])
-            self._datasetMapped = mapped
+            log_x, log_y = self.opts["logMode"]
+            self._datasetMapped = PlotDataset(
+                log_coordinates(x) if log_x else x,
+                log_coordinates(y) if log_y else y,
+            )
         return self._get_coordinate_safe_display_dataset()

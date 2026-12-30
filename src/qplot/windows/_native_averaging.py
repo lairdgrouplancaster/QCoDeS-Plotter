@@ -7,10 +7,10 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from qplot.tools.plot_csv import TransformedTrace
+from qplot.datahandling.complex_data import Quantity
 from qplot.tools.trace_average import physical_average
 
-from ._native_transforms import NativePlotDataItem
+from ._native_transforms import NativePlotDataItem, physical_trace_samples
 from ._plot_data_viewbox import coordinate_viewbox
 from ._plot_transform_labels import displays_spectrum
 
@@ -47,6 +47,10 @@ def visible_trace(curve: pg.PlotDataItem) -> bool:
 class _AveragePlotDataItem(NativePlotDataItem):
     """Apply only display controls to the already transformed physical mean."""
 
+    def __init__(self, quantity: Quantity):
+        super().__init__()
+        self.display_quantity = lambda _: quantity
+
 
 def is_native_source_curve(item: object) -> bool:
     """Generated averages are render results, never transform/validation inputs."""
@@ -59,6 +63,7 @@ class NativePlotItem(pg.PlotItem):
     averageChanged = QtCore.pyqtSignal()
     sourceVisibilityChanged = QtCore.pyqtSignal()
     average_units: Callable[[Any], tuple[str, str]] = staticmethod(lambda _: ("", ""))
+    average_quantity: Callable[[Any], Quantity] = staticmethod(lambda _: Quantity.SCALAR)
     average_error: str = ""
     _qplot_recomputing_averages = False
     avgCurves: dict[tuple, list[Any]]
@@ -69,6 +74,11 @@ class NativePlotItem(pg.PlotItem):
         self._qplot_average_display_sources = ()
         self._skipped: set[Any] = set()
         self._set_average_error("")
+        self.ctrl.meanRadio.setText("Mean (except wrapped phase)")
+        self.ctrl.meanRadio.setToolTip(
+            "Average each group of samples. Arithmetic means can reverse the direction "
+            "of wrapped phase, so these traces are drawn without downsampling."
+        )
         # An owned timer is cancelled with the plot's QObject, including a
         # close before the queued display update reaches the event loop.
         self._qplot_average_refresh_timer = QtCore.QTimer(self)
@@ -77,6 +87,8 @@ class NativePlotItem(pg.PlotItem):
 
     def addItem(self, item, *args, **kwargs):
         if is_native_source_curve(item) and item not in self.items:
+            if isinstance(item, NativePlotDataItem):
+                item.display_quantity = self.average_quantity
             if "skipAverage" in kwargs:
                 self._skipped.add(item)
             super().addItem(item, *args, **kwargs)
@@ -131,7 +143,7 @@ class NativePlotItem(pg.PlotItem):
         self.average_error = error
         self.ctrl.averageGroup.setTitle("Average unavailable" if error else "Average")
         self.ctrl.averageGroup.setToolTip(error or (
-            "Arithmetic mean of visible traces at matching physical coordinates, "
+            "Mean of visible traces at matching physical coordinates (circular for phase), "
             "before log scaling and display downsampling. Missing partners leave gaps."
         ))
 
@@ -182,9 +194,9 @@ class NativePlotItem(pg.PlotItem):
                 self._set_average_error(str(error))
                 return
             self._set_average_error("")
-            for key, (x, y) in means.items():
+            for key, (x, y, quantity) in means.items():
                 curves = groups[key]
-                average = _AveragePlotDataItem()
+                average = _AveragePlotDataItem(quantity)
                 average.setPen(self.avgPen)
                 average.setShadowPen(self.avgShadowPen)
                 average.setZValue(100)
@@ -207,22 +219,21 @@ class NativePlotItem(pg.PlotItem):
     def _physical_mean(self, curves):
         first = curves[0]
         units = self.average_units(first)
+        quantity = self.average_quantity(first)
         traces = []
         for curve in curves:
             if self.average_units(curve) != units:
                 raise ValueError("X and Y units must match across all visible traces.")
+            if self.average_quantity(curve) != quantity:
+                raise ValueError("Visible traces must represent the same kind of quantity.")
             if coordinate_viewbox(curve.getViewBox()) is not coordinate_viewbox(first.getViewBox()):
                 raise ValueError("Assign the visible traces to the same pair of axes.")
             x, y = curve.getOriginalDataset()
-            opts = curve.opts
-            traces.append(TransformedTrace(
-                x, y, ("", ""), fft=opts["fftMode"], derivative=opts["derivativeMode"],
-                phase=opts["phasemapMode"], subtract_mean=opts["subtractMeanMode"],
-            ).values())
-        x, y = physical_average(traces)
+            traces.append(physical_trace_samples(x, y, curve.opts))
+        x, y = physical_average(traces, quantity=quantity)
         if displays_spectrum(first.opts) and first.opts["logMode"][0]:
-            return x[1:], y[1:]
-        return x, y
+            x, y = x[1:], y[1:]
+        return x, y, quantity
 
     def _average_display_sources(self):
         # Data changes use sigPlotChanged. A viewport change only needs a

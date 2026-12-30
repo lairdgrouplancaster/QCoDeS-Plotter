@@ -1,5 +1,6 @@
 """Appearance swaps retain the semantic position of existing real heatmap cuts."""
 
+import csv
 from contextlib import closing
 
 import numpy as np
@@ -15,9 +16,14 @@ from qcodes.parameters import ManualParameter
 
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
+from tests.support.windows.differentiation_integration import (
+    apply_operations,
+    operation_option,
+)
 from tests.support.windows.plot_integration import (
     configure_temp_qplot,
     database_artifact_state,
+    export_real_plot_csv,
     wait_for,
 )
 
@@ -86,6 +92,30 @@ def _assert_cut_marker(heatmap, cut):
     assert cut.picker.slider.value() == cut.fixed_index
     expected_x, expected_y = cut.line.getOriginalDataset()
     np.testing.assert_array_equal(expected_y, expected_x + cut.fixed_value)
+
+
+def test_independent_cuts_identify_raw_source_and_fixed_coordinate(heatmap_with_cuts, tmp_path, monkeypatch):
+    parent, cuts = heatmap_with_cuts
+    limit = operation_option(parent, "Limit Maximum")
+    limit.input.setChecked(True)
+    limit.operation_row.input.setText("0")
+    assert apply_operations(parent)[1:] == ([True], [])
+    np.testing.assert_array_equal(parent.dataGrid, 0)
+    for cut in cuts[::2]:  # One horizontal, one vertical.
+        previous = cut.worker
+        cut.refresh_plot_data()
+        wait_for(lambda cut=cut, previous=previous: cut.worker is not previous and cut.display_synchronized)
+        assert "Excludes heatmap operations" in cut.windowTitle()
+        path = tmp_path / f"cut-{cut.sweep_id}.csv"
+        assert export_real_plot_csv(monkeypatch, cut, path)
+        with path.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        assert rows and all(row["cut_source"] == "Excludes heatmap operations" for row in rows)
+        assert all(row["fixed_parameter"] == cut.fixed_indep for row in rows)
+        assert all(float(row["fixed_value"]) == cut.fixed_value for row in rows)
+        assert all(row["fixed_unit"] == cut.param_dict[cut.fixed_indep].unit for row in rows)
+        x, y = cut.line.getOriginalDataset()
+        np.testing.assert_array_equal(y, x + cut.fixed_value)
 
 
 def test_axis_panel_is_available_only_as_cut_controls(heatmap_with_cuts):

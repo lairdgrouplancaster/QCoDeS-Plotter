@@ -270,7 +270,7 @@ class StagedExport:
     """
 
     def __init__(self, destination: ExportDestinationTransaction | str | os.PathLike[str],
-                 *, defer: bool = False):
+                 *, defer: bool = False, check_cancelled: Callable[[], None] | None = None):
         if not isinstance(destination, ExportDestinationTransaction):
             destination = prepare_export_destination(None, os.fspath(destination))
         self.destination = destination
@@ -283,6 +283,7 @@ class StagedExport:
         self.published = False
         self.closed = False
         self._prepared = False
+        self._check_cancelled = check_cancelled
         if not defer:
             self.prepare()
 
@@ -337,6 +338,13 @@ class StagedExport:
             before_publish()
         self._verify()
         self._clear_hidden_flag()
+        _verify_publication(
+            self.destination, self.stage_path, self.stage_name, self.stage_identity,
+            parent_fd=self.parent_fd,
+            check_source=before_publish if self.destination.standalone_database else None,
+        )
+        if self._check_cancelled is not None:
+            self._check_cancelled()
         publish = (_replace_approved_target if self.destination.target_existed
                    else _publish_new_target)
         publish(
@@ -405,6 +413,7 @@ class StagedExport:
             if self.parent_fd is not None:
                 os.close(self.parent_fd)
                 self.parent_fd = None
+            self._check_cancelled = None
             self.closed = True
 
 
@@ -951,11 +960,14 @@ def _verify_publication(
     stage_identity: tuple[int, ...] | None,
     *,
     parent_fd: int | None,
+    check_source: Callable[[], Any] | None,
 ) -> None:
     # Format validators and source observations may enter application code.
     # Finish all callbacks before checking both names against one final view.
     destination.validate(parent_fd=parent_fd)
     protected = destination.current_protection()
+    if check_source is not None:
+        check_source()
     _verify_owned_stage(
         destination, stage_path, stage_name, stage_identity,
         parent_fd=parent_fd, protected_files=protected,
@@ -972,7 +984,6 @@ def _replace_approved_target(
     *,
     parent_fd: int | None,
 ) -> None:
-    _verify_publication(destination, stage_path, stage_name, stage_identity, parent_fd=parent_fd)
     if parent_fd is None:
         os.replace(stage_path, destination.filename)
     else:
@@ -993,7 +1004,6 @@ def _publish_new_target(
     parent_fd: int | None,
 ) -> None:
     """Publish with atomic no-clobber semantics for an absent approval."""
-    _verify_publication(destination, stage_path, stage_name, stage_identity, parent_fd=parent_fd)
     try:
         if os.name == "nt":
             # Win32 rename is atomic and refuses an existing destination. It

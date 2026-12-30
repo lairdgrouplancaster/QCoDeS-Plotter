@@ -27,6 +27,15 @@ class HeatmapPrecisionError(ValueError):
     """The measured coordinates cannot be separated by display boundaries."""
 
 
+def coordinate_precision_message(parameter_name: str | None = None) -> str:
+    """Explain loss of precision even when the colliding point is in another record."""
+    parameter = f" for parameter '{parameter_name}'" if parameter_name else ""
+    return (
+        f"Heatmap coordinate precision is insufficient{parameter}. "
+        "Floating-point display would round coordinates and could merge distinct values."
+    )
+
+
 def axis_bounds(
     ranges: Mapping[str, Iterable[float]] | None, axis: str,
 ) -> tuple[float, float] | None:
@@ -299,7 +308,9 @@ class AxisGeometry:
                for left, centre, right in zip(derived_edges[:-1], values, derived_edges[1:], strict=True)):
             raise HeatmapPrecisionError(
                 "Heatmap cell boundaries cannot separate the centres at display precision. "
-                "Use coordinates relative to a nearby origin."
+                "qPlot cannot tell whether nearby positions are distinct setpoints or rounding "
+                "differences, for example on a return sweep. qPlot cannot safely merge these positions. "
+                "Export the raw readings as CSV from the main window."
             )
 
         uniform = len(deltas) <= 1 or all(

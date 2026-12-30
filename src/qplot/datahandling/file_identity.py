@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeAlias
@@ -155,12 +156,15 @@ def database_instance(
 def database_sidecar_identities(
     database_path: str | os.PathLike[str],
     resolved_database_path: str | os.PathLike[str] | None = None,
+    *,
+    resolved_inputs: Mapping[str, DatabaseFileIdentity | None] | None = None,
 ) -> frozenset[DatabaseFileIdentity]:
     """Capture existing SQLite sidecars without opening the database.
 
     Both the user-selected path and its resolved target are checked because
     SQLite sidecars may be associated with either spelling when the input path
-    contains symbolic links. Only filesystem metadata is inspected.
+    contains symbolic links. A snapshot supplies the resolved WAL and journal
+    it actually observed, including absences, instead of looking them up again.
     """
 
     logical_path = logical_database_path(database_path)
@@ -170,7 +174,10 @@ def database_sidecar_identities(
     identities: set[DatabaseFileIdentity] = set()
     for base_path in {logical_path, resolved_path}:
         for suffix in SQLITE_SIDECAR_SUFFIXES:
-            identity = database_file_identity(f"{base_path}{suffix}")
+            if base_path == resolved_path and resolved_inputs is not None and suffix in resolved_inputs:
+                identity = resolved_inputs[suffix]
+            else:
+                identity = database_file_identity(f"{base_path}{suffix}")
             if identity is not None:
                 identities.add(identity)
     return frozenset(identities)
@@ -188,6 +195,12 @@ def database_instances_differ(
         or first.resolved_path != second.resolved_path
         or first.identity != second.identity
     )
+
+
+def main_replacement_confirmed(previous: DatabaseInstance, observed: DatabaseInstance) -> bool:
+    """Missing identity invalidates the operation, but cannot establish replacement."""
+    return (previous.identity is not None and observed.identity is not None
+            and database_instances_differ(previous, observed))
 
 
 def sidecar_identities_match(

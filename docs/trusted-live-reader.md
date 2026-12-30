@@ -64,9 +64,14 @@ leaves the public files untouched. Retry with a different filename.
 The export task owns child termination and temporary-file cleanup. Its overall
 deadline is 30 minutes.
 The child watchdog also exits on parent loss or a stalled operation, with a
-ten-second hard limit between backup steps and sixty seconds for preparation
-or final validation. All reader scratch directories are inside the parent's
-temporary folder so forced termination does not orphan intermediate copies.
+ten-second limit between backup steps and sixty seconds for preparation.
+A writer commit can send the backup back to an earlier page. Progress
+within the new attempt counts even while it catches up. After eight
+restarts, another restart stops the copy. Sixty seconds without progress
+also stops it. Pause acquisition before trying again.
+After releasing the source, filtering and validation of the private copy use
+the overall deadline. The parent cleans up scratch files after stopping a
+child. An abrupt exit of the parent can leave temporary files.
 
 SQLite may restart the backup when another connection writes between steps.
 The result therefore represents a consistent committed state during export,
@@ -441,7 +446,7 @@ otherwise produce as infinity without treating it as a non-standard JSON
 constant. SQLite real values use tagged canonical `float.hex()` text or an
 explicitly typed binary64 cell. Neither relies on an untagged JSON number.
 
-Protocol version 2 can replace a result's `rows` with a `numeric` base64
+Protocol version 3 can replace a result's `rows` with a `numeric` base64
 string inside the same JSON envelope. The helper chooses per result, after
 the source transaction has ended and the original result budget has passed.
 Each row-major cell has a one-byte tag and eight little-endian payload bytes.
@@ -460,8 +465,9 @@ query may read or change any page, transaction or control-channel limit.
 All application startup configuration—the selected path, expected
 `DatabaseInstance`, first job generation, and finite timeouts—is encoded in a
 session-bound, generation-zero `startup` frame. The unavoidable multiprocessing
-bootstrap arguments are limited to pipe handles, that bytes frame, and fixed
-private test plumbing. Conservative incremental wire budgets account for
+bootstrap arguments are limited to pipe handles, that bytes frame, one shared
+byte for confirmed replacement and fixed private test plumbing. Conservative
+incremental wire budgets account for
 aggregate text, blob/base64, container, and envelope size before constructing
 amplified payloads; the exact encoded frame cap is then checked as a final bound.
 Raw single-query bindings and each batch specification are count-bounded before
@@ -606,6 +612,28 @@ also retire it. Every replacement helper must report the originally accepted
 main `DatabaseInstance`; after that match, `source_identity` is refreshed to
 report the replacement helper's current journal mode and WAL/SHM identities.
 
+The reader also checks the main header through the existing physically
+read-only VFS handle inside each pinned transaction. A separate open and
+close could release POSIX locks. The current mode determines whether a
+non-empty WAL can account for checkpoint changes to the main file. In
+particular a writer can convert a previously idle file to WAL after startup.
+An idle timestamp or size change with unchanged SQLite data version can
+indicate a rolled-back write or an overwrite. The reader retires with an
+uncertainty diagnosis in either case.
+
+Each successful database reply carries the observed mode. The supervisor
+publishes it only for the matching job and accepted helper, and clears the
+observation before retirement. The GUI reads this immutable observation
+without waiting for the lock held during helper communication. With a
+positive refresh interval, a paused rollback-mode session submits at most
+one outstanding header-only check through the bounded broker. The reader
+checks the main identity and sidecars before and after reading through a
+separate read-only handle. A regular rollback journal on its own defers the
+check without retiring the reader. An unsafe file or changed source still
+fails the check. The probe starts no SQL transaction and is cancelled when
+the timer stops. A successful WAL observation
+enables the normal run-list and plot refresh timers.
+
 ## Stage 4 application broker and query adapter
 
 The broker owns exactly one `TrustedLiveReaderSupervisor` for one accepted
@@ -723,6 +751,25 @@ not fallback eligible. They are reported without silently replaying work or
 showing a stale main-file-only view. An ordinary active WAL that is unsupported
 by trusted access and cannot pass the legacy snapshot proof produces actionable
 owner/checkpoint guidance instead of omitting WAL-only commits.
+
+A detected main-file replacement invalidates the old session. The parent
+records the approved identity before starting a probe. A failed approval,
+preflight, raw CSV read or retained plot check can also establish replacement
+history before any results arrive. A missing identity prevents access but
+leaves the previous observation intact. A reader or copy helper can set a
+single shared byte to report a confirmed replacement even if it exits before
+sending its response. The parent retains the warning against the approved
+source. A zero byte gives no assurance that the source is safe.
+A subsequent open or helper restart must
+pass the replacement check again, even if there
+is no WAL yet. Until a protected snapshot proves lineage, a new trusted open
+is unsupported and standalone database copies are refused. A protected
+main-only replacement view is labelled as potentially incomplete. Its
+status is repeated on refresh. A generated WAL with verified lineage can
+restore eligibility only for that main file and WAL. Ordinary WAL turnover
+without a main replacement does not establish a replacement history.
+Neither reader accepts a multiply linked main file. SQLite names its
+sidecars by path, so a different hard link can hide committed readings.
 
 The basic run list has the highest priority and is published before any result
 table is queried. Pagination first captures a maximum-`run_id` watermark and

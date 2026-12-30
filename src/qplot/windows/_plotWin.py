@@ -13,6 +13,7 @@ from qplot._number_formatting import (
     format_number,
 )
 from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.readonly import snapshot_may_be_incomplete
 from qplot.tools import (
     unpack_param,
 )
@@ -29,7 +30,7 @@ from ._complex_plots import (
     reformat_cursor_values,
     set_cursor_value,
 )
-from ._dataset_handle import DatasetKey, TraceKey
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING, DatasetKey, TraceKey
 from ._dataset_registry import DatasetView, retained_database_instances
 from ._dragdrop import (
     preview_drop_is_compatible,
@@ -375,6 +376,7 @@ class plotWidget(
         ### CORE VARIABLES
         self._dataset_holder = dataset_holder
         self._dataset_key = dataset_key
+        self._incomplete_view_seen = False
         self._guid = dataset_key.guid
         self.param = param
         self._plot_source_info = (
@@ -412,7 +414,17 @@ class plotWidget(
     def add_source_warning(self, warning: qtw.QLabel) -> None:
         self._window_layout.insertWidget(0, warning)
 
-    def initialize_plot_window(self) -> None:
+    @property
+    def source_may_be_incomplete(self) -> bool:
+        """An older publication may still omit rows after a failed refresh."""
+        return self._incomplete_view_seen or snapshot_may_be_incomplete(self.dataset_key.database_instance)
+
+    @QtCore.pyqtSlot()
+    def sync_source_warning(self) -> None:
+        self._incomplete_view_seen = self.source_may_be_incomplete
+        self._incomplete_warning.setVisible(self._incomplete_view_seen)
+
+    def initialize_plot_window(self, *, defer_initial_load: bool = False) -> None:
         """Build controls and start reading after every constructor has returned.
 
         The window owner calls this once before registering or showing the plot.
@@ -452,12 +464,19 @@ class plotWidget(
                 "right": _PowerScaledAxisItem("right"),
                 },
             )
+        self.plot.average_quantity = lambda trace: self._trace_axis_parameter(trace, "y").qplot_quantity
         self.widget.addItem(self.plot)
         self.apply_axis_major_tick_count_preference()
         self.vb.setParent(self.plot)
         self.vb.set_marquee_owner(self)
         self._init_marquee()
         self._window_layout.addWidget(self.widget)
+        self._incomplete_warning = qtw.QLabel(INCOMPLETE_VIEW_WARNING, self)
+        self._incomplete_warning.setWordWrap(True)
+        self._incomplete_warning.setMargin(5)
+        self.add_source_warning(self._incomplete_warning)
+        self.end_wait.connect(self.sync_source_warning)
+        self.sync_source_warning()
         
         ### CORE INIT FUNCTIONS
         self.initAxes()
@@ -498,6 +517,9 @@ class plotWidget(
         
         # Read only after the full control tree and its callbacks are ready.
         self._plot_setup_complete = True
+        if defer_initial_load:
+            # A processed overlay must never first publish an unprocessed read.
+            return
         if self.load_data():
             self.show_status(self._initial_load_message, 5000)
 
@@ -1339,7 +1361,8 @@ class plotWidget(
         self.oper_dock.setVisible(False)# Large window so toggle off by default
         
         self.oper_widget = operations_widget(self)
-        self.oper_widget.apply_but.clicked.connect(lambda: self.refreshWindow(force=True))
+        self.oper_widget.requested.connect(self.submit_operations)
+        self.oper_widget.rejected.connect(self.show_operation_error)
         self.oper_dock.addWidget(self.oper_widget)
         
     

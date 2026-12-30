@@ -17,7 +17,12 @@ from qplot.datahandling import database_export
 from qplot.datahandling.database_export import export_database_copy, require_source
 from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.readonly import sqlite_read_only_uri
-from tests.support.datahandling.database_export import blocked_backup, exiting_backup
+from tests.support.datahandling.database_export import (
+    blocked_backup,
+    exiting_backup,
+    scripted_backup,
+    swap_during_snapshot,
+)
 
 
 def digest(path):
@@ -84,6 +89,37 @@ def test_copy_rejects_a_different_accepted_sidecar_before_start(tmp_path, monkey
     with pytest.raises(RuntimeError, match="sidecar"):
         require_source(accepted)
     assert source.read_bytes() == b"inert source"
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal"])
+def test_backup_rejects_sidecar_swapped_for_the_entire_snapshot(tmp_path, monkeypatch, suffix):
+    path = tmp_path / "source.db"
+    with closing(sqlite3.connect(path)) as writer, writer:
+        writer.execute("CREATE TABLE runs(run_id INTEGER PRIMARY KEY, result_table_name TEXT)")
+        insert_embedded_run(writer, 1, b"first")
+    # Two byte-identical files isolate identity from the recovery contents.
+    sidecar = Path(f"{path}{suffix}")
+    sidecar.touch(exist_ok=False)
+    approved = database_instance(path)
+    assert approved.sidecar_identities
+    stage = tmp_path / "copy.stage"
+    stage.touch()
+    context = multiprocessing.get_context("spawn")
+
+    def process(*, target, args, **kwargs):
+        return context.Process(target=swap_during_snapshot, args=(target, sidecar, *args), **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(database_export, "multiprocessing", SimpleNamespace(
+            get_context=lambda _: SimpleNamespace(Process=process, Pipe=context.Pipe),
+        ))
+        with pytest.raises(RuntimeError, match="sidecar"):
+            export_database_copy(stage, instance=approved, live=False, cancelled=lambda: False,
+                                 progress=lambda *args: None)
+    assert stage.stat().st_size == 0
+    assert database_instance(path).sidecar_identities == approved.sidecar_identities
+    export_database_copy(stage, instance=approved, live=False, cancelled=lambda: False, progress=lambda *args: None)
+    assert stage.stat().st_size > 0
 
 
 @pytest.mark.parametrize("writer_active", [False, True])
@@ -181,7 +217,9 @@ def test_replaced_source_is_rejected(tmp_path):
 @pytest.mark.parametrize("abort, error, message", [
     pytest.param("cancel", InterruptedError, "cancelled", id="cancel"),
     pytest.param("deadline", TimeoutError, "timed out", id="total-deadline"),
-    pytest.param("no-progress", TimeoutError, "stopped responding", id="no-progress"),
+    pytest.param("no-progress", TimeoutError, "restarted", id="no-progress"),
+    pytest.param("silent", TimeoutError, "stopped responding", id="silent-child"),
+    pytest.param("repeated", TimeoutError, "restart", id="repeated-restarts"),
 ])
 def test_aborting_started_export_reaps_child_and_removes_private_files(
     tmp_path, monkeypatch, export_scratch, abort, error, message,
@@ -196,7 +234,8 @@ def test_aborting_started_export_reaps_child_and_removes_private_files(
     cancelled = False
     observed_pids = set()
     prior_pids = {child.pid for child in multiprocessing.active_children()}
-    monkeypatch.setattr(database_export, "_backup_child", blocked_backup)
+    pages = {"silent": (8,), "repeated": (8, 1) * 20}.get(abort, (8, 1))
+    use_scripted_backup(monkeypatch, pages, finish=False)
     monkeypatch.setattr(database_export, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
     def progress(phase, *_args):
@@ -205,8 +244,10 @@ def test_aborting_started_export_reaps_child_and_removes_private_files(
             return
         observed_pids.add(_observe_export_child(export_scratch, prior_pids))
         cancelled = abort == "cancel"
-        if abort in ("deadline", "no-progress"):
+        if abort in ("deadline", "no-progress", "silent"):
             clock[0] += 61
+        elif abort == "repeated":
+            clock[0] += 1
 
     with pytest.raises(error, match=message):
         export_database_copy(stage, instance=database_instance(source), live=True,
@@ -216,6 +257,44 @@ def test_aborting_started_export_reaps_child_and_removes_private_files(
     assert not observed_pids & {child.pid for child in multiprocessing.active_children()}
     assert not list(export_scratch.iterdir())
     assert stage.read_bytes() == b""
+    assert source.read_bytes() == before
+
+
+def use_scripted_backup(monkeypatch, pages, *, finish):
+    context = multiprocessing.get_context("spawn")
+
+    def process(**options):
+        options["target"] = partial(scripted_backup, pages=pages, finish=finish)
+        return context.Process(**options)
+
+    monkeypatch.setattr(database_export, "multiprocessing", SimpleNamespace(
+        get_context=lambda _method: SimpleNamespace(Pipe=context.Pipe, Process=process),
+    ))
+
+
+def test_one_late_restart_allows_steady_catch_up(tmp_path, monkeypatch, export_scratch):
+    source = tmp_path / "source.db"
+    with closing(sqlite3.connect(source)) as writer, writer:
+        writer.execute("CREATE TABLE runs(run_id INTEGER)")
+    before = source.read_bytes()
+    stage = tmp_path / "stage.db"
+    stage.touch()
+    clock = [time.monotonic()]
+    monkeypatch.setattr(database_export, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    pages = [9, *range(1, 11)]
+    use_scripted_backup(monkeypatch, pages, finish=True)
+    completed = []
+
+    def progress(phase, count, _total):
+        if phase == "Copying committed data":
+            completed.append(count)
+            clock[0] += 9  # Eight advancing steps before catching the previous high water mark.
+
+    export_database_copy(stage, instance=database_instance(source), live=True,
+                         cancelled=lambda: False, progress=progress)
+    assert completed == pages
+    assert not list(export_scratch.iterdir())
+    assert stage.read_bytes() == b"private export scratch"
     assert source.read_bytes() == before
 
 
@@ -355,16 +434,22 @@ def _measurement_database(tmp_path):
     return source
 
 
+def _first_run(source):
+    with closing(sqlite3.connect(sqlite_read_only_uri(source, immutable=True), uri=True)) as copy:
+        return copy.execute("SELECT run_id, guid FROM runs WHERE run_id = 1").fetchone()
+
+
 def _start_export_when_released(release, *args):
     assert release.wait(20)
     database_export._backup_child(*args)
 
 
-@pytest.mark.parametrize("run_ids", [(1,), (999,)], ids=["completed", "child-error"])
+@pytest.mark.parametrize("missing", [False, True], ids=["completed", "child-error"])
 def test_export_collects_messages_from_child_exiting_after_empty_poll(
-    tmp_path, monkeypatch, export_scratch, run_ids,
+    tmp_path, monkeypatch, export_scratch, missing,
 ):
     source = _measurement_database(tmp_path)
+    selected_run = (999, "missing") if missing else _first_run(source)
     before = source.read_bytes()
     stage = tmp_path / "stage.db"
     stage.touch()
@@ -394,10 +479,10 @@ def test_export_collects_messages_from_child_exiting_after_empty_poll(
     ))
 
     def export():
-        export_database_copy(stage, instance=database_instance(source), live=False, run_ids=run_ids,
+        export_database_copy(stage, instance=database_instance(source), live=False, selected_runs=(selected_run,),
                              cancelled=lambda: False, progress=lambda phase, *_: phases.append(phase))
 
-    if run_ids == (1,):
+    if not missing:
         export()
         with closing(sqlite3.connect(stage.as_uri() + "?mode=ro&immutable=1", uri=True)) as copy:
             assert copy.execute("SELECT run_id FROM runs").fetchall() == [(1,)]
@@ -437,13 +522,14 @@ def test_real_qcodes_copy_preserves_metadata_and_measurements(tmp_path):
 @pytest.mark.parametrize("live", [False, True], ids=["snapshot", "live"])
 def test_missing_selected_run_leaves_source_and_stage_unchanged(tmp_path, export_scratch, live):
     source = _measurement_database(tmp_path)
+    selected = (_first_run(source), (999, "missing"))
     before = source.read_bytes()
     stage = tmp_path / "selected.db"
     stage.touch()
 
     with pytest.raises(RuntimeError, match="selected runs are no longer present"):
         export_database_copy(stage, instance=database_instance(source), live=live,
-                             cancelled=lambda: False, progress=lambda *_: None, run_ids=[1, 999])
+                             cancelled=lambda: False, progress=lambda *_: None, selected_runs=selected)
 
     assert stage.read_bytes() == b""
     assert source.read_bytes() == before
@@ -526,9 +612,17 @@ def test_selected_runs_reopen_in_qcodes(tmp_path, live):
         before = {str(p): (digest(p), p.stat().st_mtime_ns) for p in protected}
         stage = tmp_path / "selected.db"
         stage.touch()
+        # Both numbers and both GUIDs are present. Only their pairing is wrong.
+        crossed = ((runs[0][0], runs[2][1]), (runs[2][0], runs[0][1]))
+        with pytest.raises(RuntimeError, match="selected runs"):
+            export_database_copy(stage, instance=database_instance(path), live=live,
+                                 cancelled=lambda: False, progress=lambda *_: None, selected_runs=crossed)
+        assert stage.read_bytes() == b""
+        phases = []
         export_database_copy(stage, instance=database_instance(path), live=live,
-                             cancelled=lambda: False, progress=lambda *_: None,
-                             run_ids=[runs[0][0], runs[2][0]])
+                             cancelled=lambda: False, progress=lambda phase, *_: phases.append(phase),
+                             selected_runs=(runs[0][:2], runs[2][:2]))
+        assert phases.index("Filtering selected runs") < phases.index("Checking standalone database")
         assert before == {str(p): (digest(p), p.stat().st_mtime_ns) for p in protected}
     with closing(connect(str(stage))) as exported:
         assert exported.execute("SELECT run_id FROM runs ORDER BY run_id").fetchall() == [(runs[0][0],), (runs[2][0],)]
@@ -547,4 +641,4 @@ def test_selected_runs_reopen_in_qcodes(tmp_path, live):
 def test_empty_run_selection_rejected(tmp_path):
     with pytest.raises(ValueError, match="Select at least"):
         export_database_copy(tmp_path / "unused", instance=None, live=False,
-                             cancelled=lambda: False, progress=lambda *_: None, run_ids=[])
+                             cancelled=lambda: False, progress=lambda *_: None, selected_runs=())

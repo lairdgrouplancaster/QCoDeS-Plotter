@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from qplot.tools import finite_means, worker
+from tests.support.workers.measurement_routes import assert_counter_mean
 from tests.support.workers.worker_array_heatmaps import (
     heatmap_dataset,
     make_worker,
@@ -69,7 +70,10 @@ def test_repeated_targets_with_mixed_precision_and_overflow_only_access_current_
     allow_all = True
     np.testing.assert_array_equal(means.counts, [len(group) for group in samples])
     expected = [float(sum(group) / len(group)) if group else np.nan for group in samples]
-    np.testing.assert_array_equal(means.means(), expected)
+    grid = means.means()
+    np.testing.assert_array_equal(grid.astype(float), expected)
+    for key in (0, 3, 5):
+        assert_counter_mean(grid[key], samples[key])
 
 
 @pytest.mark.parametrize("phase", ["add", "replay"])

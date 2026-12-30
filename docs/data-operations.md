@@ -20,8 +20,39 @@ If you use both, the panel's operations are applied first.
    order can change the result.
 4. Select **Apply/Refresh**.
 
-Nothing changes until you select **Apply/Refresh**. To remove all the operations,
-select **Clear**, then **Apply/Refresh**. They stay in force as new data arrives.
+Edits stay in the panel until you select **Apply/Refresh**. New data and other
+refreshes use the last settings you successfully applied, even if an edit is
+incomplete. A failed or cancelled calculation leaves the previous settings in
+effect. To retry an edit, select **Apply/Refresh** again. To remove all
+operations, select **Clear**, then **Apply/Refresh**.
+
+While a calculation is running, the plot and its CSV still use the previous
+result. You can move to another slice in the same plane. qPlot carries the
+submitted calculation to the new slice and keeps any later edits in the panel
+separate. If a change would apply the calculation to a different quantity,
+qPlot explains why it cannot proceed.
+
+If a change of axes or slice would invalidate a physical limit, the figure
+and CSV keep the last accepted result. Check the limit and select
+**Apply/Refresh** to try the new selection. A cut marker disappears if its
+accepted position is outside the displayed plane.
+
+The plot title lists the operations on the primary measurement. The source
+annotation identifies the processing of each visible measurement, including
+overlays. Descriptive plot CSV headings include the applied operations and,
+for combined cuts, each cut's fixed coordinates. When a plot includes runs
+from different databases, the headings include their paths. Slice exports
+use separate columns for processing and, for complex readings, the component.
+A frozen slice records operations before and after freezing in the orientation
+of the exported grid.
+
+A limit belongs to the physical quantity you applied it to. If you change a
+complex component or change the physical axis of a derivative before a limit,
+the plot keeps the previous result. This includes a component used as the
+denominator of a derivative on a swapped line or cut. A limit on the setpoint
+alone still applies if only the measured signal changes. Review affected
+limits in the new units, then select **Apply/Refresh** to calculate the new
+result.
 
 ### All plots
 
@@ -36,7 +67,17 @@ select **Clear**, then **Apply/Refresh**. They stay in force as new data arrives
 | --- | --- |
 | **dy/dx** | Differentiates the trace. |
 
+Before swapping axes on a line plot, remove any applied minimum or maximum
+limits and select **Apply/Refresh**. Otherwise a limit could clip a different
+quantity. Volume cuts and profiles from frozen slices keep the same input
+quantity when you swap their display axes.
+
 ### Heatmaps
+
+On an ordinary heatmap, **Swap X/Y** recalculates operations in screen
+coordinates. For example, **Subtract Row Mean** now acts along the new
+horizontal axis. A live 3D slice and its frozen 2D snapshot keep each
+operation bound to its original physical axis when you swap the display.
 
 | Operation | Effect |
 | --- | --- |
@@ -46,6 +87,12 @@ select **Clear**, then **Apply/Refresh**. They stay in force as new data arrives
 | **dz/dy** | Differentiates along the vertical axis. |
 | **Fill Below** | Fills short gaps in each column by repeating the last value before the gap, counting from the lowest vertical coordinate. |
 | **Fill Right** | Does the same along each row, counting from the lowest horizontal coordinate. |
+
+On phase, **Subtract Row Mean** and **Subtract Column Mean** subtract the
+arithmetic mean of the displayed angles in degrees. They do not unwrap the
+phase or use the circular average from **Selection statistics**. For example,
+the mean of +179°, +179°, +179° and −179° is 89.5°. The last value after
+subtraction is −268.5°.
 
 The number beside a **Fill** operation is the longest gap to fill, in cells. A
 longer gap is left completely empty, and so is one at the edge of the data.
@@ -83,7 +130,7 @@ on every trace in the window.
 | **Power Spectrum (FFT)** | Shows the Fourier transform. Despite the name, this is a magnitude, not a power. [See below](#fourier-transform). |
 | **dy/dx** | Plots the slope between each pair of neighbouring points. |
 | **Y vs. Y'** | Plots the slope against the value of the trace. |
-| **Subtract Mean** | Subtracts the mean of each trace. |
+| **Subtract Mean** | Subtracts the mean of the available readings in each trace. Missing points stay missing. |
 | **Log X**, **Log Y** | Uses logarithmic axes. |
 
 Turning on the FFT turns off **dy/dx**, and the other way round.
@@ -111,6 +158,9 @@ high frequencies. If the spacing varies too much, or readings are missing, qPlot
 refuses and explains why.
 
 The FFT always uses the whole trace, not just the part you have zoomed in to.
+Very small components can disappear through rounding when the same trace
+contains much larger values. Subtracting the mean can also lose these
+components. The transformed CSV uses the same calculation as the plot.
 
 ## Check what you are exporting
 

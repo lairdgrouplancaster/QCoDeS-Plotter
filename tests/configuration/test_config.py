@@ -204,6 +204,22 @@ class TemporaryConfigTestCase(unittest.TestCase):
             visible_columns,
             )
 
+    def test_validated_settings_own_mutable_inputs_outputs_and_schema(self):
+        cfg = config()
+        key = "GUI.run_table_visible_columns"
+        supplied = ["run_id"]
+        cfg.update(key, supplied)
+        supplied.append("missing")
+        cfg.get(key).append("missing")
+        cfg.get("GUI")["run_table_visible_columns"].clear()
+        self.assertEqual(cfg.get(key), ["run_id"])
+        schema = cfg.schema_for(key)
+        schema.clear()
+        self.assertTrue(cfg.schema_for(key))
+        with self.assertRaises(ValidationError):
+            cfg.update(key, ["missing"])
+        self.assertEqual(config().get(key), ["run_id"])
+
     def test_run_table_visible_columns_reject_unknowns_and_duplicates(self):
         cfg = config()
 

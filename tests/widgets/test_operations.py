@@ -38,7 +38,10 @@ class OperationsPanelTestCase(unittest.TestCase):
     def _panel(self, panel_type):
         main = qtw.QMainWindow()
         main.oper_dock = QDock_context("Data operations", main)
-        return main, panel_type(main)
+        panel = panel_type(main)
+        # Stand in for a display which immediately accepts every valid request.
+        panel.requested.connect(panel.accept_state)
+        return main, panel
 
     def _option(self, widget, label):
         for index in range(widget.list_options.count()):
@@ -186,7 +189,7 @@ class OperationsPanelTestCase(unittest.TestCase):
                     rows.item(i).input.setChecked(True)
                     if spec.input_type is Decimal:
                         rows.item(i).operation_row.input.setText("1.25")
-                self.assertEqual([call.name for call in panel.get_data()], [spec.name for spec in specs])
+                self.assertEqual([call.name for call in panel.bind_draft()], [spec.name for spec in specs])
 
     def test_derivative_axis_drives_both_samples_and_metadata_for_every_surface(self):
         expected = {
@@ -225,7 +228,7 @@ class OperationsPanelTestCase(unittest.TestCase):
             fill.operation_row.input.setText(text)
             data = {"z": np.array([[1.] + [np.nan] * 10 + [3.] + [np.nan] * 11 + [5.]])}
             expected = [[1.] + [first_gap] * 10 + [3.] + [second_gap] * 11 + [5.]]
-            for operation in (fill.spec.bind(text, label=fill.label), panel.get_data()[0]):
+            for operation in (fill.spec.bind(text, label=fill.label), panel.bind_draft()[0]):
                 self.assertEqual(operation.name, "Renamed")
                 np.testing.assert_array_equal(operation(data)["z"], expected)
         panel.hide_all()
@@ -237,7 +240,7 @@ class OperationsPanelTestCase(unittest.TestCase):
         with self.assertRaisesRegex(OperationValidationError, "Renamed: a value is required"):
             limit.spec.bind("", label=limit.label)
         with self.assertRaisesRegex(OperationValidationError, "Renamed: a value is required"):
-            panel.get_data()
+            panel.bind_draft()
 
     def test_derivative_labels_remain_presentation_only(self):
         main, panel = self._panel(operations_options_2d)
@@ -247,7 +250,7 @@ class OperationsPanelTestCase(unittest.TestCase):
         state = panel.capture_state()
         panel.set_derivative_labels("Signal", {"x": "Time", "y": "Bias"})
         self.assertEqual(panel.capture_state(), state)
-        self.assertEqual(panel.get_data()[0].name, "d(Signal)/d(Time)")
+        self.assertEqual(panel.bind_draft()[0].name, "d(Signal)/d(Time)")
         self.assertEqual(self._option(panel, "d(Signal)/d(Bias)").spec.key, "derivative_y")
         self.assertEqual(self._option(panel, "Fill Right").spec.key, "fill_right")
 
@@ -294,13 +297,13 @@ class OperationsPanelTestCase(unittest.TestCase):
         fill.input.setChecked(True)
         fill.operation_row.input.setPlaceholderText("1")
         data = {"z": np.array([[1., np.nan, np.nan, 4.]])}
-        np.testing.assert_array_equal(panel.get_data()[0](data)["z"], [[1., 1., 1., 4.]])
+        np.testing.assert_array_equal(panel.bind_draft()[0](data)["z"], [[1., 1., 1., 4.]])
 
         limit = self._option(panel, "Limit Maximum")
         limit.input.setChecked(True)
         limit.operation_row.input.setPlaceholderText("42")
         with self.assertRaisesRegex(OperationValidationError, "a value is required"):
-            panel.get_data()
+            panel.bind_draft()
 
     def test_invalid_integer_operation_input_is_reported(self):
         main, widget = self._panel(operations_options_2d)
@@ -315,7 +318,7 @@ class OperationsPanelTestCase(unittest.TestCase):
                     OperationValidationError,
                     "Fill Below: enter a valid value",
                     ):
-                widget.get_data()
+                widget.bind_draft()
         finally:
             main.deleteLater()
 
@@ -326,7 +329,7 @@ class OperationsPanelTestCase(unittest.TestCase):
             option.input.setChecked(True)
             option.operation_row.input.setText("1e1")
 
-            operations = widget.get_data()
+            operations = widget.bind_draft()
 
             self.assertEqual(len(operations), 1)
             self.assertEqual(operations[0].name, "Limit Maximum")
@@ -351,7 +354,7 @@ class OperationsPanelTestCase(unittest.TestCase):
             self.assertEqual(row.validated_output(), 23)
 
             option.input.setChecked(False)
-            self.assertEqual(widget.get_data(), [])
+            self.assertEqual(widget.bind_draft(), [])
             option.input.setChecked(True)
             self.assertEqual(row.editor_value(), "")
             self.assertEqual(row.validated_output(), 10)
@@ -366,7 +369,7 @@ class OperationsPanelTestCase(unittest.TestCase):
             with self.assertRaisesRegex(
                 OperationValidationError, "Limit Maximum: a value is required"
             ):
-                widget.get_data()
+                widget.bind_draft()
             self.assertEqual(option.operation_row.editor_value(), "")
         finally:
             main.deleteLater()
@@ -380,7 +383,7 @@ class OperationsPanelTestCase(unittest.TestCase):
             minimum.input.setChecked(True)
             maximum.operation_row.input.setText("2.25")
             minimum.operation_row.input.setText("1.125")
-            operations = widget.get_data()
+            operations = widget.bind_draft()
             maximum.operation_row.input.setText("100")
             minimum.operation_row.input.setText("-100")
 
@@ -412,6 +415,40 @@ class OperationsPanelTestCase(unittest.TestCase):
                 finally:
                     row.row_widget.deleteLater()
 
+    def test_only_successful_apply_changes_the_calculation_on_refresh(self):
+        main, panel = self._panel(operations_options_1d)
+        self.addCleanup(main.deleteLater)
+        maximum = self._option(panel, "Limit Maximum")
+        maximum.input.setChecked(True)
+        editor = maximum.operation_row.input
+        editor.setText("5")
+        self.assertEqual(panel.get_data(), [])
+        panel.apply_but.click()
+        for text in ["1", "1e"]:
+            editor.setText(text)
+            if not editor.hasAcceptableInput():
+                panel.apply_but.click()
+            self.assertEqual(panel.capture_state().apply_generation, 1)
+            data = {"x": np.array([1]), "y": np.array([8.]), "z": None}
+            np.testing.assert_array_equal(panel.get_data()[0](data)["y"], [5.])
+        panel.hide_all()
+        self.assertEqual(len(panel.get_data()), 1)
+        panel.apply_but.click()
+        self.assertEqual(panel.get_data(), [])
+
+    def test_promotion_transposes_committed_calculation_and_unfinished_draft_separately(self):
+        main, panel = self._panel(operations_options_2d)
+        self.addCleanup(main.deleteLater)
+        self._option(panel, "Subtract Row Mean").input.setChecked(True)
+        panel.apply_but.click()
+        panel.hide_all()
+        fill = self._option(panel, "Fill Below")
+        fill.input.setChecked(True)
+        fill.operation_row.input.setText("-")
+        panel.restore_state(panel.capture_state(transpose=True))
+        self.assertEqual([call.name for call in panel.get_data()], ["Subtract Column Mean"])
+        self.assertEqual(self._option(panel, "Fill Right").operation_row.input.text(), "-")
+
     def test_promotion_state_uses_keys_and_preserves_order_text_and_apply_generation(self):
         source_main, source = self._panel(operations_options_2d)
         target_main, target = self._panel(operations_options_2d)
@@ -441,7 +478,7 @@ class OperationsPanelTestCase(unittest.TestCase):
                 ["fill_below", "limit_maximum", "column_mean", "derivative_y"],
             )
             self.assertEqual(
-                [operation.name for operation in target.get_data()],
+                [operation.name for operation in target.bind_draft()],
                 ["Fill Below", "Limit Maximum", "Subtract Column Mean", "dz/dy"],
             )
             self.assertEqual(self._option(target, "Limit Maximum").operation_row.input.text(),
@@ -453,7 +490,8 @@ class OperationsPanelTestCase(unittest.TestCase):
 
             source.hide_all()
             target.restore_state(source.capture_state())
-            self.assertEqual(target.get_data(), [])
+            self.assertEqual(target.bind_draft(), [])
+            self.assertEqual(len(target.get_data()), 4)
         finally:
             source_main.deleteLater()
             target_main.deleteLater()

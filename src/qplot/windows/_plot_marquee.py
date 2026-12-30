@@ -9,6 +9,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.complex_data import Quantity, direction_mean, quantity_of
 from qplot.tools.sample_statistics import (
     finite_mean,
     finite_standard_deviation,
@@ -584,6 +585,11 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
                 f"Y range: {self.formatNum(y_low)} to {self.formatNum(y_high)}",
                 ))
 
+        if quantity_of(measured) is Quantity.DIRECTION:
+            angle = direction_mean(values)
+            lines.append(f"Circular average: {self.formatNum(angle) if isfinite(angle) else 'undefined'}")
+            return "\n".join(map(statistics_row, lines))
+
         average = finite_mean(values)
         deviation = finite_standard_deviation(values)
         if (not isfinite(average) or not isfinite(deviation)
@@ -824,7 +830,7 @@ def _statistics_sections(
     details = []
     contribution = ""
     for field, value in rows:
-        if field in ("Average", "Standard deviation", "Max", "Min", "Statistics"):
+        if field in ("Average", "Circular average", "Standard deviation", "Max", "Min", "Statistics"):
             results.append((field, value))
         elif field == "Run":
             if guid:

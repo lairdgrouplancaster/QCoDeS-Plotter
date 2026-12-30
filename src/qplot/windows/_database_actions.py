@@ -17,21 +17,21 @@ from qcodes.dataset.sqlite.database import get_DB_location
 from qplot.datahandling.database import (
     DatabaseInfoWorker,
     DatabaseRefreshWorker,
+    RunIdentityChangedError,
 )
 from qplot.datahandling.file_identity import (
     DatabaseInstance,
     advance_database_observation,
     database_instance,
     database_instances_differ,
-    database_observation_invalidated,
     logical_database_path,
 )
 from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     UnverifiableDatabaseWalError,
-    quarantine_wal_for_replaced_database,
-    replacement_wal_is_quarantined,
     set_qcodes_database_location,
+    snapshot_may_be_incomplete,
+    source_binding_invalidated,
 )
 from qplot.datahandling.run_metadata import logical_point_count
 from qplot.datahandling.trusted_live_service import (
@@ -58,6 +58,7 @@ from ._database_refresh_controller import (
     RunStatuses,
 )
 from ._database_refresh_ui import DatabaseRefreshUi, refresh_reader
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING, source_change_notice
 from ._export_sources import database_observations
 from ._fenced_work import run_startup
 from ._reader_retirement import ReaderRetirement
@@ -99,6 +100,11 @@ class _SelectedRunState:
             and selection.guid == self.guid
             and selection.run_id == self.run_id
         )
+
+
+def _is_loaded_path(instance: DatabaseInstance | None, path: str) -> bool:
+    """The accepted instance owns the view even if QCoDeS' default changes."""
+    return instance is not None and instance.logical_path == logical_database_path(path)
 
 
 def _database_paths_equal(first, second):
@@ -262,7 +268,6 @@ if TYPE_CHECKING:
         def _shutdown_started(self) -> bool: ...
         @property
         def _shutdown_ready(self) -> bool: ...
-        def _cancel_plot_work(self) -> None: ...
         def close_plot_windows(self, *, confirm: bool, status: bool) -> bool: ...
 else:
     _DatabaseActionsBase = object
@@ -801,7 +806,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         previous = self._database_info_dialog
         if previous is not None:
             previous.close()
-        mode = "Trusted live reader" if self.trusted_live else "Protected snapshot"
+        mode = self.replacement_warning() + "Protected snapshot"
+        if self.trusted_live:
+            reader = self.committed_reader
+            mode = ("Trusted reader (manual refresh only)"
+                    if reader is not None and reader.monitoring_issue else "Trusted live reader")
         dialog = DatabaseInfoDialog([*rows, ("Access mode", mode)], parent=self)
         self._database_info_dialog = dialog
         dialog.finished.connect(lambda: setattr(self, "_database_info_dialog", None))
@@ -828,7 +837,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
         # Coalesced ticks also come through here after a nested dialog.
         if automatic and refresh_reader(self)[1]:
-            self.pause_automatic_refresh()
+            self._apply_refresh_interval(self._main_refresh_interval())
             return
 
         if not self.fileTextbox.text():
@@ -872,11 +881,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 return False
             current_instance = database_instance(database_path)
             if (
-                    database_observation_invalidated(
+                    source_binding_invalidated(
                         refresh_instance,
                         current_instance,
                     )
-                    or database_observation_invalidated(
+                    or source_binding_invalidated(
                         publication_baseline_instance,
                         current_instance,
                     )
@@ -973,11 +982,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         current_instance = database_instance(database_path)
         loaded_instance = self._loaded_database_instance
         if (
-                database_observation_invalidated(
+                source_binding_invalidated(
                     refresh_instance,
                     current_instance,
                 )
-                or database_observation_invalidated(
+                or source_binding_invalidated(
                     loaded_instance,
                     current_instance,
                 )
@@ -987,10 +996,15 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self._advance_loaded_database_sidecar_baseline(current_instance)
         if not is_current():
             return
+        if isinstance(error, RunIdentityChangedError):
+            # The file itself is continuous. Rebuild by GUID without treating
+            # an ordinary QCoDeS edit as replacement of the main database.
+            self.load_file(database_path, force=True)
+            return
         if error is not None:
             log_exception("Main-window refresh failed", error, __name__)
-            _, issue = refresh_reader(self)
-            if issue:
+            _, issue = refresh_reader(self, automatic=session.automatic)
+            if issue or (session.automatic and isinstance(error, UnverifiableDatabaseWalError)):
                 self.pause_automatic_refresh()
             if isinstance(error, UnverifiableDatabaseWalError):
                 self.show_error(
@@ -1033,6 +1047,13 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 ):
             return
 
+
+    def replacement_warning(self) -> str:
+        instance = self._loaded_database_instance
+        if (instance is not None and self._database_access_mode == SNAPSHOT_FALLBACK_MODE
+                and snapshot_may_be_incomplete(instance)):
+            return INCOMPLETE_VIEW_WARNING + " "
+        return ""
 
     def _apply_database_refresh_result(
         self, new_runs, statuses, *, is_current: Callable[[], bool], unchanged_bootstrap_source=False,
@@ -1091,7 +1112,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         if not is_current():
             return
         checked_at = datetime.now().astimezone().strftime("%H:%M:%S")
-        status_prefix = f"Last checked {checked_at} · "
+        status_prefix = self.replacement_warning() + f"Last checked {checked_at} · "
         if not new_runs:
             if self.RunList.topLevelItemCount() == 0:
                 self.show_status(status_prefix + self._empty_database_refresh_status(), 3000)
@@ -1216,7 +1237,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
         loaded_instance = self._loaded_database_instance
         current_instance = database_instance(database_path)
-        changed = database_observation_invalidated(
+        changed = source_binding_invalidated(
             loaded_instance, current_instance,
         )
         if not changed:
@@ -1243,13 +1264,13 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         current_instance = database_instance(expected_instance.logical_path)
         loaded_instance = self._loaded_database_instance
         if (
-                database_observation_invalidated(
+                source_binding_invalidated(
                     expected_instance,
                     current_instance,
                 )
                 or (
                     isinstance(loaded_instance, DatabaseInstance)
-                    and database_observation_invalidated(
+                    and source_binding_invalidated(
                         loaded_instance,
                         current_instance,
                     )
@@ -1383,7 +1404,10 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             )
             return False
 
-        return self.load_file(abspath, load_started_at)
+        # An explicit reopen must discard a persistent SQLite page cache.
+        # Keep the existing view until its replacement has been accepted.
+        reopen = self.trusted_live and _is_loaded_path(self._loaded_database_instance, abspath)
+        return self.load_file(abspath, load_started_at, force=reopen)
 
 
     def recent_database_paths(self):
@@ -1501,22 +1525,13 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             self.show_status("Wait for the current database load to finish.", 5000)
             return False
 
-        qcodes_database = get_DB_location()
-        displayed_database = self.fileTextbox.text()
-        same_loaded_database = bool(
-            qcodes_database
-            and displayed_database
-            and logical_database_path(abspath)
-            == logical_database_path(qcodes_database)
-            == logical_database_path(displayed_database)
-        )
+        loaded_instance = self._loaded_database_instance
+        same_loaded_database = _is_loaded_path(loaded_instance, abspath)
         current_instance = database_instance(abspath)
         current_identity = current_instance.identity
-        loaded_instance = self._loaded_database_instance
         if current_identity is None and os.path.isfile(abspath):
-            if same_loaded_database and loaded_instance is not None:
-                self._prepare_replaced_database_reload(abspath)
-                self._loaded_database_instance = None
+            if same_loaded_database:
+                self._release_database_runtime_state(abspath)
             if generation_recovery:
                 self._clear_database_view()
             self.show_error(
@@ -1529,16 +1544,9 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 ),
             )
             return False
-        replacement = bool(
-            replacement
-            or (
-                same_loaded_database
-                and database_observation_invalidated(
-                    loaded_instance,
-                    current_instance,
-                )
-                )
-            )
+        # Record the capture even if another consumer already requested a reload.
+        changed = same_loaded_database and source_binding_invalidated(loaded_instance, current_instance)
+        replacement = bool(replacement or changed)
         if same_loaded_database and not replacement:
             self._advance_loaded_database_sidecar_baseline(current_instance)
 
@@ -1546,6 +1554,8 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 same_loaded_database
                 and not replacement
                 and not force
+                and _database_paths_equal(abspath, get_DB_location())
+                and _database_paths_equal(abspath, self.fileTextbox.text())
                 and loaded_instance is not None
                 and loaded_instance.identity is not None
                 and current_identity == loaded_instance.identity
@@ -1584,7 +1594,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                     self.RunList.all_run_metadata(),
                 )
             elapsed = perf_counter() - load_started_at
-            self.show_status(f"Database is already loaded ({elapsed:.2f} s).", 3000)
+            self.show_status(self.replacement_warning() + f"Database is already loaded ({elapsed:.2f} s).", 3000)
             self.remember_loaded_database(abspath)
             return True
 
@@ -1595,13 +1605,16 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         cancel_owner_exports(self)
         self._cancel_database_refresh()
         self._cancel_database_info()
-        if replacement:
-            self._prepare_replaced_database_reload(abspath)
+        # A retry for a pending source must leave the committed view intact.
+        if replacement and same_loaded_database:
+            self._release_database_runtime_state(abspath)
 
+        reload_notice = None
         if replacement:
-            load_message = (
-                f"Database was replaced; reloading {os.path.basename(abspath)}..."
-            )
+            released = self.database_generation.replacement if generation_recovery else None
+            previous = released.original_instance if released is not None else loaded_instance
+            reload_notice = f"{source_change_notice(previous, current_instance)}. Affected plots closed."
+            load_message = f"{reload_notice} Reloading {os.path.basename(abspath)}..."
         else:
             load_message = f"Loading database {os.path.basename(abspath)}..."
 
@@ -1610,7 +1623,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             load_started_at=load_started_at,
             reload_same_path=force or same_loaded_database,
             load_instance=current_instance,
-            replacement_reload=replacement,
+            reload_notice=reload_notice,
             generation_recovery=generation_recovery,
         )
         if self._shutdown_started or self._shutdown_ready:
@@ -1635,7 +1648,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         loaded_instance = self._loaded_database_instance
         if (
                 not isinstance(loaded_instance, DatabaseInstance)
-                or loaded_instance.logical_path != logical_database_path(abspath)
+                or not _is_loaded_path(loaded_instance, abspath)
                 ):
             loaded_instance = database_instance(abspath)
 
@@ -1656,12 +1669,6 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         return state
 
 
-    def _prepare_replaced_database_reload(self, abspath):
-        """Quarantine and discard objects after replacement is confirmed."""
-        quarantine_wal_for_replaced_database(abspath)
-        self._release_database_runtime_state(abspath)
-
-
     def _release_database_runtime_state(self, abspath):
         """Release database consumers without asserting that publication won."""
         old_instance = self._loaded_database_instance
@@ -1679,7 +1686,9 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self._cancel_database_info()
         self.retire_database_reader(self._detach_database_reader(), force=True)
 
-        self._cancel_plot_work()
+        # Releasing an individual plot cancels its own worker, including
+        # retained secondary sources. Global plot cancellation is for shutdown.
+        cancel_auto_plot(self)
         self._invalidate_database_runtime_state(old_instance or abspath)
 
         with blocked_signals(self.run_idBox, self.RunList):
@@ -1994,7 +2003,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         publication_snapshot = publication.snapshot
         derived_bridge = publication.derived_bridge
         final_instance = database_instance(abspath)
-        if database_observation_invalidated(publication.staged_instance, final_instance):
+        if source_binding_invalidated(publication.staged_instance, final_instance):
             self._reload_replaced_database(
                 abspath,
                 generation_recovery=bool(state.generation_recovery),
@@ -2002,7 +2011,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             return
         self._advance_loaded_database_sidecar_baseline(final_instance)
 
-        if state.reload_same_path and not state.replacement_reload:
+        if state.reload_same_path and state.reload_notice is None:
             self._invalidate_database_runtime_state(publication_snapshot.database_instance or abspath)
         recovered = self.database_generation.committed(abspath, accepted_instance)
 
@@ -2035,13 +2044,11 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self.remember_loaded_database(abspath)
         run_count = self.RunList.topLevelItemCount()
         run_word = "run" if run_count == 1 else "runs"
-        if state.replacement_reload:
+        if state.reload_notice is not None:
             status = (
-                f"Database was replaced and reloaded: "
+                f"{state.reload_notice} Reloaded "
                 f"{os.path.basename(abspath)} ({run_count} {run_word})."
             )
-            if replacement_wal_is_quarantined(abspath):
-                status += " WAL sidecars are ignored for this replacement view."
         elif run_count == 0:
             status = self._loaded_empty_database_status(abspath, elapsed)
         else:
@@ -2049,7 +2056,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 f"Loaded {run_count} {run_word} from "
                 f"{os.path.basename(abspath)} in {elapsed:.2f} s."
             )
-        self.show_status(status, 5000)
+        self.show_status(self.replacement_warning() + status, 5000)
         log_event(
             "Loaded %s runs from %s in %.2f s",
             run_count,
@@ -2080,7 +2087,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 ):
             return
         current = database_instance(database_path)
-        if database_observation_invalidated(instance, current):
+        if source_binding_invalidated(instance, current):
             self._reload_replaced_database(database_path)
             return
         self._advance_loaded_database_sidecar_baseline(current)

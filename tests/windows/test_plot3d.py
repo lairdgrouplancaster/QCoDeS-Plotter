@@ -154,6 +154,45 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     assert not errors
 
 
+@pytest.mark.parametrize("failure", ["register", "start"])
+def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, monkeypatch, failure):
+    from qplot.tools.volume_worker import VolumeTask
+
+    window, errors = main
+    path = tmp_path / "volume_start_failure.db"
+    guid = build_volume(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    pool = window.threadPool
+    actor, method = (pool, "start") if failure == "start" else (pool.plot_workers, "retain")
+    original = getattr(actor, method)
+    rejected = []
+
+    def fail_optional(task, *args):
+        if isinstance(task, VolumeTask):
+            if failure == "register":
+                original(task, *args)
+            rejected.append(task)
+            raise RuntimeError("optional submission failure")
+        return original(task, *args)
+
+    with monkeypatch.context() as setup:
+        setup.setattr(actor, method, fail_optional)
+        window.openPlot(guid)
+        wait_for(lambda: bool(window.windows))
+        plot = window.windows[0]
+        wait_for(lambda: not plot.worker.running and bool(rejected))
+    assert loaded(plot) and not errors
+    assert len(rejected) == 2
+    assert not set(rejected).intersection(window._plot_workers)
+    assert not any(task.running for task in rejected)
+    assert not plot.stop_range.isVisible()
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("volume"))
+    wait_for(lambda: plot._range_complete)
+    assert plot.bar.levels() == (100., 455.)
+
+
 def test_reselecting_volume_restarts_a_stopped_colour_scan(tmp_path, main):
     window, errors = main
     path = tmp_path / "range.db"
@@ -782,10 +821,12 @@ def test_cuts_follow_pin_processed_depth_and_csv(tmp_path, main):
     assert not errors
     np.testing.assert_array_equal(depth.axis_data["y"], [130, 280, 430])
     np.testing.assert_array_equal(depth.line.getOriginalDataset()[1], [130, 280, 430])
+    assert "no slice operations" in depth.cut_csv_metadata.label
     plot.oper_widget.restore_state(OperationsState((OperationEntry("row_mean", None),), 1))
     plot.refreshWindow(force=True)
     wait_for(lambda: loaded(plot) and plot._applied_operation_state.entries)
     wait_for(lambda: loaded(depth) and depth.slice_operation_state.entries)
+    assert "processed slices (Subtract Row Mean)" in depth.cut_csv_metadata.label
     np.testing.assert_allclose(depth.axis_data["y"], plot.dataGrid[1, 1])
     plot.openSweep("h")
     wait_for(lambda: len(window.windows) == 3 or bool(errors))
@@ -951,7 +992,7 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     wait_for(lambda: loaded(frozen) or bool(errors))
     assert not errors
     for plot in (source, frozen):
-        assert plot._heatmap_resolution_report is None
+        assert plot.heatmap_resolution_report is None
         assert plot.heatmap_downsample_button.isHidden()
     original = frozen.dataGrid.copy()
     source.select_slice(2)
@@ -975,7 +1016,7 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     frozen.refreshWindow(force=True)
     wait_for(lambda: loaded(frozen) and frozen.worker.operations)
     np.testing.assert_allclose(np.asarray(frozen.dataGrid, float).mean(axis=1), 0, atol=1e-12)
-    assert frozen._heatmap_resolution_report is None
+    assert frozen.heatmap_resolution_report is None
     assert frozen.heatmap_downsample_button.isHidden()
     frozen.openSweep("h")
     wait_for(lambda: len(window.windows) == 3 or bool(errors))

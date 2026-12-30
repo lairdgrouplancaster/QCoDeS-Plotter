@@ -150,7 +150,7 @@ def update_observed_setpoint_fields(
 def _add_completed_observed_result_count(metadata):
     if (
         metadata.get("expected_results") is None
-        and _run_is_complete(metadata)
+        and run_is_complete(metadata)
         and metadata.get("result_count") is not None
     ):
         metadata["expected_results"] = metadata["result_count"]
@@ -471,8 +471,96 @@ def _shape_size(shape):
         return None
 
 
-def _run_is_complete(metadata):
+def run_is_complete(metadata: Mapping[str, object]) -> bool:
     return bool(metadata.get("completed_timestamp") or metadata.get("is_completed"))
+
+
+# The source accompanies the values inferred from one prefix. A declared
+# plan remains valid as new rows arrive, an observed shape need not.
+_OBSERVATIONS = {
+    "setpoint_shape_source": ("point_shape", "setpoint_shape"),
+    "setpoint_count_source": ("setpoint_count",),
+    "expected_results_source": ("expected_results",),
+}
+RUN_SHAPE_FIELDS = tuple(
+    field for source, fields in _OBSERVATIONS.items() for field in (source, *fields)
+)
+RUN_OBSERVATION_FIELDS = ("read_setpoint_count", *RUN_SHAPE_FIELDS)
+
+
+def run_guid_changed(expected: object, observed: object) -> bool:
+    """A published identity cannot be replaced by an observation of the same row number."""
+    return bool(expected) and expected != observed
+
+
+def run_progress_patch(
+    current: Mapping[str, object],
+    incoming: Mapping[str, object],
+    *,
+    derived: bool = False,
+) -> dict[str, object] | None:
+    """Reconcile live or detail fields against an append-only run.
+
+    An older status cannot advance the run. An older derived response may
+    still supply stable properties, such as the parameter declarations.
+    """
+    if "guid" in incoming and run_guid_changed(current.get("guid"), incoming["guid"]):
+        return None
+    patch = dict(incoming)
+    completed = incoming.get("is_completed")
+    if run_is_complete(current):
+        if completed is not None and not completed and not derived:
+            return None
+        if "is_completed" in patch or derived:
+            patch["is_completed"] = True
+    elif completed is not None:
+        patch["is_completed"] = bool(completed)
+    previous = current.get("result_count")
+    count = incoming.get("result_count")
+    if type(previous) is int and type(count) is int:
+        if count < previous:
+            if not derived:
+                return None
+            for field in (
+                "result_count", *RUN_OBSERVATION_FIELDS,
+                "storage_bytes", "storage_bytes_estimated",
+            ):
+                patch.pop(field, None)
+        elif count > previous:
+            if current.get("read_setpoint_count") is not None:
+                patch.setdefault("read_setpoint_count", None)
+            for source, fields in _OBSERVATIONS.items():
+                if current.get(source) == "observed":
+                    for name in (source, *fields):
+                        patch.setdefault(name, None)
+    elif type(previous) is int and "result_count" in incoming:
+        patch.pop("result_count", None)
+
+    if (
+        current.get("storage_bytes") is not None
+        and current.get("storage_bytes_estimated") is False
+        and patch.get("storage_bytes_estimated") is True
+    ):
+        patch.pop("storage_bytes", None)
+        patch.pop("storage_bytes_estimated", None)
+
+    current_activity = current.get("database_modified_timestamp")
+    activity = patch.get("database_modified_timestamp")
+    if isinstance(current_activity, (int, float)) and (
+        not isinstance(activity, (int, float)) or current_activity > activity
+    ):
+        patch.pop("database_modified_timestamp", None)
+    for field in ("completed_timestamp", "measurement_exception"):
+        if current.get(field) is not None:
+            patch.pop(field, None)
+    return patch
+
+
+def reconcile_derived_run(
+    current: Mapping[str, object], derived: Mapping[str, object],
+) -> dict[str, object]:
+    """Return the complete accepted row for the table, preview and Auto-plot."""
+    return {**current, **(run_progress_patch(current, derived, derived=True) or {})}
 
 
 def _point_shape_from_setpoint_shape(shape, measure_parameters=None, result_count=None):

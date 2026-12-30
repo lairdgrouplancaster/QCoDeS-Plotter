@@ -18,7 +18,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from types import MappingProxyType, TracebackType
@@ -35,9 +35,17 @@ from qplot.datahandling.file_identity import (
     FileIdentityHandleCloseError,
     canonical_database_path,
     checked_path_bound_file_identity,
+    database_instance,
     database_instances_differ,
     database_sidecar_identities,
     logical_database_path,
+    open_file_identity,
+)
+from qplot.datahandling.readonly import (
+    UnverifiableDatabaseWalError,
+    quarantine_wal_for_replaced_database,
+    remember_database_instance,
+    require_complete_database,
 )
 
 TRUSTED_READER_APSW_VERSION = "3.53.4.0"
@@ -106,7 +114,17 @@ class TrustedLiveUnsupportedSourceError(TrustedLiveSourceError):
 
 
 class TrustedLiveSourceChangedError(TrustedLiveSourceError):
-    """Raised only when checked OS identities prove a source change."""
+    """An OS observation changed and the current cache can no longer be trusted."""
+
+
+class TrustedLiveSourceUncertainError(TrustedLiveSourceChangedError):
+    """A changed idle file might have been rolled back or overwritten."""
+
+    explanation = (
+        "The idle file changed without a new SQLite data version. "
+        "A writer may have rolled back, or the contents may have been "
+        "replaced. Reopen the database to discard cached pages."
+    )
 
 
 class TrustedLiveSourceIOError(TrustedLiveSourceError):
@@ -163,7 +181,7 @@ class _PreflightFileDescriptorCloseError(OSError):
 
 @dataclass(frozen=True, slots=True)
 class TrustedLiveSourceIdentity:
-    """Main binding plus source sidecars observed before the native open."""
+    """Main binding and initial sidecars, plus the latest observed journal mode."""
 
     database_instance: DatabaseInstance
     wal_identity: DatabaseFileIdentity | None
@@ -714,6 +732,10 @@ def _require_regular_file(path: Path, description: str) -> os.stat_result:
         raise TrustedLiveSourceIOError(
             f"Could not inspect the trusted database {description} {path}: {error}"
         ) from error
+    return _require_regular_status(path, description, status)
+
+
+def _require_regular_status(path: Path, description: str, status: os.stat_result) -> os.stat_result:
     file_attributes = int(getattr(status, "st_file_attributes", 0))
     reparse_point = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
     if stat.S_ISLNK(status.st_mode) or (
@@ -792,33 +814,40 @@ def _capture_database_instance_for_trusted_open(
         # volume/file-index identity.  Using the checked observation here keeps
         # expected-instance comparisons compatible without an unchecked HANDLE.
         comparable_identity = native_identity
-    return (
-        DatabaseInstance(
-            logical_path=logical_path,
-            resolved_path=resolved_path,
-            identity=comparable_identity,
-        ),
-        native_identity,
+    instance = DatabaseInstance(
+        logical_path=logical_path,
+        resolved_path=resolved_path,
+        identity=comparable_identity,
     )
+    remember_database_instance(instance)
+    return instance, native_identity
 
 
-def _database_header_journal_mode(database_path: Path) -> str:
+def _open_header(database_path: Path) -> int:
     open_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     open_flags |= getattr(os, "O_CLOEXEC", 0)
     open_flags |= getattr(os, "O_NOINHERIT", 0)
     open_flags |= getattr(os, "O_NOFOLLOW", 0)
+    return os.open(database_path, open_flags | getattr(os, "O_NONBLOCK", 0))
+
+
+def _read_header(file_descriptor: int) -> bytes:
+    header_parts: list[bytes] = []
+    remaining = sqlite_format.MAIN_HEADER_BYTES
+    while remaining:
+        part = os.read(file_descriptor, remaining)
+        if not part:
+            break
+        header_parts.append(part)
+        remaining -= len(part)
+    return b"".join(header_parts)
+
+
+def _database_header_journal_mode(database_path: Path) -> str:
     try:
-        file_descriptor = os.open(database_path, open_flags)
+        file_descriptor = _open_header(database_path)
         try:
-            header_parts: list[bytes] = []
-            remaining = sqlite_format.MAIN_HEADER_BYTES
-            while remaining:
-                part = os.read(file_descriptor, remaining)
-                if not part:
-                    break
-                header_parts.append(part)
-                remaining -= len(part)
-            header = b"".join(header_parts)
+            header = _read_header(file_descriptor)
         finally:
             try:
                 os.close(file_descriptor)
@@ -834,6 +863,10 @@ def _database_header_journal_mode(database_path: Path) -> str:
         raise TrustedLiveSourceIOError(
             f"Could not read the SQLite header of {database_path}: {error}"
         ) from error
+    return _journal_mode_from_header(header, database_path)
+
+
+def _journal_mode_from_header(header: bytes, database_path: Path) -> str:
     if len(header) < sqlite_format.MAIN_HEADER_BYTES or not header.startswith(sqlite_format.MAIN_MAGIC):
         raise TrustedLiveInvalidDatabaseError(
             f"The selected file is not a complete SQLite 3 database: {database_path}"
@@ -848,6 +881,16 @@ def _database_header_journal_mode(database_path: Path) -> str:
         "The selected database uses unsupported SQLite header read/write "
         f"versions {read_version}/{write_version}."
     )
+
+
+def require_trusted_source(instance: DatabaseInstance) -> None:
+    """Map initial admission refusal to the documented protected fallback."""
+    try:
+        require_complete_database(instance)
+    except UnverifiableDatabaseWalError as error:
+        raise TrustedLiveUnsupportedSourceError(str(error)) from error
+    except OSError as error:
+        raise TrustedLiveSourceIOError("Cannot check the database file.") from error
 
 
 def _capture_source_identity(
@@ -990,6 +1033,7 @@ class TrustedLiveReader:
         self._invalidated = False
         self._internal_transaction_control = False
         self._connection: apsw.Connection | None = None
+        self._probe_descriptor: int | None = None
         self._bootstrap: apsw.Connection | None = None
         self._final_audit: TrustedVfsAudit | None = None
         self._temporary_directory: tempfile.TemporaryDirectory[str] | None = None
@@ -1059,6 +1103,9 @@ class TrustedLiveReader:
             # locks held by an existing reader in this process.
             _claim_process_session(self._process_session_owner)
             _check_pinned_sqlite_runtime()
+            if (expected_database_instance is not None
+                    and expected_database_instance.logical_path == logical_database_path(database_path)):
+                remember_database_instance(expected_database_instance)
             source, main_identity = _capture_source_identity(database_path)
             if expected_database_instance is not None and database_instances_differ(
                 expected_database_instance,
@@ -1069,6 +1116,8 @@ class TrustedLiveReader:
                     "database differs from the instance approved before preflight."
                 )
             self._source = source
+            self._main_identity = main_identity
+            self._idle_observation: tuple[tuple[int, int], int] | None = None
             self._token = TrustedLiveReaderToken(source, self._token_string)
 
             self._temporary_directory = tempfile.TemporaryDirectory(
@@ -1126,6 +1175,9 @@ class TrustedLiveReader:
                     "database changed during trusted-reader preflight."
                 )
             if final_main_identity != main_identity:
+                # The native observations alone can prove replacement even
+                # when two ordinary stat observations appear identical.
+                quarantine_wal_for_replaced_database(resolved_path)
                 raise TrustedLiveSourceChangedError(
                     "Checked native identities proved that the selected database "
                     "changed during trusted-reader preflight."
@@ -1176,6 +1228,7 @@ class TrustedLiveReader:
                     "A rollback journal appeared during trusted-reader preflight; "
                     "the ambiguous source family was rejected."
                 )
+            require_trusted_source(source.database_instance)
             self._native_session_attempted = True
             self._connection = apsw.Connection(
                 uri,
@@ -2134,6 +2187,13 @@ class TrustedLiveReader:
         except (apsw.Error, TrustedLiveReaderError):
             return None
 
+    def _main_stamp(self) -> tuple[int, int]:
+        try:
+            info = os.stat(self._source.database_instance.resolved_path)
+        except OSError as error:
+            raise TrustedLiveSourceIOError("Cannot check the idle database file.") from error
+        return info.st_size, info.st_mtime_ns
+
     def _validate_native_source(self, *, begin_reads: bool = False) -> None:
         # Validate all paths/handles, then reuse only pathname proofs during
         # this finite operation. _finish_operation always disables reuse and
@@ -2144,6 +2204,142 @@ class TrustedLiveReader:
             raise TrustedLiveReaderUnavailableError(
                 "The native trusted VFS returned an invalid validation result."
             )
+        require_trusted_source(self._source.database_instance)
+
+    def _read_journal_mode(self, connection: apsw.Connection) -> str:
+        # Reuse SQLite's physically read-only main handle. On POSIX a
+        # separate open/close here could release this process's SQLite locks.
+        complete, header = connection.read("main", 0, 0, sqlite_format.MAIN_HEADER_BYTES)
+        if not complete:
+            raise TrustedLiveSourceIOError("Could not read the current database header.")
+        return _journal_mode_from_header(header, Path(self._source.database_instance.resolved_path))
+
+    def _publish_journal_mode(self, mode: str) -> None:
+        if self._source.journal_mode != mode:
+            self._source = replace(self._source, journal_mode=mode)
+
+    def observe_journal_mode(
+        self,
+        *,
+        timeout: float | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> str:
+        """Bounded header-only check for a paused monitor, without a SQL transaction."""
+        connection, control = self._start_operation(
+            timeout=timeout, deadline=None, cancel_event=cancel_event,
+        )
+        if self._source.journal_mode == "rollback":
+            # No SQLite operation, native sequence or transaction to finish.
+            try:
+                mode = self._probe_paused_mode(control)
+            finally:
+                self._retire_operation(control)
+            self._publish_journal_mode(mode)
+            return mode
+        error: BaseException | None = None
+        try:
+            self._raise_if_operation_aborted(control)
+            control.native_sequence = self._read_native_status().sequence
+            self._validate_native_source(begin_reads=True)
+            mode = self._read_journal_mode(connection)
+        except apsw.Error as cause:
+            error = self._translate_sqlite_error(
+                cause, native_sequence=control.native_sequence, control=control,
+            )
+            error.__cause__ = cause
+        except BaseException as caught:
+            error = caught
+        cleanup = self._finish_operation(
+            connection, control, transaction_started=False, handlers_installed=False,
+            publication_pending=error is None,
+        )
+        if cleanup is not None:
+            raise cleanup from error
+        if error is not None:
+            raise error
+        self._publish_journal_mode(mode)
+        return mode
+
+    def _check_probe_family(self, *, mode: str | None = None) -> None:
+        """Reject a changed or unsafe source before and after the advisory read."""
+        accepted = self._source.database_instance
+        current = database_instance(accepted.logical_path)
+        if database_instances_differ(accepted, current):
+            remember_database_instance(current)
+            raise TrustedLiveSourceChangedError("The database changed during a journal-mode check.")
+        require_trusted_source(current)
+        present = set()
+        for suffix in (sqlite_format.WAL_SUFFIX, sqlite_format.SHM_SUFFIX, sqlite_format.JOURNAL_SUFFIX):
+            path = Path(accepted.resolved_path + suffix)
+            try:
+                status = path.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError as cause:
+                raise TrustedLiveSourceIOError("Cannot check the database sidecars.") from cause
+            _require_regular_status(path, "sidecar", status)
+            if status.st_nlink != 1:
+                raise TrustedLiveUnsupportedSourceError("A SQLite sidecar has multiple hard links.")
+            present.add(suffix)
+        if sqlite_format.JOURNAL_SUFFIX in present:
+            if len(present) != 1:
+                raise TrustedLiveUnsupportedSourceError("Ambiguous rollback journal family.")
+            raise TrustedLiveBusyTimeoutError("Journal-mode check deferred during rollback activity.")
+        if mode == "rollback" and present:
+            raise TrustedLiveUnsupportedSourceError("Rollback-mode reads require a sidecar-free database.")
+
+    def _probe_paused_mode(self, control: _TrustedOperationControl) -> str:
+        # A journal appearing during a VFS read permanently retires that VFS
+        # session. Use a separate, read-only header handle for the paused
+        # monitor only. Retain it until SQLite closes: on POSIX even closing
+        # an unrelated descriptor for the same inode can drop SQLite locks.
+        self._check_probe_family()
+        self._raise_if_operation_aborted(control)
+        path = Path(self._source.database_instance.resolved_path)
+        try:
+            if self._probe_descriptor is None:
+                self._probe_descriptor = _open_header(path)
+            descriptor = self._probe_descriptor
+            observed = open_file_identity(descriptor)
+            if observed is None:
+                raise TrustedLiveSourceIOError("The journal-mode probe cannot verify the database.")
+            if observed != self._main_identity:
+                quarantine_wal_for_replaced_database(path)
+                raise TrustedLiveSourceChangedError("The journal-mode probe opened a different database.")
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            header = _read_header(descriptor)
+        except OSError as error:
+            raise TrustedLiveSourceIOError("Cannot read the journal mode.") from error
+        mode = _journal_mode_from_header(header, path)
+        self._raise_if_operation_aborted(control)
+        self._check_probe_family(mode=mode)
+        return mode
+
+    def _check_idle_main(self, connection: apsw.Connection, journal_mode: str) -> None:
+        """Reject cached pages after an in-place copy with unchanged data_version.
+
+        Run inside the pinned, bounded transaction. A WAL checkpoint or a
+        rollback-mode commit legitimately changes main. Re-establish the
+        observation whenever a live WAL becomes empty, including TRUNCATE.
+        """
+        if journal_mode == "wal":
+            wal = self._source.database_instance.resolved_path + sqlite_format.WAL_SUFFIX
+            try:
+                if os.stat(wal).st_size:
+                    self._idle_observation = None
+                    return
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                raise TrustedLiveSourceIOError("Cannot check the database WAL.") from error
+        stamp = self._main_stamp()
+        previous = self._idle_observation
+        if previous is None or previous[0] != stamp:
+            version = connection.pragma("data_version")
+            if previous is not None and previous[1] == version:
+                self._invalidated = True
+                raise TrustedLiveSourceUncertainError(TrustedLiveSourceUncertainError.explanation)
+            self._idle_observation = stamp, version
 
     def _error_from_native_status(
         self,
@@ -2153,6 +2349,17 @@ class TrustedLiveReader:
             f" ({status.artifact}/{status.operation}, SQLite code {status.sqlite_code})"
         )
         if status.kind == "source_changed":
+            if status.artifact == "main":
+                # At open_actual SQLite can hold B while both the proof
+                # handle and any later pathname lookup see A. The pinned
+                # VFS also uses this status if the path vanishes during
+                # that binding check. Neither case permits trusting the WAL.
+                # Other checks can report a missing path alone.
+                path = self._source.database_instance.resolved_path
+                if status.operation in {"expected_identity", "open_actual"}:
+                    quarantine_wal_for_replaced_database(path)
+                else:
+                    remember_database_instance(database_instance(path))
             self._invalidated = True
             return TrustedLiveSourceChangedError(
                 "The native trusted VFS proved that a source file was "
@@ -2295,6 +2502,11 @@ class TrustedLiveReader:
             f"SQLite failed while establishing the trusted reader boundary: {error}"
         )
 
+    def _retire_operation(self, control: _TrustedOperationControl) -> None:
+        with self._operation_mutex:
+            if self._active_operation is control:
+                self._active_operation = None
+
     def _finish_operation(
         self,
         connection: apsw.Connection,
@@ -2305,9 +2517,7 @@ class TrustedLiveReader:
         publication_pending: bool,
         prior_cleanup_errors: Sequence[BaseException] = (),
     ) -> TrustedLiveReaderError | None:
-        with self._operation_mutex:
-            if self._active_operation is control:
-                self._active_operation = None
+        self._retire_operation(control)
 
         cleanup_errors = list(prior_cleanup_errors)
         if control.blob_cleanup_error is not None:
@@ -2474,6 +2684,8 @@ class TrustedLiveReader:
             self._execute_transaction_control(
                 "SELECT 1 FROM main.sqlite_schema LIMIT 1"
             )
+            journal_mode = self._read_journal_mode(connection)
+            self._check_idle_main(connection, journal_mode)
             materialised: list[TrustedQueryResult] = []
             for query in specifications:
                 self._raise_if_operation_aborted(control)
@@ -2487,6 +2699,7 @@ class TrustedLiveReader:
                     )
                 )
             self._raise_if_operation_aborted(control)
+            self._check_idle_main(connection, journal_mode)
             results = tuple(materialised)
         except apsw.Error as error:
             body_error = self._translate_sqlite_error(
@@ -2536,6 +2749,7 @@ class TrustedLiveReader:
             raise TrustedLiveQueryError(
                 "The trusted query batch completed without results."
             )
+        self._publish_journal_mode(journal_mode)
         return results
 
     def query(
@@ -2723,6 +2937,13 @@ class TrustedLiveReader:
                         connection.close(True)
                     except BaseException as force_close_error:
                         errors.append(force_close_error)
+
+            descriptor, self._probe_descriptor = self._probe_descriptor, None
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except BaseException as error:
+                    errors.append(error)
 
             bootstrap, self._bootstrap = self._bootstrap, None
             if bootstrap is not None:

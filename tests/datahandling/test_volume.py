@@ -2,6 +2,7 @@
 
 import itertools
 from dataclasses import replace
+from fractions import Fraction
 from types import SimpleNamespace
 
 import numpy as np
@@ -214,6 +215,67 @@ def test_missing_cells_and_repeated_large_integers_remain_exact():
         volume.directory.cleanup()
 
 
+@pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("fractional", [False, True])
+def test_mean_cut_preserves_counter_steps_and_fractions(width, fractional):
+    depths = np.repeat(np.arange(3), width)
+    x = np.tile(np.arange(width), 3)
+    base = 2**53
+    data = base + depths + (x if fractional else 0)
+    volume = VolumeStore.from_chunks(("d", "y", "x"), [(depths.astype(float), x * 0., x.astype(float), data)])
+    try:
+        param = SimpleNamespace(name="v", label="v", unit="A")
+        params = dict.fromkeys(volume.names, param)
+        mean = CutSelection("mean", "x", "y", "d", 0., 0., None, (0., 1., 0., 0.))
+        coords, values, counts, _ = extract_cut(volume, mean, (), param, params)
+        shift = Fraction(1, 2) if width == 2 and fractional else 0
+        assert list(map(Fraction, values)) == [base + d + shift for d in range(3)]
+        np.testing.assert_array_equal(counts, width)
+        slopes = differentiate("x", {"x": coords, "y": values, "z": None})
+        np.testing.assert_array_equal(slopes["y"], np.ones(3))
+    finally:
+        volume.directory.cleanup()
+
+
+@pytest.mark.parametrize("angle", [6., 39.661, -147.25])
+def test_region_phase_distinguishes_rotated_antipodes_from_near_opposites(angle):
+    x = np.array([0., 1., 0., 1.])
+    sample = np.exp(1j * np.deg2rad(angle))
+    separation = 179.99999
+    data = np.array([sample, -sample, sample, sample * np.exp(1j * np.deg2rad(separation))])
+    volume = VolumeStore.from_chunks(("d", "y", "x"), [(np.repeat([0., 1.], 2), x * 0, x, data)])
+    try:
+        param = SimpleNamespace(name="v", label="v", unit="A")
+        params = dict.fromkeys(volume.names, param)
+        mean = CutSelection("mean", "x", "y", "d", 0., 0., None, (0., 1., 0., 0.))
+        _, phase, _, _ = extract_cut(volume, mean, (), param, params, complex_mode="phase")
+        assert np.isnan(phase[0])
+        np.testing.assert_allclose(phase[1], angle + separation / 2, rtol=0, atol=1e-6)
+    finally:
+        volume.directory.cleanup()
+
+
+def test_region_phase_wraps_without_changing_magnitude_or_derivative_means():
+    x = np.array([0., 1., 0., 1.])
+    data = np.exp(1j * np.deg2rad([179., -179., 0., 180.]))
+    volume = VolumeStore.from_chunks(("d", "y", "x"), [(np.repeat([0., 1.], 2), x * 0, x, data)])
+    try:
+        param = SimpleNamespace(name="v", label="v", unit="A")
+        params = dict.fromkeys(volume.names, param)
+        mean = CutSelection("mean", "x", "y", "d", 0., 0., None, (0., 1., 0., 0.))
+        args = (volume, mean, (), param, params)
+        _, phase, counts, _ = extract_cut(*args, complex_mode="phase")
+        np.testing.assert_allclose(abs(phase[0]), 180.)
+        assert np.isnan(phase[1])  # Opposite directions have no circular mean.
+        np.testing.assert_array_equal(counts, [2, 2])
+        np.testing.assert_allclose(extract_cut(*args, complex_mode="magnitude")[1], [1., 1.])
+        gradient = OperationCall("dz/dx", lambda d: differentiate("x", d), derivative_axis="x")
+        _, slopes, _, _ = extract_cut(volume, mean, (gradient,), param, params, complex_mode="phase")
+        np.testing.assert_allclose(slopes, [-358., 180.])
+    finally:
+        volume.directory.cleanup()
+
+
 def test_region_mean_has_coverage_and_never_samples_nearest_cell(volume):
     param = SimpleNamespace(name="v", label="v", unit="")
     params = dict.fromkeys(volume.names, param)
@@ -259,5 +321,23 @@ def test_sparse_pivot_is_bounded_and_work_cancellable():
             raise InterruptedError()
         with pytest.raises(InterruptedError):
             volume.plane("x", "d", 0, check=cancelled)
+    finally:
+        volume.directory.cleanup()
+
+
+def test_processed_phase_offsets_do_not_wrap_at_the_region_boundary():
+    from qplot.tools.operation_registry import operation_specs_for
+
+    x, y = np.tile(np.arange(4.), 2), np.repeat([0., 1.], 4)
+    data = np.exp(1j * np.deg2rad([170., -106., -106., -106.] * 2))
+    volume = VolumeStore.from_chunks(("d", "y", "x"), [(x * 0, y, x, data)])
+    try:
+        param = SimpleNamespace(name="v", label="v", unit="V")
+        spec = next(s for s in operation_specs_for("plot2d") if s.key == "row_mean")
+        for top in (0., 1.):
+            mean = CutSelection("mean", "x", "y", "d", 0., 0., None, (0., 0., 0., top))
+            values = extract_cut(volume, mean, (spec.bind("", label="offset"),), param,
+                                 dict.fromkeys(volume.names, param), complex_mode="phase")[1]
+            np.testing.assert_allclose(values, [170. - (170. - 3 * 106.) / 4])
     finally:
         volume.directory.cleanup()

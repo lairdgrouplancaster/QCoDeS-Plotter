@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from qplot.datahandling.volume import VolumeStore
+from qplot.tools.heatmap_geometry import HeatmapGeometry, HeatmapPrecisionError
 from qplot.tools.heatmap_resolution import (
     planned_binning_status,
     resolution_details,
@@ -41,6 +43,59 @@ def _jittered_scan(columns=100, rows=100, noise=1e-4):
     return {"x": x, "y": y, "signal": np.sin(5 * fast.ravel()) + y}
 
 
+@pytest.mark.parametrize("n", [11, 51, 101])
+@pytest.mark.parametrize("shaped", [True, False])
+def test_independent_reverse_sweep_preserves_ambiguity_and_acquisition(n, shaped):
+    forward = np.linspace(0., 1., n)
+    reverse = np.linspace(1., 0., n)
+    assert np.any(reverse != forward[::-1])
+    shape = (4, n) if shaped else None
+    slow = np.repeat(np.arange(4.), n)
+    samples = np.arange(4 * n, dtype=float)
+
+    def acquisition(back):
+        data = {"x": np.tile(np.concatenate((forward, back)), 2), "y": slow, "signal": samples}
+        return PlotProcessingInput(data, {"signal": 4 * n}, shape)
+
+    with pytest.raises(HeatmapPrecisionError, match="return sweep.*raw.*CSV.*main window"):
+        _processor().process(acquisition(reverse))
+
+    control = _processor().process(acquisition(forward[::-1]))
+    np.testing.assert_array_equal(control.axis_data["x"], forward)
+    expected = samples.reshape(4, n).copy()
+    expected[1::2] = expected[1::2, ::-1]
+    np.testing.assert_array_equal(control.dataGrid, expected)
+
+    # Valid nearby positions must stay distinct even under a smaller plan.
+    offset = forward[::-1] + 1.e-12
+    distinct = _processor().process(acquisition(offset))
+    np.testing.assert_array_equal(distinct.axis_data["x"], np.sort(np.concatenate((forward, offset))))
+    assert np.count_nonzero(np.isfinite(distinct.dataGrid)) == samples.size
+
+    reduced = _processor(max_full_heatmap_points=4 * n, max_heatmap_grid_cells=4 * n).process(
+        acquisition(reverse))
+    report = resolution_report(reduced)
+    assert report.spatial_placement and not report.planned_binned
+    assert report.unique_x == np.unique(np.concatenate((forward, reverse))).size
+    assert report.estimated_range_rows == samples.size
+    assert report.occupied_cells == np.count_nonzero(np.isfinite(reduced.dataGrid))
+
+
+def test_reverse_sweep_in_volume_keeps_positions_before_display_refusal():
+    forward = np.linspace(0., 1., 11)
+    x = np.concatenate((forward, np.linspace(1., 0., 11)))
+    y = np.repeat([0., 1.], forward.size)
+    store = VolumeStore.from_chunks(("d", "y", "x"), [(x * 0., y, x, np.arange(x.size))], completed=True)
+    try:
+        frame = store.plane("x", "y", 0)
+        np.testing.assert_array_equal(frame.x, np.unique(x))
+        assert frame.counts.sum() == x.size
+        with pytest.raises(HeatmapPrecisionError, match="return sweep"):
+            HeatmapGeometry.from_centres(frame.x, frame.y)
+    finally:
+        store.directory.cleanup()
+
+
 def test_jittered_scan_with_planned_shape_plots_a_filled_planned_grid():
     data = _jittered_scan()
     unplanned = _processor().process(PlotProcessingInput(data, {}, None))
@@ -62,9 +117,9 @@ def test_jittered_scan_with_planned_shape_plots_a_filled_planned_grid():
 
     report = resolution_report(result)
     assert report.planned_binned and report.limiting_preference is None
-    assert "binned to the planned setpoints (100 x setpoints)" in resolution_summary(report)
+    assert "inferred groups from the read-back coordinates and planned shape (100 x groups)" in resolution_summary(report)
     assert "mean of its group's distinct coordinates" in resolution_details(report)
-    assert planned_binning_status(result.heatmap_planned_binning) == "; binned read-back x to 100 setpoints"
+    assert planned_binning_status(result.heatmap_planned_binning) == "; binned read-back x into 100 inferred groups"
 
 
 def test_swapped_axes_follow_the_planned_dimension_of_each_parameter():
@@ -173,3 +228,18 @@ def test_ambiguous_readings_do_not_claim_exact_coordinates_after_spatial_reducti
     assert result.heatmap_downsample_info["grid_binned"]
     assert "kept exact" not in planned_binning_status(
         result.heatmap_planned_binning, result.heatmap_downsample_info)
+
+
+def test_short_incomplete_sweep_reports_inference_without_claiming_two_setpoints():
+    # One slow setpoint with two tight clusters of read-back noise can look
+    # exactly like two different setpoints. The plan only limits their count.
+    x = np.arange(10.)
+    y = np.repeat([0., .01], 5) + .00001 * x
+    data = {"x": x, "y": y, "signal": x}
+    result = _processor().process(PlotProcessingInput(data, {"signal": 10}, (3, 10)))
+    report = resolution_report(result)
+    assert report.planned_rows == 2
+    assert "inferred" in resolution_summary(report)
+    assert "inferred" in resolution_details(report)
+    assert "inferred" in planned_binning_status(result.heatmap_planned_binning)
+    np.testing.assert_array_equal(np.asarray(result.dataGrid)[np.isfinite(result.dataGrid)], x)

@@ -64,11 +64,15 @@ class HeatmapViewportState:
 
 @dataclass(frozen=True)
 class HeatmapOverview:
-    """Bounds of a fresh full read awaiting a matching zoomed display."""
+    """Full scan bounds, in the matching detail read's parameter order."""
 
     full: AxisRanges
-    full_view: AxisRanges
+    full_view: AxisRanges | None
     completed: bool
+    axes: tuple[str, str]
+
+    def axis_options(self) -> dict[str, str]:
+        return {"x": self.axes[0], "y": self.axes[1]}
 
 
 @dataclass(frozen=True)
@@ -104,6 +108,12 @@ class HeatmapViewportController:
         # before the concrete renderer's finally block runs.
         self._settle_publication()
         return self._accepted
+
+    @property
+    def rendering(self) -> HeatmapViewportState:
+        """Fit the candidate image with its own extent while publication is pending."""
+        accepted = self.accepted
+        return self._staged[1] if self._staged is not None else accepted
 
     @property
     def pending(self) -> bool:

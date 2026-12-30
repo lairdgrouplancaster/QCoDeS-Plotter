@@ -243,8 +243,10 @@ def test_same_run_update_preserves_pending_selection(tmp_path, auto_plot_window)
 
 
 @pytest.mark.parametrize("explicit", [False, True], ids=["run-box", "named-run"])
-def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, auto_plot_window, explicit):
+def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, auto_plot_window, explicit, monkeypatch):
     window, errors = auto_plot_window
+    messages = []
+    monkeypatch.setattr(window, "show_status", lambda text, *_args: messages.append(text))
     path = tmp_path / "return.db"
     _, other, _ = make_run(path, dimensions=1)
     run_id, guid, _ = make_run(path, dimensions=1)
@@ -264,6 +266,8 @@ def test_returning_to_same_run_does_not_revive_a_deferred_selection(tmp_path, au
     assert window.run_selection.guid == guid
     wait_for(lambda: not window.plot_launches.pending)
     assert len(window.windows) == int(explicit)
+    notices = [message for message in messages if "selection changed" in message]
+    assert len(notices) == int(not explicit)
     assert not errors
 
 
@@ -423,14 +427,13 @@ def test_trusted_launch_and_refresh_never_copy_database(tmp_path, monkeypatch, a
         assert plot.plot_state_overlay.frame.isHidden()
         assert not plot.plot_state_overlay.progress_timer.isActive()
         np.testing.assert_array_equal(plot.dataGrid, np.arange(3)[:, None] * 10 + np.arange(4))
-        if action != "aggregate":
-            assert plot.worker.heatmap_full_resolution
-            assert plot.heatmap_downsample_button.isHidden()
-            assert plot.plot_status.message.startswith("Loaded 12 points in ")
-        else:
-            assert not plot.worker.heatmap_full_resolution
-            assert not plot.heatmap_downsample_button.isHidden()
-            assert "aggregated cells in " in plot.plot_status.message
+        if action == "aggregate":
+            # The SQL route avoided raw staging. Each of the twelve readings
+            # still owns a distinct cell, so this grid was not reduced.
+            assert plot.worker.result.loaded_from_sql_heatmap
+        assert plot.worker.heatmap_full_resolution
+        assert plot.heatmap_downsample_button.isHidden()
+        assert plot.plot_status.message.startswith("Loaded 12 points in ")
         if action in ("live", "switch", "aggregate"):
             if action == "switch":
                 second = tmp_path / "second.db"
@@ -663,8 +666,9 @@ def test_retirement_during_synchronous_launch_cannot_publish(
         if message == "Opening plots...":
             retire()
 
-    def construction(plot):
-        initialise(plot)
+    def construction(plot, *, defer_initial_load=False):
+        assert not defer_initial_load
+        initialise(plot, defer_initial_load=defer_initial_load)
         retire()
 
     if stage == "feedback":

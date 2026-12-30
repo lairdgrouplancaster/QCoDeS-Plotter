@@ -85,7 +85,7 @@ def read_snapshot_previews(
     dependencies = _dependencies_from_metadata(metadata)
     if not table_name or not dependencies:
         return
-    options: dict[str, Any] = {"timeout": 10, "expected_database_identity": database.identity}
+    options: dict[str, Any] = {"timeout": 10, "expected_database_instance": database}
     if control.is_cancelled is not None:
         options["cancelled_callback"] = control.is_cancelled
     if control.deadline is not None:
@@ -147,6 +147,7 @@ def read_parameter(
     if len(located) in (1, 2) and any(types.get(name) in ("complex", "array") for name in (*located, parameter)):
         return _preview_complex_or_array(
             cursor, table_name, parameter, located, types, size, complex_modes[len(located) - 1], check_cancelled,
+            grid_shape=_preview_grid_shape(metadata, parameter),
         )
     if len(located) == 1:
         columns = (located[0], parameter)
@@ -196,7 +197,7 @@ def _dependencies_from_result_layout(cursor, table_name):
 
 
 def _preview_complex_or_array(cursor, table_name, parameter, axes, column_types,
-                              size, mode, check):
+                              size, mode, check, *, grid_shape):
     from qplot.datahandling._trusted_preview_raster import _UnsupportedNumericData
     from qplot.datahandling.trusted_array_preview import render_array_samples
     from qplot.datahandling.trusted_query_types import TRUSTED_DERIVED_MAX_ARRAY_BYTES
@@ -213,11 +214,14 @@ def _preview_complex_or_array(cursor, table_name, parameter, axes, column_types,
         for quoted in map(quote_identifier_text, columns)
     )
     check()
-    rows = _select_eligible_rows(cursor, quote_identifier_text(table_name), selected, columns, row_limit)
+    # Only a missing signal excludes the row. A missing X breaks the trace.
+    eligible = (parameter,) if len(axes) == 1 else columns
+    rows, complete = _select_eligible_rows(cursor, quote_identifier_text(table_name), selected, eligible, row_limit)
     check()
     try:
         rgba, _, complex_mode = render_array_samples(
             columns, rows, axes, parameter, size, size, check, complex_mode=mode,
+            grid_shape=grid_shape if complete else None,
         )
     except _UnsupportedNumericData:
         return Unavailable(parameter, axes, is_complex=column_types.get(parameter) == "complex")
@@ -278,7 +282,7 @@ def sample_columns(
     selected_columns = ", ".join(quote_identifier_text(column) for column in columns)
     table = quote_identifier_text(table_name)
     if eligible_columns:
-        rows = _select_eligible_rows(
+        rows, _ = _select_eligible_rows(
             cursor,
             table,
             selected_columns,
@@ -354,7 +358,7 @@ def _select_eligible_rows(
             f"SELECT {selected_columns} FROM {table} "
             f"WHERE {predicate} ORDER BY id LIMIT ?", (max_rows,),
             )
-        return cursor.fetchall()
+        return cursor.fetchall(), True
 
     step = max(1, (eligible_count + max_rows - 1) // max_rows)
     cursor.execute(
@@ -373,7 +377,7 @@ def _select_eligible_rows(
         """,
         (step, max_rows),
         )
-    return cursor.fetchall()
+    return cursor.fetchall(), False
 
 
 def _select_stratified_rows(

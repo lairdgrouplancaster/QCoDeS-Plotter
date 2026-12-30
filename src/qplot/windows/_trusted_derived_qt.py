@@ -28,6 +28,7 @@ from qplot.datahandling.file_identity import (
     database_instance,
     database_instances_differ,
 )
+from qplot.datahandling.run_metadata import reconcile_derived_run
 from qplot.datahandling.trusted_derived_rendering import (
     TRUSTED_DERIVED_RENDERER_VERSION,
 )
@@ -336,7 +337,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             or database_instances_differ(database, service.database_instance)
         ):
             return False
-        _derived, run_ids, run_guids = self._normalise_runs(database, runs, service)
+        run_ids, run_guids = self._normalise_runs(runs)
         if (
             run_ids[: len(self._run_ids)] != self._run_ids
             or run_guids[: len(self._run_guids)] != self._run_guids
@@ -373,7 +374,11 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             raise TypeError("service must be TrustedDerivedReadService.")
         if database_instances_differ(database, service.database_instance):
             raise ValueError("The bridge service is bound to another database.")
-        derived_runs, run_ids, run_guids = self._normalise_runs(database, runs, service)
+        run_ids, run_guids = self._normalise_runs(runs)
+        derived_runs = tuple(
+            self._derived_run(database, run_id, guid, service)
+            for run_id, guid in zip(run_ids, run_guids, strict=True)
+        )
         index_by_guid = {guid: index for index, guid in enumerate(run_guids)}
         selected_guid = str(self._window_selected_guid() or "")
         priority = (
@@ -454,7 +459,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             or not self._accepting_publications
         ):
             return
-        _all, run_ids, run_guids = self._normalise_runs(database, runs, service)
+        run_ids, run_guids = self._normalise_runs(runs)
         if run_ids[: len(self._run_ids)] != self._run_ids:
             raise ValueError("Trusted UI run reconciliation must be append-only.")
         if run_guids[: len(self._run_guids)] != self._run_guids:
@@ -953,7 +958,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         detail_run = detail.run.as_dict()
         detail_run["run_id"] = publication.run_id
         detail_run["guid"] = publication.run_guid
-        merged_run = self._preserve_newer_live_facts(current_run, detail_run)
+        merged_run = reconcile_derived_run(current_run, detail_run)
         # Accepted detail, including a newer detail for the same run, defines a
         # new request session.  Cancel and forget the prior source before any
         # widget can observe the replacement token.
@@ -1021,7 +1026,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
                     run["run_id"] = publication.run_id
                     run["guid"] = publication.run_guid
                     self._window.RunList.updateRuns({
-                        publication.run_id: self._preserve_newer_live_facts(observed, run),
+                        publication.run_id: reconcile_derived_run(observed, run),
                     })
                     if not current():
                         continue
@@ -1127,7 +1132,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         run_fields["run_id"] = run_id
         run_fields["guid"] = guid
         current_run = self._window.RunList.metadata_for_guid(guid)
-        run_fields = self._preserve_newer_live_facts(current_run, run_fields)
+        run_fields = reconcile_derived_run(current_run, run_fields)
         parameters = self._parameter_views(metadata.get("parameters"))
         dimensions = {
             parameter.name: len(parameter.depends_on)
@@ -1162,35 +1167,6 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             self._invalidate_selected_detail_viewer()
         if guid == self._window_selected_guid() and self._publication_is_current(publication):
             self._render_selected_overview(guid)
-
-    @staticmethod
-    def _preserve_newer_live_facts(
-        current: Mapping[str, object],
-        derived: dict[str, object],
-    ) -> dict[str, object]:
-        """Merge a captured prefix without rolling back later cheap refresh facts."""
-
-        merged = dict(derived)
-        current_count = current.get("result_count")
-        derived_count = derived.get("result_count")
-        if type(current_count) is int and (
-            type(derived_count) is not int or current_count > derived_count
-        ):
-            merged["result_count"] = current_count
-        current_activity = current.get("database_modified_timestamp")
-        derived_activity = derived.get("database_modified_timestamp")
-        if isinstance(current_activity, (int, float)) and (
-            not isinstance(derived_activity, (int, float))
-            or current_activity > derived_activity
-        ):
-            merged["database_modified_timestamp"] = current_activity
-        if bool(current.get("is_completed")):
-            merged["is_completed"] = True
-        if current.get("completed_timestamp") is not None:
-            merged["completed_timestamp"] = current["completed_timestamp"]
-        if current.get("measurement_exception") is not None:
-            merged["measurement_exception"] = current["measurement_exception"]
-        return merged
 
     def _publication_is_current(
         self, publication: WorkPublication | TrustedSelectedDetailPublication,
@@ -1505,12 +1481,11 @@ class TrustedDerivedQtBridge(QtCore.QObject):
             output.append(TrustedSetpointSummary(name, first, last, steps))
         return tuple(output)
 
+    @staticmethod
     def _normalise_runs(
-        self,
-        database: DatabaseInstance,
         runs: Mapping[int, Mapping[str, object]],
-        service: TrustedDerivedReadService,
-    ) -> tuple[tuple[TrustedDerivedRun, ...], list[int], list[str]]:
+    ) -> tuple[list[int], list[str]]:
+        """Validate the whole identity sequence without hashing accepted runs."""
         ordered: list[tuple[int, str]] = []
         for raw_run_id, metadata in runs.items():
             try:
@@ -1528,11 +1503,7 @@ class TrustedDerivedQtBridge(QtCore.QObject):
         run_guids = [item[1] for item in ordered]
         if len(run_ids) != len(set(run_ids)) or len(run_guids) != len(set(run_guids)):
             raise ValueError("Trusted run ids and GUIDs must be unique.")
-        derived = tuple(
-            self._derived_run(database, run_id, guid, service)
-            for run_id, guid in ordered
-        )
-        return derived, run_ids, run_guids
+        return run_ids, run_guids
 
     @staticmethod
     def _derived_run(

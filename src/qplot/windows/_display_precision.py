@@ -3,12 +3,20 @@
 import numpy as np
 import numpy.typing as npt
 
+from qplot.tools.display_precision import coarse_display_scale
+from qplot.tools.finite_means import COUNTER_FLOAT_LIMIT
 from qplot.tools.heatmap_geometry import HeatmapGeometry
 
 DISPLAY_PRECISION_MESSAGE = (
     "Distinct recorded values become identical at display precision. "
     "Apply a subtraction operation to view relative values. "
     "The original samples remain available for CSV export and processing."
+)
+
+HEATMAP_PRECISION_MESSAGE = (
+    "Distinct values become identical at display precision. "
+    "The plot CSV retains the grid values. For original readings, export CSV from the main window. "
+    "To subtract an offset, first increase the Full-resolution heatmap limit in Preferences if needed."
 )
 
 HEATMAP_DISPLAY_RANGE_MESSAGE = (
@@ -43,12 +51,46 @@ def float_display_loses_distinctions(values: npt.ArrayLike) -> bool:
         return False
     if values.dtype.kind in "iu" and (
         values.dtype.itemsize < 8
-        or (np.min(values) >= -(2**53) and np.max(values) <= 2**53)
+        or (np.min(values) >= -COUNTER_FLOAT_LIMIT and np.max(values) <= COUNTER_FLOAT_LIMIT)
     ):
         return False
     rendered = values.astype(float)
-    unique = np.unique(values[np.isfinite(rendered)])
-    if unique.size < 2:
+    return _has_collision(values, rendered, np.isfinite(rendered))
+
+
+def _has_collision(original: np.ndarray, rendered: np.ndarray, selected: np.ndarray) -> bool:
+    """Compare originals only within ties, avoiding a sort of mixed Decimal cells."""
+    drawn = rendered[selected]
+    if drawn.size < 2:
         return False
-    rendered_unique = unique.astype(float)
-    return bool(np.any(rendered_unique[1:] == rendered_unique[:-1]))
+    order = np.argsort(drawn)
+    ties = np.flatnonzero(drawn[order[1:]] == drawn[order[:-1]])
+    if not ties.size:
+        return False
+    source = original[selected]
+    return bool(np.any(source[order[ties]] != source[order[ties + 1]]))
+
+
+def colour_loses_distinctions(
+    values: np.ndarray, levels: tuple[float, float] | None, rendered: np.ndarray | None = None,
+) -> bool:
+    """Protect collapsed scales and manual zooms, tolerating sub-colour rounding."""
+    if values.dtype.kind in "iu":
+        return float_display_loses_distinctions(values)
+    if not (values.dtype.hasobject or (values.dtype.kind == "f" and values.dtype.itemsize > 8)):
+        return False
+    if rendered is None:
+        rendered = np.asarray(values, dtype=float)
+    selected = np.isfinite(rendered)
+    finite = rendered[selected]
+    if finite.size < 2:
+        return False
+    # Judge the unpadded data as well as the active palette. A constant
+    # auto-range receives artificial padding even when all counts merged.
+    if not coarse_display_scale(float(finite.min()), float(finite.max())):
+        # Whole steps lost in conversion are never merely a rounding revisit.
+        selected &= np.abs(rendered) >= COUNTER_FLOAT_LIMIT
+        if levels is not None and coarse_display_scale(*levels):
+            low, high = levels
+            selected |= (low <= rendered) & (rendered <= high)
+    return _has_collision(values, rendered, selected)

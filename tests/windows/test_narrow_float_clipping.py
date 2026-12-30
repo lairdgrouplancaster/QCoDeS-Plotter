@@ -9,6 +9,7 @@ import pytest
 
 from qplot.tools.operation_registry import OperationCall
 from qplot.tools.plot_tools import differentiate, pass_filter
+from qplot.windows._export_tasks import owner_export_tasks
 from tests.support.windows.differentiation_integration import (
     apply_operations,
     operation_option,
@@ -71,7 +72,7 @@ def test_real_narrow_float_clipping_controls_plot_and_export(
         monkeypatch.setattr(window, "_choose_csv_export_filename",
                             lambda _default, **_kwargs: str(destination))
         window._export_measurement_csv(plot._dataset_key, ["signal"])
-        task, = window._export_tasks
+        task, = owner_export_tasks(window)
         wait_for(lambda: task.done)
         assert task.error is None and not task.cancelled
         with destination.open(newline="", encoding="utf-8") as stream:

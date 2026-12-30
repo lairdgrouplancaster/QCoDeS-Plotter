@@ -1,10 +1,23 @@
 """Display axis identities shared by the renderers, cursor and range editor."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 AxisName = Literal["x", "y", "x2", "y2"]
 TRANSPOSED_AXIS: dict[AxisName, AxisName] = {"x": "y", "y": "x", "x2": "y2", "y2": "x2"}
+
+
+def displayed_axis_names(window: Any, initial: dict[str, str] | None = None) -> dict[str, str]:
+    """Match an installed heatmap, even when the selectors request a retry.
+
+    Before the first grid there is only the initial selection. Line plots
+    exchange their samples immediately and sweeps have a fixed-axis selector.
+    """
+    if getattr(window, "operation_kind", None) == "plot2d":
+        parameters = getattr(window, "axis_param", {})
+        if all(getattr(parameters.get(axis), "name", None) for axis in ("x", "y")):
+            return {axis: parameters[axis].name for axis in ("x", "y")}
+    return dict(window.axis_options if initial is None else initial)
 
 
 @dataclass(frozen=True)

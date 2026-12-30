@@ -9,13 +9,26 @@ from qplot.datahandling.file_identity import (
     canonical_database_path,
     database_file_identity,
     database_instance,
-    database_instances_differ,
     database_sidecar_identities,
     logical_database_path,
+    main_replacement_confirmed,
     sidecar_identities_match,
 )
+from qplot.datahandling.readonly import source_binding_invalidated
 
 _CAPTURE_CURRENT_SIDECARS: frozenset[DatabaseFileIdentity] = frozenset()
+INCOMPLETE_VIEW_WARNING = "Replacement view may be incomplete. Unverified WAL data excluded."
+
+
+def source_change_notice(previous: DatabaseInstance | None, current: DatabaseInstance) -> str:
+    """Explain invalidation without inferring replacement from sidecars or missing evidence."""
+    if previous is not None and previous.logical_path == current.logical_path:
+        if main_replacement_confirmed(previous, current):
+            return "Database was replaced"
+        if (current.identity is not None and current == previous
+                and not sidecar_identities_match(previous.sidecar_identities, current.sidecar_identities)):
+            return "SQLite sidecars changed"
+    return "Database or SQLite sidecars changed or became unavailable"
 
 
 def close_dataset_connection(dataset: object) -> bool:
@@ -106,14 +119,13 @@ def dataset_key_matches_database_instance(
     """
 
     accepted = dataset_key.database_instance
-    if database_instances_differ(accepted, current_instance):
+    if source_binding_invalidated(accepted, current_instance):
         return False
     # An existing file with no verifiable identity cannot back a plot.
     if accepted.identity is None and os.path.isfile(accepted.logical_path):
         return False
-    return sidecar_identities_match(
+    return allow_new_sidecars or sidecar_identities_match(
         accepted.sidecar_identities, current_instance.sidecar_identities,
-        allow_new_sidecars=allow_new_sidecars,
     )
 
 
@@ -124,11 +136,15 @@ def dataset_key_matches_current_source(
         ) -> bool:
     """Inspect only filesystem identity metadata for a dataset source."""
 
-    return dataset_key_matches_database_instance(
-        dataset_key,
-        database_instance(dataset_key.database_path),
-        allow_new_sidecars=allow_new_sidecars,
-    )
+    return dataset_key_change_notice(dataset_key, allow_new_sidecars=allow_new_sidecars) is None
+
+
+def dataset_key_change_notice(dataset_key: DatasetKey, *, allow_new_sidecars: bool = False) -> str | None:
+    """Use the same observation for the binding decision and its explanation."""
+    observed = database_instance(dataset_key.database_path)
+    if dataset_key_matches_database_instance(dataset_key, observed, allow_new_sidecars=allow_new_sidecars):
+        return None
+    return source_change_notice(dataset_key.database_instance, observed)
 
 
 def bind_dataset_key_to_current_source(

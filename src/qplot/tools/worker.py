@@ -31,9 +31,11 @@ from qplot.datahandling.heatmap_reduction import (
     nullable_reading,
     snapshot_planned_axes,
     snapshot_spatial_group,
+    spatial_origins,
 )
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
+    decode_numeric_scalar,
     numeric_isfinite,
 )
 from qplot.datahandling.plot_progress import PlotProgress
@@ -49,6 +51,8 @@ from qplot.datahandling.readonly import (
     DatabaseInstanceChangedError,
     PlotReadSnapshot,
     qcodes_read_only_connection,
+    quarantine_wal_for_replaced_database,
+    remember_main_comparison,
     sqlite_read_only_connection,
 )
 from qplot.datahandling.trusted_heatmap import (
@@ -61,6 +65,7 @@ from qplot.tools.heatmap_geometry import SpatialBins
 from qplot.tools.heatmap_gridding import (
     MAX_PLANNED_AXIS_VALUES,
     PlannedGridCheck,
+    SpatialOrigins,
     axis_reduction,
     exact_axis_indices,
     finite_samples,
@@ -425,12 +430,14 @@ class loader(QtCore.QRunnable):
 
     def _read_only_open_kwargs(self) -> dict[str, Any]:
         """Return identity and abort controls for snapshot preparation."""
-        self._require_expected_source_current()
+        approved = self._require_expected_source_current()
         kwargs: dict[str, Any] = {
             "cancelled_callback": self.is_cancelled,
         }
         database_identity = getattr(self, "database_identity", None)
-        if database_identity is not None:
+        if approved is not None:
+            kwargs["expected_database_instance"] = approved
+        elif database_identity is not None:
             kwargs["expected_database_identity"] = database_identity
         deadline = getattr(self, "deadline", None)
         if deadline is not None:
@@ -438,12 +445,12 @@ class loader(QtCore.QRunnable):
         return kwargs
 
 
-    def _require_expected_source_current(self) -> None:
+    def _require_expected_source_current(self) -> DatabaseInstance | None:
         """Validate the exact retained-plot main and sidecar identities."""
 
         expected_sidecars = getattr(self, "expected_sidecar_identities", None)
         if expected_sidecars is None:
-            return
+            return None
         database_path = getattr(self, "expected_database_path", None)
         if database_path is None:
             database_path = cache_database_path(self.cache)
@@ -457,17 +464,21 @@ class loader(QtCore.QRunnable):
                 and canonical_database_path(database_path)
                 != expected_resolved_path
                 ):
+            previous = DatabaseInstance(
+                logical_database_path(database_path), expected_resolved_path, self.database_identity,
+            )
+            quarantine_wal_for_replaced_database(database_path, previous=previous)
             raise DatabaseInstanceChangedError(
                 "The retained plot database path resolved to another source."
             )
         expected_identity = getattr(self, "database_identity", None)
-        if (
-                expected_identity is not None
-                and database_file_identity(database_path) != expected_identity
-                ):
-            raise DatabaseInstanceChangedError(
-                "The retained plot database was replaced."
-            )
+        if expected_identity is not None:
+            observed = database_file_identity(database_path)
+            if observed != expected_identity:
+                remember_main_comparison(database_path, expected_identity, observed)
+                raise DatabaseInstanceChangedError(
+                    "The retained plot database was replaced or became unavailable."
+                )
         if not sidecar_identities_match(
                 frozenset(expected_sidecars),
                 database_sidecar_identities(database_path, expected_resolved_path),
@@ -475,6 +486,12 @@ class loader(QtCore.QRunnable):
             raise DatabaseInstanceChangedError(
                 "A retained plot SQLite sidecar was replaced."
             )
+        return DatabaseInstance(
+            logical_database_path(database_path),
+            expected_resolved_path or canonical_database_path(database_path),
+            expected_identity,
+            frozenset(expected_sidecars),
+        )
 
 
     def _set_sql_connection(self, connection) -> None:
@@ -616,12 +633,12 @@ class loader(QtCore.QRunnable):
         self.axis_data = dict(zip(('x', 'y'), result.axes, strict=True))
         self.axis_param = {axis: self.param_dict[self.axes_dict[axis]] for axis in ('x', 'y')}
         self.heatmap_source_grid_shape = self.planned_grid_shape()
-        indices = np.nonzero(np.isfinite(result.grid))
+        indices = np.nonzero(numeric_isfinite(result.grid))
         self.processing.record_heatmap_read(
             HeatmapRead(result.selected_count, result.matching_count, result.matching_count),
             spatial=SpatialHeatmap(
                 result.axes, (indices[1], indices[0]), result.unique_counts, result.bounds, result.cardinality_exact,
-                result.spatial_edges,
+                result.spatial_edges, result.membership,
             ),
         )
         self.processing.streamed_planned_groups = result.planned_groups
@@ -746,7 +763,7 @@ class loader(QtCore.QRunnable):
                     cache, self.param.name,
                 )
                 data = cached_data[self.param.name]
-            return PlotProcessingInput(data, write_status, self._parameter_shape())
+            return PlotProcessingInput(data, write_status, self._parameter_shape(), from_cache=True)
         finally:
             self._plot_snapshot = None
             snapshot.cleanup()
@@ -1128,6 +1145,8 @@ class loader(QtCore.QRunnable):
                             ))
                             values[index] = NumericArrayReader(blob)
                             self.processing.validate_array_type(name, values[index].dtype)
+                        elif self.param_dict[name].type == "numeric":
+                            values[index] = decode_numeric_scalar(values[index])
                     sizes = [value.size if isinstance(value, NumericArrayReader) else 1
                              for value in values]
                     # QCoDeS also expands a singleton dependent array (or
@@ -1202,7 +1221,6 @@ class loader(QtCore.QRunnable):
         # bin on the second pass. The default display budget fits in this set.
         axis_limit = MAX_ARRAY_HEATMAP_AXIS_VALUES
         unique: list[set[float] | None] = [set(), set()]
-        precision_sensitive = [False, False]
         lower = [np.inf, np.inf]
         upper = [-np.inf, -np.inf]
         with closing(self._array_heatmap_chunks(conn)) as chunks:
@@ -1224,22 +1242,17 @@ class loader(QtCore.QRunnable):
                     lower[axis] = min(lower[axis], float(np.min(values)))
                     upper[axis] = max(upper[axis], float(np.max(values)))
                     axis_unique = unique[axis]
-                    precision_sensitive[axis] |= self.processing.coordinate_conversion_may_round(values)
-                    if axis_unique is not None:
-                        axis_unique.update(np.unique(values).tolist())
-                        # Check accumulated exact coordinates before the set
-                        # is bounded: a collision may span acquisition records.
-                        if precision_sensitive[axis]:
-                            self.processing.checked_coordinates(
-                                np.array(list(axis_unique), dtype=object),
-                                self.axes_dict[("x", "y")[axis]],
-                            )
-                        if len(axis_unique) > axis_limit:
-                            unique[axis] = None
-                    elif precision_sensitive[axis]:
-                        self.processing.checked_coordinates(
+                    # Prove every potentially lossy conversion *before*
+                    # combining records. Exact conversions cannot collide
+                    # later, even once the bounded set has saturated.
+                    if self.processing.coordinate_conversion_may_round(values):
+                        values = self.processing.checked_coordinates(
                             values, self.axes_dict[("x", "y")[axis]],
                         )
+                    if axis_unique is not None:
+                        axis_unique.update(np.unique(values).tolist())
+                        if len(axis_unique) > axis_limit:
+                            unique[axis] = None
 
         self.total_point_count_estimate = source_count
         if buffered is not None:
@@ -1286,7 +1299,9 @@ class loader(QtCore.QRunnable):
             assert centres is not None
             axes.append(centres)
         edges = [item.edges if isinstance(item, SpatialBins) else None for item in reductions]
-        means = self.processing.heatmap_bin_means((axes[1].size, axes[0].size))
+        shape = (axes[1].size, axes[0].size)
+        means = self.processing.heatmap_bin_means(shape)
+        origins = SpatialOrigins(shape, (edges[0], edges[1]))
 
         def accumulate(*, replay=False):
             self.processing.reset_complex_chunks()
@@ -1304,6 +1319,7 @@ class loader(QtCore.QRunnable):
                     if replay:
                         means.replay((indices[1], indices[0]), z_data)
                     else:
+                        origins.add((indices[1], indices[0]), x_data, y_data)
                         means.add((indices[1], indices[0]), z_data)
 
         accumulate()
@@ -1318,6 +1334,7 @@ class loader(QtCore.QRunnable):
             spatial=SpatialHeatmap(
                 (axes[0], axes[1]), (x_indices, y_indices), (counts[0], counts[1]),
                 ((lower[0], upper[0]), (lower[1], upper[1])), cardinality_exact, (edges[0], edges[1]),
+                origins.membership(means.counts),
             ),
         )
         return axes[0][x_indices], axes[1][y_indices], z_data
@@ -1418,22 +1435,27 @@ class loader(QtCore.QRunnable):
             keys.append(key)
             query_parameters.extend(bindings)
 
+        raw_positions, group_positions = spatial_origins(columns, edges, nullable=True)
         grouped_source_sql = (
             f"SELECT {keys[0]} AS x_group, {keys[1]} AS y_group, "
-            f"{nullable_reading(z_column)} AS z_value FROM {table} WHERE {where_sql}"
+            f"{nullable_reading(z_column)} AS z_value{raw_positions} FROM {table} WHERE {where_sql}"
         )
         with closing(conn.cursor()) as cursor:
-            x_groups, y_groups, z_values, aggregated_source_rows = grouped_means(
+            x_groups, y_groups, z_values, aggregated_source_rows, membership = grouped_means(
                 cursor, grouped_source_sql, (*query_parameters, *parameters), self._check_cancelled,
+                origins=group_positions,
             )
 
         x_group_data = np.asarray(x_groups, dtype=float)
         y_group_data = np.asarray(y_groups, dtype=float)
-        z_data = np.asarray(z_values, dtype=float)
+        # Never let NumPy infer a floating dtype from an exact counter
+        # alongside a missing cell or a fractional spatial mean.
+        exact = any(not isinstance(value, float) for value in z_values)
+        z_data = np.asarray(z_values, dtype=object if exact else float)
         finite = (
             np.isfinite(x_group_data)
             & np.isfinite(y_group_data)
-            & np.isfinite(z_data)
+            & numeric_isfinite(z_data)
             )
 
         x_centres, y_centres = axes
@@ -1453,7 +1475,7 @@ class loader(QtCore.QRunnable):
             HeatmapRead(self.total_point_count_estimate, aggregated_source_rows, aggregated_source_rows),
             spatial=SpatialHeatmap(
                 (x_centres, y_centres), (x_index_data, y_index_data), counts,
-                bounds, spatial_edges=(edges[0], edges[1]),
+                bounds, spatial_edges=(edges[0], edges[1]), membership=membership,
             ),
         )
         return x_centres[x_index_data], y_centres[y_index_data], z_data

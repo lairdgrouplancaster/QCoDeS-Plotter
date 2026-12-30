@@ -5,6 +5,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from qplot.datahandling.complex_data import Quantity, resultant_degrees
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.plot_csv import shared_coordinates_match
 from qplot.tools.sample_statistics import finite_mean
@@ -16,7 +17,9 @@ def _same_coordinates(reference, candidate):
     return shared_coordinates_match(reference, candidate)
 
 
-def physical_average(traces: Sequence[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+def physical_average(
+    traces: Sequence[tuple[np.ndarray, np.ndarray]], *, quantity: Quantity = Quantity.SCALAR,
+) -> tuple[np.ndarray, np.ndarray]:
     """Require exact correspondence. Missing partners leave a gap in the result."""
     reference = traces[0][0]
     aligned = []
@@ -31,6 +34,11 @@ def physical_average(traces: Sequence[tuple[np.ndarray, np.ndarray]]) -> tuple[n
                 raise ValueError("X coordinates must agree exactly, in order or in a reversed sweep.")
             y = y[::-1]
         aligned.append(y)
+    if quantity is Quantity.DIRECTION and len(aligned) > 1:
+        radians = [np.deg2rad(np.asarray(row, dtype=float)) for row in aligned]
+        return reference, resultant_degrees(
+            _mean([np.cos(row) for row in radians]), _mean([np.sin(row) for row in radians]),
+        )
     return reference, _mean(aligned)
 
 

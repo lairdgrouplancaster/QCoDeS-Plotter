@@ -16,7 +16,7 @@ from qplot.datahandling._numeric_arrays import NumericArrayReader
 from qplot.datahandling.qcodes_cache import update_cache_parameter_data
 from qplot.datahandling.readonly import load_by_id_read_only
 from qplot.datahandling.trusted_live_service import TrustedLiveReadService
-from qplot.tools.operation_registry import OperationCall
+from qplot.tools.operation_registry import PLOT_OPERATION_SPECS, OperationCall
 from qplot.tools.plot_tools import differentiate, fill_heatmap
 from tests.support.datahandling.trusted_plot import protected_state
 from tests.support.workers.worker_array_heatmaps import (
@@ -1142,3 +1142,29 @@ def test_real_qcodes_shaped_and_unshaped_directional_fill_uses_coordinate_order(
         np.testing.assert_array_equal(axes["y"], sorted(slow_order))
         np.testing.assert_array_equal(grid, expected)
     np.testing.assert_array_equal(results[0][1], results[1][1])
+
+
+@pytest.mark.parametrize("arrays", [False, True])
+@pytest.mark.parametrize("buffer", [1, 100])
+def test_partial_oversized_plan_and_grouped_read_do_not_imply_averaging(tmp_path, monkeypatch, arrays, buffer):
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS", buffer)
+    records = [(0, [0, 1], [5, 6])]
+    with heatmap_dataset(tmp_path, arrays=arrays, records=records, planned_shape=(1001, 2000)) as dataset:
+        worker = make_worker(dataset)
+        run_worker(worker)
+        result = worker.result
+        assert result.loaded_from_sql_heatmap
+        np.testing.assert_array_equal(result.dataGrid, [[5, 6]])
+        assert result.heatmap_full_resolution
+        assert result.heatmap_downsample_info is None
+
+
+@pytest.mark.parametrize("jitter", [0., .01])
+def test_planned_readbacks_keep_single_tick_derivatives(tmp_path, jitter):
+    records = [(y, np.arange(3., 6.) + (y - 1) * jitter, 2**53 + np.arange(3, dtype=np.int64))
+               for y in range(3)]
+    with heatmap_dataset(tmp_path, shaped=True, planned_shape=(3, 3), records=records) as dataset:
+        spec = next(spec for spec in PLOT_OPERATION_SPECS["plot2d"] if spec.key == "derivative_x")
+        worker = make_worker(dataset, operations=[spec.bind("", label="derivative_x")])
+        run_worker(worker)
+        np.testing.assert_allclose(worker.dataGrid, np.ones((3, 3)))

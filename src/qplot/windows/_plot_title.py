@@ -2,6 +2,8 @@
 
 from PyQt6 import QtWidgets as qtw
 
+INDEPENDENT_CUT_SOURCE = "Excludes heatmap operations"
+
 
 def update_plot_title(window: qtw.QWidget) -> None:
     """Describe every attached source, including layers temporarily hidden."""
@@ -33,9 +35,12 @@ def update_plot_title(window: qtw.QWidget) -> None:
             elif getattr(window, "operation_kind", None) == "plot2d":
                 title += " (2D heatmap)"
             elif "sweep_id" in state:
-                title += f" (cut {state['sweep_id'] + 1})"
+                title += f" (cut {state['sweep_id'] + 1}) · {INDEPENDENT_CUT_SOURCE}"
                 if state.get("_cut_grid"):
                     title += f" · {state['_cut_grid']}"
+    processing = getattr(window, "processing_description", "")
+    if processing:
+        title += f" · {processing}" if len(info) == 1 else f" · Primary plot {processing}"
     state["_plot_sources_tooltip"] = "\n".join(f"{db} — Run {run}, {label}" for db, run, label in info)
     if title != window.windowTitle():
         window.setWindowTitle(title)

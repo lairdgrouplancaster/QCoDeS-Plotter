@@ -13,7 +13,12 @@ from qplot.diagnostics import log_exception
 
 from ._csv_batch_review import CsvFilenameReview
 from ._export_names import suggested_export_filename
-from ._export_tasks import ExportBatchRow, export_task_manager, start_export_task
+from ._export_tasks import (
+    ExportBatchRow,
+    csv_warning,
+    export_task_manager,
+    start_export_task,
+)
 from ._run_selection import measurement_number
 
 
@@ -74,7 +79,7 @@ def _writer_for(window, key, selector):
         export_raw_csv, database_path=key.database_path, guid=key.guid,
         parameter_names=tuple(selector) if isinstance(selector, (tuple, list)) else None,
         measurement_index=selector if isinstance(selector, int) else None,
-        service=service, expected_database_identity=key.database_identity,
+        service=service, expected_database_instance=key.database_instance,
     )
 
 
@@ -127,7 +132,7 @@ def queue_raw_export(window, key, selector, *, run_id=None, destination=None, ba
             source_keys=(key,), batch=batch,
             on_failure=on_failure,
             on_success=lambda receipt: window.show_status(
-                f"Exported run {run_id}: {receipt.row_count:,} CSV rows · {destination}", 7000,
+                f"{csv_warning(receipt)}Exported run {run_id}: {receipt.row_count:,} CSV rows · {destination}", 7000,
             ),
         )
     except DatabaseInstanceChangedError:

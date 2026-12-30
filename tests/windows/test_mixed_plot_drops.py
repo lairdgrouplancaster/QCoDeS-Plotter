@@ -1017,7 +1017,7 @@ def test_removing_source_promotes_bottom_remaining_dataset(
     option.input.setChecked(True)
     operation_limit = "1" if bottom_kind == "trace" else "21"
     option.operation_row.input.setText(operation_limit)
-    source.refreshWindow(force=True)
+    source.oper_widget.apply_but.click()
     _wait_for(lambda: not source.worker.running)
     expected_data = np.array(source.axis_data["y"] if bottom_kind == "trace" else source.dataGrid, copy=True)
     row = next(row for row in range(3) if dialog._row_entry(row) == (bottom_kind, bottom_key))

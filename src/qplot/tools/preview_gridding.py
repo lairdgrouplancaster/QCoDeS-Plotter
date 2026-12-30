@@ -14,6 +14,7 @@ from qplot.tools.heatmap_gridding import (
 )
 from qplot.tools.preview_raster import (
     planned_axis_frame,
+    preview_frame_shape,
     preview_values,
     relative_preview_signal,
     sweep_direction,
@@ -161,6 +162,7 @@ def _fixed_heatmap_grid(x, y, z, grid_shape, max_cells=None, *, check_cancelled=
     (x_centres, column_index), (y_centres, row_index) = x_cells, y_cells
     # Unmeasured planned cells are reserved at the end each sweep has not
     # reached yet; with an unknown direction, only the acquired extent shows.
+    shape = preview_frame_shape(shape, len(row_index), (y_centres.size, x_centres.size)) or (y_centres.size, x_centres.size)
     rows = planned_axis_frame(y_centres.size, shape[0], sweep_direction(row_index))
     columns = planned_axis_frame(x_centres.size, shape[1], sweep_direction(column_index))
     grid = mean_grid(

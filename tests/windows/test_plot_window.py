@@ -456,6 +456,8 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
 
     def test_invalid_operation_input_stops_load_with_visible_feedback(self):
         class Operations:
+            applied_state = None
+
             def get_data(self):
                 raise OperationValidationError("Fill Below: enter a valid value.")
 
@@ -581,6 +583,8 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
                 return "phase" if key == "user_preference.complex_nd" else 2_000_000
 
         class Operations:
+            applied_state = None
+
             def get_data(self):
                 return ["operation"]
 

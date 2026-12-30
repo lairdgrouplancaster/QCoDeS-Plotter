@@ -17,11 +17,13 @@ from qplot.datahandling.trusted_live_service import (
 )
 from qplot.tools import worker as worker_module
 from qplot.tools.heatmap_geometry import spatial_axis_bins
+from qplot.tools.heatmap_resolution import resolution_report
 from qplot.tools.operation_registry import OperationCall
 from qplot.tools.plot_tools import differentiate
 from tests.support.datahandling.trusted_plot import prohibit_snapshots, protected_state
 from tests.support.workers.measurement_routes import (
     ENCODINGS,
+    assert_counter_mean,
     assert_grid,
     reference,
     scan,
@@ -165,7 +167,67 @@ def test_each_cell_counts_only_its_finite_visits(tmp_path, monkeypatch, route, e
         assert result.loaded_from_sql_heatmap == (route != "full")
         assert result.aggregated_heatmap_source == (route in ("paged", "grouped", "streamed"))
         np.testing.assert_array_equal(result.axis_data["x"], np.arange(4))
-        np.testing.assert_array_equal(result.dataGrid, [[1 / count for count in visits]], err_msg=route)
+        np.testing.assert_array_equal(result.dataGrid.astype(float), [[1 / count for count in visits]], err_msg=route)
+        report = resolution_report(result)
+        assert report is not None
+        assert report.repeated and not report.spatial_placement and not report.spatial_mean
+        assert report.occupied_cells == 4 and report.repeated_site_cells == 3
+        assert report.aggregated_rows == sum(visits)
+        if route != "full":
+            for i, count in enumerate(visits):
+                assert_counter_mean(result.dataGrid[0, i], [1] + [0] * (count - 1))
+    assert protected_state(path) == before
+
+
+@pytest.mark.parametrize("route,encoding", [
+    ("paged", "scalar"), ("grouped", "scalar"), ("buffered", "scalar"),
+    ("streamed", "singleton"), ("buffered", "singleton"),
+])
+@pytest.mark.parametrize("case", ["placed", "mixed", "group-x", "group-y"])
+def test_membership_follows_contributors_on_each_axis(tmp_path, monkeypatch, route, encoding, case):
+    planned = None
+    if case.startswith("group"):
+        planned = (8, 1)
+        points = [(i, 1.0 + i * 1e-5, float(i)) for i in range(8)]
+        expected = [[0.5], [2.5], [4.5], [6.5]]
+        if case == "group-y":
+            planned = planned[::-1]
+            points = [(x, y, z) for y, x, z in points]
+            expected = np.transpose(expected)
+        repeated, spatial = 0, 4
+    else:
+        points = [(i, x, float(i)) for i, x in enumerate([0, 3, 1, 2])]
+        expected = [[0., 1.], [2., 3.]]
+        repeated = spatial = 0
+        # The first extra reading cannot contribute. The next two span
+        # pages, revisit just one site and merge two sites respectively.
+        points.append((0, 1, np.inf))
+        if case == "mixed":
+            points.extend([(2, 1, 4.), (1, 2, 5.)])
+            expected = [[0., 3.], [3., 3.]]
+            repeated = spatial = 1
+    path = tmp_path / "membership.db"
+    records = [tuple(map(np.asarray, zip(*points, strict=True)))]
+    run_id, guid = write_records(path, records, encoding, live=route == "paged", shape=planned)
+    before = protected_state(path)
+    monkeypatch.setattr(trusted_heatmap, "AGGREGATE_ROWS", 2)
+    monkeypatch.setattr(worker_module, "CANCELLATION_CHUNK_SIZE", 2)
+    monkeypatch.setattr(worker_module, "MAX_SQL_HEATMAP_SOURCE_ROWS",
+                        len(points) if route == "buffered" else 2)
+    with _reader(path, run_id, guid, route, monkeypatch) as dataset:
+        worker = make_worker(dataset, force_sql_heatmap=True,
+                             max_full_heatmap_points=3, max_heatmap_grid_cells=4)
+        run_worker(worker)
+        result = worker.result
+        np.testing.assert_array_equal(result.dataGrid, expected)
+        report = resolution_report(result)
+        assert report is not None and report.spatial_placement
+        assert report.planned_binned == (planned is not None)
+        assert report.spatial_mean == bool(spatial)
+        assert report.aggregated == bool(spatial or repeated)
+        assert report.occupied_cells == 4
+        assert report.repeated_site_cells == repeated
+        assert report.spatial_mean_cells == spatial
     assert protected_state(path) == before
 
 
@@ -332,7 +394,10 @@ def test_recorded_invalid_bands_survive_reversal(tmp_path, monkeypatch, route, e
         np.testing.assert_array_equal(result.axis_data["y"], ys)
         np.testing.assert_array_equal(np.asarray(result.dataGrid, float), expected)
         if route in ("paged", "grouped", "streamed"):
-            assert result.heatmap_downsample_info["aggregated_source_row_count"] == 8
+            assert result.aggregated_heatmap_source
+            assert result.loaded_point_count == 8
+            assert result.heatmap_full_resolution
+            assert result.heatmap_downsample_info is None
         if route == "full":
             op = OperationCall("differentiate", partial(differentiate, "x"),
                                derivative_axis="x", cooperative=True)

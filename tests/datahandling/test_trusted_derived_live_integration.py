@@ -400,13 +400,16 @@ def test_real_qcodes_observed_grid_infers_and_renders_missing_cell_without_write
 
         observation = service.submit_derived_source(run_id).wait(30.0)
         assert observation.result_table_name == table_name
-        assert observation.planned_shape == (17, 23)
+        # The fixture declares no shape. Its two layouts prove the extent
+        # only for the observed prefix, never for a future acquisition.
+        assert observation.planned_shape is None
         assert len(observation.validated_2d_layouts) == 2
         assert tuple(
             layout.dependent for layout in observation.validated_2d_layouts
         ) == ("stage5c_signal", "stage5c_signal_b")
         for layout in observation.validated_2d_layouts:
             assert layout.dependencies == ("stage5c_slow", "stage5c_fast")
+            assert layout.source == "observed"
             assert layout.shape == (17, 23)
             assert layout.fast_axis_index == 1
             assert layout.first_row_id in (1, 2)

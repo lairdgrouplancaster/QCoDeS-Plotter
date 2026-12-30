@@ -4,11 +4,12 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from qplot.datahandling.complex_data import Quantity, direction_mean, quantity_of
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
     numeric_isfinite,
 )
-from qplot.tools.sample_statistics import finite_mean
+from qplot.tools.sample_statistics import exact_sample_mean, finite_mean
 from qplot.tools.volume_worker import processed_plane
 
 
@@ -26,6 +27,18 @@ class CutSelection:
     @property
     def varying(self):
         return self.x if self.kind == "h" else self.y if self.kind == "v" else self.depth
+
+
+def _region_mean(finite, phase, check):
+    """Average projected cells, retaining exact values for downstream operations."""
+    if phase:
+        return direction_mean(finite, check=check)
+    if np.iscomplexobj(finite):
+        return (finite_mean(finite.real, check_cancelled=check)
+                + 1j * finite_mean(finite.imag, check_cancelled=check))
+    if finite.dtype.kind in "iuO" or finite.dtype.itemsize > 8:
+        return exact_sample_mean(finite, check)
+    return finite_mean(finite, check_cancelled=check)
 
 
 def extract_cut(volume, selection, operations, param, params, *, check=lambda: None,
@@ -76,9 +89,7 @@ def extract_cut(volume, selection, operations, param, params, *, check=lambda: N
             finite = region[numeric_isfinite(region)]
             count = finite.size
             if count:
-                value = (finite_mean(finite.real, check_cancelled=check)
-                         + 1j * finite_mean(finite.imag, check_cancelled=check)
-                         if np.iscomplexobj(finite) else finite_mean(finite, check_cancelled=check))
+                value = _region_mean(finite, quantity_of(display_param) is Quantity.DIRECTION, check)
         else:
             i, j = exact_index(frame.x, selection.x_value), exact_index(frame.y, selection.y_value)
             if i is not None and j is not None:

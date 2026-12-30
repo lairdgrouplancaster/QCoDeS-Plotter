@@ -163,7 +163,10 @@ def test_menu_cut_keeps_physical_coordinate_during_descending_growth(tmp_path, m
         np.testing.assert_array_equal(cut.line.getOriginalDataset()[1], expected)
         target = tmp_path / "cut.csv"
         assert export_real_plot_csv(monkeypatch, cut, target)
-        np.testing.assert_array_equal(np.array(csv_rows(target)[1:], dtype=float)[:, 1], expected)
+        headers, *records = csv_rows(target)
+        np.testing.assert_array_equal([float(row[1]) for row in records], expected)
+        assert all(row[headers.index("fixed_parameter")] == cut.fixed_indep for row in records)
+        assert all(float(row[headers.index("fixed_value")]) == 3 for row in records)
 
 
 @pytest.mark.parametrize("refresh_parent", [False, True], ids=["cut-read", "menu-open"])

@@ -202,9 +202,14 @@ def test_swap_transposes_zoom_before_the_axes_page_is_opened(mixed_plot):
     assert plot.vb.viewRange() == [[1.25, 1.75], [10, 12]]
     assert plot.vb.xInverted() and not plot.vb.yInverted()
 
-    # Rapid swaps can share a pending data refresh. Carry the latest zoom.
+    # Zoom the same physical axis between rapid swaps. A line exchanges axes
+    # immediately, whereas a heatmap still shows the previous grid.
     assert plot.set_plot_axes_swapped(True)
-    plot.vb.setYRange(1.4, 1.6, padding=0)
+    if plot.operation_kind == "plot2d":
+        assert plot.vb.viewRange() == [[1.25, 1.75], [10, 12]]
+        plot.vb.setXRange(1.4, 1.6, padding=0)
+    else:
+        plot.vb.setYRange(1.4, 1.6, padding=0)
     assert plot.set_plot_axes_swapped(False)
     wait_for(lambda: not plot.worker.running and plot.axis_param["x"].name == plot.axis_options["x"])
     assert plot.vb.viewRange() == [[1.4, 1.6], [10, 12]]

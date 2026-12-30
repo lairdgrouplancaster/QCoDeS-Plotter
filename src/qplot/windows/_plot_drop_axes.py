@@ -7,7 +7,7 @@ from PyQt6 import QtWidgets as qtw
 
 from ._config_persistence import persist_config_value
 from ._native_averaging import visible_trace
-from ._plot_axes import X_SIDES, Y_SIDES
+from ._plot_axes import X_SIDES, Y_SIDES, displayed_axis_names
 from ._plot_transform_labels import native_axis_quantities
 from ._window_controls import CONFIRM_INCOMPATIBLE_AXES_KEY
 
@@ -17,7 +17,7 @@ def displayed_axis_parameter(window: Any, axis: str) -> Any:
     parameter = parameters.get(axis)
     if parameter is not None:
         return parameter
-    name = window.axis_options.get(axis)
+    name = displayed_axis_names(window).get(axis)
     if name == getattr(window.param, "name", None):
         return getattr(window, "display_param", None) or window.param
     return getattr(window, "param_dict", {}).get(name)
@@ -70,7 +70,7 @@ class _AxisIdentity:
 def _axis_identity(window: Any, axis: str, parameter: Any) -> _AxisIdentity:
     """Coordinates match by name and unit; measured values match by unit."""
     unit = getattr(parameter, "unit", None)
-    name = window.axis_options.get(axis)
+    name = displayed_axis_names(window).get(axis)
     independent = name in getattr(window.param, "depends_on_", ())
     return _AxisIdentity(
         name,
@@ -273,7 +273,7 @@ def plan_drop_axes(target: Any, source: Any) -> DropAxisPlan:
                 unused_count += 1
             else:
                 sides.append(choices[0])
-                name = getattr(parameter, "label", None) or source.axis_options[source_axis]
+                name = getattr(parameter, "label", None) or displayed_axis_names(source)[source_axis]
                 incompatible.append(f"{name} does not match the {choices[0].lower()} axis.")
         candidates.append(_DropAxisCandidate(compatible_count, unused_count, DropAxisPlan(
             order, sides[0], sides[1], tuple(incompatible),
@@ -298,12 +298,16 @@ class DroppedAxisMapping:
     def __init__(self, target: Any, source: Any, order: tuple[str, str]):
         self.target = target
         self.source = source
-        self.target_names = tuple(target.axis_options[axis] for axis in ("x", "y"))
+        self.target_names = self._target_names()
         options = self._source_axis_options()
         self.source_names = tuple(options[axis] for axis in order)
 
+    def _target_names(self) -> tuple[str, str]:
+        options = displayed_axis_names(self.target)
+        return options["x"], options["y"]
+
     def _source_axis_options(self) -> dict[str, str]:
-        options = dict(self.source.axis_options)
+        options = displayed_axis_names(self.source)
         if getattr(self.source, "operation_kind", None) == "sweeper":
             # A cut selects its fixed coordinate in axis_options['y'], but
             # its plotted Y samples remain the measured signal. A cut-axis
@@ -314,7 +318,7 @@ class DroppedAxisMapping:
     def axis_order(self) -> tuple[str, str] | None:
         options = self._source_axis_options()
         names = self.source_names
-        target_names = tuple(self.target.axis_options[axis] for axis in ("x", "y"))
+        target_names = self._target_names()
         if not getattr(self.target, "cursor_has_depth", False) and target_names == self.target_names[::-1]:
             names = names[::-1]
         axes = tuple(next((axis for axis in ("x", "y") if options[axis] == name), "")

@@ -39,6 +39,7 @@ def _spectrum(x, y, subtract_mean=False):
     samples = y.astype(np.float64)
     resample = not np.array_equal(x, np.linspace(x[0], x[-1], len(x)))
     shift = Fraction()
+    exact_residuals = None
     if subtract_mean:
         exact = [Fraction(float(value)) for value in samples]
         mean = sum(exact, Fraction()) / len(exact)
@@ -47,10 +48,15 @@ def _spectrum(x, y, subtract_mean=False):
             # centred source sample first can fabricate a DC residual.
             shift = mean
         else:
-            samples = np.array([float(value - mean) for value in exact])
+            exact_residuals = [value - mean for value in exact]
+            samples = np.array([float(value) for value in exact_residuals])
     if resample:
         samples = np.interp(np.linspace(x[0], x[-1], len(x)), x, samples)
-    dc = abs(float(sum((Fraction(float(v)) for v in samples), Fraction()) / len(samples) - shift))
+    # DC is the exact mean of the transformed samples. Rounding the
+    # residuals first introduces a spurious 2/9 for [-2**60, 1, 2**60].
+    dc_samples = (exact_residuals if exact_residuals is not None
+                  else (Fraction(float(v)) for v in samples))
+    dc = abs(float(sum(dc_samples, Fraction()) / len(samples) - shift))
     scale = max(float(np.max(np.abs(samples))), 1.)
     magnitudes = np.abs(np.fft.rfft(samples / scale) / len(samples)) * scale
     magnitudes[0] = dc

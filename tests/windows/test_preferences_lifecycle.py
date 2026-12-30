@@ -152,3 +152,19 @@ def test_disposable_dialog_is_destroyed_if_exec_raises(dialog_owners, qapplicati
     qapplication.processEvents()
     assert destroyed == [True]
     assert owner.findChildren(qtw.QDialog) == []
+
+
+def test_repeat_only_report_updates_open_warning_and_tooltip(dialog_owners):
+    _, plot = dialog_owners
+    ui = plot.resolution_ui
+    ui.show()
+    dialog = plot.findChild(qtw.QDialog)
+    assert "reduced" in dialog.windowTitle()
+    ui.sync(HeatmapResolutionReport(aggregated=True, repeated_site_cells=1, occupied_cells=2))
+    assert "repeated" in ui.button.toolTip().lower()
+    assert "downsample" not in ui.button.toolTip().lower()
+    assert "reduced" not in dialog.windowTitle().lower()
+    ui.sync(HeatmapResolutionReport(binned=True, spatial_mean=True))
+    assert "spatial averaging" in ui.button.toolTip().lower()
+    assert "reduced" in dialog.windowTitle()
+    dialog.close()

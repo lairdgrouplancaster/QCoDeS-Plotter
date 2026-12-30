@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
@@ -627,10 +628,12 @@ def _tracked_provisional_opener(
         return open_sqlite, records
 
     assert opener_kind == "qcodes"
-    real_connect = readonly_module.connect
+    real_connect = sqlite3.connect
 
     def tracked_connect(*args, **kwargs):
         connection = real_connect(*args, **kwargs)
+        if not isinstance(connection, AtomicConnection):
+            return connection
         record = SimpleNamespace(connection=connection, close_count=0)
         original_close = connection.close
 
@@ -643,7 +646,7 @@ def _tracked_provisional_opener(
         connection_state["opened"] = True
         return connection
 
-    monkeypatch.setattr(readonly_module, "connect", tracked_connect)
+    monkeypatch.setattr(sqlite3, "connect", tracked_connect)
     if fail_snapshot_attachment:
 
         def fail_attachment(*_args, **_kwargs):
@@ -1009,24 +1012,34 @@ def test_qcodes_open_is_promptly_interruptible_while_sqlite_is_exclusively_locke
         "connection.rollback()\n"
         "connection.close()\n"
     )
-    writer = _start_interactive_sqlite_process(database_path, writer_script)
-
+    # qPlot now opens only private copies through ordinary SQLite. Exercise
+    # that open against a locked private rollback fixture, never the source.
+    private = tmp_path / "private-locked.db"
+    _copy_rollback_template(latest_schema_rollback_template, private)
+    writer = _start_interactive_sqlite_process(private, writer_script)
     controls = {}
     busy_observed = []
-    if interruption_kind == "cancellation":
-        real_error_is_busy = readonly_module._sqlite_error_is_busy
 
-        def mark_first_busy_error(error):
-            is_busy = real_error_is_busy(error)
-            if is_busy:
+    class ObserveBusy(AtomicConnection):
+        def execute(self, *args, **kwargs):
+            try:
+                return super().execute(*args, **kwargs)
+            except sqlite3.OperationalError as error:
+                assert error.sqlite_errorcode == sqlite3.SQLITE_BUSY
                 busy_observed.append(True)
-            return is_busy
+                raise
 
-        monkeypatch.setattr(
-            readonly_module,
-            "_sqlite_error_is_busy",
-            mark_first_busy_error,
-        )
+    real_connect = sqlite3.connect
+
+    def lock_private(name, *args, **kwargs):
+        if kwargs.get("factory") is AtomicConnection:
+            assert not name.startswith(database_path.as_uri())
+            kwargs["factory"] = ObserveBusy
+            name = readonly_module.sqlite_read_only_uri(private)
+        return real_connect(name, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", lock_private)
+    if interruption_kind == "cancellation":
         controls["cancelled_callback"] = lambda: bool(busy_observed)
         expected_error = readonly_module.ReadOnlyDatabaseCancelledError
     else:
@@ -1045,7 +1058,7 @@ def test_qcodes_open_is_promptly_interruptible_while_sqlite_is_exclusively_locke
         assert writer.poll() is None
         if interruption_kind == "cancellation":
             assert busy_observed
-        assert snapshot_directories == []
+        assert snapshot_directories and not any(path.exists() for path in snapshot_directories)
     finally:
         _stop_interactive_sqlite_process(writer)
 
@@ -1444,7 +1457,7 @@ def test_snapshot_copy_with_worker_controls_prefers_copy_on_write_clone(
     clone_calls = []
     cancellation_checks = []
 
-    def clone_copy(source, destination):
+    def clone_copy(source, destination, binding=None):
         clone_calls.append((Path(source), Path(destination)))
         shutil.copyfile(source, destination)
         return True
@@ -2487,10 +2500,10 @@ def test_unstable_live_wal_fails_instead_of_using_immutable_data(
         real_signature = readonly._source_signature
         signature_call = 0
 
-        def changing_signature(path):
+        def changing_signature(path, **kwargs):
             nonlocal signature_call
             signature_call += 1
-            signature = real_signature(path)
+            signature = real_signature(path, **kwargs)
             wal_signature = signature.wal
             assert wal_signature is not None
             return replace(
@@ -2582,6 +2595,46 @@ def _install_detached_hot_rollback_journal(template_path, database_path):
     journal_path.write_bytes(journal_contents)
     assert journal_path.read_bytes().startswith(_ROLLBACK_JOURNAL_MAGIC)
     return journal_path
+
+
+@pytest.mark.parametrize("opener", [sqlite_read_only_connection, qcodes_read_only_connection])
+@pytest.mark.parametrize("turnover", [False, True], ids=["wrong-handle", "new-journal"])
+def test_snapshot_binds_journal_input_without_recording_main_replacement(
+    tmp_path, monkeypatch, latest_schema_rollback_template, opener, turnover,
+):
+    import builtins
+
+    source = tmp_path / "source.db"
+    journal = _install_detached_hot_rollback_journal(latest_schema_rollback_template, source)
+    other = tmp_path / "other.journal"
+    # Even identical bytes cannot prove that the observed journal supplied them.
+    shutil.copy2(journal, other)
+    assert database_file_identity(journal) != database_file_identity(other)
+    protected = _sqlite_artifact_state(source)
+    original = builtins.open
+    inputs = []
+
+    def substitute(file, mode="r", *args, **kwargs):
+        if file == journal and mode == "rb":
+            if turnover and not inputs:
+                # A writer changes the journal before the copier opens it.
+                other.replace(journal)
+            file = journal if turnover else other
+            inputs.append(database_file_identity(file))
+        return original(file, mode, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(builtins, "open", substitute)
+        if turnover:
+            assert _run_names_from_connection(opener, source) == _COMMITTED_RUN_NAMES
+        else:
+            with pytest.raises(ReadOnlyDatabaseAccessError, match="changed continuously"), closing(opener(source)):
+                pytest.fail("Accepted a different rollback journal descriptor")
+    assert len(inputs) >= 2
+    assert not replacement_wal_is_quarantined(source)
+    if not turnover:
+        assert _sqlite_artifact_state(source) == protected
+    assert _run_names_without_source_changes(opener, source) == _COMMITTED_RUN_NAMES
 
 
 @pytest.mark.parametrize("race_kind", ["mutate", "replace"])
@@ -2744,8 +2797,8 @@ def test_source_instance_change_after_connection_open_closes_provisional_connect
     real_source_signature = readonly_module._source_signature
     injected = []
 
-    def source_signature_with_instance_change(path):
-        signature = real_source_signature(path)
+    def source_signature_with_instance_change(path, **kwargs):
+        signature = real_source_signature(path, **kwargs)
         if connection_state["opened"] and not injected:
             injected.append(source_event)
             if source_event == "unlink":
@@ -2798,10 +2851,10 @@ def test_post_open_source_signature_error_closes_connection_and_snapshot(
     )
     real_source_signature = readonly_module._source_signature
 
-    def fail_signature_after_open(path):
+    def fail_signature_after_open(path, **kwargs):
         if connection_state["opened"]:
             raise OSError("injected post-open signature failure")
-        return real_source_signature(path)
+        return real_source_signature(path, **kwargs)
 
     monkeypatch.setattr(
         readonly_module,
@@ -2964,3 +3017,65 @@ def test_cold_rollback_journal_with_live_wal_remains_transaction_consistent(
             assert all(not path.exists() for path in snapshot_directories)
     finally:
         wal_writer.close()
+
+
+def test_reader_entry_point_cannot_create_a_database(tmp_path):
+    path = tmp_path / "absent.db"
+    with pytest.raises(ValueError):
+        readonly_module.connect(path)
+    assert not path.exists()
+    with pytest.raises(ValueError):
+        readonly_module.connect(path, read_only=False)
+    assert not path.exists()
+
+
+def test_generated_wal_proof_is_specific_to_the_validated_pair(tmp_path):
+    path = tmp_path / "generated.db"
+    _create_generated_wal_run(path)
+    with closing(_open_active_wal(path)) as writer:
+        writer.execute("UPDATE runs SET name = 'new value'")
+        writer.commit()
+        quarantine_wal_for_replaced_database(path)
+        assert replacement_wal_is_quarantined(path)
+        before = _sqlite_artifact_state(path)
+        with closing(sqlite_read_only_connection(path)) as snapshot:
+            assert snapshot.execute("SELECT name FROM runs").fetchall() == [("new value",)]
+        assert not replacement_wal_is_quarantined(path)
+        assert _sqlite_artifact_state(path) == before
+    # A later WAL at the same name cannot inherit this proof.
+    assert replacement_wal_is_quarantined(path)
+
+
+def test_viewer_entry_point_cannot_open_a_source_through_sqlite(tmp_path, monkeypatch):
+    path = tmp_path / "wal-mode.db"
+    _create_qcodes_run(path)
+    with closing(sqlite3.connect(path)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    assert not Path(f"{path}-wal").exists()
+    before = _sqlite_artifact_state(path)
+    original = sqlite3.connect
+
+    def only_private_targets(name, *args, **kwargs):
+        assert not str(name).startswith(path.as_uri())
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", only_private_targets)
+    with closing(readonly_module.connect(path, read_only=True)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)
+    assert _sqlite_artifact_state(path) == before
+
+
+def test_viewer_entry_point_preserves_literal_uri_escapes(tmp_path):
+    path = tmp_path / "literal%41.db"
+    # QCoDeS itself interprets escapes in the supplied filename. Create the
+    # fixture under an ordinary name, then populate a new literal-path file.
+    original = tmp_path / "original.db"
+    run_id, guid = _create_qcodes_run(original)
+    with path.open("xb") as output:
+        output.write(original.read_bytes())
+    before = _sqlite_artifact_state(path)
+    with closing(readonly_module.connect(path, read_only=True)) as connection:
+        row = connection.execute("SELECT guid FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    assert row == (guid,)
+    assert _sqlite_artifact_state(path) == before
+    assert not (tmp_path / "literalA.db").exists()

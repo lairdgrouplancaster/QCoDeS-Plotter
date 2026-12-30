@@ -3,6 +3,7 @@
 import math
 from collections import defaultdict
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from random import Random
 
@@ -44,6 +45,21 @@ def scan(seed=None):
             points.append((y, x, value))
         increasing = not increasing
     return points
+
+
+def assert_counter_mean(actual, samples):
+    """Check numeric CSV precision as well as the original binary64 projection."""
+    samples = [Fraction(value) for value in samples]
+    reference = sum(samples) / len(samples)
+    assert float(actual) == float(reference)
+    if reference.denominator == 1:
+        assert Fraction(actual) == reference
+    else:
+        # At 28 significant digits even a uint64 offset leaves eight
+        # fractional digits. Compare against an independent rational result.
+        with localcontext() as context:
+            context.prec = 28
+            assert +Decimal(str(actual)) == Decimal(reference.numerator) / Decimal(reference.denominator)
 
 
 def _records(points, encoding):

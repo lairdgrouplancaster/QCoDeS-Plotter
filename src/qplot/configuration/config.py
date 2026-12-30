@@ -241,8 +241,8 @@ class config:
             raise KeyError(f"Key length too long, {key}. Please ensure you use a dot (.) seperated key")
         
         # Return value if found
-        if out != None:
-            return out
+        if out is not None:
+            return deepcopy(out) if isinstance(out, (dict, list)) else out
         else:
             raise KeyError(f"Key: {key}, not found. Please ensure you use a dot (.) seperated key")
     
@@ -271,6 +271,8 @@ class config:
     def update_many(self, values):
         """Validate and persist several values as one configuration update."""
 
+        # Use the same owned snapshot for validation and any disk reconciliation.
+        values = deepcopy(values)
         updated_config = self._with_updates(self.config, values)
         # A second running viewer may have saved unrelated preferences since
         # this session started. Only publish the keys edited by this action.
@@ -373,6 +375,7 @@ class config:
             path of file
 
         """
+        self.validate(self.config)
         ensure_safe_auxiliary_path(path)
         saving_defaults_path = (
             os.path.normcase(os.path.realpath(path))
@@ -586,7 +589,7 @@ class config:
                 f"Key: {key}, not found. Please ensure you use a dot (.) seperated key"
                 )
         try:
-            return self.schema["properties"][keys[0]]["properties"][keys[1]]
+            return deepcopy(self.schema["properties"][keys[0]]["properties"][keys[1]])
         except KeyError as err:
             raise KeyError(
                 f"Key: {key}, not found. Please ensure you use a dot (.) seperated key"

@@ -482,12 +482,10 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             view.sigRangeChanged.connect(self._heatmap_overlay_range_changed)
         if first and created:
             self.vb.main_moved.connect(self.updateViews)
-            if self.operation_kind == "plot1d":
-                # Moving the only trace to Right can move the scene origin
-                # by an axis width without resizing the primary view.
-                self.vb.geometryChanged.connect(self.updateViews)
-            else:
-                self.vb.sigResized.connect(self.updateViews)
+            # Changing sides can move the scene origin without resizing.
+            # PyQtGraph uses the screen offset when linking the next range.
+            self.vb.geometryChanged.connect(self.updateViews)
+            if self.operation_kind != "plot1d":
                 self.plot.autoBtn.clicked.connect(self._overlay_auto_button_clicked)
                 self.vb.autoRange_triggered.connect(self._overlay_auto_range_requested)
         for view in created:
@@ -859,6 +857,15 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             return RangeState(limits=limits, automatic=automatic)
         return replace(previous, limits=limits, automatic=automatic)
 
+    def _restore_axis_range(self, axis: AxisName, saved: RangeState) -> None:
+        """Resume a plane's range, fitting automatic axes against its current data."""
+        self._axis_range_states[axis] = saved
+        if saved.automatic:
+            self._apply_axis_scale_filtered_auto(axis)
+        else:
+            self._apply_axis_scale_manual_limits(axis, saved.limits)
+            self._sync_axis_scale_controls(axis)
+
     def _accept_axis_range(self, axis: AxisName, proposed: RangeState) -> None:
         """Validate a physical edit before changing the semantic axis or its edit history."""
         viewbox = self._axis_scale_viewbox(axis)
@@ -1055,7 +1062,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
                 window.resume_axis_link(axis, destination)
 
     @contextmanager
-    def _transposing_axis_scales(self) -> Iterator[None]:
+    def _transposing_axis_scales(self, *, exchanged: Callable[[], bool] | None = None) -> Iterator[None]:
         """Move the view with the data, detaching links before either axis changes."""
         if self.vbMenu is None:
             yield
@@ -1090,7 +1097,9 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             finally:
                 try:
                     # A refresh can fail after the new orientation has taken effect.
-                    transposed = self._axis_selection == reversed_selection
+                    # Heatmap samples change asynchronously. The selectors can
+                    # already request a different orientation at publication.
+                    transposed = exchanged() if exchanged is not None else self._axis_selection == reversed_selection
                     if transposed:
                         self._axis_scale_transposed = not self._axis_scale_transposed
                         if session is not None:
@@ -1340,12 +1349,13 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             if not self._heatmap_is_visible(layer):
                 continue
             source = self if layer is self else layer.from_win
-            if not getattr(source, "_large_heatmap_sql_mode", False):
+            fit = getattr(source, "heatmap_fit_bounds", None)
+            if fit is None:
                 continue
             order = ("x", "y") if layer is self else layer.source_axis_order()
             if order is None:
                 continue
-            bounds = getattr(source, "_heatmap_full_view_ranges" if cell_edges else "_heatmap_full_axis_ranges", None)
+            bounds = fit(cell_edges=cell_edges, rendering=layer is self)
             if bounds is not None and order[number] in bounds:
                 yield bounds[order[number]]
 

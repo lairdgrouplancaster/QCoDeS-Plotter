@@ -10,7 +10,7 @@ from PyQt6 import QtWidgets as qtw
 from ._commands import command_spec, command_with_status, create_action
 from ._complex_plots import set_cursor_value, show_complex_line_readout
 from ._native_averaging import draws_pen, visible_trace
-from ._native_transforms import NativePlotDataItem
+from ._native_transforms import log_coordinates, physical_trace_samples
 from ._plot_host import PlotHost
 from ._plot_transform_labels import displays_spectrum
 from ._trace_snap_geometry import TraceSnapGeometry
@@ -149,31 +149,27 @@ def _line_snap_data(line: object | None) -> _LineData | None:
         raw_data = view_data
     if callable(get_original):
         opts = getattr(line, "opts", {})
-        processing = {
-            key: opts.get(key, False)
-            for key in ("subtractMeanMode", "fftMode", "derivativeMode", "phasemapMode")
-        }
-        if any(processing.values()):
-            # Share the rendering mapping, without display reduction.
-            analysis_line = NativePlotDataItem(
-                x=raw_data[0], y=raw_data[1], **processing,
-            )
-            raw_data = analysis_line.getData()
-            if raw_data[0] is None or raw_data[1] is None:
+        # Precision admission belongs to the original renderer. A second
+        # graphics item without the log mask can reject hidden collisions.
+        if any(opts.get(key) for key in (
+            "subtractMeanMode", "fftMode", "derivativeMode", "phasemapMode",
+        )):
+            try:
+                raw_data = physical_trace_samples(raw_data[0], raw_data[1], opts)
+            except ValueError:
+                # Invalid FFT coordinates cannot supply physical snap points.
                 return None
             # Native log-X drops DC within the FFT stage. Phase map runs later
             # and replaces both coordinates with full input-derived samples,
             # so that FFT slice must not remove a valid phase-map point here.
-            if displays_spectrum(processing) and opts.get("logMode", (False, False))[0]:
+            if displays_spectrum(opts) and opts.get("logMode", (False, False))[0]:
                 raw_data = (raw_data[0][1:], raw_data[1][1:])
         view_data = tuple(np.asarray(values, dtype=float) for values in raw_data)
         log_mode = opts.get("logMode", (False, False))
         mapped = []
         for values, logarithmic in zip(view_data, log_mode, strict=True):
             if logarithmic:
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    values = np.log10(values)
-                values[~np.isfinite(values)] = np.nan
+                values = log_coordinates(values)
             mapped.append(values)
         view_data = tuple(mapped)
     return _LineData(

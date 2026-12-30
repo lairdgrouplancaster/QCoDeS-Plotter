@@ -246,7 +246,9 @@ def test_failed_page_preserves_previously_published_staging(refresh):
     first = {1: {"guid": "first"}}
     controller.publish_page(controller.generation, "refresh.db", first, worker)
     refresh.host.hooks["page"] = fail
-    controller.publish_page(controller.generation, "refresh.db", {2: {"guid": "bad"}}, worker)
+    controller.publish_page(controller.generation, "refresh.db", {
+        1: {"guid": "changed"}, 2: {"guid": "bad"},
+    }, worker)
     assert dict(controller.staged_runs) == first
     assert worker.acknowledgements == 1
     assert len(worker.rejections) == 1
@@ -329,3 +331,34 @@ def test_cancellation_during_publication_rejects_page_without_restoring_session(
     assert dict(controller.staged_runs) == {}
     assert worker.acknowledgements == 0
     assert len(worker.rejections) == 1
+
+
+def test_page_rollback_does_not_copy_the_accepted_prefix(refresh, monkeypatch):
+    import qplot.windows._database_refresh_controller as module
+
+    copied = []
+    original = module.RefreshSession
+
+    class MeasuredRuns(dict):
+        def keys(self):
+            copied.append(len(self))
+            return super().keys()
+
+        def __iter__(self):
+            copied.append(len(self))
+            return super().__iter__()
+
+    def session(*args, **kwargs):
+        return original(*args, **kwargs, staged_runs=MeasuredRuns())
+
+    monkeypatch.setattr(module, "RefreshSession", session)
+    refresh.start()
+    controller = refresh.controller
+    worker = controller.worker
+    for start in range(0, 1024, 32):
+        batch = {i: {"guid": str(i)} for i in range(start, start + 32)}
+        controller.publish_page(controller.generation, "refresh.db", batch, worker)
+    assert worker.acknowledgements == 32
+    assert not copied
+    refresh.finish()
+    assert len(refresh.host.results[0][0]) == 1024

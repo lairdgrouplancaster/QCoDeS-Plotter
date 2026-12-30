@@ -1,3 +1,4 @@
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -28,6 +29,30 @@ def _preview(parameter):
     )
 
 
+@pytest.mark.parametrize("offset", [32., float(2**51)])
+def test_averaged_counts_make_a_thumbnail_with_the_fractional_step(offset):
+    grid = np.array([[offset, Decimal(offset) + Decimal(".25"), offset + .5]])
+    result = render_displayed_plot_preview(
+        SimpleNamespace(axis_data={"x": [0, 1, 2], "y": [0]}, dataGrid=grid, colour_grid=grid.astype(float)),
+        SimpleNamespace(name="counts", depends_on_=("y", "x")), 30,
+    )
+    assert result["image"] == render_heatmap_grid_preview([[0, .5, 1]], size=30)
+
+
+def test_plot_thumbnail_protects_steps_revealed_by_pixel_averaging():
+    # The projected cells span 131,072 floating steps. After reducing the
+    # two pairs, the means differ by just 1/6,000 of a count.
+    low = Decimal(2**42)
+    grid = np.array([[low, low + 128, low + Decimal(1) / 3000, low + 128]])
+    projected = grid.astype(float)
+    assert projected[0, 0] == projected[0, 2]
+    result = render_displayed_plot_preview(
+        SimpleNamespace(axis_data={}, dataGrid=grid, colour_grid=projected),
+        SimpleNamespace(name="counts", depends_on_=("y", "x")), 2,
+    )
+    assert result["image"] == render_heatmap_grid_preview([[0., 1.]], size=2)
+
+
 def test_completed_plot_preview_uses_loaded_line_and_grid():
     line = _preview("signal")
     assert line["parameter"] == "signal"
@@ -47,12 +72,24 @@ def test_completed_plot_preview_uses_loaded_line_and_grid():
     assert grid["image"].size().width() == 64
 
 
-def test_complex_preview_reuse_does_not_average_projected_angles():
-    grid = np.array([[179., -179., 20., 20.], [0., 0., -60., -60.]])
-    worker = SimpleNamespace(axis_data={}, dataGrid=grid, complex_samples=SimpleNamespace(mode="phase"))
+@pytest.mark.parametrize("offset, expected", [(False, 180.), (True, 0.)])
+def test_complex_preview_reuse_averages_the_installed_quantity(offset, expected):
+    from qplot.datahandling.complex_data import complex_parameter
+    from qplot.tools.operation_registry import operated_parameter, operation_specs_for
+
+    # Cardinal anchors avoid a palette boundary moving by one last bit
+    # when converting the directional mean back from radians.
+    grid = np.array([[179., -179., 90., 90.], [0., 0., -90., -90.]])
     parameter = SimpleNamespace(name="phase", depends_on_=("slow", "fast"))
+    displayed = complex_parameter(parameter, "phase")
+    if offset:
+        mean = next(spec for spec in operation_specs_for("plot2d") if spec.key == "row_mean")
+        displayed = operated_parameter(displayed, {}, [mean.bind(None, label=mean.name)])
+    worker = SimpleNamespace(
+        axis_data={}, dataGrid=grid, complex_samples=SimpleNamespace(mode="phase"), display_param=displayed,
+    )
     preview = render_displayed_plot_preview(worker, parameter, 2)
-    assert preview["image"] == render_heatmap_grid_preview(grid[:, [0, -1]], size=2)
+    assert preview["image"] == render_heatmap_grid_preview([[expected, 90.], [0., -90.]], size=2)
 
 
 def test_swapped_heatmap_preview_keeps_acquisition_axes():

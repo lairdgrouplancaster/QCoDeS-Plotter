@@ -2,7 +2,7 @@
  "complex_repeated/binned/imag": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 18 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 18.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -27,6 +27,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:18",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -38,6 +40,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:3"
     }
@@ -71,7 +74,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -91,7 +94,7 @@
  "complex_repeated/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 18 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 18.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -116,6 +119,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:18",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -127,6 +132,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:3"
     }
@@ -160,7 +166,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -180,7 +186,7 @@
  "complex_repeated/binned/phase": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 18 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 18.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -205,6 +211,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:18",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -216,6 +224,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:3"
     }
@@ -249,7 +258,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -269,7 +278,7 @@
  "complex_repeated/binned/real": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 18 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 3 = 9 cells.\nThe full-resolution heatmap limit is 8 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 18.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -294,6 +303,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:18",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -305,6 +316,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:3"
     }
@@ -338,7 +350,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -358,7 +370,7 @@
  "complex_repeated/exact/imag": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 9.\nMatching finite readings: 18.\nCells averaging repeats at one position: 9.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 3 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
@@ -368,7 +380,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:18",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:18",
+     "exact_cell_count": "int:9",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:9",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:3",
+     "loaded_point_count": "int:18",
+     "occupied_cells": "int:9",
+     "repeated_site_cells": "int:9",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:3"
+    }
+   },
    "loaded_point_count": "int:18",
    "singleton_spans": {
     "tuple": [
@@ -378,7 +422,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 3 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -398,7 +442,7 @@
  "complex_repeated/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 9.\nMatching finite readings: 18.\nCells averaging repeats at one position: 9.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 3 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
@@ -408,7 +452,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:18",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:18",
+     "exact_cell_count": "int:9",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:9",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:3",
+     "loaded_point_count": "int:18",
+     "occupied_cells": "int:9",
+     "repeated_site_cells": "int:9",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:3"
+    }
+   },
    "loaded_point_count": "int:18",
    "singleton_spans": {
     "tuple": [
@@ -418,7 +494,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 3 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -438,7 +514,7 @@
  "complex_repeated/exact/phase": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 9.\nMatching finite readings: 18.\nCells averaging repeats at one position: 9.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 3 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
@@ -448,7 +524,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:18",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:18",
+     "exact_cell_count": "int:9",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:9",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:3",
+     "loaded_point_count": "int:18",
+     "occupied_cells": "int:9",
+     "repeated_site_cells": "int:9",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:3"
+    }
+   },
    "loaded_point_count": "int:18",
    "singleton_spans": {
     "tuple": [
@@ -458,7 +566,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 3 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -478,7 +586,7 @@
  "complex_repeated/exact/real": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 9.\nMatching finite readings: 18.\nCells averaging repeats at one position: 9.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 3 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
@@ -488,7 +596,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:18",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:18",
+     "exact_cell_count": "int:9",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:9",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:3",
+     "loaded_point_count": "int:18",
+     "occupied_cells": "int:9",
+     "repeated_site_cells": "int:9",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:9",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:18",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:3"
+    }
+   },
    "loaded_point_count": "int:18",
    "singleton_spans": {
     "tuple": [
@@ -498,7 +638,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 3 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -518,8 +658,8 @@
  "complex_repeated/viewport/imag": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nSource rows were aggregated before plotting.\nEstimated rows in the visible range: 12.\n\nDisplay grid:\nLoaded values were displayed on an exact 3 x 2 grid.",
-   "full_resolution": "bool:False",
+   "details": "str:This heatmap retains the measured positions.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
+   "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
     "bytes": "6666666666a6ec3f0000000000e0fa3f6666666666b60340ccccccccccfc094011ea2d819997613dcdccccccccacf63f",
@@ -558,6 +698,8 @@
      "grid_columns": "int:3",
      "grid_rows": "int:2",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:repeated coordinates",
      "source_dimensions_limited": "bool:False",
@@ -569,6 +711,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -602,7 +745,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 8 points was exceeded.\n\nSource rows were aggregated before plotting.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -622,8 +765,8 @@
  "complex_repeated/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nSource rows were aggregated before plotting.\nEstimated rows in the visible range: 12.\n\nDisplay grid:\nLoaded values were displayed on an exact 3 x 2 grid.",
-   "full_resolution": "bool:False",
+   "details": "str:This heatmap retains the measured positions.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
+   "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
     "bytes": "dcd4b0ddd2dbec3fc979e3c6b947fc3fad4482b669b60340c64dd5fa695f0a4011ea2d819997613dfc3ebc2849b2f93f",
@@ -662,6 +805,8 @@
      "grid_columns": "int:3",
      "grid_rows": "int:2",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:repeated coordinates",
      "source_dimensions_limited": "bool:False",
@@ -673,6 +818,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -706,7 +852,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 8 points was exceeded.\n\nSource rows were aggregated before plotting.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -726,8 +872,8 @@
  "complex_repeated/viewport/phase": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nSource rows were aggregated before plotting.\nEstimated rows in the visible range: 12.\n\nDisplay grid:\nLoaded values were displayed on an exact 3 x 2 grid.",
-   "full_resolution": "bool:False",
+   "details": "str:This heatmap retains the measured positions.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
+   "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
     "bytes": "7335a8f240395840e5e0bc5f33f751402b1e05f24d885640a704592582f3584000000000008056408b0a52b0bdf74e40",
@@ -766,6 +912,8 @@
      "grid_columns": "int:3",
      "grid_rows": "int:2",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:repeated coordinates",
      "source_dimensions_limited": "bool:False",
@@ -777,6 +925,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -810,7 +959,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 8 points was exceeded.\n\nSource rows were aggregated before plotting.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -830,8 +979,8 @@
  "complex_repeated/viewport/real": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nSource rows were aggregated before plotting.\nEstimated rows in the visible range: 12.\n\nDisplay grid:\nLoaded values were displayed on an exact 3 x 2 grid.",
-   "full_resolution": "bool:False",
+   "details": "str:This heatmap retains the measured positions.\n\nVisible range loaded:\nX: 0 to 2\nY: 0 to 1\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
+   "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
     "bytes": "70dbb66ddbb6bbbfb76ddbb66d9be13f806ddbb66ddb76bf6edbb66ddbf6e1bf0000000000000000dbb66ddbb62de83f",
@@ -870,6 +1019,8 @@
      "grid_columns": "int:3",
      "grid_rows": "int:2",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:repeated coordinates",
      "source_dimensions_limited": "bool:False",
@@ -881,6 +1032,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -914,7 +1066,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 8 points was exceeded.\n\nSource rows were aggregated before plotting.",
+   "summary": "str:Source grid: 3 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -934,7 +1086,7 @@
  "gaps/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 6 x 6 = 36 cells.\nThe full-resolution heatmap limit is 35 points.\nThe plotted grid is 3 x 3 = 9 cells.\n\nSource rows:\nSpatial averaging used 29 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 3 x 3 display grid.\nThe source x/y positions would form up to 6 x 6 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 6 x 6 = 36 cells.\nThe full-resolution heatmap limit is 35 points.\nThe plotted grid is 3 x 3 = 9 cells.\n\nSource rows:\nOccupied cells: 9.\nMatching finite readings: 29.\nCells averaging different positions: 9.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 3 x 3 display grid.\nThe source x/y positions would form up to 6 x 6 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -959,6 +1111,8 @@
      "grid_columns": "int:3",
      "grid_rows": "int:3",
      "loaded_point_count": "int:29",
+     "occupied_cells": "int:9",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -970,6 +1124,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:9",
      "unique_x_count": "int:6",
      "unique_y_count": "int:6"
     }
@@ -1003,7 +1158,7 @@
      "int:6"
     ]
    },
-   "summary": "str:Source grid: 6 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 9 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 6 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 9 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000e03f00000000000004400000000000001240",
@@ -1063,7 +1218,7 @@
  "gaps/operated/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 11\nY: 0 to 1.25\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 6 = 72 cells.\nThe full-resolution heatmap limit is 36 points.\nThe plotted grid is 8 x 4 = 32 cells.\n\nSource rows:\nSpatial averaging used 58 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 8 x 4 display grid.\nThe source x/y positions would form up to 12 x 6 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 11\nY: 0 to 1.25\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 6 = 72 cells.\nThe full-resolution heatmap limit is 36 points.\nThe plotted grid is 8 x 4 = 32 cells.\n\nSource rows:\nOccupied cells: 28.\nMatching finite readings: 58.\nCells averaging different positions: 18.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 8 x 4 display grid.\nThe source x/y positions would form up to 12 x 6 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -1093,7 +1248,7 @@
       }
      },
      "empty_bins_filled": "bool:False",
-     "estimated_range_rows": "int:72",
+     "estimated_range_rows": "int:58",
      "exact_cell_count": "int:72",
      "full_resolution_point_limit": "int:36",
      "grid_binned": "bool:True",
@@ -1103,6 +1258,8 @@
      "grid_columns": "int:8",
      "grid_rows": "int:4",
      "loaded_point_count": "int:32",
+     "occupied_cells": "int:28",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:operations, then spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -1114,6 +1271,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:18",
      "unique_x_count": "int:12",
      "unique_y_count": "int:6"
     }
@@ -1147,7 +1305,7 @@
      "int:12"
     ]
    },
-   "summary": "str:Source grid: 12 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 8 \u00d7 4 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 36 points was exceeded.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 12 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 8 \u00d7 4 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 36 points was exceeded.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000d03f000000000000fc3f0000000000000a40000000000000134000000000000019400000000000001f4000000000008022400000000000802540",
@@ -1227,7 +1385,7 @@
  "huge_floats/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 12.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -1252,6 +1410,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -1263,6 +1423,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -1296,7 +1457,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -1316,7 +1477,7 @@
  "huge_floats/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
@@ -1326,7 +1487,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:12",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:12",
+     "exact_cell_count": "int:6",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:6",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:2",
+     "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:6",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:2",
+     "source_row_count": "int:12",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:2"
+    }
+   },
    "loaded_point_count": "int:12",
    "singleton_spans": {
     "tuple": [
@@ -1336,7 +1529,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -1356,7 +1549,7 @@
  "huge_floats/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nOccupied cells: 2.\nMatching finite readings: 12.\nCells averaging different positions: 2.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -1390,6 +1583,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:2",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -1401,6 +1596,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:2",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -1434,7 +1630,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000d03f000000000000fc3f",
@@ -1454,7 +1650,7 @@
  "incomplete_shaped/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 5 x 3 = 15 cells.\nThe full-resolution heatmap limit is 14 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nSpatial averaging used 13 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 5 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 5 x 3 = 15 cells.\nThe full-resolution heatmap limit is 14 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nOccupied cells: 2.\nMatching finite readings: 13.\nCells averaging different positions: 2.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 5 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -1479,6 +1675,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:1",
      "loaded_point_count": "int:13",
+     "occupied_cells": "int:2",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -1490,6 +1688,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:2",
      "unique_x_count": "int:5",
      "unique_y_count": "int:3"
     }
@@ -1523,7 +1722,7 @@
      "int:5"
     ]
    },
-   "summary": "str:Source grid: 5 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 5 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000e83f0000000000000a40",
@@ -1643,7 +1842,7 @@
  "incomplete_unshaped/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 5 x 3 = 15 cells.\nThe full-resolution heatmap limit is 14 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nSpatial averaging used 13 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 5 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 5 x 3 = 15 cells.\nThe full-resolution heatmap limit is 14 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nOccupied cells: 2.\nMatching finite readings: 13.\nCells averaging different positions: 2.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 5 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -1668,6 +1867,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:1",
      "loaded_point_count": "int:13",
+     "occupied_cells": "int:2",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -1679,6 +1880,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:2",
      "unique_x_count": "int:5",
      "unique_y_count": "int:3"
     }
@@ -1712,7 +1914,7 @@
      "int:5"
     ]
    },
-   "summary": "str:Source grid: 5 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 5 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000e83f0000000000000a40",
@@ -1832,11 +2034,13 @@
  "integer_counters/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 12.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
-    "array": "<f8",
-    "bytes": "000000000000b043",
+    "array": "object",
+    "items": [
+     "Decimal:1152921504606846993.5"
+    ],
     "shape": [
      1,
      1
@@ -1857,6 +2061,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -1868,6 +2074,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -1901,7 +2108,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -1921,7 +2128,7 @@
  "integer_counters/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "object",
@@ -1938,7 +2145,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:12",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:12",
+     "exact_cell_count": "int:6",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:6",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:2",
+     "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:6",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:2",
+     "source_row_count": "int:12",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:2"
+    }
+   },
    "loaded_point_count": "int:12",
    "singleton_spans": {
     "tuple": [
@@ -1948,7 +2187,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -1968,11 +2207,16 @@
  "integer_counters/operated/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 5\nY: 0 to 1\n\nFull-resolution grid:\nThe source heatmap grid is 6 x 2 = 12 cells.\nThe full-resolution heatmap limit is 6 points.\nThe plotted grid is 4 x 1 = 4 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 4 x 1 display grid.\nThe source x/y positions would form up to 6 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 5\nY: 0 to 1\n\nFull-resolution grid:\nThe source heatmap grid is 6 x 2 = 12 cells.\nThe full-resolution heatmap limit is 6 points.\nThe plotted grid is 4 x 1 = 4 cells.\n\nSource rows:\nOccupied cells: 4.\nMatching finite readings: 12.\nCells averaging different positions: 4.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 4 x 1 display grid.\nThe source x/y positions would form up to 6 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
-    "array": "<f8",
-    "bytes": "000000000000b043000000000000b043000000000000b043000000000000b043",
+    "array": "object",
+    "items": [
+     "Decimal:1152921504606846990.5",
+     "int:1152921504606846995",
+     "Decimal:1152921504606846990.5",
+     "int:1152921504606846995"
+    ],
     "shape": [
      1,
      4
@@ -2008,6 +2252,8 @@
      "grid_columns": "int:4",
      "grid_rows": "int:1",
      "loaded_point_count": "int:4",
+     "occupied_cells": "int:4",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:operations, then spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -2019,6 +2265,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:4",
      "unique_x_count": "int:6",
      "unique_y_count": "int:2"
     }
@@ -2052,7 +2299,7 @@
      "int:6"
     ]
    },
-   "summary": "str:Source grid: 6 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 1 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 6 points was exceeded.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 6 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 1 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 6 points was exceeded.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000d03f000000000000fc3f0000000000000a400000000000001340",
@@ -2072,11 +2319,14 @@
  "integer_counters/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nOccupied cells: 2.\nMatching finite readings: 12.\nCells averaging different positions: 2.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
-    "array": "<f8",
-    "bytes": "000000000000b043000000000000b043",
+    "array": "object",
+    "items": [
+     "Decimal:1152921504606846990.5",
+     "int:1152921504606846995"
+    ],
     "shape": [
      1,
      2
@@ -2106,6 +2356,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:2",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -2117,6 +2369,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:2",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -2150,7 +2403,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000d03f000000000000fc3f",
@@ -2170,7 +2423,7 @@
  "jitter_too_large_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 60 x 6 = 360 cells.\nThe full-resolution heatmap limit is 359 points.\nThe plotted grid is 30 x 3 = 90 cells.\n\nSource rows:\nSpatial averaging used 60 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 30 x 3 display grid.\nThe source x/y positions would form up to 60 x 6 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 60 x 6 = 360 cells.\nThe full-resolution heatmap limit is 359 points.\nThe plotted grid is 30 x 3 = 90 cells.\n\nSource rows:\nOccupied cells: 37.\nMatching finite readings: 60.\nCells averaging different positions: 23.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 30 x 3 display grid.\nThe source x/y positions would form up to 60 x 6 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2195,6 +2448,8 @@
      "grid_columns": "int:30",
      "grid_rows": "int:3",
      "loaded_point_count": "int:60",
+     "occupied_cells": "int:37",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -2206,6 +2461,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:23",
      "unique_x_count": "int:60",
      "unique_y_count": "int:6"
     }
@@ -2250,7 +2506,7 @@
      "int:60"
     ]
    },
-   "summary": "str:Source grid: 60 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 30 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 90 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 60 \u00d7 6 (columns \u00d7 rows)\nDisplayed grid: 30 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 90 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "534154a4f14dd4bf4bf92318c6158c3fe780d6054e0fd63f02f175edf69ee53fc850006c231bf03f10a94561cb66f53f57018b5673b2fa3f9e59d04b1bfeff3ff3d88aa0e1a4024016852d9bb54a05403a31d09589f007405edd72905d960a408189158b313c0d40a535b88505e20f40e4702dc0ec431140f6c67ebdd6961240081dd0bac0e913401a7321b8aa3c15402cc972b5948f16403d1fc4b27ee217404f7515b06835194061cb66ad52881a407321b8aa3cdb1b40857709a8262e1d4096cd5aa510811e40a823aca2fad31f40ddbcfe4f72932040e667a74ee73c2140ef12504d5ce62140f8bdf84bd18f2240",
@@ -2392,7 +2648,7 @@
  "jittered/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 64 x 8 = 512 cells.\nThe full-resolution heatmap limit is 511 points.\nThe plotted grid is 32 x 4 = 128 cells.\n\nSource rows:\nSpatial averaging used 64 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 32 x 4 display grid.\nThe source x/y positions would form up to 64 x 8 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 64 x 8 = 512 cells.\nThe full-resolution heatmap limit is 511 points.\nThe plotted grid is 32 x 4 = 128 cells.\n\nSource rows:\nOccupied cells: 32.\nMatching finite readings: 64.\nCells averaging different positions: 32.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 32 x 4 display grid.\nThe source x/y positions would form up to 64 x 8 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2417,6 +2673,8 @@
      "grid_columns": "int:32",
      "grid_rows": "int:4",
      "loaded_point_count": "int:64",
+     "occupied_cells": "int:32",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -2428,6 +2686,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:32",
      "unique_x_count": "int:64",
      "unique_y_count": "int:8"
     }
@@ -2461,7 +2720,7 @@
      "int:64"
     ]
    },
-   "summary": "str:Source grid: 64 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 32 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 128 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 64 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 32 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 128 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "22f9df612e3e7c3ff91717e013c1a13fcd30f2f361faaf3fd1a4e603d819b73f3b31d40d7f36be3fd3dee00b93a9c23f08a5d790e637c63f3d6bce153ac6c93f7231c59a8d54cd3fd3fbdd8f7071d03fee5e59529a38d23f09c2d414c4ffd33f232550d7edc6d53f3e88cb99178ed73f58eb465c4155d93f734ec21e6b1cdb3f8db13de194e3dc3fa814b9a3beaade3fe13b1a33f438e03f6eed5714891ce13ffc9e95f51d00e23f8950d3d6b2e3e23f160211b847c7e33fa4b34e99dcaae43f31658c7a718ee53fbe16ca5b0672e63f4bc8073d9b55e73fd979451e3039e83f662b83ffc41ce93ff3dcc0e05900ea3f808efec1eee3ea3f0e403ca383c7eb3f",
@@ -2581,7 +2840,7 @@
  "jittered_incomplete_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 6 x 2 = 12 cells.\n\nSource rows:\nSpatial averaging used 53 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 2 display grid.\nThe source x/y positions would form up to 53 x 53 cells.\nRead-back coordinates were binned using the planned shape (12 x setpoints and 5 y setpoints). The displayed grid has different cell centres.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 9 = 108 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 6 x 2 = 12 cells.\n\nSource rows:\nOccupied cells: 12.\nMatching finite readings: 53.\nCells averaging different positions: 12.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups and 5 y groups). The displayed grid has different cell centres.\nAggregated values were displayed on a 6 x 2 display grid.\nThe source x/y positions would form up to 53 x 53 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2606,19 +2865,22 @@
      "grid_columns": "int:6",
      "grid_rows": "int:2",
      "loaded_point_count": "int:53",
+     "occupied_cells": "int:12",
      "planned_group_columns": "int:12",
      "planned_group_rows": "int:5",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:2809",
-     "source_grid_columns": "int:53",
-     "source_grid_rows": "int:53",
+     "source_grid_cell_count": "int:108",
+     "source_grid_columns": "int:12",
+     "source_grid_rows": "int:9",
      "source_row_count": "int:53",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:12",
      "unique_x_count": "int:53",
      "unique_y_count": "int:53"
     }
@@ -2666,11 +2928,11 @@
    },
    "source_grid_shape": {
     "tuple": [
-     "int:53",
-     "int:53"
+     "int:9",
+     "int:12"
     ]
    },
-   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 15 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints and 5 y setpoints). The displayed grid has different cell centres.",
+   "summary": "str:Source grid: 12 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 15 cells.\n\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups and 5 y groups). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "3e715b43562da73fd1691db7e212cd3fa9fbb1ee372dda3f35a1ea407fe8e23f96447c8a62bae83ff6e70dd4458cee3f",
@@ -2690,7 +2952,7 @@
  "jittered_incomplete_planned/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 12 x 5 = 60 cells.\n\nSource rows:\nLoaded 53 finite source rows from 53 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 12 x 5 display grid.\nThe source x/y positions would form up to 53 x 53 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 5 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 9 = 108 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 12 x 5 = 60 cells.\n\nSource rows:\nOccupied cells: 53.\nMatching finite readings: 53.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups and 5 y groups).\nLoaded values were displayed on a 12 x 5 display grid.\nThe source x/y positions would form up to 53 x 53 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2702,7 +2964,7 @@
    },
    "info": {
     "dict": {
-     "aggregated_source_row_count": null,
+     "aggregated_source_row_count": "int:53",
      "axis_ranges": null,
      "empty_bins_filled": "bool:False",
      "estimated_range_rows": "int:53",
@@ -2715,19 +2977,22 @@
      "grid_columns": "int:12",
      "grid_rows": "int:5",
      "loaded_point_count": "int:53",
+     "occupied_cells": "int:53",
      "planned_group_columns": "int:12",
      "planned_group_rows": "int:5",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:False",
      "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:2809",
-     "source_grid_columns": "int:53",
-     "source_grid_rows": "int:53",
+     "source_grid_cell_count": "int:108",
+     "source_grid_columns": "int:12",
+     "source_grid_rows": "int:9",
      "source_row_count": "int:53",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:53",
      "unique_y_count": "int:53"
     }
@@ -2759,7 +3024,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 5 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 5 y setpoints).",
+   "summary": "str:Source grid: 12 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 5 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups and 5 y groups).",
    "x": {
     "array": "<f8",
     "bytes": "e8afed0c0881febefcb45e95a149b73fb4c92c6e1a45c73f22b1b1d41074d13f6bfd4c729445d73f406dbef26b17dd3fef01247bcf74e13f52f07ebd0d5de43fa2bb433f2746e73f06aa9e81652eea3f6898f9c3a316ed3fb863be45bdffef3f",
@@ -2779,7 +3044,7 @@
  "jittered_incomplete_planned/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -2.90909e-05 to 0.999968\nY: -5e-05 to 1.49997\n\nFull-resolution grid:\nThe source heatmap grid is 53 x 53 = 2,809 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 12 x 4 = 48 cells.\n\nSource rows:\nSpatial averaging used 33 matching source rows.\nEstimated rows in the visible range: 33.\n\nDisplay grid:\nAggregated values were displayed on a 12 x 4 display grid.\nThe source x/y positions would form up to 33 x 33 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 4 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -2.90909e-05 to 0.999968\nY: -5e-05 to 1.49997\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 9 = 108 cells.\nThe full-resolution heatmap limit is 59 points.\nThe plotted grid is 12 x 4 = 48 cells.\n\nSource rows:\nOccupied cells: 33.\nMatching finite readings: 33.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups and 4 y groups).\nLoaded values were displayed on a 12 x 4 display grid.\nThe source x/y positions would form up to 33 x 33 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2819,19 +3084,22 @@
      "grid_columns": "int:12",
      "grid_rows": "int:4",
      "loaded_point_count": "int:33",
+     "occupied_cells": "int:33",
      "planned_group_columns": "int:12",
      "planned_group_rows": "int:4",
-     "source_aggregated": "bool:True",
-     "source_aggregation_strategy": "str:spatial mean",
+     "repeated_site_cells": "int:0",
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:2809",
-     "source_grid_columns": "int:53",
-     "source_grid_rows": "int:53",
+     "source_grid_cell_count": "int:108",
+     "source_grid_columns": "int:12",
+     "source_grid_rows": "int:9",
      "source_row_count": "int:53",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:33",
      "unique_y_count": "int:33"
     }
@@ -2879,11 +3147,11 @@
    },
    "source_grid_shape": {
     "tuple": [
-     "int:53",
-     "int:53"
+     "int:9",
+     "int:12"
     ]
    },
-   "summary": "str:Source grid: 53 \u00d7 53 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 4 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints and 4 y setpoints).",
+   "summary": "str:Source grid: 12 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 4 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups and 4 y groups).",
    "x": {
     "array": "<f8",
     "bytes": "ebd41e8cf7980c3f9bef18379948b73f27826a4b0446c73f031cbfab4374d13f3121ae831f45d73f20fcb7096116dd3f37a760c5c274e13faf946588635de43f46175d74d145e73fbe046237722eea3f54875923e016ed3fcc865406e2feef3f",
@@ -2903,7 +3171,7 @@
  "jittered_log_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 4 x 3 = 12 cells.\n\nSource rows:\nSpatial averaging used 70 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 4 x 3 display grid.\nThe source x/y positions would form up to 70 x 70 cells.\nRead-back coordinates were binned using the planned shape (10 x setpoints and 7 y setpoints). The displayed grid has different cell centres.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 7 = 70 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 4 x 3 = 12 cells.\n\nSource rows:\nOccupied cells: 9.\nMatching finite readings: 70.\nCells averaging different positions: 9.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups and 7 y groups). The displayed grid has different cell centres.\nAggregated values were displayed on a 4 x 3 display grid.\nThe source x/y positions would form up to 70 x 70 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -2928,19 +3196,22 @@
      "grid_columns": "int:4",
      "grid_rows": "int:3",
      "loaded_point_count": "int:70",
+     "occupied_cells": "int:9",
      "planned_group_columns": "int:10",
      "planned_group_rows": "int:7",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:4900",
-     "source_grid_columns": "int:70",
-     "source_grid_rows": "int:70",
+     "source_grid_cell_count": "int:70",
+     "source_grid_columns": "int:10",
+     "source_grid_rows": "int:7",
      "source_row_count": "int:70",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:9",
      "unique_x_count": "int:70",
      "unique_y_count": "int:70"
     }
@@ -2988,11 +3259,11 @@
    },
    "source_grid_shape": {
     "tuple": [
-     "int:70",
-     "int:70"
+     "int:7",
+     "int:10"
     ]
    },
-   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 17 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints and 7 y setpoints). The displayed grid has different cell centres.",
+   "summary": "str:Source grid: 10 \u00d7 7 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 3 (columns \u00d7 rows)\nThe display grid is limited to 17 cells.\n\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups and 7 y groups). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "64790c6394195540bf8d240f7ca6764092fec2824903844045b6f3fd54b38c40",
@@ -3012,7 +3283,7 @@
  "jittered_log_planned/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 10 x 7 = 70 cells.\n\nSource rows:\nLoaded 70 finite source rows from 70 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 10 x 7 display grid.\nThe source x/y positions would form up to 70 x 70 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 7 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 7 = 70 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 10 x 7 = 70 cells.\n\nSource rows:\nOccupied cells: 70.\nMatching finite readings: 70.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups and 7 y groups).\nLoaded values were displayed on a 10 x 7 display grid.\nThe source x/y positions would form up to 70 x 70 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3024,7 +3295,7 @@
    },
    "info": {
     "dict": {
-     "aggregated_source_row_count": null,
+     "aggregated_source_row_count": "int:70",
      "axis_ranges": null,
      "empty_bins_filled": "bool:False",
      "estimated_range_rows": "int:70",
@@ -3037,19 +3308,22 @@
      "grid_columns": "int:10",
      "grid_rows": "int:7",
      "loaded_point_count": "int:70",
+     "occupied_cells": "int:70",
      "planned_group_columns": "int:10",
      "planned_group_rows": "int:7",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:False",
      "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:4900",
-     "source_grid_columns": "int:70",
-     "source_grid_rows": "int:70",
+     "source_grid_cell_count": "int:70",
+     "source_grid_columns": "int:10",
+     "source_grid_rows": "int:7",
      "source_row_count": "int:70",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:70",
      "unique_y_count": "int:70"
     }
@@ -3081,7 +3355,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 7 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 7 y setpoints).",
+   "summary": "str:Source grid: 10 \u00d7 7 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 7 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups and 7 y groups).",
    "x": {
     "array": "<f8",
     "bytes": "f9d7887f8df8ef3f610df101cf010040000000000000144047af923dbdfd234005794a90a7043440fb86b56f58fb484077cd4b8e2a005940429e12e429016940b0774c0dec3d7f40ca4f88b3f2438f40",
@@ -3101,7 +3375,7 @@
  "jittered_log_planned/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0.999091 to 1000.49\nY: -0.000222222 to 5.00002\n\nFull-resolution grid:\nThe source heatmap grid is 70 x 70 = 4,900 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 10 x 6 = 60 cells.\n\nSource rows:\nSpatial averaging used 45 matching source rows.\nEstimated rows in the visible range: 45.\n\nDisplay grid:\nAggregated values were displayed on a 10 x 6 display grid.\nThe source x/y positions would form up to 45 x 45 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 6 y setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0.999091 to 1000.49\nY: -0.000222222 to 5.00002\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 7 = 70 cells.\nThe full-resolution heatmap limit is 69 points.\nThe plotted grid is 10 x 6 = 60 cells.\n\nSource rows:\nOccupied cells: 45.\nMatching finite readings: 45.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups and 6 y groups).\nLoaded values were displayed on a 10 x 6 display grid.\nThe source x/y positions would form up to 45 x 45 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3141,19 +3415,22 @@
      "grid_columns": "int:10",
      "grid_rows": "int:6",
      "loaded_point_count": "int:45",
+     "occupied_cells": "int:45",
      "planned_group_columns": "int:10",
      "planned_group_rows": "int:6",
-     "source_aggregated": "bool:True",
-     "source_aggregation_strategy": "str:spatial mean",
+     "repeated_site_cells": "int:0",
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:4900",
-     "source_grid_columns": "int:70",
-     "source_grid_rows": "int:70",
+     "source_grid_cell_count": "int:70",
+     "source_grid_columns": "int:10",
+     "source_grid_rows": "int:7",
      "source_row_count": "int:70",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:45",
      "unique_y_count": "int:45"
     }
@@ -3201,11 +3478,11 @@
    },
    "source_grid_shape": {
     "tuple": [
-     "int:70",
-     "int:70"
+     "int:7",
+     "int:10"
     ]
    },
-   "summary": "str:Source grid: 70 \u00d7 70 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 6 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints and 6 y setpoints).",
+   "summary": "str:Source grid: 10 \u00d7 7 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 6 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups and 6 y groups).",
    "x": {
     "array": "<f8",
     "bytes": "2f1b521988fbef3f9f35208d36050040000000000000144031ca7e0953fe234005794a90a7043440794a90a704f9484001e50e50ee0059400000000000006940175d74d1453b7f40d245175d74418f40",
@@ -3225,11 +3502,11 @@
  "jittered_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 6 x 4 = 24 cells.\n\nSource rows:\nSpatial averaging used 108 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 6 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.\nRead-back coordinates were binned using the planned shape (12 x setpoints). The displayed grid has different cell centres.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 9 = 108 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 6 x 4 = 24 cells.\n\nSource rows:\nOccupied cells: 24.\nMatching finite readings: 108.\nCells averaging different positions: 24.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups). The displayed grid has different cell centres.\nAggregated values were displayed on a 6 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
-    "bytes": "c06ddbb66ddb76bfb66ddbb66ddbb83f254992244912dabfb86ddbb66d5bd33fb86ddbb66ddbc9bf000000000040e03f509224499224893fb66ddbb66d1be73fb76ddbb66ddbcb3fdbb66ddbb6aded3f244992244912db3f2449922449d2e03fcff33ccff35cf23f6edbb66ddb36dc3f6118866118a6f53fdbb66ddbb6ade43f555555555575f23f000000000040eb3f000000000040e53f2549922449b2ff3f2449922449d2eb3f4a9224499244f93f254992244932f13fdcb66ddbb68dfc3f",
+    "bytes": "c06ddbb66ddb76bfb66ddbb66ddbb83f254992244912dabfb86ddbb66d5bd33fb86ddbb66ddbc9bf000000000040e03f509224499224893fb66ddbb66d1be73fb76ddbb66ddbcb3fdbb66ddbb6aded3f244992244912db3f2449922449d2e03fcff33ccff35cf23f6edbb66ddb36dc3f6118866118a6f53fdbb66ddbb6ade43f555555555575f23f000000000040eb3f000000000040e53f2549922449b2ff3f2449922449d2eb3f499224499244f93f254992244932f13fdbb66ddbb68dfc3f",
     "shape": [
      4,
      6
@@ -3250,19 +3527,22 @@
      "grid_columns": "int:6",
      "grid_rows": "int:4",
      "loaded_point_count": "int:108",
+     "occupied_cells": "int:24",
      "planned_group_columns": "int:12",
      "planned_group_rows": null,
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:972",
-     "source_grid_columns": "int:108",
+     "source_grid_cell_count": "int:108",
+     "source_grid_columns": "int:12",
      "source_grid_rows": "int:9",
      "source_row_count": "int:108",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:24",
      "unique_x_count": "int:108",
      "unique_y_count": "int:9"
     }
@@ -3304,10 +3584,10 @@
    "source_grid_shape": {
     "tuple": [
      "int:9",
-     "int:108"
+     "int:12"
     ]
    },
-   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 27 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (12 x setpoints). The displayed grid has different cell centres.",
+   "summary": "str:Source grid: 12 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 6 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 27 cells.\n\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "3166f4eae02da73f019c9c089013cd3f3b0f3eebd32dda3f3ae816e9efe8e23fd8c88edcf5bae83f75a906d0fb8cee3f",
@@ -3327,7 +3607,7 @@
  "jittered_planned/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 12 x 9 = 108 cells.\n\nSource rows:\nLoaded 108 finite source rows from 108 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 12 x 9 display grid.\nThe source x/y positions would form up to 108 x 9 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 9 = 108 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 12 x 9 = 108 cells.\n\nSource rows:\nOccupied cells: 108.\nMatching finite readings: 108.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups).\nLoaded values were displayed on a 12 x 9 display grid.\nThe source x/y positions would form up to 108 x 9 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3339,7 +3619,7 @@
    },
    "info": {
     "dict": {
-     "aggregated_source_row_count": null,
+     "aggregated_source_row_count": "int:108",
      "axis_ranges": null,
      "empty_bins_filled": "bool:False",
      "estimated_range_rows": "int:108",
@@ -3352,19 +3632,22 @@
      "grid_columns": "int:12",
      "grid_rows": "int:9",
      "loaded_point_count": "int:108",
+     "occupied_cells": "int:108",
      "planned_group_columns": "int:12",
      "planned_group_rows": null,
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:False",
      "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:972",
-     "source_grid_columns": "int:108",
+     "source_grid_cell_count": "int:108",
+     "source_grid_columns": "int:12",
      "source_grid_rows": "int:9",
      "source_row_count": "int:108",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:108",
      "unique_y_count": "int:9"
     }
@@ -3389,7 +3672,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 9 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).",
+   "summary": "str:Source grid: 12 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 9 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups).",
    "x": {
     "array": "<f8",
     "bytes": "d0284bce59f2f0be09ed77223746b73fa2d634ef3845c73fbf9f9f096e74d13f2ed4a49b3f46d73f3c44a14a4e17dd3f553c53ee8f74e13f5d74d145175de43f65ac4f9d9e45e73f9c465266872eea3fa37ed0bd0e17ed3fdb18d386f7ffef3f",
@@ -3409,7 +3692,7 @@
  "jittered_planned/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -1.61616e-05 to 0.999996\nY: 0 to 3.5\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 12 x 8 = 96 cells.\n\nSource rows:\nSpatial averaging used 87 matching source rows.\nEstimated rows in the visible range: 87.\n\nDisplay grid:\nAggregated values were displayed on a 12 x 8 display grid.\nThe source x/y positions would form up to 87 x 8 cells.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -1.61616e-05 to 0.999996\nY: 0 to 3.5\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 9 = 108 cells.\nThe full-resolution heatmap limit is 107 points.\nThe plotted grid is 12 x 8 = 96 cells.\n\nSource rows:\nOccupied cells: 87.\nMatching finite readings: 87.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups).\nLoaded values were displayed on a 12 x 8 display grid.\nThe source x/y positions would form up to 87 x 8 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3449,19 +3732,22 @@
      "grid_columns": "int:12",
      "grid_rows": "int:8",
      "loaded_point_count": "int:87",
+     "occupied_cells": "int:87",
      "planned_group_columns": "int:12",
      "planned_group_rows": null,
-     "source_aggregated": "bool:True",
-     "source_aggregation_strategy": "str:spatial mean",
+     "repeated_site_cells": "int:0",
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:972",
-     "source_grid_columns": "int:108",
+     "source_grid_cell_count": "int:108",
+     "source_grid_columns": "int:12",
      "source_grid_rows": "int:9",
      "source_row_count": "int:108",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:87",
      "unique_y_count": "int:8"
     }
@@ -3503,10 +3789,10 @@
    "source_grid_shape": {
     "tuple": [
      "int:9",
-     "int:108"
+     "int:12"
     ]
    },
-   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 8 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (12 x setpoints).",
+   "summary": "str:Source grid: 12 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 12 \u00d7 8 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (12 x groups).",
    "x": {
     "array": "<f8",
     "bytes": "2e431cebe2361a3f5ce91f25c147b73f3baefb9bd944c73fbc6d87d19f74d13f6f27a795f745d73f21e1c6594f17dd3fe03ba82ec174e13f432a0371ff5ce43f1d071353ab45e73ff7e32235572eea3fcfc032170317ed3fe08ef916f5feef3f",
@@ -3526,11 +3812,11 @@
  "jittered_planned_unplanned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 971 points.\nThe plotted grid is 54 x 4 = 216 cells.\n\nSource rows:\nSpatial averaging used 108 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 54 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 108 x 9 = 972 cells.\nThe full-resolution heatmap limit is 971 points.\nThe plotted grid is 54 x 4 = 216 cells.\n\nSource rows:\nOccupied cells: 48.\nMatching finite readings: 108.\nCells averaging different positions: 48.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 54 x 4 display grid.\nThe source x/y positions would form up to 108 x 9 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
-    "bytes": "499224499224eebf000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9ed3f000000000000f87f000000000000f87f000000000000f87f000000000000d83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224c7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992e7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992e23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f509224499224993f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e1bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449c03f000000000000f87f000000000000f87f000000000000f87f499224499224e93f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dcd3f254992244992d23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000d1bf000000000000f87f000000000000f87f000000000000f87f489224499224d93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f2449922449d2f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6df3f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbaebf000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224e33f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66d1bf43f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66de63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992c23f000000000000f87f000000000000f87f000000000000f87f922449922449dabf000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499264f73f555555555555f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499264f43f000000000000f87f000000000000f87f000000000000f87f000000000000e73f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbc43f000000000000f87f000000000000f87f000000000000f87f000000000000f87fe7799ee7799ef33f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6adf73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992ed3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f7a9ee7799ee7e33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6ddbb66ddbf6fa3f000000000000f87f000000000000f87f000000000000f87f244992244912f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be23f499224499224ee3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d83f000000000000f87f000000000000f87f000000000000f87f2449922449120240000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000040fb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5bf23f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6ede23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922489fe3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a92244992a4f53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080e93f000000000000f87f000000000000f87f000000000000f87f922449922449f73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224e90040",
+    "bytes": "499224499224eebf000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224c9ed3f000000000000f87f000000000000f87f000000000000f87f000000000000d83f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a9224499224c7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992e7bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000b4bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f254992244992e23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f509224499224993f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000e1bf000000000000f87f000000000000f87f000000000000f87f000000000000f87f902449922449c03f000000000000f87f000000000000f87f000000000000f87f499224499224e93f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdcb66ddbb66dcd3f254992244992d23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000d1bf000000000000f87f000000000000f87f000000000000f87f489224499224d93f000000000000f87f000000000000f87f000000000000f87f000000000000f87f2449922449d2f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6df3f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb86ddbb66ddbaebf000000000000f87f000000000000f87f000000000000f87f000000000000f87f489224499224e33f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb66ddbb66d1bf43f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb66de63f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992c23f000000000000f87f000000000000f87f000000000000f87f922449922449dabf000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499264f73f555555555555f03f000000000000f87f000000000000f87f000000000000f87f000000000000f87f499224499264f43f000000000000f87f000000000000f87f000000000000f87f000000000000e73f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66ddbc43f000000000000f87f000000000000f87f000000000000f87f000000000000f87fe7799ee7799ef33f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6adf73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992ed3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f244992244992d73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f7a9ee7799ee7e33f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6ddbb66ddbf6fa3f000000000000f87f000000000000f87f000000000000f87f254992244912f23f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5be23f499224499224ee3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f6edbb66ddbb6d83f000000000000f87f000000000000f87f000000000000f87f2449922449120240000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000040fb3f000000000000f87f000000000000f87f000000000000f87f000000000000f87fb76ddbb66d5bf23f000000000000f87f000000000000f87f000000000000f87f000000000000f87fdbb66ddbb6ede23f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000000f43f000000000000f87f000000000000f87f000000000000f87f000000000000f87f922449922489fe3f000000000000f87f000000000000f87f000000000000f87f000000000000f87f4a92244992a4f53f000000000000f87f000000000000f87f000000000000f87f000000000000f87f000000000080e93f000000000000f87f000000000000f87f000000000000f87f922449922449f73f000000000000f87f000000000000f87f000000000000f87f000000000000f87f9224499224e90040",
     "shape": [
      4,
      54
@@ -3551,6 +3837,8 @@
      "grid_columns": "int:54",
      "grid_rows": "int:4",
      "loaded_point_count": "int:108",
+     "occupied_cells": "int:48",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -3562,6 +3850,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:48",
      "unique_x_count": "int:108",
      "unique_y_count": "int:9"
     }
@@ -3595,7 +3884,7 @@
      "int:108"
     ]
    },
-   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 54 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 243 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 108 \u00d7 9 (columns \u00d7 rows)\nDisplayed grid: 54 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 243 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "42b4e9230b54723f6b033d04c5ba973fe3ccbf9f4370a53f111861bd2403af3f9f3181ed024bb43f36d7517c7314b93fcd7c220be4ddbd3f3291f94caa53c13ffde3619462b8c33fc836cadb1a1dc63f94893223d381c83f5fdc9a6a8be6ca3f2b2f03b2434bcd3ff6816bf9fbafcf3f61ea69205a0ad13fc6131e44b63cd23f2c3dd267126fd33f9266868b6ea1d43ff78f3aafcad3d53f5db9eed22606d73fc3e2a2f68238d83f290c571adf6ad93f8e350b3e3b9dda3ff45ebf6197cfdb3f5a887385f301dd3fbfb127a94f34de3f25dbdbccab66df3f450248f8834ce03ff816220ab2e5e03fab2bfc1be07ee13f5e40d62d0e18e23f1155b03f3cb1e23fc4698a516a4ae33f767e646398e3e33f29933e75c67ce43fdca71887f415e53f8fbcf29822afe53f42d1ccaa5048e63ff5e5a6bc7ee1e63fa7fa80ceac7ae73f5a0f5be0da13e83f0d2435f208ade83fc0380f043746e93f734de91565dfe93f2662c3279378ea3fd9769d39c111eb3f8b8b774befaaeb3f3ea0515d1d44ec3ff1b42b6f4bddec3fa4c905817976ed3f57dedf92a70fee3f0af3b9a4d5a8ee3fbc0794b60342ef3f6f1c6ec831dbef3f",
@@ -3715,7 +4004,7 @@
  "jittered_serpentine_planned/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 5 x 4 = 20 cells.\n\nSource rows:\nSpatial averaging used 80 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 5 x 4 display grid.\nThe source x/y positions would form up to 74 x 8 cells.\nRead-back coordinates were binned using the planned shape (10 x setpoints). The displayed grid has different cell centres.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 8 = 80 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 5 x 4 = 20 cells.\n\nSource rows:\nOccupied cells: 20.\nMatching finite readings: 80.\nCells averaging different positions: 20.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups). The displayed grid has different cell centres.\nAggregated values were displayed on a 5 x 4 display grid.\nThe source x/y positions would form up to 74 x 8 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3740,19 +4029,22 @@
      "grid_columns": "int:5",
      "grid_rows": "int:4",
      "loaded_point_count": "int:80",
+     "occupied_cells": "int:20",
      "planned_group_columns": "int:10",
      "planned_group_rows": null,
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:592",
-     "source_grid_columns": "int:74",
+     "source_grid_cell_count": "int:80",
+     "source_grid_columns": "int:10",
      "source_grid_rows": "int:8",
      "source_row_count": "int:80",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:20",
      "unique_x_count": "int:74",
      "unique_y_count": "int:8"
     }
@@ -3794,10 +4086,10 @@
    "source_grid_shape": {
     "tuple": [
      "int:8",
-     "int:74"
+     "int:10"
     ]
    },
-   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 20 cells.\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned using the planned shape (10 x setpoints). The displayed grid has different cell centres.",
+   "summary": "str:Source grid: 10 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 4 (columns \u00d7 rows)\nThe display grid is limited to 20 cells.\n\nIncludes spatial averaging into display cells.\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups). The displayed grid has different cell centres.",
    "x": {
     "array": "<f8",
     "bytes": "387d9df5f97bb93fdabfaa0ebdfbdf3f3310f7cf3dccec3f3c604c8c4ecdf43f5f389d307e34fb3f",
@@ -3817,7 +4109,7 @@
  "jittered_serpentine_planned/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 10 x 8 = 80 cells.\n\nSource rows:\nLoaded 80 finite source rows from 80 database rows.\n\nDisplay grid:\nLoaded values were averaged into a 10 x 8 display grid.\nThe source x/y positions would form up to 74 x 8 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 8 = 80 cells.\nThe full-resolution heatmap limit is 2,000,000 points.\nThe plotted grid is 10 x 8 = 80 cells.\n\nSource rows:\nOccupied cells: 80.\nMatching finite readings: 80.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups).\nLoaded values were displayed on a 10 x 8 display grid.\nThe source x/y positions would form up to 74 x 8 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3829,7 +4121,7 @@
    },
    "info": {
     "dict": {
-     "aggregated_source_row_count": null,
+     "aggregated_source_row_count": "int:80",
      "axis_ranges": null,
      "empty_bins_filled": "bool:False",
      "estimated_range_rows": "int:80",
@@ -3842,19 +4134,22 @@
      "grid_columns": "int:10",
      "grid_rows": "int:8",
      "loaded_point_count": "int:80",
+     "occupied_cells": "int:80",
      "planned_group_columns": "int:10",
      "planned_group_rows": null,
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:False",
      "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:592",
-     "source_grid_columns": "int:74",
+     "source_grid_cell_count": "int:80",
+     "source_grid_columns": "int:10",
      "source_grid_rows": "int:8",
      "source_row_count": "int:80",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:74",
      "unique_y_count": "int:8"
     }
@@ -3879,7 +4174,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 8 (columns \u00d7 rows)\n\nLoaded values were averaged into display cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).",
+   "summary": "str:Source grid: 10 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 8 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups).",
    "x": {
     "array": "<f8",
     "bytes": "fca9f1d24d6210bf038cf08cd59bc93fce124593b79ad93fa79bc420b032e33f34566f96289ae93f5f43d361f2ffef3f6ee7fba9f132f33fb444d1e4ad66f63f71894f787399f93f068195438bccfc3f",
@@ -3899,7 +4194,7 @@
  "jittered_serpentine_planned/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -6.25e-05 to 1.79994\nY: 0 to 6\n\nFull-resolution grid:\nThe source heatmap grid is 74 x 8 = 592 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 10 x 7 = 70 cells.\n\nSource rows:\nSpatial averaging used 63 matching source rows.\nEstimated rows in the visible range: 63.\n\nDisplay grid:\nAggregated values were displayed on a 10 x 7 display grid.\nThe source x/y positions would form up to 59 x 7 cells.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).\nEach cell is centred on the mean of its group's distinct coordinates.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: -6.25e-05 to 1.79994\nY: 0 to 6\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 8 = 80 cells.\nThe full-resolution heatmap limit is 79 points.\nThe plotted grid is 10 x 7 = 70 cells.\n\nSource rows:\nOccupied cells: 63.\nMatching finite readings: 63.\n\nDisplay grid:\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups).\nLoaded values were displayed on a 10 x 7 display grid.\nThe source x/y positions would form up to 59 x 7 cells.\nEach cell is centred on the mean of its group's distinct coordinates.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -3939,19 +4234,22 @@
      "grid_columns": "int:10",
      "grid_rows": "int:7",
      "loaded_point_count": "int:63",
+     "occupied_cells": "int:63",
      "planned_group_columns": "int:10",
      "planned_group_rows": null,
-     "source_aggregated": "bool:True",
-     "source_aggregation_strategy": "str:spatial mean",
+     "repeated_site_cells": "int:0",
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
-     "source_grid_cell_count": "int:592",
-     "source_grid_columns": "int:74",
+     "source_grid_cell_count": "int:80",
+     "source_grid_columns": "int:10",
      "source_grid_rows": "int:8",
      "source_row_count": "int:80",
      "source_sample_limit": null,
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:59",
      "unique_y_count": "int:7"
     }
@@ -3993,10 +4291,10 @@
    "source_grid_shape": {
     "tuple": [
      "int:8",
-     "int:74"
+     "int:10"
     ]
    },
-   "summary": "str:Source grid: 74 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 7 (columns \u00d7 rows)\n\nSource rows were combined using spatial means.\nRead-back coordinates were binned to the planned setpoints (10 x setpoints).",
+   "summary": "str:Source grid: 10 \u00d7 8 (columns \u00d7 rows)\nDisplayed grid: 10 \u00d7 7 (columns \u00d7 rows)\n\nqPlot inferred groups from the read-back coordinates and planned shape (10 x groups).",
    "x": {
     "array": "<f8",
     "bytes": "b382fef7b44c2c3f7ebccef0479cc93f6005a64eeb99d93f6ec7267ee132e33fa27eff8a069ae93f5f43d361f2ffef3f0f84531cef32f33fa9dfbfa28166f63f71894f787399f93fccf9b39c3fcbfc3f",
@@ -4016,7 +4314,7 @@
  "nonuniform/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 8 x 5 = 40 cells.\nThe full-resolution heatmap limit is 39 points.\nThe plotted grid is 4 x 2 = 8 cells.\n\nSource rows:\nSpatial averaging used 40 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 4 x 2 display grid.\nThe source x/y positions would form up to 8 x 5 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 8 x 5 = 40 cells.\nThe full-resolution heatmap limit is 39 points.\nThe plotted grid is 4 x 2 = 8 cells.\n\nSource rows:\nOccupied cells: 4.\nMatching finite readings: 40.\nCells averaging different positions: 4.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 4 x 2 display grid.\nThe source x/y positions would form up to 8 x 5 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -4041,6 +4339,8 @@
      "grid_columns": "int:4",
      "grid_rows": "int:2",
      "loaded_point_count": "int:40",
+     "occupied_cells": "int:4",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -4052,6 +4352,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:4",
      "unique_x_count": "int:8",
      "unique_y_count": "int:5"
     }
@@ -4085,7 +4386,7 @@
      "int:8"
     ]
    },
-   "summary": "str:Source grid: 8 \u00d7 5 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 10 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 8 \u00d7 5 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 10 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "6edbb66ddb16524049922449925c7640dbb66ddbb61984409224499224058d40",
@@ -4145,7 +4446,7 @@
  "nonuniform/operated/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 1 to 2000\nY: 0 to 2.25\n\nFull-resolution grid:\nThe source heatmap grid is 16 x 5 = 80 cells.\nThe full-resolution heatmap limit is 40 points.\nThe plotted grid is 11 x 3 = 33 cells.\n\nSource rows:\nSpatial averaging used 80 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 11 x 3 display grid.\nThe source x/y positions would form up to 16 x 5 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 1 to 2000\nY: 0 to 2.25\n\nFull-resolution grid:\nThe source heatmap grid is 16 x 5 = 80 cells.\nThe full-resolution heatmap limit is 40 points.\nThe plotted grid is 11 x 3 = 33 cells.\n\nSource rows:\nOccupied cells: 8.\nMatching finite readings: 80.\nCells averaging different positions: 8.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 11 x 3 display grid.\nThe source x/y positions would form up to 16 x 5 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -4185,6 +4486,8 @@
      "grid_columns": "int:11",
      "grid_rows": "int:3",
      "loaded_point_count": "int:33",
+     "occupied_cells": "int:8",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:operations, then spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -4196,6 +4499,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:8",
      "unique_x_count": "int:16",
      "unique_y_count": "int:5"
     }
@@ -4229,7 +4533,7 @@
      "int:16"
     ]
    },
-   "summary": "str:Source grid: 16 \u00d7 5 (columns \u00d7 rows)\nDisplayed grid: 11 \u00d7 3 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 40 points was exceeded.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 16 \u00d7 5 (columns \u00d7 rows)\nDisplayed grid: 11 \u00d7 3 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 40 points was exceeded.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "ca269b6cb2493f4014b742712b246c40a804794a902f7a40e356286e85268340712b14b7423589400000000000448f4047ea75a45ea992408fd4eb48bdb09540d6be61ed1bb898401da9d7917abf9b4065934d36d9c69e40",
@@ -4309,11 +4613,13 @@
  "object_integers/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 12.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
-    "array": "<f8",
-    "bytes": "0000000000005044",
+    "array": "object",
+    "items": [
+     "int:1180591620717411303462"
+    ],
     "shape": [
      1,
      1
@@ -4334,6 +4640,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -4345,6 +4653,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -4378,7 +4687,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -4398,7 +4707,7 @@
  "object_integers/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "object",
@@ -4415,7 +4724,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:12",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:12",
+     "exact_cell_count": "int:6",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:6",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:2",
+     "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:6",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:2",
+     "source_row_count": "int:12",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:2"
+    }
+   },
    "loaded_point_count": "int:12",
    "singleton_spans": {
     "tuple": [
@@ -4425,7 +4766,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -4445,11 +4786,14 @@
  "object_integers/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nOccupied cells: 2.\nMatching finite readings: 12.\nCells averaging different positions: 2.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
-    "array": "<f8",
-    "bytes": "00000000000050440000000000005044",
+    "array": "object",
+    "items": [
+     "int:1180591620717411303455",
+     "Decimal:1180591620717411303465.5"
+    ],
     "shape": [
      1,
      2
@@ -4479,6 +4823,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:2",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -4490,6 +4836,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:2",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -4523,7 +4870,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000d03f000000000000fc3f",
@@ -4543,7 +4890,7 @@
  "regular/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 5 x 4 = 20 cells.\nThe full-resolution heatmap limit is 19 points.\nThe plotted grid is 2 x 2 = 4 cells.\n\nSource rows:\nSpatial averaging used 20 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 2 display grid.\nThe source x/y positions would form up to 5 x 4 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 5 x 4 = 20 cells.\nThe full-resolution heatmap limit is 19 points.\nThe plotted grid is 2 x 2 = 4 cells.\n\nSource rows:\nOccupied cells: 4.\nMatching finite readings: 20.\nCells averaging different positions: 4.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 2 display grid.\nThe source x/y positions would form up to 5 x 4 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -4568,6 +4915,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:2",
      "loaded_point_count": "int:20",
+     "occupied_cells": "int:4",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -4579,6 +4928,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:4",
      "unique_x_count": "int:5",
      "unique_y_count": "int:4"
     }
@@ -4612,7 +4962,7 @@
      "int:5"
     ]
    },
-   "summary": "str:Source grid: 5 \u00d7 4 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 5 \u00d7 4 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 2 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000c83f000000000000ea3f",
@@ -4672,11 +5022,11 @@
  "regular/operated/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 3\nY: 1 to 2.5\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 4 = 40 cells.\nThe full-resolution heatmap limit is 20 points.\nThe plotted grid is 7 x 2 = 14 cells.\n\nSource rows:\nSpatial averaging used 40 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 7 x 2 display grid.\nThe source x/y positions would form up to 10 x 4 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 3\nY: 1 to 2.5\n\nFull-resolution grid:\nThe source heatmap grid is 10 x 4 = 40 cells.\nThe full-resolution heatmap limit is 20 points.\nThe plotted grid is 7 x 2 = 14 cells.\n\nSource rows:\nOccupied cells: 12.\nMatching finite readings: 40.\nCells averaging different positions: 12.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 7 x 2 display grid.\nThe source x/y positions would form up to 10 x 4 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
-    "bytes": "942449922449be3f6edbb66ddbb6d8bf006edbb66ddb76bf000000000000f87f000000000000cbbf6fdbb66ddbb6c53fdcb66ddbb66dd5bf409224499224993f922449922449c03f000000000040e03f000000000000f87fb66ddbb66d5bd33f000000000000e1bf489224499224e93f",
+    "bytes": "942449922449be3f6edbb66ddbb6d8bf006edbb66ddb76bf000000000000f87f000000000000cbbf6fdbb66ddbb6c53fdcb66ddbb66dd5bf409224499224993f922449922449c03f000000000040e03f000000000000f87fb66ddbb66d5bd33f000000000000e1bf499224499224e93f",
     "shape": [
      2,
      7
@@ -4712,6 +5062,8 @@
      "grid_columns": "int:7",
      "grid_rows": "int:2",
      "loaded_point_count": "int:14",
+     "occupied_cells": "int:12",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:operations, then spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -4723,6 +5075,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:12",
      "unique_x_count": "int:10",
      "unique_y_count": "int:4"
     }
@@ -4756,7 +5109,7 @@
      "int:10"
     ]
    },
-   "summary": "str:Source grid: 10 \u00d7 4 (columns \u00d7 rows)\nDisplayed grid: 7 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 20 points was exceeded.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 10 \u00d7 4 (columns \u00d7 rows)\nDisplayed grid: 7 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 20 points was exceeded.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "922449922449b23f621886611886e13f188661188661f03f000000000000f83fe8799ee7799eff3fe8799ee7799e0340dbb66ddbb66d0740",
@@ -4836,7 +5189,7 @@
  "repeated/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 4 x 3 = 12 cells.\nThe full-resolution heatmap limit is 11 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nSpatial averaging used 36 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 4 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 4 x 3 = 12 cells.\nThe full-resolution heatmap limit is 11 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nOccupied cells: 2.\nMatching finite readings: 36.\nCells averaging different positions: 2.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 4 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -4861,6 +5214,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:1",
      "loaded_point_count": "int:36",
+     "occupied_cells": "int:2",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -4872,6 +5227,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:2",
      "unique_x_count": "int:4",
      "unique_y_count": "int:3"
     }
@@ -4905,7 +5261,7 @@
      "int:4"
     ]
    },
-   "summary": "str:Source grid: 4 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 4 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000e03f0000000000000440",
@@ -4925,7 +5281,7 @@
  "repeated/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 12.\nMatching finite readings: 36.\nCells averaging repeats at one position: 12.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 4 x 3 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
@@ -4935,7 +5291,39 @@
      4
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:36",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:36",
+     "exact_cell_count": "int:12",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:12",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:4",
+     "grid_rows": "int:3",
+     "loaded_point_count": "int:36",
+     "occupied_cells": "int:12",
+     "repeated_site_cells": "int:12",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:12",
+     "source_grid_columns": "int:4",
+     "source_grid_rows": "int:3",
+     "source_row_count": "int:36",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:4",
+     "unique_y_count": "int:3"
+    }
+   },
    "loaded_point_count": "int:36",
    "singleton_spans": {
     "tuple": [
@@ -4945,7 +5333,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 4 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 3 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f00000000000000400000000000000840",
@@ -4965,7 +5353,7 @@
  "repeated/operated/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 7\nY: 0 to 2\n\nFull-resolution grid:\nThe source heatmap grid is 8 x 3 = 24 cells.\nThe full-resolution heatmap limit is 12 points.\nThe plotted grid is 5 x 2 = 10 cells.\n\nSource rows:\nSpatial averaging used 24 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 5 x 2 display grid.\nThe source x/y positions would form up to 8 x 3 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 7\nY: 0 to 2\n\nFull-resolution grid:\nThe source heatmap grid is 8 x 3 = 24 cells.\nThe full-resolution heatmap limit is 12 points.\nThe plotted grid is 5 x 2 = 10 cells.\n\nSource rows:\nOccupied cells: 10.\nMatching finite readings: 24.\nCells averaging different positions: 8.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 5 x 2 display grid.\nThe source x/y positions would form up to 8 x 3 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -5005,6 +5393,8 @@
      "grid_columns": "int:5",
      "grid_rows": "int:2",
      "loaded_point_count": "int:10",
+     "occupied_cells": "int:10",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:operations, then spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -5016,6 +5406,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:8",
      "unique_x_count": "int:8",
      "unique_y_count": "int:3"
     }
@@ -5049,7 +5440,7 @@
      "int:8"
     ]
    },
-   "summary": "str:Source grid: 8 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 12 points was exceeded.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 8 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 5 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 12 points was exceeded.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "333333333333d33f666666666666fe3f0000000000000c406666666666661440cdcccccccccc1a40",
@@ -5069,8 +5460,8 @@
  "repeated/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nVisible range loaded:\nX: 0 to 3\nY: 0 to 1\n\nSource rows:\nSource rows were aggregated before plotting.\nEstimated rows in the visible range: 24.\n\nDisplay grid:\nLoaded values were displayed on an exact 4 x 2 grid.",
-   "full_resolution": "bool:False",
+   "details": "str:This heatmap retains the measured positions.\n\nVisible range loaded:\nX: 0 to 3\nY: 0 to 1\n\nSource rows:\nOccupied cells: 8.\nMatching finite readings: 24.\nCells averaging repeats at one position: 8.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 4 x 2 grid.",
+   "full_resolution": "bool:True",
    "grid": {
     "array": "<f8",
     "bytes": "555555555555d53f198661188661d83fc3300cc3300cc93f555555555555853f188661188661c6bfffffffffffffe77f799ee7799ee7d03f08c3300cc330b43f",
@@ -5109,6 +5500,8 @@
      "grid_columns": "int:4",
      "grid_rows": "int:2",
      "loaded_point_count": "int:24",
+     "occupied_cells": "int:8",
+     "repeated_site_cells": "int:8",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:repeated coordinates",
      "source_dimensions_limited": "bool:False",
@@ -5120,6 +5513,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:4",
      "unique_y_count": "int:2"
     }
@@ -5153,7 +5547,7 @@
      "int:4"
     ]
    },
-   "summary": "str:Source grid: 4 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 2 (columns \u00d7 rows)\nThe full-resolution heatmap limit of 11 points was exceeded.\n\nSource rows were aggregated before plotting.",
+   "summary": "str:Source grid: 4 \u00d7 3 (columns \u00d7 rows)\nDisplayed grid: 4 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f00000000000000400000000000000840",
@@ -5173,7 +5567,7 @@
  "scattered/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 40 x 40 = 1,600 cells.\nThe full-resolution heatmap limit is 1,599 points.\nThe plotted grid is 20 x 20 = 400 cells.\n\nSource rows:\nSpatial averaging used 40 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 20 x 20 display grid.\nThe source x/y positions would form up to 40 x 40 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 40 x 40 = 1,600 cells.\nThe full-resolution heatmap limit is 1,599 points.\nThe plotted grid is 20 x 20 = 400 cells.\n\nSource rows:\nOccupied cells: 40.\nMatching finite readings: 40.\n\nDisplay grid:\nValues were placed at spatial bin centres.\nLoaded values were displayed on a 20 x 20 display grid.\nThe source x/y positions would form up to 40 x 40 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -5198,8 +5592,10 @@
      "grid_columns": "int:20",
      "grid_rows": "int:20",
      "loaded_point_count": "int:40",
-     "source_aggregated": "bool:True",
-     "source_aggregation_strategy": "str:spatial mean",
+     "occupied_cells": "int:40",
+     "repeated_site_cells": "int:0",
+     "source_aggregated": "bool:False",
+     "source_aggregation_strategy": null,
      "source_dimensions_limited": "bool:False",
      "source_grid_cell_count": "int:1600",
      "source_grid_columns": "int:40",
@@ -5209,6 +5605,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
      "unique_x_count": "int:40",
      "unique_y_count": "int:40"
     }
@@ -5242,7 +5639,7 @@
      "int:40"
     ]
    },
-   "summary": "str:Source grid: 40 \u00d7 40 (columns \u00d7 rows)\nDisplayed grid: 20 \u00d7 20 (columns \u00d7 rows)\nThe display grid is limited to 400 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 40 \u00d7 40 (columns \u00d7 rows)\nDisplayed grid: 20 \u00d7 20 (columns \u00d7 rows)\nThe display grid is limited to 400 cells.\n\nValues were placed at spatial bin centres.",
    "x": {
     "array": "<f8",
     "bytes": "999999999999893f000000000000b03fcdccccccccccbc3fcdccccccccccc43f333333333333cb3fcdccccccccccd03f000000000000d43f333333333333d73f666666666666da3f999999999999dd3f666666666666e03f000000000000e23f999999999999e33f333333333333e53fcdcccccccccce63f666666666666e83f000000000000ea3f999999999999eb3f333333333333ed3fcdccccccccccee3f",
@@ -5362,7 +5759,7 @@
  "single_row/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 1 = 12 cells.\nThe full-resolution heatmap limit is 11 points.\nThe plotted grid is 3 x 1 = 3 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 3 x 1 display grid.\nThe source x/y positions would form up to 12 x 1 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 12 x 1 = 12 cells.\nThe full-resolution heatmap limit is 11 points.\nThe plotted grid is 3 x 1 = 3 cells.\n\nSource rows:\nOccupied cells: 3.\nMatching finite readings: 12.\nCells averaging different positions: 3.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 3 x 1 display grid.\nThe source x/y positions would form up to 12 x 1 cells.",
    "full_resolution": "bool:False",
    "grid": {
     "array": "<f8",
@@ -5387,6 +5784,8 @@
      "grid_columns": "int:3",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:3",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -5398,6 +5797,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:3",
      "unique_x_count": "int:12",
      "unique_y_count": "int:1"
     }
@@ -5431,7 +5831,7 @@
      "int:12"
     ]
    },
-   "summary": "str:Source grid: 12 \u00d7 1 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 12 \u00d7 1 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 3 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000e83f00000000000006400000000000001340",
@@ -5551,11 +5951,13 @@
  "unsigned_counters/binned/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 1 x 1 = 1 cells.\n\nSource rows:\nOccupied cells: 1.\nMatching finite readings: 12.\nCells averaging different positions: 1.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 1 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
-    "array": "<f8",
-    "bytes": "000000000000e043",
+    "array": "object",
+    "items": [
+     "Decimal:9223372036854775837.5"
+    ],
     "shape": [
      1,
      1
@@ -5576,6 +5978,8 @@
      "grid_columns": "int:1",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:1",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -5587,6 +5991,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:1",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -5620,7 +6025,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 1 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 2 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000f03f",
@@ -5640,7 +6045,7 @@
  "unsigned_counters/exact/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": null,
+   "details": "str:This heatmap retains the measured positions.\n\nSource rows:\nOccupied cells: 6.\nMatching finite readings: 12.\nCells averaging repeats at one position: 6.\n\nDisplay grid:\nReadings at repeated coordinates were averaged.\nLoaded values were displayed on an exact 3 x 2 grid.",
    "full_resolution": "bool:True",
    "grid": {
     "array": "object",
@@ -5657,7 +6062,39 @@
      3
     ]
    },
-   "info": null,
+   "info": {
+    "dict": {
+     "aggregated_source_row_count": "int:12",
+     "axis_ranges": null,
+     "empty_bins_filled": "bool:False",
+     "estimated_range_rows": "int:12",
+     "exact_cell_count": "int:6",
+     "full_resolution_point_limit": "int:2000000",
+     "grid_binned": "bool:False",
+     "grid_cell_count": "int:6",
+     "grid_cell_limit": null,
+     "grid_cell_limit_reached": "bool:False",
+     "grid_columns": "int:3",
+     "grid_rows": "int:2",
+     "loaded_point_count": "int:12",
+     "occupied_cells": "int:6",
+     "repeated_site_cells": "int:6",
+     "source_aggregated": "bool:True",
+     "source_aggregation_strategy": "str:repeated coordinates",
+     "source_dimensions_limited": "bool:False",
+     "source_grid_cell_count": "int:6",
+     "source_grid_columns": "int:3",
+     "source_grid_rows": "int:2",
+     "source_row_count": "int:12",
+     "source_sample_limit": null,
+     "source_sample_strategy": null,
+     "source_sample_stride": null,
+     "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:0",
+     "unique_x_count": "int:3",
+     "unique_y_count": "int:2"
+    }
+   },
    "loaded_point_count": "int:12",
    "singleton_spans": {
     "tuple": [
@@ -5667,7 +6104,7 @@
    },
    "source_axis_ranges": null,
    "source_grid_shape": null,
-   "summary": null,
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 3 \u00d7 2 (columns \u00d7 rows)\n\nReadings at repeated coordinates were averaged.",
    "x": {
     "array": "<f8",
     "bytes": "0000000000000000000000000000f03f0000000000000040",
@@ -5687,11 +6124,14 @@
  "unsigned_counters/viewport/magnitude": {
   "dict": {
    "aggregated": "bool:False",
-   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nSpatial averaging used 12 matching source rows.\n\nDisplay grid:\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
+   "details": "str:This heatmap is displayed at reduced resolution.\n\nFull-resolution grid:\nThe source heatmap grid is 3 x 2 = 6 cells.\nThe full-resolution heatmap limit is 5 points.\nThe plotted grid is 2 x 1 = 2 cells.\n\nSource rows:\nOccupied cells: 2.\nMatching finite readings: 12.\nCells averaging different positions: 2.\n\nDisplay grid:\nIncludes spatial averaging into display cells.\nAggregated values were displayed on a 2 x 1 display grid.\nThe source x/y positions would form up to 3 x 2 cells.",
    "full_resolution": "bool:False",
    "grid": {
-    "array": "<f8",
-    "bytes": "000000000000e043000000000000e043",
+    "array": "object",
+    "items": [
+     "Decimal:9223372036854775832.5",
+     "int:9223372036854775840"
+    ],
     "shape": [
      1,
      2
@@ -5721,6 +6161,8 @@
      "grid_columns": "int:2",
      "grid_rows": "int:1",
      "loaded_point_count": "int:12",
+     "occupied_cells": "int:2",
+     "repeated_site_cells": "int:0",
      "source_aggregated": "bool:True",
      "source_aggregation_strategy": "str:spatial mean",
      "source_dimensions_limited": "bool:False",
@@ -5732,6 +6174,7 @@
      "source_sample_strategy": null,
      "source_sample_stride": null,
      "source_sampled": "bool:False",
+     "spatial_mean_cells": "int:2",
      "unique_x_count": "int:3",
      "unique_y_count": "int:2"
     }
@@ -5765,7 +6208,7 @@
      "int:3"
     ]
    },
-   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nSource rows were combined using spatial means.",
+   "summary": "str:Source grid: 3 \u00d7 2 (columns \u00d7 rows)\nDisplayed grid: 2 \u00d7 1 (columns \u00d7 rows)\nThe display grid is limited to 5 cells.\n\nIncludes spatial averaging into display cells.",
    "x": {
     "array": "<f8",
     "bytes": "000000000000d03f000000000000fc3f",

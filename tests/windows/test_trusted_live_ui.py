@@ -3121,7 +3121,7 @@ def test_explicit_plot_and_export_bind_guid_to_exact_instance(
     assert harness.opened[0][3].guid == guid
     assert harness.opened[0][3].database_identity == instance.identity
     assert load_calls == [
-        ((guid, instance.logical_path), {"expected_database_identity": instance.identity}),
+        ((guid, instance.logical_path), {"expected_database_instance": instance}),
     ] * len(expected_close_calls)
     assert [dataset.conn.close_calls for dataset in datasets] == expected_close_calls
     assert len(requests) == 1
@@ -3130,7 +3130,8 @@ def test_explicit_plot_and_export_bind_guid_to_exact_instance(
     assert selector is None and run_id == 7
     assert writer.keywords["database_path"] == instance.logical_path
     assert writer.keywords["guid"] == guid
-    assert writer.keywords["expected_database_identity"] == instance.identity
+    assert writer.keywords["expected_database_instance"] == instance
+    assert writer.keywords["expected_database_instance"].sidecar_identities == key.sidecar_identities
     assert writer.keywords["parameter_names"] is None
     assert writer.keywords["measurement_index"] is None
     expected_service = service if access_mode == database_actions.TRUSTED_LIVE_MODE else None

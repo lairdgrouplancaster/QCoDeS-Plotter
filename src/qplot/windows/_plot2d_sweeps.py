@@ -7,6 +7,7 @@ from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
 from ._commands import CUT_MOVEMENTS, create_action
+from ._plot_axes import displayed_axis_names
 from ._plot_host import PlotHost
 from ._subplots.subplot2d import sweeper
 
@@ -41,7 +42,6 @@ if TYPE_CHECKING:
         open_subplot: Any
         param: Any
         plot: Any
-        rotate: bool | None
         sweep_lines: dict[int, Any]
         sweep_moved: Any
         widget: Any
@@ -237,16 +237,10 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
 
 
         """
-        # Check if display is possible on current axes
-        if sweep_param not in self.axis_options.values() or fixed_param not in self.axis_options.values():
+        axes = displayed_axis_names(self)
+        if {sweep_param, fixed_param} != set(axes.values()):
             return
-        
-        # get axis of fixed_param
-        index = list(self.axis_options.values()).index(fixed_param)
-        axis_name = list(self.axis_options.keys())[index]
-        if axis_name not in ("x", "y"):
-            return
-        axis: _SweepAxis = "x" if axis_name == "x" else "y"
+        axis: _SweepAxis = "x" if axes["x"] == fixed_param else "y"
 
         is_new = sweep_id not in self.sweep_lines
     
@@ -254,14 +248,10 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
             line = self.sweep_lines[sweep_id]
             
             # Update line data
-            line.angle = (90 if axis == "x" else 0)
+            line.setAngle(90 if axis == "x" else 0)
             line.pen = line_col
             line.hoverPen = line_col
             line.currentPen = line_col
-            
-            # refresh
-            line.resetTransform()
-            line.setRotation(line.angle)
             
     
         # Set up new line
@@ -329,58 +319,26 @@ class Plot2DSweepMixin(_Plot2DSweepBase):
         if self.__dict__.get("marquee") is not None:
             self.clear_marquee()
         
-        # Rotate lines in case of duplciates
-        options = self.axis_options
-        if options["x"] == options["y"]:
-            self.rotate = True
-        else: # Otherwise delete them
-            self.rotate = False
-            
         super().change_axis(key)
 
     
     @QtCore.pyqtSlot()  
     def rotate_sweeps(self) -> None:
         """Align markers with published axes before restoring heatmap geometry."""
-        if self.__dict__.get("rotate") is None:  # No pending axis change.
+        if not self.sweep_lines:
             return
-        
-        # remote lines as parameters have changed
-        if not self.rotate:
-            for key in list(self.sweep_lines.keys()):
+        axes = displayed_axis_names(self)
+        for key, line in list(self.sweep_lines.items()):
+            if line.sweep_fixed_param not in axes.values():
                 self.remove_sweep(key)
-            self.__dict__["rotate"] = None
-            return
-            
-        # A queued refresh may publish axes that a later UI request superseded.
-        # Align markers with that publication, and keep the final rotation pending.
-        selected_axes = self.axis_options
-        axis_param = self.__dict__.get("axis_param", {})
-        published_axes = {
-            axis: getattr(axis_param.get(axis), "name", None)
-            for axis in ("x", "y")
-        }
-        axes = published_axes if all(published_axes.values()) else selected_axes
-
-        # Rotate lines as parameters switched
-        for key, line in self.sweep_lines.items():
-            line = self.sweep_lines[key]
-            # Rotate
-            pos = line.value()
-            # Several swaps can share one refresh. Resolve the cut's fixed
-            # parameter on the final axes rather than counting rotations.
-            fixed_param = getattr(line, "sweep_fixed_param", None)
-            if fixed_param in axes.values():
-                line.angle = 90 if fixed_param == axes["x"] else 0
-            else:
-                line.angle = 90 if line.angle == 0 else 0
-            
-            line.resetTransform()
-            line.setRotation(line.angle)
-            line.setPos(pos) # force line placement into correct spot
+                continue
+            angle = 90 if line.sweep_fixed_param == axes["x"] else 0
+            if angle == line.angle:
+                continue
+            position = line.value()
+            line.setAngle(angle)
+            line.setPos(position)
             self.set_sweep_line_cursor(line)
-            
-        self.__dict__["rotate"] = None if axes == selected_axes else True
     
     
     def sweep_axis_count(self, axis: _SweepAxis) -> int:

@@ -1,7 +1,7 @@
 """A coordinate-preserving 3D slice viewer built on the normal heatmap UI."""
 
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
@@ -12,16 +12,27 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.datahandling.plot_progress import PlotProgress
+from qplot.diagnostics import log_exception
 from qplot.tools.plot_csv import HeatmapCsv
+from qplot.tools.volume_cuts import CutSelection
 from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 
 from ._commands import command_spec, create_action
 from ._complex_plots import set_cursor_value
 from ._plot_transform_labels import statistics_row
+from ._range_controls import RangeState
 from ._signal_blocking import blocked_signals
 from ._volume_publication import DisplayedPlane, VolumePublication, VolumeSnapshot
 from ._widgets.operations import OperationsState
 from .plot2d import plot2d
+
+
+@dataclass(frozen=True, slots=True)
+class _PlaneAxis:
+    """One physical parameter's view within a particular slice plane."""
+
+    bounds: RangeState
+    selection: tuple[float, float] | None
 
 
 class plot3d(plot2d):
@@ -41,7 +52,8 @@ class plot3d(plot2d):
         self._requested_depth: tuple[int, float | None] | None = None
         self._navigation_only = False
         self._selected_coordinates = {}
-        self._plane_states = {}
+        self._plane_operations: dict[tuple[str, str], OperationsState] = {}
+        self._plane_views: dict[str, dict[str, _PlaneAxis]] = {}
         self._range_task = None
         self._prefetch_task = None
         self._range_key = None
@@ -339,13 +351,13 @@ class plot3d(plot2d):
                 return text
         return repr(value)
 
-    def _create_plot_loader(self, *args, **kwargs):
+    def _create_plot_loader(self, *args, operation_state, **kwargs):
         reuse = self.volume if (self._navigation_only or self._frozen or
                                 self.volume is not None and self.volume.completed) else None
         worker = VolumeLoader(*args, volume=reuse, depth_value=self._depth_value,
                               depth_index=self._depth_index,
                               follow_latest=self.follow_latest.isChecked(), **kwargs)
-        worker.operation_state = self.oper_widget.capture_state()
+        worker.operation_state = operation_state
         return worker
 
     def _navigate(self):
@@ -360,7 +372,7 @@ class plot3d(plot2d):
                       and worker.volume is not self.volume and not worker.is_cancelled())
         self._navigation_only = not refreshing
         try:
-            self.load_data()
+            self._load_navigation()
         finally:
             self._navigation_only = False
 
@@ -433,36 +445,26 @@ class plot3d(plot2d):
         pair = (current["x"], current["y"])
         if pair == old_pair:
             return
-        with self._transposing_axis_scales() if pair == old_pair[::-1] else nullcontext():
-            self._change_slice_plane(old_pair, pair)
+        if pair != old_pair[::-1] and self._axis_change_blocked_by_apply():
+            with blocked_signals(self.axis_dropdown[key]):
+                self.axis_dropdown[key].setCurrentText(previous[key])
+            return
+        self._change_slice_plane(old_pair, pair)
 
     def _change_slice_plane(self, old_pair, pair):
-        # Either orientation must restore the last edits to this physical plane.
-        view = self.vb.viewRange()
-        rect = self.marquee
-        self._plane_states[old_pair] = (self.oper_widget.capture_state(), rect, view)
-        transposed_rect = None if rect is None else QtCore.QRectF(rect.y(), rect.x(), rect.height(), rect.width())
-        self._plane_states[old_pair[::-1]] = (
-            self.oper_widget.capture_state(transpose=True), transposed_rect, view[::-1],
-        )
-        state, rect, ranges = self._plane_states.get(pair, (OperationsState((), 0), None, None))
-        if pair != old_pair[::-1]:
-            self.plane_changed.emit()
+        # The operation editor follows the selectors immediately. The view and
+        # marquee still belong to the displayed plane until a worker publishes.
+        self._plane_operations[old_pair] = self.oper_widget.capture_state()
+        state = self._plane_operations.pop(pair, None)
+        if state is None:
+            reverse = self._plane_operations.pop(pair[::-1], OperationsState((), 0))
+            state = reverse.transposed("plot2d")
+        if pair == old_pair[::-1]:
+            self._refresh_controller().retain_apply(transpose_plane=True)
         self.oper_widget.restore_state(state)
         self._update_operation_labels()
         self._axis_selection = self.axis_options
         self._sync_depth_controls()
-        self.clear_marquee()
-        if rect is not None:
-            # The previous plane's grid is still displayed until navigation completes.
-            self._draw_marquee_rect(rect)
-        if pair == old_pair[::-1]:
-            self._transpose_heatmap_axis_assignments()
-            self._transpose_trace_axis_assignments()
-        elif ranges is not None:
-            self.vb.setRange(xRange=ranges[0], yRange=ranges[1], padding=0)
-        else:
-            self.vb.enableAutoRange()
         depth = self._selected_coordinates.get(self._depth_name())
         if depth is None and self.volume is not None:
             depths = self.volume.axes[self._depth_name()]
@@ -488,9 +490,42 @@ class plot3d(plot2d):
         if publication is None or publication.completing:
             super()._set_param_axis_labels()
 
+    def _remember_plane_view(self, plane: DisplayedPlane) -> None:
+        # Capture here, after any further navigation on the retained slice and
+        # before the renderer can fit new geometry or snap the marquee to it.
+        x, y = self._primary_heatmap_semantic_axes()
+        rect = self.marquee
+        names = plane.axes
+        self._plane_views[plane.depth_parameter.name] = {
+            names["x"]: _PlaneAxis(self._axis_range_state(x), (rect.x(), rect.width()) if rect else None),
+            names["y"]: _PlaneAxis(self._axis_range_state(y), (rect.y(), rect.height()) if rect else None),
+        }
+
+    def _plane_view_updates(self, plane: DisplayedPlane, *, exchange: bool) -> Iterator[Callable[[], None]]:
+        saved = self._plane_views.get(plane.depth_parameter.name, {})
+        names = plane.axes
+        # A direct exchange already moves the side settings, including pending
+        # edits and links. On rollback or after a clear we need the saved view.
+        if not exchange:
+            for axis, role in zip(self._primary_heatmap_semantic_axes(), ("x", "y"), strict=True):
+                prior = saved.get(names[role])
+                bounds = prior.bounds if prior else RangeState()
+                yield partial(self._restore_axis_range, axis, bounds)
+        if saved:
+            x = saved[names["x"]].selection
+            y = saved[names["y"]].selection
+            if x is not None and y is not None:
+                rect = QtCore.QRectF(x[0], y[0], x[1], y[1])
+                if self._marquee_intersects_heatmap(rect):
+                    yield partial(self.set_marquee_rect, rect)
+                    return
+        yield self.clear_marquee
+
     def _prepare_plot_publication(self, worker, result):
         if result.slice_volume is not None:
             previous = self._planes.accepted
+            if previous is not None:
+                self._remember_plane_view(previous)
             old_unit = previous.result.display_param.unit if previous is not None else None
             changed_operations = previous is None or previous.operation_state.entries != worker.operation_state.entries
             changed_volume = previous is None or previous.volume is not result.slice_volume
@@ -519,7 +554,15 @@ class plot3d(plot2d):
             publication.generation, result, self._heatmap_geometry(), tuple(worker.operations),
             worker.operation_state, worker.complex_mode, self.param_dict[depth], self._guid,
         )
+        previous = self._planes.accepted
         self._planes.stage(publication, plane)
+        # A failed renderer clears the accepted plane but leaves the view
+        # history intact. Retry must also recover the destination's bounds.
+        if self._plane_views and (previous is None or previous.axes != plane.axes):
+            exchange = previous is not None and self._axes_exchanged(publication)
+            for update in self._plane_view_updates(plane, exchange=exchange):
+                if not self._publication_step(worker, update):
+                    return
         # Finish the slice's dependent views while rollback state is retained.
         for update in (self._set_param_axis_labels, self._update_coordinate_context,
                        self._update_navigator, self._update_plot_annotation, self.apply_cursor_label_widths,
@@ -539,7 +582,7 @@ class plot3d(plot2d):
         publication = self._refresh_publication_for(worker)
         super()._commit_refresh_publication(worker, preview_ready=preview_ready, clear_display=clear_display)
         plane = self._planes.accepted
-        if (not self._committed_display(publication) or plane is None
+        if (publication is None or not self._committed_display(publication) or plane is None
                 or plane.generation != self._qplot_publication_generation):
             return
         # Never launch work for a plane that a dependent view rejected. A
@@ -550,6 +593,12 @@ class plot3d(plot2d):
         self._requested_depth = None
         if not self._publication_step(worker, self._sync_depth_controls):
             return
+        # The publication snapshot survives a cleared image and distinguishes
+        # a new physical plane from a transpose or a depth change.
+        previous = publication.plot.axis_param
+        if isinstance(previous, dict) and any(p.name == plane.depth_parameter.name for p in previous.values()):
+            if not self._publication_step(worker, self.plane_changed.emit):
+                return
         self._selected_coordinates[plane.depth_parameter.name] = plane.frame.depth
         updates: tuple[Callable[[], None], ...] = (
             self._commit_colour_mode, self._start_volume_range, self._prefetch_neighbours,
@@ -567,7 +616,14 @@ class plot3d(plot2d):
 
     def _restore_heatmap_controls(self) -> None:
         super()._restore_heatmap_controls()
-        if self._planes.accepted is not None:
+        plane = self._planes.accepted
+        if plane is not None:
+            for update in self._plane_view_updates(plane, exchange=False):
+                if self._planes.rendering is not plane:
+                    return
+                update()
+            if self._planes.rendering is not plane:
+                return
             with blocked_signals(self.depth_entry):
                 self._update_navigator()
             self._update_depth_readout()
@@ -649,6 +705,26 @@ class plot3d(plot2d):
         self._range_complete = False
         self._shared_levels = None
 
+    def _submit_volume_task(self, task, *, done=None, failed=None) -> bool:
+        """Optional work must never block publication to linked cuts."""
+        registry = getattr(self.threadPool, "plot_workers", None)
+        try:
+            if registry is not None:
+                registry.retain(task)
+            if done is not None:
+                task.emitter.finished.connect(done)
+            if failed is not None:
+                task.emitter.error.connect(failed)
+            task.check()
+            self.threadPool.start(task, -1)
+            return True
+        except Exception as error:
+            if registry is not None:
+                registry.release(task)
+            task.abandon_submission()
+            log_exception("Optional volume processing could not start", error, __name__)
+            return False
+
     def _prefetch_neighbours(self):
         if self._prefetch_task is not None:
             self._prefetch_task.cancel()
@@ -665,11 +741,8 @@ class plot3d(plot2d):
                     volume.plane(x, y, index, check=task.check)
         task = VolumeTask(prefetch)
         self._prefetch_task = task
-        registry = getattr(self.threadPool, "_qplot_workers", None)
-        if registry is not None:
-            registry.add(task)
-            task.emitter.finished.connect(lambda _: registry.discard(task))
-        self.threadPool.start(task, -1)
+        if not self._submit_volume_task(task) and self._prefetch_task is task:
+            self._prefetch_task = None
 
     def _stop_color_scan(self):
         if self._range_task is not None:
@@ -875,12 +948,7 @@ class plot3d(plot2d):
         self._range_task = task
         self._range_timer.start()
         self.stop_range.setVisible(True)
-        registry = getattr(self.threadPool, "_qplot_workers", None)
-        if registry is not None:
-            registry.add(task)
         def done(levels):
-            if registry is not None:
-                registry.discard(task)
             if task is not self._range_task or task.is_cancelled() or self._closed:
                 return
             self._range_timer.stop()
@@ -901,9 +969,12 @@ class plot3d(plot2d):
             if task is self._range_task and not self._closed:
                 self._set_range_status("Provisional range (scan failed)")
                 self.range_status.setToolTip(str(error))
-        task.emitter.finished.connect(done)
-        task.emitter.error.connect(failed)
-        self.threadPool.start(task, -1)
+        if not self._submit_volume_task(task, done=done, failed=failed) and self._range_task is task:
+            self._range_task = self._range_key = None
+            self._range_timer.stop()
+            self.stop_range.setVisible(False)
+            if not self._closed and self._range_task is None:
+                self._set_range_status("Provisional range (scan failed to start)")
 
     def _slice_description(self):
         plane = self._planes.rendering
@@ -957,12 +1028,16 @@ class plot3d(plot2d):
         items.extend(cut.marker for cut in self.__dict__.get("_cuts", ()) if cut.marker is not None)
         return items
 
+    def displays_cut_plane(self, selection: CutSelection) -> bool:
+        """A depth probe crosses every depth of this pair of axes."""
+        plane = self._planes.accepted
+        return (plane is not None and plane.axes == {"x": selection.x, "y": selection.y}
+                and (selection.kind == "d" or plane.frame.depth == selection.depth_value))
+
     def openSweep(self, side):
         plane = self._planes.accepted
         if plane is None or self._refresh_controller().busy:
             return
-        from qplot.tools.volume_cuts import CutSelection
-
         from ._volume_cut import VolumeCut
         axes = plane.axes
         x, y = axes["x"], axes["y"]

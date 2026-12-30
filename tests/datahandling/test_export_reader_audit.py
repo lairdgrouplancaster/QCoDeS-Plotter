@@ -84,7 +84,7 @@ def test_export_child_uses_read_only_handles(live_writer, tmp_path, monkeypatch,
             database_export.export_database_copy(
                 stage, instance=database_instance(path), live=True,
                 cancelled=lambda: interrupted, progress=progress, timeout=45,
-                run_ids=[999] if outcome == "missing-run" else None,
+                selected_runs=((999, "missing"),) if outcome == "missing-run" else None,
             )
         assert receive.poll(5), "No native audit from the backup child"
         pid, phase, counters = receive.recv()

@@ -115,3 +115,19 @@ def test_recorded_selection_keeps_exact_zero_summaries(
         expected_spread = "0.000" if constant else "4.94e-324"
         assert f"Standard deviation: {expected_spread}" in text
         _open_and_copy(plot, text, qapplication)
+
+
+def test_phase_selection_reports_direction_and_undefined_opposites(tmp_path, monkeypatch, qapplication):
+    from tests.support.windows.sql_heatmap import idle
+
+    x = np.arange(4.)
+    samples = np.exp(1j * np.deg2rad([179., -179., 15., -165.])) * [1., 5., 2., 9.]
+    rows = [dict(x=x, slow=np.full_like(x, row), signal=samples) for row in (0, 1)]
+    with array_plot(tmp_path, monkeypatch, rows, heatmap=True) as (window, plot):
+        window.config.update("user_preference.complex_nd", "phase")
+        plot.refreshWindow(force=True)
+        idle(plot)
+        _select(plot, True, 0, 2)
+        assert "Circular average: 180" in plot._marquee_stats_text()
+        _select(plot, True, 2, 2)
+        assert "Circular average: undefined" in plot._marquee_stats_text()

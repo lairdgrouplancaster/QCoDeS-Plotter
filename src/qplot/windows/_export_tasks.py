@@ -10,13 +10,17 @@ from typing import Any
 from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.csv_export import CsvExportReceipt
 from qplot.datahandling.file_identity import DatabaseInstance
+from qplot.datahandling.trusted_presentation import bounded_presentation_error
 from qplot.diagnostics import log_exception
 
+from ._dataset_handle import INCOMPLETE_VIEW_WARNING
 from ._error_dialog import ErrorDialog
 from ._export_paths import (
     ExportDestinationTransaction,
     StagedExport,
+    UnsafeExportDestinationError,
     register_database_source_owner,
 )
 from ._export_sources import database_observations
@@ -24,8 +28,23 @@ from ._file_manager import reveal_file_in_file_manager
 from ._window_controls import _window_is_retired
 
 
+def csv_warning(result: object) -> str:
+    if isinstance(result, CsvExportReceipt) and result.may_be_incomplete:
+        return INCOMPLETE_VIEW_WARNING + " "
+    return ""
+
+
 class ExportCancelled(InterruptedError):
     """An export was cancelled before its destination was published."""
+
+
+def _history_error(error: BaseException) -> BaseException:
+    """Keep only the diagnostic, never exception payloads or chained frames."""
+    message = bounded_presentation_error(error)
+    for category in (UnsafeExportDestinationError, ExportCancelled, OSError, ValueError, RuntimeError):
+        if isinstance(error, category):
+            return category(message)
+    return RuntimeError(f"{type(error).__name__}: {message}")
 
 
 class ExportBatchRow(qtw.QTreeWidgetItem):
@@ -76,11 +95,11 @@ class ExportTask:
         self.before_publish = before_publish
         self.on_success = on_success
         self.on_failure = on_failure
-        self.stage = StagedExport(destination, defer=True)
         self.result: Any = None
         self.error: BaseException | None = None
         self.done = False
         self._cancelled = threading.Event()
+        self.stage = StagedExport(destination, defer=True, check_cancelled=self.check_cancelled)
         self._written = threading.Event()
         self._lock = threading.RLock()
         self._progress: tuple[str, int, int | None] = ("Queued", 0, None)
@@ -119,23 +138,18 @@ class ExportTaskManager(QtCore.QObject):
     """One bounded worker pool and nonmodal progress window per main window."""
 
     def __init__(self, main):
-        super().__init__(main)
+        super().__init__()
         self.main = main
         self.tasks: set[ExportTask] = set()
         self.history: list[ExportTask] = []
         self._single_export: ExportTask | None = None
         self._totals = {"saved": 0, "cancelled": 0, "failed": 0}
         self._polling = False
-        self.pool = main._shutdown.resources.create_pool(
-            "exportThreadPool", parent=main, max_threads=1,
-        )
-        main._shutdown.resources.watch_worker(
-            "_export_task_manager", cancel=self.cancel_all,
-        )
+        resources = main._shutdown.resources
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.poll)
-        self.dialog = qtw.QDialog(main)
+        self.dialog = qtw.QDialog()
         self.dialog.setWindowTitle("Exports")
         self.dialog.setModal(False)
         self.dialog.resize(380, 100)
@@ -192,6 +206,11 @@ class ExportTaskManager(QtCore.QObject):
         buttons.addWidget(self.dismiss_button)
         layout.addLayout(buttons)
         self._update_selection_actions()
+        # Give the window ownership only after all controls and connections exist.
+        self.dialog.setParent(main, self.dialog.windowFlags())
+        self.setParent(main)
+        self.pool = resources.create_pool("exportThreadPool", parent=main, max_threads=1)
+        resources.watch_worker("_export_task_manager", cancel=self.cancel_all)
         register_database_source_owner(self)
 
     def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
@@ -200,7 +219,7 @@ class ExportTaskManager(QtCore.QObject):
 
     def start(self, owner, *, title, destination, writer, before_publish=None,
               on_success=None, on_failure=None, source_keys=(), batch=None) -> ExportTask:
-        if _window_is_retired(owner) or getattr(self.main, "_shutdown_started", False):
+        if _window_is_retired(owner) or getattr(self.main, "shutdown_started", False):
             raise ExportCancelled("The window is closing.")
         if not isinstance(destination, ExportDestinationTransaction):
             from ._export_paths import prepare_export_destination
@@ -209,54 +228,102 @@ class ExportTaskManager(QtCore.QObject):
             raise ValueError("An export to this destination is already in progress.")
         task = ExportTask(self, owner, title, destination, writer,
                           before_publish, on_success, on_failure, source_keys)
-        self._single_export = task if not self.tasks and batch is None else None
-        self.history_button.hide()
+        # Protect the source and reserve the destination before callbacks can
+        # re-enter. Dispatch and polling only see rows committed to history.
         self.tasks.add(task)
+        counted = False
+        try:
+            owner.destroyed.connect(task.cancel)
+            closed = getattr(owner, "closed", None)
+            if closed is not None and hasattr(closed, "connect"):
+                closed.connect(task.cancel)
+            self._check_registration(task)
+            self.history_button.hide()
+            if self.tree.isHidden():
+                self.dialog.resize(660, 280)
+                self.tree.show()
+            first_output = batch is None or batch.queued == 0
+            if batch is None:
+                self.tree.addTopLevelItem(task.row)
+            else:
+                if batch.treeWidget() is None:
+                    self.tree.addTopLevelItem(batch)
+                    self.tree.setRootIsDecorated(True)
+                batch.addChild(task.row)
+                batch.setExpanded(True)
+            self.tree.setItemWidget(task.row, 2, task.bar)
+            if first_output or self.tree.currentItem() is None:
+                self.tree.setCurrentItem(task.row)
+            self._update_selection_actions()
+            if batch is not None:
+                batch.queued += 1
+                counted = True
+                batch.update_progress()
+            self.cancel_button.setEnabled(True)
+            self.dismiss_button.setText("Hide")
+            self.dismiss_button.setToolTip("Hide this window while exports continue in the background.")
+            self.summary.setText("Export in progress. Completed files are kept if you cancel.")
+            self.dialog.show()
+            self.timer.start()
+            self._trim_history()
+            self._check_registration(task)
+        except BaseException:
+            self.tasks.discard(task)
+            task.cancel()
+            self._disconnect_owner(task)
+            if counted:
+                batch.queued -= 1
+            self._remove_row(task)
+            if batch is not None:
+                if batch.treeWidget() is self.tree and not batch.childCount():
+                    self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(batch))
+                if counted:
+                    batch.update_progress()
+            if not self.tasks:
+                self.timer.stop()
+                if not self.history:
+                    self.dialog.hide()
+            self._update_summary()
+            raise
+        self._single_export = task if len(self.tasks) == 1 and batch is None else None
         self.history.append(task)
-        while len(self.history) > 200:
+        self._dispatch()
+        return task
+
+    def _check_registration(self, task: ExportTask) -> None:
+        task.check_cancelled()
+        if _window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
+            raise ExportCancelled("The window is closing.")
+
+    def _remove_row(self, task: ExportTask) -> None:
+        group = task.row.parent()
+        if group is not None:
+            group.removeChild(task.row)
+            if group.childCount() == 0:
+                self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(group))
+        elif task.row.treeWidget() is self.tree:
+            self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(task.row))
+        task.bar.deleteLater()
+
+    def _trim_history(self) -> None:
+        while len(self.history) >= 200:
             retired = next((item for item in self.history if item.done), None)
             if retired is None:
                 break
             self.history.remove(retired)
-            group = retired.row.parent()
-            if group is None:
-                self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(retired.row))
-            else:
-                group.removeChild(retired.row)
-                if group.childCount() == 0:
-                    self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(group))
-            retired.bar.deleteLater()
-        owner.__dict__.setdefault("_export_tasks", set()).add(task)
-        if self.tree.isHidden():
-            self.dialog.resize(660, 280)
-            self.tree.show()
-        first_output = batch is None or batch.queued == 0
-        if batch is None:
-            self.tree.addTopLevelItem(task.row)
-        else:
-            if batch.treeWidget() is None:
-                self.tree.addTopLevelItem(batch)
-                self.tree.setRootIsDecorated(True)
-            batch.addChild(task.row)
-            batch.queued += 1
-            batch.update_progress()
-            batch.setExpanded(True)
-        self.tree.setItemWidget(task.row, 2, task.bar)
-        if first_output or self.tree.currentItem() is None:
-            self.tree.setCurrentItem(task.row)
-        self._update_selection_actions()
-        owner.destroyed.connect(task.cancel)
-        closed = getattr(owner, "closed", None)
-        if closed is not None and hasattr(closed, "connect"):
-            closed.connect(task.cancel)
-        self.cancel_button.setEnabled(True)
-        self.dismiss_button.setText("Hide")
-        self.dismiss_button.setToolTip("Hide this window while exports continue in the background.")
-        self.summary.setText("Export in progress. Completed files are kept if you cancel.")
-        self.dialog.show()
-        self.timer.start()
-        self._dispatch()
-        return task
+            self._remove_row(retired)
+
+    @staticmethod
+    def _disconnect_owner(task: ExportTask) -> None:
+        if sip.isdeleted(task.owner):
+            return
+        for name in ("destroyed", "closed"):
+            signal = getattr(task.owner, name, None)
+            if signal is not None and hasattr(signal, "disconnect"):
+                try:
+                    signal.disconnect(task.cancel)
+                except (RuntimeError, TypeError):
+                    pass
 
     def _dispatch(self) -> None:
         """Keep one active stage, irrespective of the size of the batch."""
@@ -360,10 +427,8 @@ class ExportTaskManager(QtCore.QObject):
                 task.cancel()
         self._update_selection_actions()
 
-    def cancel_owner(self, owner) -> None:
-        for task in tuple(self.tasks):
-            if task.owner is owner:
-                task.cancel()
+    def tasks_for(self, owner) -> tuple[ExportTask, ...]:
+        return tuple(task for task in self.tasks if task.owner is owner)
 
     def poll(self) -> None:
         # Completion callbacks can close a window; shutdown inspection polls
@@ -377,8 +442,10 @@ class ExportTaskManager(QtCore.QObject):
             self._polling = False
 
     def _poll(self) -> None:
-        for task in tuple(self.tasks):
-            if _window_is_retired(task.owner) or getattr(self.main, "_shutdown_started", False):
+        for task in tuple(self.history):
+            if task not in self.tasks:
+                continue
+            if _window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
                 task.cancel()
             if task.cancelled and not task._started:
                 task._written.set()
@@ -402,6 +469,9 @@ class ExportTaskManager(QtCore.QObject):
         self._dispatch()
         if not self.tasks:
             self.timer.stop()
+        self._update_summary()
+
+    def _update_summary(self) -> None:
         counts = self._totals
         details = (
             f"{counts['saved']} exported · {counts['cancelled']} cancelled · "
@@ -411,7 +481,7 @@ class ExportTaskManager(QtCore.QObject):
             summary = f"Export in progress. This session: {details} · {len(self.tasks)} pending."
         elif self._single_export is not None and self._single_export.stage.published:
             task = self._single_export
-            summary = f"Export complete\n{task.destination.filename}"
+            summary = f"{csv_warning(task.result)}Export complete\n{task.destination.filename}"
             if not self.tree.isHidden():
                 self.tree.clearSelection()
                 self.tree.setCurrentItem(task.row)
@@ -441,7 +511,7 @@ class ExportTaskManager(QtCore.QObject):
                 task.check_cancelled()
                 if task.error is not None:
                     raise task.error
-                if _window_is_retired(task.owner) or getattr(self.main, "_shutdown_started", False):
+                if _window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
                     raise ExportCancelled("The window closed before export completed.")
                 def validate():
                     task.check_cancelled()
@@ -463,15 +533,7 @@ class ExportTaskManager(QtCore.QObject):
                 log_exception("Export cleanup failed", error, __name__)
             task.done = True
             self.tasks.discard(task)
-            task.owner.__dict__.get("_export_tasks", set()).discard(task)
-            if not sip.isdeleted(task.owner):
-                try:
-                    task.owner.destroyed.disconnect(task.cancel)
-                    closed = getattr(task.owner, "closed", None)
-                    if closed is not None and hasattr(closed, "disconnect"):
-                        closed.disconnect(task.cancel)
-                except (RuntimeError, TypeError):
-                    pass
+            self._disconnect_owner(task)
             task.writer = None
             task.before_publish = None
         outcome = "saved" if task.stage.published else "cancelled" if task.cancelled else "failed"
@@ -483,29 +545,37 @@ class ExportTaskManager(QtCore.QObject):
         task.bar.setRange(0, 100)
         task.bar.setValue(100 if task.stage.published else 0)
         status = "Export complete" if task.stage.published else "Cancelled" if task.cancelled else "Failed"
+        if task.stage.published and (warning := csv_warning(task.result)):
+            status = "Exported · may be incomplete"
+            task.row.setToolTip(1, warning.strip())
         task.row.setText(1, status)
         task.bar.setFormat("Complete" if task.stage.published else status)
         if task.stage.published:
             style = self.dialog.style()
             if style is not None:
                 task.row.setIcon(1, style.standardIcon(qtw.QStyle.StandardPixmap.SP_DialogApplyButton))
-        if task.error is not None:
+        failure = task.error
+        if failure is not None:
+            task.error = _history_error(failure)
             task.row.setToolTip(1, str(task.error))
         if task.stage.published and task.on_success is not None:
             try:
                 task.on_success(task.result)
             except Exception as error:
                 log_exception("Export completion notification failed", error, __name__)
-        elif task.error is not None and not task.cancelled and not _window_is_retired(task.owner):
+        elif failure is not None and not task.cancelled and not _window_is_retired(task.owner):
             handled = False
             if task.on_failure is not None:
                 try:
-                    handled = bool(task.on_failure(task.error))
+                    handled = bool(task.on_failure(failure))
                 except Exception as error:
                     log_exception("Export failure notification failed", error, __name__)
             show_status = getattr(task.owner, "show_status", None)
             if not handled and callable(show_status):
-                show_status(f"Export failed: {task.error}", 8000)
+                try:
+                    show_status(f"Export failed: {task.error}", 8000)
+                except Exception as error:
+                    log_exception("Export status notification failed", error, __name__)
         task.on_success = None
         task.on_failure = None
         # Completed progress rows must not retain a closed plot's datasets,
@@ -517,7 +587,7 @@ class ExportTaskManager(QtCore.QObject):
         task._worker = None
 
 
-def export_task_manager(owner) -> ExportTaskManager:
+def _export_context(owner) -> tuple[Any, ExportTaskManager | None]:
     """Resolve a plot's exact pool owner, rather than an arbitrary main window."""
     main: Any = owner if hasattr(owner, "_shutdown") else None
     if main is None:
@@ -526,9 +596,19 @@ def export_task_manager(owner) -> ExportTaskManager:
                     and getattr(candidate, "threadPool", None) is getattr(owner, "threadPool", None)):
                 main = candidate
                 break
+    return main, getattr(main, "_export_task_manager", None)
+
+
+def owner_export_tasks(owner) -> tuple[ExportTask, ...]:
+    """Observe one owner's pending work without creating an export manager."""
+    _, manager = _export_context(owner)
+    return () if manager is None else manager.tasks_for(owner)
+
+
+def export_task_manager(owner) -> ExportTaskManager:
+    main, manager = _export_context(owner)
     if main is None:
         raise RuntimeError("The export has no active main window.")
-    manager = getattr(main, "_export_task_manager", None)
     if manager is None:
         manager = ExportTaskManager(main)
         main._export_task_manager = manager
@@ -546,5 +626,5 @@ def start_export_task(owner, *, title, destination, writer,
 
 
 def cancel_owner_exports(owner) -> None:
-    for task in tuple(getattr(owner, "_export_tasks", ())):
+    for task in owner_export_tasks(owner):
         task.cancel()

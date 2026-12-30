@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any
 
@@ -8,6 +9,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.complex_data import quantity_of
 from qplot.datahandling.numeric_samples import numeric_isfinite
 from qplot.tools.heatmap_geometry import (
     DEFAULT_SINGLETON_SPANS,
@@ -21,18 +23,21 @@ from qplot.tools.heatmap_resolution import (
     FULL_HEATMAP_POINTS_KEY,
     GridSize,
     HeatmapResolutionReport,
+    explicit_resolution,
     resolution_report,
     source_grid_size,
+    supports_viewport,
 )
 from qplot.tools.plot_result import PlotLoadResult
 
 from ._commands import command_spec, create_action
 from ._display_precision import (
-    DISPLAY_PRECISION_MESSAGE,
     HEATMAP_DISPLAY_RANGE_MESSAGE,
-    float_display_loses_distinctions,
+    HEATMAP_PRECISION_MESSAGE,
+    colour_loses_distinctions,
     heatmap_display_range_is_finite,
 )
+from ._heatmap_image import HeatmapImage, HeatmapMesh
 from ._heatmap_resolution_state import HeatmapResolutionState
 from ._heatmap_resolution_ui import HeatmapResolutionUi
 from ._heatmap_viewport import (
@@ -45,9 +50,11 @@ from ._heatmap_viewport_ui import HeatmapViewportUi
 from ._mixed_plots import MixedPlotMixin
 from ._plot1d_snap import Plot1DSnapMixin
 from ._plot2d_sweeps import Plot2DSweepMixin
+from ._plot_axes import displayed_axis_names
 from ._plot_axis_scaling import _install_flush_axis_draw_specs
 from ._plot_data_viewbox import LinkedViewBox
 from ._plot_marquee import _snapped_span
+from ._plot_publication import RefreshPublication
 from ._plot_refresh_controller import PlotRefreshRequest
 from ._plotWin import plotWidget
 from ._signal_blocking import blocked_signals
@@ -92,7 +99,6 @@ class plot2d(
         super().__init__(*args, **kargs)
         self.sweep_lines: dict[int, Any] = {}
         self.active_sweep_line_id = None
-        self.__dict__["rotate"] = None # FOR SUBPLOT CURSOR
         self.__dict__["_colorbar_manual_levels"] = None
 
         
@@ -102,9 +108,26 @@ class plot2d(
         super().mouseMoved(pos)
 
 
+    def _displayed_axes(self) -> dict[str, str]:
+        return displayed_axis_names(self, self._axis_selection)
+
+    def _prepare_heatmap_swap(self) -> bool:
+        previous = self._axis_selection
+        return not self._axis_change_blocked_by_apply(swap_grid={"x": previous["y"], "y": previous["x"]})
+
+    def set_plot_axes_swapped(self, swapped: bool) -> bool:
+        if (self.can_swap_plot_axes() and self.plot_axes_swapped() != swapped
+                and not self._prepare_heatmap_swap()):
+            return False
+        return super().set_plot_axes_swapped(swapped)
+
     @QtCore.pyqtSlot()
     def change_axis(self, key: str) -> None:
         """Keep heatmap cut rotation coupled to the axis change."""
+        if self.axis_options["x"] == self.axis_options["y"] and not self._prepare_heatmap_swap():
+            with blocked_signals(self.axis_dropdown[key]):
+                self.axis_dropdown[key].setCurrentText(self._axis_selection[key])
+            return
         super().change_axis(key)
 
 
@@ -128,10 +151,10 @@ class plot2d(
         for side in ("left", "right", "top", "bottom"):
             _install_flush_axis_draw_specs(self.plot.getAxis(side))
 
-        self.image = pg.ImageItem(axisOrder='row-major')
+        self.image = HeatmapImage()
         self.image.hide()
         self.image.setZValue(0) # Like *Send to back*
-        self.heatmap_mesh = pg.PColorMeshItem()
+        self.heatmap_mesh = HeatmapMesh()
         self.heatmap_mesh.setZValue(0)
         self.heatmap_mesh.hide()
 
@@ -401,6 +424,12 @@ class plot2d(
         
 ###############################################################################
     
+    def _axes_exchanged(self, publication: RefreshPublication | None) -> bool:
+        previous = publication.plot.axis_param if publication is not None else None
+        return (isinstance(previous, dict)
+                and self.axis_param["x"].name == previous["y"].name
+                and self.axis_param["y"].name == previous["x"].name)
+
     def refreshPlot(self, finished: bool = True, worker: Any = None) -> None:
         """
         Updates plot based on data produced by the thread worker. Data is 
@@ -419,14 +448,57 @@ class plot2d(
         if not super().refreshPlot(finished, worker=worker):
             return
 
-        full_sql_refresh = bool(
-            plot_worker.result.loaded_from_sql_heatmap
+        overview_refresh = bool(
+            supports_viewport(plot_worker.result)
             and plot_worker.result.heatmap_axis_ranges is None
         )
         publication = self._refresh_publication_for(plot_worker)
+        exchanged = self._axes_exchanged(publication)
+        prior_orientation = self._axis_scale_transposed if exchanged else None
+        sides_changed = False
+        preview_ready = False
+
+        def transpose_sides():
+            nonlocal sides_changed
+            # Change both sets of assignments before moving any graphics item.
+            # Either move can synchronously cancel or supersede this worker.
+            self._transpose_heatmap_sides()
+            self._transpose_trace_sides()
+            sides_changed = not sides_changed
+
+        def linked_updates():
+            return (self._apply_heatmap_axis_assignments, self._apply_trace_axis_assignments,
+                    self.refresh_secondary_heatmaps, self.refresh_secondary_lines)
+
+        def finish_heatmap():
+            # A secondary trace can synchronously request an automatic fit.
+            # Wait for matching geometry, but retain rollback and export fences.
+            if exchanged and self._refresh_publication_source_is_current(plot_worker):
+                with self._transposing_axis_scales(exchanged=lambda: sides_changed):
+                    if not self._refresh_publication_source_is_current(plot_worker):
+                        return False
+                    transpose_sides()
+                    for update in linked_updates():
+                        if not self._publication_step(plot_worker, update):
+                            return False
+                if self._publication_step(plot_worker, self.refresh_auto_ranges):
+                    self._publication_step(plot_worker, self._sync_secondary_heatmap_view_ranges)
+            return preview_ready
+
+        def restore_sides():
+            if not sides_changed:
+                return
+            # During a nested cancellation the outer context still owns the
+            # original ranges. Only undo an exchange which already finished.
+            moved = self._axis_scale_transposed != prior_orientation
+            with self._transposing_axis_scales(exchanged=lambda: True) if moved else nullcontext():
+                transpose_sides()
+                for update in linked_updates():
+                    update()
 
         def clear_display():
             self._invalidate_heatmap_geometry()
+            restore_sides()
             bar = self.__dict__.get("bar")
             hide = getattr(bar, "hide", None)
             if callable(hide):
@@ -441,6 +513,7 @@ class plot2d(
                 clear_display()
                 return
             self._install_heatmap_geometry(prior_geometry)
+            restore_sides()
             self._heatmap_color_range_rejected = prior_rejected
             self._heatmap_publication_color_levels = prior_levels
             try:
@@ -455,7 +528,7 @@ class plot2d(
 
         try:
             with self._render_publication(plot_worker, clear_display, self._emit_heatmap_trace_updated,
-                                          restore_renderer=restore_heatmap):
+                                          restore_renderer=restore_heatmap, finish_renderer=finish_heatmap):
                 self._stage_heatmap_resolution(plot_worker.result)
                 if not self._refresh_publication_source_is_current(
                         plot_worker,
@@ -464,7 +537,8 @@ class plot2d(
                     return
                 # Marker orientation must follow the newly published parameter
                 # axes before geometry restoration clamps their coordinates.
-                self.rotate_sweeps()
+                if exchanged:
+                    self.rotate_sweeps()
                 if not self._refresh_publication_source_is_current(
                         plot_worker, clear_display=clear_display):
                     return
@@ -474,10 +548,11 @@ class plot2d(
                         clear_display=clear_display,
                         ):
                     return
-                for refresh in (self.refresh_secondary_heatmaps, self.refresh_secondary_lines):
-                    refresh()
-                    if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
-                        return
+                if not exchanged:
+                    for refresh in (self.refresh_secondary_heatmaps, self.refresh_secondary_lines):
+                        refresh()
+                        if not self._refresh_publication_source_is_current(plot_worker, clear_display=clear_display):
+                            return
                 if not self._has_plottable_heatmap_data():
                     self._invalidate_heatmap_geometry()
                     if not self._refresh_publication_source_is_current(
@@ -519,23 +594,25 @@ class plot2d(
 
                 viewbox = self._primary_heatmap_viewbox()
                 if not heatmap_display_range_is_finite(geometry, (viewbox.width(), viewbox.height())):
-                    self._viewport_controller().cancel_pending()
+                    # No Qt range can represent this grid. Keep explicit reads
+                    # available, but never refine it from an empty ViewBox.
+                    if publication is not None:
+                        self._viewport_controller().stage(publication, HeatmapViewportState())
                     self._reject_heatmap_color_range(
                         message=HEATMAP_DISPLAY_RANGE_MESSAGE,
                         title="Unsupported heatmap coordinate range",
                     )
                     return
 
-                if float_display_loses_distinctions(self.dataGrid):
-                    self._reject_heatmap_color_range(
-                        message=DISPLAY_PRECISION_MESSAGE,
-                        title="Unsupported heatmap display precision",
-                    )
-                    return
-
                 color_levels = self._colorbar_manual_levels
                 if color_levels is None:
                     color_levels = self._data_colorbar_levels()
+                if colour_loses_distinctions(self.dataGrid, color_levels, self._colour_values(self.dataGrid)):
+                    self._reject_heatmap_color_range(
+                        message=HEATMAP_PRECISION_MESSAGE,
+                        title="Unsupported heatmap display precision",
+                    )
+                    return
                 if color_levels is not None and not np.isfinite(float(color_levels[1]) - float(color_levels[0])):
                     self._reject_heatmap_color_range()
                     return
@@ -553,7 +630,8 @@ class plot2d(
 
                 # A trace dropped before this first image can already have put
                 # the shared axes into qPlot-managed Auto with empty image bounds.
-                self.refresh_auto_ranges()
+                if not exchanged:
+                    self.refresh_auto_ranges()
 
                 # Produce color bar on first run
                 if not hasattr(self, "bar"):
@@ -582,17 +660,57 @@ class plot2d(
                         clear_display=clear_display,
                         ):
                     return
-                self._commit_refresh_publication(plot_worker, preview_ready=True, clear_display=clear_display)
+                preview_ready = True
         finally:
             viewport = self.__dict__.get("_heatmap_viewport_controller")
             if viewport is not None:
                 viewport.finish(publication)
             self._sync_heatmap_resolution_warning()
-            if (self._committed_display(publication)
-                    and (viewport is None or not viewport.pending)
-                    and full_sql_refresh and not self._heatmap_color_range_rejected):
-                self._schedule_visible_heatmap_reload()
+            if self._committed_display(publication) and overview_refresh:
+                if self._heatmap_color_range_rejected:
+                    self._restore_refused_overview()
+                elif viewport is None or not viewport.pending:
+                    self._schedule_visible_heatmap_reload()
 
+    def _restore_refused_overview(self) -> None:
+        """Give automatic axes bounds even when there is no visible image."""
+        bounds = self._viewport_state.full_view
+        if bounds is None:
+            return
+        x = bounds.x if self._axis_automatic("x") else None
+        y = bounds.y if self._axis_automatic("y") else None
+        if x is not None or y is not None:
+            self._discard_layout_restore()
+            self._primary_heatmap_viewbox().setRange(
+                xRange=x, yRange=y, padding=0, disableAutoRange=False,
+            )
+
+
+    def heatmap_fit_bounds(self, *, cell_edges: bool, rendering: bool) -> dict[str, tuple[float, float]] | None:
+        """Only the primary renderer fits a candidate. Layers still show the accepted grid."""
+        state = self._viewport_controller().rendering if rendering else self._viewport_state
+        bounds = state.full_view if cell_edges else state.full
+        return bounds.as_dict() if state.enabled and bounds is not None else None
+
+    def _bind_viewport_request(
+        self, request: PlotRefreshRequest, full: dict[str, tuple[float, float]],
+    ) -> PlotRefreshRequest:
+        """Translate a viewport on the retained image into the next worker's axes."""
+        shown, target = self._displayed_axes(), self.axis_options
+
+        def remap(bounds: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+            by_name = {shown[axis]: values for axis, values in bounds.items()}
+            return {axis: by_name[name] for axis, name in target.items() if name in by_name}
+
+        visible = request.heatmap_axis_ranges
+        state = self._viewport_state
+        edges = AxisRanges(**remap(state.full_view.as_dict())) if state.full_view is not None else None
+        return replace(
+            request, heatmap_axis_ranges=remap(visible) if visible is not None else None,
+            heatmap_overview=HeatmapOverview(
+                AxisRanges(**remap(full)), edges, state.full_completed, (target["x"], target["y"]),
+            ),
+        )
 
     def _refine_heatmap_refresh(self, worker: Any) -> bool:
         """Keep the committed zoom on screen until its replacement is ready.
@@ -609,7 +727,7 @@ class plot2d(
             return False
         request = session.request
         result = worker.result
-        if result is None or not result.loaded_from_sql_heatmap:
+        if result is None or not supports_viewport(result):
             return False
         overview = request.heatmap_overview
         if result.heatmap_axis_ranges is not None:
@@ -617,7 +735,10 @@ class plot2d(
             # observed after completion before this plot can stop polling.
             final_bounds = overview.completed if overview is not None else self._viewport_state.full_completed
             if result.dataset_completed and not final_bounds:
-                controller.start(PlotRefreshRequest(request.operations, automatic=request.automatic))
+                controller.start(PlotRefreshRequest(
+                    request.operations, automatic=request.automatic,
+                    operation_state=request.operation_state, complex_mode=request.complex_mode,
+                ))
                 return True
             return False
         if request.force_sql_heatmap:  # Explicit return to the full scan.
@@ -644,8 +765,9 @@ class plot2d(
             return False
         controller.start(replace(
             request, force_sql_heatmap=True, heatmap_axis_ranges=ranges.as_dict(),
-            heatmap_full_axis_ranges=full.as_dict(),
-            heatmap_overview=HeatmapOverview(full, edges, bool(result.dataset_completed)),
+            heatmap_overview=HeatmapOverview(
+                full, edges, bool(result.dataset_completed), (result.axis_param["x"].name, result.axis_param["y"].name),
+            ),
             status_message=f"Loading visible data for {self.param.name}...",
         ))
         return True
@@ -657,7 +779,7 @@ class plot2d(
             return
         controller = self._viewport_controller()
         state = HeatmapViewportState()
-        if self._uses_heatmap_viewport and getattr(worker, "loaded_from_sql_heatmap", False):
+        if self._uses_heatmap_viewport and supports_viewport(worker):
             displayed = AxisRanges.normalise(getattr(worker, "heatmap_axis_ranges", None))
             accepted = controller.accepted
             full, full_view = accepted.full, accepted.full_view
@@ -686,7 +808,7 @@ class plot2d(
         return state
 
     @property
-    def _heatmap_resolution_report(self) -> HeatmapResolutionReport | None:
+    def heatmap_resolution_report(self) -> HeatmapResolutionReport | None:
         state = self.__dict__.get("_heatmap_resolution_state")
         return state.accepted if state is not None else None
 
@@ -696,13 +818,9 @@ class plot2d(
             return
         state = self._resolution_state()
         state.stage(publication, None)
-        info = getattr(result, "heatmap_downsample_info", None)
-        if isinstance(info, Mapping):
-            explicit_report = HeatmapResolutionReport.from_metadata(info)
-            if explicit_report.reduced:
-                state.stage(publication, explicit_report)
-                return
-        if getattr(result, "heatmap_full_resolution", False) is True:
+        settled, report = explicit_resolution(result)
+        if settled:
+            state.stage(publication, report)
             return
         try:
             dataset = self.ds
@@ -736,7 +854,7 @@ class plot2d(
     def _sync_heatmap_resolution_warning(self) -> None:
         # Hidden overlay sources have no warning widget. Settle their report
         # too, so completed publications release workers and rollback arrays.
-        report = self._heatmap_resolution_report
+        report = self.heatmap_resolution_report
         ui = self.__dict__.get("_heatmap_resolution_ui")
         if ui is not None:
             ui.sync(report)
@@ -859,7 +977,7 @@ class plot2d(
     def _has_plottable_heatmap_data(self) -> bool:
         x_data = np.asarray(self.axis_data.get("x", []), dtype=float)
         y_data = np.asarray(self.axis_data.get("y", []), dtype=float)
-        z_data = np.asarray(self.dataGrid, dtype=float)
+        z_data = self._colour_values(self.dataGrid)
 
         return bool(
             x_data.size > 0
@@ -935,7 +1053,7 @@ class plot2d(
 
         geometry = self._required_heatmap_geometry()
         # Render a float view; operations, raw cuts and CSV use the exact grid.
-        data_grid = np.asarray(self.dataGrid, dtype=float)
+        data_grid = self._colour_values(self.dataGrid)
         color_levels = self.__dict__.get("_heatmap_publication_color_levels")
         if color_levels is None:
             color_levels = self._current_colorbar_levels()
@@ -943,7 +1061,7 @@ class plot2d(
             image_options: dict[str, Any] = {"autoLevels": False}
             if color_levels is not None:
                 image_options["levels"] = color_levels
-            self.image.setImage(data_grid, **image_options)
+            self.image.setImage(data_grid, quantity=quantity_of(self.display_param), **image_options)
             if geometry is not self._heatmap_geometry():
                 return
             self.image.setRect(QtCore.QRectF(*geometry.rect))

@@ -9,8 +9,14 @@
 
 ## Export raw measurements as CSV
 
-Raw CSV files contain every recorded value with its setpoints. They ignore zoom
-and processing.
+Raw CSV files contain the available recorded values with their setpoints.
+They ignore zoom and processing.
+
+!!! warning
+    If qPlot warns about an [incomplete replacement view](data-safety.md#when-qplot-refuses-to-open-something),
+    both raw and plot CSV files can omit readings. Check the export receipt
+    before sharing the file. The warning stays in qPlot and is not part of
+    the CSV.
 
 **One run:** select it, set **Measurement** to a number or to `*` for all of
 them, and select **Export CSV**. The button exports the run and measurement in
@@ -100,7 +106,9 @@ is not changed. Run IDs and GUIDs stay the same.
   miss recent data.
 - **File → Export selected runs as database** copies only the runs selected in
   the table, with all their measurements and metadata. It needs enough free disk
-  space for a temporary copy of the whole database.
+  space for a temporary copy of the whole database. qPlot checks each
+  selected run ID and GUID in that copy. If a run has disappeared or its
+  number now belongs to another run, the export stops without saving a file.
 
 Choose a new filename. qPlot does not overwrite an existing database.
 

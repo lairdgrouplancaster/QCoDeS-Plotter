@@ -10,6 +10,7 @@ from PyQt6 import QtWidgets as qtw
 from qplot.tools.heatmap_resolution import (
     HeatmapResolutionReport,
     resolution_details,
+    resolution_note,
     resolution_summary,
 )
 from qplot.windows._small_dialogs import close_default
@@ -38,7 +39,6 @@ class HeatmapResolutionUi(QtCore.QObject):
         self.button.setFixedSize(28, 28)
         self.button.setText("")
         self.button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self.button.setToolTip("This heatmap is downsampled. Click for details.")
         self.button.setAccessibleName("Show heatmap resolution")
         self.button.clicked.connect(lambda _checked=False: window.show_heatmap_downsample_dialog())
         self.button.hide()
@@ -58,13 +58,8 @@ class HeatmapResolutionUi(QtCore.QObject):
         self._report = report
         revision = self._revision = object()
         self.button.setVisible(report is not None)
-        self.button.setToolTip(
-            "This heatmap is binned to its planned setpoints. Click for details."
-            if report is not None and report.planned_centres_displayed
-            else "This heatmap is binned using the planned shape and downsampled. Click for details."
-            if report is not None and report.planned_binned
-            else "This heatmap is downsampled. Click for details."
-        )
+        note = resolution_note(report) or "This heatmap is displayed at reduced resolution."
+        self.button.setToolTip(f"{note} Click for details." if report is not None else "")
         if self._revision is not revision:
             return
         if report is not None:
@@ -76,6 +71,9 @@ class HeatmapResolutionUi(QtCore.QObject):
             return
         if report is None:
             dialog.reject()
+            return
+        dialog.setWindowTitle(self._title(report))
+        if self._revision is not revision or self._dialog is not dialog:
             return
         summary = dialog.findChild(qtw.QLabel, "heatmapResolutionSummary")
         details = dialog.findChild(qtw.QPlainTextEdit, "heatmapResolutionDetails")
@@ -101,6 +99,10 @@ class HeatmapResolutionUi(QtCore.QObject):
         if self._dialog is dialog:
             self._dialog = None
 
+    @staticmethod
+    def _title(report: HeatmapResolutionReport) -> str:
+        return "Repeated heatmap readings averaged" if report.retains_positions else "Heatmap displayed at reduced resolution"
+
     def new_dialog(self) -> qtw.QDialog:
         """Create a titled warning dialog for a downsampled heatmap."""
         report = self._report
@@ -110,7 +112,7 @@ class HeatmapResolutionUi(QtCore.QObject):
         self._dialog = dialog
         dialog.finished.connect(lambda: self._forget_dialog(dialog))
         dialog.destroyed.connect(lambda: self._forget_dialog(dialog))
-        dialog.setWindowTitle("Heatmap displayed at reduced resolution")
+        dialog.setWindowTitle(self._title(report))
 
         layout = qtw.QVBoxLayout(dialog)
         layout.setContentsMargins(16, 16, 16, 16)

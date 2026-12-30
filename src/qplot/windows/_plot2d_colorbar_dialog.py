@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         def _data_colorbar_levels(self) -> tuple[float, float] | None: ...
         def _finite_data_colorbar_range(self) -> tuple[float, float] | None: ...
         def _colour_fit_target(self) -> tuple[float, float] | None: ...
+        def _accept_colour_precision(self, levels: tuple[float, float]) -> bool: ...
         def _set_colorbar_levels(self, vmin: float, vmax: float) -> bool: ...
         def scaleColorbar(self, event: Any = None) -> None: ...
 else:
@@ -128,15 +129,21 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
         entry.filter_row.setToolTip("" if enabled else "Select Current slice to use these filters.")
 
     def _apply_colour_range_state(self, state: RangeState) -> None:
+        previous = self._colour_range_state
         self._colour_fit_error = ""
         self._colour_range_state = state
         if state.automatic:
+            if not self._accept_colour_precision(state.limits):
+                self._colour_range_state = previous
+                self._sync_colorbar_scale_controls()
+                return
             self._colorbar_manual_levels = None
             self._set_colorbar_levels(*state.limits)
             if self.__dict__.get("_heatmap_color_range_rejected", False):
                 self.refreshWindow(force=True)
-        else:
-            self.setColorbarManualRange(*state.limits)
+        elif not self.setColorbarManualRange(*state.limits):
+            self._colour_range_state = previous
+            self._sync_colorbar_scale_controls()
 
     def _colour_fit_options_changed(self) -> None:
         entry = self.colorbar_range_entry
@@ -321,6 +328,9 @@ class ColorbarScaleDialogMixin(_ColorbarScaleDialogBase):
             except ValueError as exc:
                 self.colorbar_range_entry.show_error(str(exc))
                 return False
+        if not self._accept_colour_precision(levels):
+            self._sync_colorbar_scale_controls()
+            return False
         self._colorbar_manual_levels = levels
 
         minimum, maximum = self._colorbar_manual_levels

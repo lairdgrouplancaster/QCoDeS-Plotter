@@ -16,10 +16,13 @@ import numpy.typing as npt
 
 from qplot.datahandling.complex_data import (
     ComplexSamples,
+    Quantity,
     complex_parameter,
     complex_values,
     contains_complex,
     project_complex,
+    quantity_of,
+    resultant_degrees,
 )
 from qplot.datahandling.numeric_samples import (
     concatenate_record_samples,
@@ -33,11 +36,13 @@ from qplot.tools.heatmap_geometry import (
     SpatialEdges,
     axis_bounds,
     canonicalize_heatmap_data,
+    coordinate_precision_message,
     full_axis_ranges,
     spatial_singleton_spans,
 )
 from qplot.tools.heatmap_gridding import (
     BinMeans,
+    CellMembership,
     PlannedAxisGrouping,
     PlannedAxisGroups,
     bin_means,
@@ -87,6 +92,9 @@ class PlotProcessingInput:
     data: Mapping[str, np.ndarray]
     write_status: Mapping[str, int | None]
     planned_shape: tuple[int, ...] | None = None
+    # A dense QCoDeS NUMERIC cache may store integer readings as floats.
+    # Direct arrays and typed SQL records retain their own dtype contract.
+    from_cache: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +119,7 @@ class PlotProcessingResult:
     heatmap_planned_binning: dict[str, Any] | None = None
     aggregated_source_rows: int | None = None
     heatmap_spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
+    heatmap_viewport_available: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +132,7 @@ class SpatialHeatmap:
     bounds: tuple[tuple[float, float], tuple[float, float]]
     cardinality_exact: tuple[bool, bool] = (True, True)
     spatial_edges: SpatialEdges = NO_SPATIAL_EDGES
+    membership: CellMembership | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +169,7 @@ class PlotProcessor:
         self.max_decode_bytes = spec.max_decode_bytes
         self.is_cancelled = cancelled
         self.planned_shape: tuple[int, ...] | None = None
+        self._numeric_cache = False
         self.complex_samples: ComplexSamples | None = None
         self._complex_parts: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
         self._complex_parts_bytes = 0
@@ -211,6 +222,7 @@ class PlotProcessor:
     def prepare(self, acquired_input: PlotProcessingInput) -> None:
         """Build private plot geometry from captured measurement arrays."""
         self.planned_shape = acquired_input.planned_shape
+        self._numeric_cache = acquired_input.from_cache and getattr(self.param, "type", None) == "numeric"
         data = self._normalise_array_records(acquired_input.data)
         values = data[self.param.name]
         acquired = self._acquired_sample_mask(values, acquired_input.write_status)
@@ -263,9 +275,9 @@ class PlotProcessor:
         self._check_cancelled()
         self.heatmap_full_resolution = bool(
             len(self.param.depends_on_) == 2
-            and self.heatmap_downsample_info is None
+            # Repeat means preserve the full coordinate grid.
+            and not (self.heatmap_downsample_info or {}).get("grid_binned")
             and not self.sampled_heatmap_source
-            and not self.aggregated_heatmap_source
         )
         parts = self._complex_parts
         if parts:
@@ -303,6 +315,9 @@ class PlotProcessor:
             display_param=self.display_param,
             loaded_point_count=self.loaded_point_count,
             aggregated_source_rows=self._read.aggregated,
+            # Full source bounds belong to a reloadable bounded read, except
+            # when they describe a grid expanded by operations.
+            heatmap_viewport_available=self.heatmap_source_axis_ranges is not None and not self.operations,
             sampled_heatmap_source=self.sampled_heatmap_source,
             aggregated_heatmap_source=self.aggregated_heatmap_source,
             heatmap_full_resolution=self.heatmap_full_resolution,
@@ -639,11 +654,7 @@ class PlotProcessor:
                 )
                 display = float(original)
                 if np.isfinite(display) and original != display:
-                    raise ValueError(
-                        f"Heatmap coordinate precision is insufficient: parameter "
-                        f"'{parameter_name}' cannot be represented exactly as "
-                        "heatmap coordinates without rounding or merging distinct values."
-                    )
+                    raise ValueError(coordinate_precision_message(parameter_name))
                 converted.flat[index] = display
             self._check_cancelled()
             return converted
@@ -653,10 +664,7 @@ class PlotProcessor:
             self._check_cancelled()
             displayed = np.asarray(unique, dtype=float)
             if displayed.size > 1 and np.any(displayed[1:] == displayed[:-1]):
-                raise ValueError(
-                    f"Heatmap coordinate precision is insufficient: distinct values "
-                    f"of parameter '{parameter_name}' collapse at floating-point precision."
-                )
+                raise ValueError(coordinate_precision_message(parameter_name))
             # Distinct cells can remain distinct while every centre rounds.
             # That would silently change operations, cursor values and CSV.
             # Require lossless conversion even before streaming sets saturate.
@@ -669,17 +677,13 @@ class PlotProcessor:
                     original.item() if isinstance(original, np.generic) else original
                 )
                 if original != float(display):
-                    raise ValueError(
-                        f"Heatmap coordinate precision is insufficient: parameter "
-                        f"'{parameter_name}' cannot be represented exactly as "
-                        "heatmap coordinates."
-                    )
+                    raise ValueError(coordinate_precision_message(parameter_name))
         self._check_cancelled()
         return converted
 
     def grid_heatmap(
         self, x_data: np.ndarray, y_data: np.ndarray, z_data: np.ndarray, *,
-        max_cells: int | None = None, planned: bool = True,
+        max_cells: int | None = None, operated: bool = False,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Build the bounded grid and its resolution facts from paired samples."""
         self._check_cancelled()
@@ -695,7 +699,7 @@ class PlotProcessor:
             else max(1, min(int(max_cells), display_limit))
         )
         # A grouped read can have recorded axes and no finite means.
-        if self._spatial is not None and planned:
+        if self._spatial is not None and not operated:
             return self.spatial_grid(z_data)
         if z_data.size == 0:
             self._heatmap_grid_info = {
@@ -727,12 +731,18 @@ class PlotProcessor:
         source_grid_cell_count = int(source_grid_rows * source_grid_columns)
 
         groups: tuple[PlannedAxisGroups | None, PlannedAxisGroups | None] = (None, None)
-        if planned:
+        options = self._gridding_options()
+        if not operated:
             groupings = self.planned_axis_groupings(
                 (unique_x, unique_y), observations=int(z_data.size), coordinates=(x_data, y_data),
                 cropped=bool(self.selected_heatmap_ranges()),
             )
             groups = (groupings[0].groups, groupings[1].groups)
+        else:
+            # Operations consume projected values. Preserve any directional
+            # components until both have been averaged on the new grid.
+            options["complex_mode"] = None
+            options["scalar_numeric"] = False
         bins = self.bounded_heatmap_shape(
             unique_x.size,
             unique_y.size,
@@ -741,7 +751,7 @@ class PlotProcessor:
         )
         if groups == (None, None) and bins == (unique_x.size, unique_y.size):
             grid = unique_coordinate_grid(
-                x_data, y_data, z_data, unique=(unique_x, unique_y), **self._gridding_options(),
+                x_data, y_data, z_data, unique=(unique_x, unique_y), **options,
             )
             x_axis, y_axis, data_grid = grid.x, grid.y, grid.values
             self._heatmap_grid_info = {
@@ -758,16 +768,12 @@ class PlotProcessor:
                 "grid_cell_limit": max_cells,
                 "empty_bins_filled": False,
             }
-            if self.heatmap_axis_ranges:
-                # Missing pairs are NaNs. Counting grid slots instead of
-                # occupied cells would let a gap conceal a repeated pair.
-                missing = np.count_nonzero(np.isnan(data_grid))
-                self._heatmap_grid_info["occupied_cells"] = int(data_grid.size - missing)
+            self._heatmap_grid_info.update(grid.membership.describe())
             return x_axis, y_axis, data_grid
 
         grid = binned_grid(
             x_data, y_data, z_data, bins, unique=(unique_x, unique_y), planned=groups,
-            **self._gridding_options(),
+            **options,
         )
         self.heatmap_spatial_edges = grid.spatial_edges
         x_axis, y_axis, data_grid = grid.x, grid.y, grid.values
@@ -793,6 +799,7 @@ class PlotProcessor:
             "grid_cell_limit": int(max_cells),
             # A smaller effective budget can come from the full-resolution point cap.
             "grid_cell_limit_reached": bool(max_cells == display_limit and effective_cells > display_limit),
+            **grid.membership.describe(),
             # Binned means never fill empty cells.
             "empty_bins_filled": False,
         }
@@ -811,7 +818,7 @@ class PlotProcessor:
         data_grid = np.full(
             (y_axis.size, x_axis.size),
             np.nan,
-            dtype=np.result_type(z_data.dtype, float) if z_data.dtype.kind == "f" else float,
+            dtype=integer_preserving_dtype((z_data.dtype, np.dtype(float))),
         )
         data_grid[y_indices, x_indices] = z_data
         self._check_cancelled()
@@ -845,6 +852,8 @@ class PlotProcessor:
             # measured and must remain missing.
             "empty_bins_filled": False,
         }
+        if spatial.membership is not None:
+            self._heatmap_grid_info.update(spatial.membership.describe())
         groups = self.streamed_planned_groups
         if groups is not None and any(count is not None for count in groups):
             self._heatmap_grid_info["grid_binned"] = True
@@ -882,45 +891,26 @@ class PlotProcessor:
         grid_reduced = bool(grid_info.get("grid_binned", False))
         source_grid_columns = grid_info.get("source_grid_columns")
         source_grid_rows = grid_info.get("source_grid_rows")
-        grid_columns = grid_info.get("grid_columns")
-        grid_rows = grid_info.get("grid_rows")
         aggregated_rows = read.aggregated
         cropped = bool(ranges)
         occupied = grid_info.get("occupied_cells")
-        matching = read.matching
-        if (
-            cropped and not source_sampled and not grid_reduced
-            and occupied is not None and matching is not None
-        ):
+        matching = read.aggregated if read.aggregated is not None else read.matching
+        if not source_sampled and occupied is not None and matching is not None:
             # A grouped read can preserve every observation. Conversely a
             # buffered read can average multiple visits to the same point.
             source_aggregated = matching > occupied
             aggregated_rows = matching
-            if source_aggregated:
+            if grid_info.get("repeated_site_cells") and grid_info.get("spatial_mean_cells"):
+                strategy += " and repeated coordinates"
+            elif source_aggregated and not grid_info.get("spatial_mean_cells", grid_reduced):
                 strategy = "repeated coordinates"
-            else:
-                # The status line and fallback report also use this flag.
-                self.aggregated_heatmap_source = False
-        # A planned shape describes the entire acquisition. For a viewport
-        # the grid builder has already compared the selected coordinates.
-        if (
-            not cropped
-            and source_grid_columns is not None
-            and source_grid_rows is not None
-            and grid_columns is not None
-            and grid_rows is not None
-        ):
-            grid_reduced = grid_reduced or (
-                int(grid_columns) < int(source_grid_columns)
-                or int(grid_rows) < int(source_grid_rows)
-            )
         # Retain the counts for an empty viewport without claiming a reduction.
         if not (source_sampled or source_aggregated or grid_reduced or (cropped and occupied == 0)):
             return None
 
         return {
             "source_row_count": read.rows,
-            "estimated_range_rows": read.matching,
+            "estimated_range_rows": matching,
             "loaded_point_count": self.loaded_point_count,
             "source_sampled": source_sampled,
             "source_aggregated": source_aggregated,
@@ -948,8 +938,10 @@ class PlotProcessor:
             "grid_cell_limit_reached": grid_info.get("grid_cell_limit_reached", False),
             "full_resolution_point_limit": self.max_full_heatmap_points,
             "empty_bins_filled": bool(grid_info.get("empty_bins_filled", False)),
-            # Only planned binning adds these keys.
-            **{key: grid_info[key] for key in ("planned_group_columns", "planned_group_rows")
+            **{key: grid_info[key] for key in (
+                "planned_group_columns", "planned_group_rows", "occupied_cells",
+                "repeated_site_cells", "spatial_mean_cells",
+            )
                if key in grid_info},
         }
 
@@ -1034,6 +1026,7 @@ class PlotProcessor:
             "check_cancelled": self._check_cancelled,
             "chunk_size": self.chunk_size,
             "complex_mode": self.complex_mode,
+            "scalar_numeric": self._numeric_cache,
         }
 
     def heatmap_bin_means(self, shape: tuple[int, int], dtype: np.dtype | None = None) -> BinMeans:
@@ -1373,7 +1366,10 @@ class PlotProcessor:
         for axis_groups, count in zip(groups, (x_count, y_count), strict=True):
             cells *= axis_groups.count if axis_groups is not None else count
         if self.requires_bounded_heatmap(cells):
-            self.heatmap_source_grid_shape = (y_count, x_count)
+            # A grouped read-back axis represents planned setpoints. Otherwise
+            # retain the measured extent, including partial or irregular grids.
+            grouped_shape = self.planned_grid_shape() if groups != (None, None) else None
+            self.heatmap_source_grid_shape = grouped_shape or (y_count, x_count)
             self.heatmap_source_axis_ranges = {
                 "x": (float(np.min(x_data)), float(np.max(x_data))),
                 "y": (float(np.min(y_data)), float(np.max(y_data))),
@@ -1406,6 +1402,15 @@ class PlotProcessor:
             full_resolution=True, **self._gridding_options(),
         )
         self._check_cancelled()
+        if grid.membership.repeated_site:
+            self._read = HeatmapRead(self.loaded_point_count, int(np.count_nonzero(numeric_isfinite(z_data))))
+            self._heatmap_grid_info = {
+                "unique_x_count": x_count, "unique_y_count": y_count, "exact_cell_count": cells,
+                "source_grid_columns": x_count, "source_grid_rows": y_count, "source_grid_cell_count": cells,
+                "grid_columns": x_count, "grid_rows": y_count, "grid_cell_count": cells,
+                "grid_binned": False, **grid.membership.describe(),
+            }
+            self.finish_heatmap_read()
         return {"x": grid.x, "y": grid.y}, axis_param, grid.values
 
     def _planned_binned_grid(self, arrays, unique, groups, axis_param):
@@ -1425,14 +1430,16 @@ class PlotProcessor:
             ((unique_x[0], unique_x[-1]), (unique_y[0], unique_y[-1])),
         )
         exact_cells = int(unique_x.size) * int(unique_y.size)
-        self._read = HeatmapRead(int(z_data.size), int(z_data.size))
+        source_rows, source_columns = self.planned_grid_shape() or (int(unique_y.size), int(unique_x.size))
+        self._read = HeatmapRead(int(z_data.size), int(np.count_nonzero(numeric_isfinite(z_data))))
         self._heatmap_grid_info = {
+            **grid.membership.describe(),
             "unique_x_count": int(unique_x.size),
             "unique_y_count": int(unique_y.size),
             "exact_cell_count": exact_cells,
-            "source_grid_columns": int(unique_x.size),
-            "source_grid_rows": int(unique_y.size),
-            "source_grid_cell_count": exact_cells,
+            "source_grid_columns": source_columns,
+            "source_grid_rows": source_rows,
+            "source_grid_cell_count": source_columns * source_rows,
             "grid_columns": int(grid.x.size),
             "grid_rows": int(grid.y.size),
             "grid_cell_count": int(grid.values.size),
@@ -1501,7 +1508,7 @@ class PlotProcessor:
         if not self.operations or not hasattr(self, "dataGrid"):
             return
 
-        data_grid = np.asarray(self.dataGrid, dtype=float)
+        data_grid = np.asarray(self.dataGrid)
         self._check_cancelled()
         if data_grid.size <= self.max_full_heatmap_points:
             return
@@ -1525,18 +1532,24 @@ class PlotProcessor:
         y_data = np.repeat(y_axis, x_axis.size)
         self._check_cancelled()
         z_data = data_grid.reshape(-1)
-        measured = int(np.count_nonzero(np.isfinite(z_data)))
+        measured = int(np.count_nonzero(numeric_isfinite(z_data)))
         self._check_cancelled()
 
         max_cells = min(self.max_full_heatmap_points, self.max_heatmap_grid_cells)
+        directional = quantity_of(self.display_param) is Quantity.DIRECTION
+        if directional:
+            # Equal unit vectors retain the length for the antipodal test.
+            z_data = np.exp(1j * np.deg2rad(np.asarray(z_data, dtype=float)))
         # Operations can replace coordinates, so the plan no longer applies.
         x_axis, y_axis, data_grid = self.grid_heatmap(
             x_data,
             y_data,
             z_data,
             max_cells=max_cells,
-            planned=False,
+            operated=True,
         )
+        if directional:
+            data_grid = resultant_degrees(data_grid.real, data_grid.imag)
         # Regridding the operation output replaces the grid metadata. Keep
         # the original binning as provenance without reapplying it.
         if self.heatmap_planned_binning:

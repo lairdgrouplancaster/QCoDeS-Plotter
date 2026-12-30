@@ -262,6 +262,16 @@ def test_derived_capture_uses_grown_unplanned_shape_immediately(tmp_path, during
                     )
                     assert growing.result_watermark == 9
                     assert not growing.validated_2d_layouts
+                    fields = dict(growing.run_fields)
+                    assert fields["result_count"] == 9
+                    assert fields["read_setpoint_count"] is None
+                    assert fields["setpoint_shape"] is None
+                    assert fields["setpoint_count"] is None
+                    assert growing.planned_shape is None
+                    assert not growing.setpoint_summaries
+                    cached = adapter.cheap_run(run).as_dict()
+                    assert cached["read_setpoint_count"] is None
+                    assert cached["setpoint_shape"] is None
                 else:
                     append_row()
             before = protected_state(path)
@@ -270,6 +280,8 @@ def test_derived_capture_uses_grown_unplanned_shape_immediately(tmp_path, during
             )
             assert protected_state(path) == before
             assert [layout.shape for layout in observation.validated_2d_layouts] == [(rows, 3)]
+            assert observation.planned_shape is None
+            assert observation.setpoint_summaries
             assert dict(observation.run_fields)["read_setpoint_count"] == rows * 3
 
 

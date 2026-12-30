@@ -6,6 +6,8 @@ from dataclasses import replace
 
 import numpy as np
 
+from qplot.datahandling.file_identity import database_instance
+from qplot.windows import _dataset_handle
 from qplot.windows._heatmap_viewport import AxisRanges
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
@@ -18,11 +20,20 @@ from tests.support.windows.plot_integration import (
 )
 
 
+def reject_next_source_observation(monkeypatch):
+    """Simulate one lost identity at the filesystem boundary without changing a source."""
+    def unavailable(path):
+        monkeypatch.setattr(_dataset_handle, "database_instance", database_instance)
+        return replace(database_instance(path), identity=None)
+
+    monkeypatch.setattr(_dataset_handle, "database_instance", unavailable)
+
+
 @contextmanager
-def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False, shaped=False):
+def sql_heatmap(tmp_path, monkeypatch, *, grid_cells=None, show=False, shaped=False, axes=None):
     configure_temp_qplot(monkeypatch, tmp_path)
     path = tmp_path / "viewport.db"
-    build_synthetic_database(path, shaped_heatmap=shaped)
+    build_synthetic_database(path, shaped_heatmap=shaped, heatmap_axes=axes)
     protected = trusted_database_artifact_state(path)
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args))

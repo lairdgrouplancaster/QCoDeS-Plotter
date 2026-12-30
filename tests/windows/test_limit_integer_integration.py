@@ -11,6 +11,7 @@ from pyqtgraph.exporters import CSVExporter
 
 from qplot.datahandling.qcodes_cache import cache_parameter_data
 from qplot.tools.plot_tools import pass_filter
+from qplot.windows._export_tasks import owner_export_tasks
 from qplot.windows._plot1d_snap import _line_snap_data
 from tests.support.windows.differentiation_integration import (
     apply_operations,
@@ -40,7 +41,7 @@ def _plot_csv_from_action(plot, monkeypatch, target):
         lambda *_args, **_kwargs: (str(target), ""),
     )
     dialog.ui.exportBtn.click()
-    task, = plot._export_tasks
+    task, = owner_export_tasks(plot)
     wait_for(lambda: task.done)
     assert task.error is None and not task.cancelled
     assert target.exists()

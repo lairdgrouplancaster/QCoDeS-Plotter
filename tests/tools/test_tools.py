@@ -648,9 +648,8 @@ class ToolFunctionTestCase(unittest.TestCase):
             equal_nan=True,
         )
         worker.processing.finish_heatmap_read()
-        report = worker.heatmap_downsample_info
-        self.assertFalse(report["grid_binned"])
-        self.assertFalse(report["empty_bins_filled"])
+        # A grouped query returned both readings intact.
+        self.assertIsNone(worker.heatmap_downsample_info)
 
     def test_large_heatmap_sql_mode_uses_configured_full_resolution_limit(self):
         worker = self._sql_heatmap_worker("")

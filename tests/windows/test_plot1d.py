@@ -2884,7 +2884,6 @@ class SnapToTraceTestCase(unittest.TestCase):
             host.lineScroll.setWidget(host.scrollWidget)
             host.box_layout = qtw.QVBoxLayout(host.scrollWidget)
             host.box_layout.addStretch()
-            host.box_count = 1
             host.right_vb = None
             host.line = host.plot.plot(x=[0.0, 1.0], y=[1.0, 2.0])
             host.label = source.label

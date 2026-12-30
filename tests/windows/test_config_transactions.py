@@ -54,12 +54,12 @@ class TransactionalGuiTestCase(unittest.TestCase):
             )
 
     def test_refresh_interval_rolls_back_widget_and_exact_timer_state(self):
-        class Harness(RunActionHost, RunControlsMixin):
+        class Harness(qtw.QWidget, RunActionHost, RunControlsMixin):
             def __init__(self, config_object):
+                super().__init__()
                 self.config = config_object
-                self.spinBox = qtw.QDoubleSpinBox()
-                self.spinBox.setValue(1.0)
-                self.monitor = QtCore.QTimer()
+                self.monitor = QtCore.QTimer(self)
+                self.initRefresh()
                 # Refresh settings may arm the timer only for an accepted
                 # database instance; the persistence test supplies one.
                 self._loaded_database_instance = type(
@@ -71,6 +71,9 @@ class TransactionalGuiTestCase(unittest.TestCase):
                 self.errors = []
                 self.empty_state_syncs = 0
 
+            def closeAll(self):
+                raise AssertionError("Unexpected Close All")
+
             def show_error(self, *args):
                 self.errors.append(args)
 
@@ -79,9 +82,6 @@ class TransactionalGuiTestCase(unittest.TestCase):
 
         harness = Harness(self.config)
         observed_values = []
-        harness.spinBox.valueChanged.connect(
-            lambda value: harness.monitorIntervalChanged(value)
-            )
         harness.spinBox.valueChanged.connect(observed_values.append)
         harness.monitor.start(1000)
 
@@ -122,7 +122,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
             self.assertEqual(len(harness.errors), 3)
         finally:
             harness.monitor.stop()
-            harness.spinBox.deleteLater()
+            harness.deleteLater()
 
     def test_auto_plot_rolls_back_without_runtime_action_and_retry_succeeds(self):
         class Harness:
@@ -550,6 +550,7 @@ def test_recent_database_save_failure_keeps_menu_and_load_usable(typed_run_windo
         assert Path(window.config.default_file).read_bytes() == before
 
     window.recentDatabaseMenu.actions()[0].trigger()
+    wait_for(lambda: not window._database_load_active)
     assert config().get(key) == [third, second, original]
     assert not notice.isVisible()
     assert not notice.details.text()
@@ -637,6 +638,7 @@ def test_recent_menu_releases_actions_even_when_trigger_rebuilds_menu(typed_run_
     window.refresh_recent_database_menu()
     reload_action, = window.recentDatabaseMenu.actions()
     reload_action.trigger()
+    wait_for(lambda: not window._database_load_active)
     assert window.fileTextbox.text() == current
     assert [a.toolTip() for a in window.recentDatabaseMenu.actions()] == [current]
     qtw.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
@@ -654,6 +656,7 @@ def test_reset_only_discards_session_history_after_successful_save(typed_run_win
             patch.object(window, "show_error") as explicit_save_error,
         ):
             assert window.load_database_path(current)
+            wait_for(lambda: not window._database_load_active)
             assert window.recentDatabaseNotice.isVisible()
             explicit_save_error.assert_not_called()
             assert not window.restore_default_settings()

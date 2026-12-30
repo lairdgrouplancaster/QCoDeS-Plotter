@@ -28,6 +28,7 @@ INLINE_COMPLEX_BYTES = 256
 RECORD_PROGRESS_UNITS = 1_000_000
 MAX_PARAMETERS = 256
 PLOT_CELL_BYTES = 128
+PLOT_CACHE_BYTES = 512 * 1024 * 1024
 
 
 class PlotMetadataUnavailableError(TrustedLiveQueryError):
@@ -292,7 +293,7 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
             if final != (expected,):
                 raise TrustedLiveQueryError("The plot run identity changed during capture.")
             heatmap.watermark = watermark
-            if completed and heatmap.disk_bytes <= 512 * 1024 * 1024:
+            if completed:
                 _cache_prefix(dataset.service, cache_key, heatmap)
             return heatmap
     prefix = PlotPrefix()
@@ -362,7 +363,7 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
             executor.check_cancelled()
         prefix.disk_bytes = prefix.path.stat().st_size
         executor.check_cancelled()
-        if completed and prefix.disk_bytes <= 512 * 1024 * 1024:
+        if completed:
             _cache_prefix(dataset.service, cache_key, prefix)
         return prefix
     except BaseException as error:
@@ -377,9 +378,11 @@ def plot_prefix(executor, dataset, heatmap_plan=None):
 
 
 def _cache_prefix(service, key, prefix):
+    if prefix.disk_bytes > PLOT_CACHE_BYTES:
+        return
     cache = service._plot_prefix_cache
     cache.pop(key, None)
     while cache and (len(cache) >= 8 or
-            sum(item.disk_bytes for item in cache.values()) + prefix.disk_bytes > 512 * 1024 * 1024):
+            sum(item.disk_bytes for item in cache.values()) + prefix.disk_bytes > PLOT_CACHE_BYTES):
         cache.pop(next(iter(cache)))
     cache[key] = prefix

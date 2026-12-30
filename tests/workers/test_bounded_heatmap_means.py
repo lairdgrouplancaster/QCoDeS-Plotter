@@ -83,7 +83,10 @@ def test_overflow_recovery_retains_earlier_chunk_residual(tmp_path, monkeypatch,
         worker = make_worker(dataset, force_sql_heatmap=route != "memory",
                              max_full_heatmap_points=1, max_heatmap_grid_cells=1)
         run_worker(worker)
-        np.testing.assert_array_equal(worker.dataGrid, [[0.2]])
+        np.testing.assert_array_equal(worker.dataGrid.astype(float), [[0.2]])
+        if route == "scalar":
+            # SQLite stores the surviving unit contribution as an integer.
+            assert Fraction(worker.dataGrid[0, 0]) == Fraction(1, 5)
 
 
 @pytest.mark.parametrize("route", ["memory", "buffered", "streamed"])

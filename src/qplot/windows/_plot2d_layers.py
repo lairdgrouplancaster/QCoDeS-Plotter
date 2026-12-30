@@ -18,6 +18,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.complex_data import quantity_of
 from qplot.tools.heatmap_geometry import (
     HeatmapGeometry,
     canonicalize_heatmap_data,
@@ -27,11 +28,12 @@ from ._appearance_feedback import mixed_values
 from ._colorbar import _colorbar_colormap_for_name
 from ._colour_map_picker import ColourMapButton, ColourMapDialog
 from ._display_precision import (
-    DISPLAY_PRECISION_MESSAGE,
     HEATMAP_DISPLAY_RANGE_MESSAGE,
-    float_display_loses_distinctions,
+    HEATMAP_PRECISION_MESSAGE,
+    colour_loses_distinctions,
     heatmap_display_range_is_finite,
 )
+from ._heatmap_image import HeatmapImage, HeatmapMesh
 from ._plot_appearance import (
     ReorderAppearanceTable,
     _OpacitySpinBox,
@@ -48,6 +50,7 @@ from ._plot_axes import (
     Y_SIDES,
     AxisName,
     axis_pair,
+    displayed_axis_names,
     normalised_sides,
     transposed_sides,
 )
@@ -135,8 +138,8 @@ def _heatmap_layer_compatibility(
     """Return source-axis mapping and any reason the maps cannot share a view."""
 
     try:
-        parent_options = parent.axis_options
-        source_options = source.axis_options
+        parent_options = displayed_axis_names(parent)
+        source_options = displayed_axis_names(source)
     except (AttributeError, RuntimeError):
         return None, "the heatmap axes are unavailable"
 
@@ -208,8 +211,8 @@ class HeatmapLayer:
         self._csv_metadata: HeatmapCsvMetadata | None = None
         self.compatibility_error: str | None = None
 
-        self.image = pg.ImageItem(axisOrder="row-major")
-        self.heatmap_mesh = pg.PColorMeshItem()
+        self.image = HeatmapImage()
+        self.heatmap_mesh = HeatmapMesh()
         safe_z_value = min(
             max(float(z_value), _FIRST_OVERLAY_Z_VALUE),
             _MAX_OVERLAY_Z_VALUE,
@@ -356,7 +359,9 @@ class HeatmapLayer:
         pixel_size = (viewbox.width(), viewbox.height()) if viewbox is not None else (1., 1.)
         display_error = (
             HEATMAP_DISPLAY_RANGE_MESSAGE if not heatmap_display_range_is_finite(geometry, pixel_size)
-            else DISPLAY_PRECISION_MESSAGE if float_display_loses_distinctions(self.data_grid)
+            else HEATMAP_PRECISION_MESSAGE if colour_loses_distinctions(
+                self.data_grid, getattr(self.parent, "manual_colour_limits", None),
+            )
             else None
         )
         if display_error:
@@ -515,7 +520,10 @@ class HeatmapLayer:
             return
 
         if geometry.is_uniform:
-            self.image.setImage(np.asarray(self.data_grid, dtype=float), autoLevels=False)
+            self.image.setImage(
+                np.asarray(self.data_grid, dtype=float), autoLevels=False,
+                quantity=quantity_of(self.csv_metadata.quantity),
+            )
             self.image.setRect(QtCore.QRectF(*geometry.rect))
             self.heatmap_mesh.hide()
             self.image.show()
@@ -558,7 +566,7 @@ class HeatmapLayer:
         self.parent.refresh_auto_ranges()
 
     def _parent_refresh_colorbar_enabled(self) -> bool:
-        return self.parent.__dict__.get("_colorbar_manual_levels") is None
+        return getattr(self.parent, "manual_colour_limits", None) is None
 
     def source_axis_order(self) -> tuple[str, str] | None:
         if self._dropped_axis_mapping is not None:
@@ -848,20 +856,15 @@ class Plot2DLayerMixin(PlotHost):
             if swapped
             else {"x": default_x, "y": default_y}
         )
-        previous = dict(self.axis_options)
-        if previous == target:
+        if self.axis_options == target:
             return True
         for axis, name in target.items():
             dropdown = self.axis_dropdown[axis]
             with blocked_signals(dropdown):
                 dropdown.setCurrentIndex(dropdown.findText(name))
         self._axis_selection = dict(target)
-        if previous == {"x": target["y"], "y": target["x"]}:
-            # Blocked dropdown signals bypass the ordinary axis-change handler.
-            # Its pending rotation keeps existing cut markers on their fixed
-            # parameter when the refreshed heatmap exchanges X and Y.
-            self.__dict__["rotate"] = True
-            self._transpose_heatmap_axis_assignments()
+        # This is a draft. Only the heatmap publication can exchange the
+        # displayed sides and view ranges together with the rendered grid.
         self.refreshWindow(force=True)
         dialog = self.__dict__.get("_heatmap_appearance_dialog")
         if dialog is not None:
@@ -870,10 +873,15 @@ class Plot2DLayerMixin(PlotHost):
 
     def _transpose_heatmap_axis_assignments(self) -> None:
         """Keep heatmaps on equivalent physical sides after swapping X/Y."""
+        self._transpose_heatmap_sides()
+        self._apply_heatmap_axis_assignments()
 
+    def _transpose_heatmap_sides(self) -> None:
         assignments = self.__dict__.get("_heatmap_axis_assignments", {})
         for assignment in assignments.values():
             assignment["x"], assignment["y"] = transposed_sides(assignment["x"], assignment["y"])
+
+    def _apply_heatmap_axis_assignments(self) -> None:
         for layer in self.__dict__.get("heatmaps", {}).values():
             self._apply_heatmap_axis_assignment(layer, auto_range=False)
 
@@ -1203,8 +1211,8 @@ class Plot2DLayerMixin(PlotHost):
             return False, 100
         return entry.visible_only.isChecked(), entry.percent.value()
 
-    def _heatmap_colorbar_data_arrays(self) -> list[np.ndarray]:
-        """Return primary and secondary data arrays used for colour autoscaling."""
+    def _heatmap_colorbar_data_arrays(self, *, for_fit: bool = True) -> list[np.ndarray]:
+        """Only a fit may omit cells outside the viewport. Limits persist across pans."""
 
         arrays: list[np.ndarray] = []
         visible_only, _ = self._colour_fit_options()
@@ -1216,7 +1224,7 @@ class Plot2DLayerMixin(PlotHost):
             if data is None:
                 continue
             values = np.asarray(data)
-            if visible_only:
+            if for_fit and visible_only:
                 geometry = self._heatmap_geometry() if layer is self else layer.geometry
                 if geometry is None:
                     continue

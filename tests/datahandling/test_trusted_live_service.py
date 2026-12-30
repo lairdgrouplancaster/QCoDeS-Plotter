@@ -1404,3 +1404,29 @@ def test_plot_cleanup_failure_still_closes_other_captures_and_helper(service_fac
     assert not service.liveness().resource_cleanup_pending
     with pytest.raises(OSError, match="private spool cleanup failed"):
         service.close()
+
+
+
+@pytest.mark.parametrize("failure", ["control-after", "dispatcher-before", "dispatcher-after"])
+def test_constructor_retires_partial_startup(tmp_path, monkeypatch, failure):
+    start = threading.Thread.start
+    threads = []
+    stage, when = failure.split("-")
+
+    def reject(thread):
+        if thread.name.startswith("qplot-trusted-read-"):
+            threads.append(thread)
+            if thread.name.startswith(f"qplot-trusted-read-{stage}-"):
+                if when == "after":
+                    start(thread)
+                raise RuntimeError("injected startup error")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", reject)
+    with pytest.raises(RuntimeError, match="injected startup error"):
+        TrustedLiveReadService(tmp_path / "unused.db")
+    assert threads
+    for thread in threads:
+        if thread.ident is not None:
+            thread.join(0.3)
+        assert not thread.is_alive()

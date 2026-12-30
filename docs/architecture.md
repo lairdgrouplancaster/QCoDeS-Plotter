@@ -107,12 +107,39 @@ closing or replacing a session therefore invalidates its queued refresh too.
 Queued callbacks use single-shot timers parented to the window, so deleting its
 Qt object also discards callbacks that have not run yet.
 
+A refresh checks the accepted tail GUID with the first page before publishing
+higher IDs. A reused number triggers a fresh table load, separate from a
+main-file replacement. The controller keeps undo entries only for the current
+page. `run_metadata.RUN_SHAPE_FIELDS` supplies both SQL readers with the shape
+and source fields. An acquired count alone gives no live progress denominator.
+
 The run controls derive automatic refresh availability from the committed
-reader through `_database_refresh_ui.refresh_reader`. A retired trusted reader
-pauses polling without changing the interval. A coalesced retry checks again
+reader through `_database_refresh_ui.refresh_reader`. Trusted polling requires
+a local WAL reader. A retired reader or a rollback-mode database suspends
+polling without changing the interval. A coalesced retry checks again
 after the first error dialog returns. The broker retains the first terminal
 error and logs its operation and exception types without values. Plot timers
 check their own retained readers, which can outlive the main view.
+
+The run controls display the committed view's `replacement_warning()`
+above the run list independently of transient status messages. The load
+session carries the source change notice from admission to publication.
+`_dataset_handle.source_change_notice` uses the existing main-file and
+sidecar comparisons to explain plot closure. A retained plot carries the
+failed observation's path and reason through display rollback. Only a
+confirmed change of main file warrants reporting replacement.
+
+Protocol version 3 returns the current journal mode from the pinned handle
+on successful database reads. The supervisor clears that observation on retirement.
+The GUI reads the broker's observation without waiting for the helper. While
+paused on a rollback source, the run controls can queue a single cancellable
+header probe at the configured interval. The probe checks the approved main
+identity and sidecars on both sides of a physically read-only header read.
+A regular rollback journal on its own defers the check, including one that
+appears during the read. The reader holds this separate descriptor until
+SQLite closes, so closing it cannot release live SQLite locks on POSIX.
+A change to WAL can restore automatic polling. All measurement queries still
+go through the pinned reader.
 
 `_database_detail_controller.py` owns the independent basic and expensive
 snapshot metadata channels. Its typed `DatabaseDetailHost` interface is
@@ -467,6 +494,19 @@ failure observation. Neither a new load nor a successful worker callback is
 sufficient. Each source-consumer registration uses this observation for a
 persistent warning on the consuming window, independent of its own loads.
 
+The primary heatmap publishes the physical axes used by layers, cut
+markers, axis assignments and view limits. A draft swap can be retried
+without transposing the dependants of the retained result. A volume cut
+draws its marker from the accepted cut on the displayed plane and hides it
+when that plane does not contain the cut. Worker generation alone cannot
+indicate acceptance because a physical limit can prevent submission.
+
+Load status reports aggregated cells only when the reader grouped the
+input and the reduction report confirms that readings were combined.
+One reading per cell still counts as individual points. Resolution and
+coverage describe the grid after processing, which can also aggregate
+buffered raw points.
+
 The plot's refresh monitor stops even for a running measurement. A queued
 heatmap zoom cannot restart it. Automatic volume publications update a failed
 cut's inputs without restarting the cut. A manual refresh of the volume can
@@ -543,6 +583,9 @@ display. Concrete renderers share a publication scope with separate successful
 and exceptional exits. Lines and heatmaps notify overlay consumers only after
 the current publication commits, including empty or unsupported-data results.
 Heatmaps rotate cut markers before installing geometry and restoring interactions.
+The plot pool's `PlotWorkerRegistry` retains jobs through completion even if
+their windows close. The volume window rolls back rejected prefetch and colour
+scan submissions so that linked cuts still receive the committed plane.
 Volume annotations, navigation feedback and cut coverage metadata finish
 inside that scope. `StagedDisplay` in `windows/_plot_publication.py` makes
 the candidate available to the renderer and promotes it only on commit.
@@ -572,6 +615,16 @@ operations and depth parameter. A requested depth belongs to navigation
 until rendering succeeds. A skipped render keeps the accepted plane, while
 clearing the image also invalidates the plane. Dependent cuts follow the
 committed result. Capturing a CSV or freezing a slice detaches its buffers.
+
+In `plot3d`, operation drafts follow the selectors. The displayed ranges and
+marquee follow the accepted slice. Before rendering, the viewer remembers
+each parameter's range mode, limits and selection within the plane identified
+by its depth parameter. A direct transpose moves the axis settings through
+the shared heatmap renderer. A different plane restores its own limits and
+fits automatic axes to the new grid. Cancellation during rendering restores
+the outgoing view. The saved views survive a cleared image for explicit retry.
+Horizontal and vertical cuts are pinned when a change of plane commits.
+
 For volume cuts and frozen slice profiles, `CutOperations` captures the
 operation order, validated calls and physical X input together on Apply.
 Both loaders use `_process_cut_line` in `windows/_volume_cut.py` to run that
@@ -597,9 +650,23 @@ again. Refresh timers are children of their plot windows. This releases native
 widgets and their signal closures during repeated opening and closing, rather
 than retaining every closed plot until the application exits.
 
-`windows/_heatmap_viewport.py` owns SQL heatmap viewport state and delayed
-detail-reload decisions. Immutable ranges distinguish full source extents,
+`windows/_heatmap_image.py` gives primary and overlay images the same raster
+policy. Its `ImageItem` subclass uses the inherited device scale, zoom state
+and transparency cache. For automatic downsampling it delegates the full
+extent to `tools/preview_raster.display_grid` before colour mapping. Only
+the paint buffer changes. Cursor values and exports retain the loaded grid.
+
+`windows/_heatmap_viewport.py` owns heatmap viewport state and delayed
+detail-reload decisions. `tools/heatmap_resolution.supports_viewport` admits
+direct SQL reads and bounded cached grids with reloadable source extents.
+Operations that expand a grid cannot be replayed on a cropped input.
+Immutable ranges distinguish full source extents,
 full-image view bounds, the last accepted image range and the requested range.
+For a viewport reload, `plot2d` matches the visible limits, source extent and
+cell edges to the requested axes by displayed parameter name. The worker uses
+the parameter order captured with that overview, even if the selectors change
+again. Only the primary renderer fits its automatic axes to staged extents.
+Layers and navigation continue to use the last accepted viewport.
 A staged viewport follows its `RefreshPublication` outcome: only a committed
 image advances accepted ranges; a failed render remains retryable at the same
 range. Nested newer publications retain ownership through outer finalisation.
@@ -614,9 +681,18 @@ scan. A detail read that first sees completion must rediscover that extent
 and reapply the current view before publication. This also covers a final
 append between a monitor's overview and its detail read.
 
+If colour conversion fails, the committed overview supplies cell edges for
+automatic axes even though the image is hidden. A zoomed detail keeps its
+selected range. If Qt cannot represent the coordinates, the publication
+disables viewport refinement. The default empty range cannot select a subset
+of the measurements for the next plot CSV.
+
 `tools/heatmap_resolution.py` converts processing metadata into an immutable
 `HeatmapResolutionReport` and formats its summary and details. Source rows,
 display cells, estimates, sampling, averaging and interpolation remain distinct.
+`PlotProcessor` compares participating readings with occupied cells. A grouped
+query or an unfinished plan alone gives no evidence of averaging.
+`explicit_resolution` settles a known result before any fallback.
 Missing or invalid counts stay unknown. Fallback grid-size comparisons never
 infer sampling or interpolation, and a cropped view alone is not evidence of
 reduced resolution. Full-resolution volume planes and frozen slices retain their
@@ -717,7 +793,22 @@ round-off allowance for constructing the endpoint grid is capped at
 radians for binary64 epsilon `eps`. Larger deviations on supported grids
 use linear interpolation. `NativeSpectrum` records that decision alongside
 the coefficients. `windows/_native_transforms.py` keeps it with the mapped
-trace for axis and CSV labels and owns PyQtGraph display checks.
+trace for axis and CSV labels and owns PyQtGraph display checks. Snapping
+and averaging use its physical trace adapter to apply `TransformedTrace`
+without constructing a second renderer. A logarithmic axis excludes
+nonpositive samples from the display precision check. The logarithmic and
+heatmap renderers and projected thumbnails use the scale test in
+`tools/display_precision.py`.
+For a rounded collision they compare binary64 spacing with one part in
+65,536 of the mapped span, including active manual colour limits. The
+conservative margin is independent of any measurement units. Lost whole
+counter steps remain protected even on wider scales. Linear coordinates use
+the stricter distinct-position test. None of these display decisions changes
+the calculation or the samples available to CSV.
+
+Subtracting the acquired mean gives exactly zero DC on a finite uniform
+grid. On a resampled grid the shift still uses the acquired mean. The DC
+magnitude can then reflect the difference between the two means.
 
 `tools/sample_statistics.py` computes finite means for the FFT and other
 measurement summaries. Large binary64 traces feed one compensated sum in
@@ -726,6 +817,10 @@ an offset after interpolation, each block groups integer significands by
 exponent. A block of 1,024 significands of up to 53 bits fits in signed
 64-bit bins. Python integers combine the bins and blocks before division.
 Extended precision and mixed recorded types retain their scalar arithmetic.
+For mean subtraction, `plot_tools.py` rounds residuals against the exact
+mean. Vectorised subtraction tracks its own rounding error and bounds the
+remaining correction. Where both bounds round to the same value the result
+is determined. Ambiguous residuals use exact arithmetic.
 
 `src/qplot/windows/_range_entry.py` shares the Min / Max and Centre / Span
 input selector between axis and colour-scale dialogs. It retains canonical
@@ -807,6 +902,8 @@ cleanup.
 
 `src/qplot/windows/_source_consumer.py` owns each secondary trace or heatmap's
 shared source-consumer registration and hidden-source interval connection.
+A new secondary line owns rollback until it is attached. Its host then owns
+rollback of the picker, line and dataset lease until registration completes.
 Release is idempotent. The line and heatmap owners decide when their final
 consumer should stop refreshing. The registration then asks the source's
 `cancel_plot_refresh` to stop its monitor once, reset dependent timers and
@@ -914,9 +1011,15 @@ while cyclic widget/controller ownership is collected, and runs only once.
 Numerical preview generation, cache policy
 and the trusted derived-data bridge remain separate from this ownership change.
 
-`src/qplot/windows/_widgets/operations.py` defines the operation panel widgets
-that collect user-selected data operations before refresh processing. Operation
-identity, input types, help, defaults and heatmap transposition pairs live in
+The operation panel in `windows/_widgets/operations.py` owns the editable
+draft and the last successfully applied `OperationsState`. The refresh
+controller owns the latest submitted Apply, queued or in flight. Compatible
+navigation takes that submission into the replacement load. For live and
+frozen slices a swap transposes the submission, draft and accepted operations
+separately. A different plane or incompatible limit can block navigation
+before selectors change. Passive reads use the published calculation.
+Failure or withdrawal retires the submission without publishing its values.
+Operation identity, input types, help, defaults and transposition pairs live in
 `tools/operation_registry.py`. The editor uses the specification even when the
 display label or placeholder changes. Its validated value is bound on Apply.
 Promotion copies ordered panel state through `capture_state`/`restore_state`,
@@ -963,6 +1066,15 @@ queuing work. Batch requests retain the selected GUIDs through modal dialogs;
 each run gets its own committed prefix when its worker starts. Switching or
 closing the main database cancels its pending raw exports.
 
+The plot retains its source's incomplete-view warning independently of
+temporary status messages. It checks again when a load finishes and retains
+the warning for the life of that plot, since an earlier calculation may
+still be displayed. Raw CSV records the protected reader's status
+and plot CSV captures the status of the selected sources with their data.
+`CsvExportReceipt` carries the row count and possible incompleteness to the
+completion message and export history without retaining a window or changing
+the file's columns.
+
 Thumbnail group exports capture `(GUID, parameter name)` targets from the run
 table or selected-run Preview pane. They use the same batch destination
 approval and source validation as row exports, with one measurement per file.
@@ -970,13 +1082,21 @@ Filename allocation disambiguates collisions before any writer starts,
 including measurements sharing the optional QCoDeS run-based filename format.
 
 `windows/_export_tasks.py` owns one bounded serialisation pool and a nonmodal
-progress window. Writers receive only frozen inputs, cancellation, progress,
+progress window. The manager's active tasks protect queued destinations and
+sources during registration. Workers become eligible for dispatch only after
+signal and row setup succeeds. Cancellation and window-close warnings use
+the same per-owner view of active tasks.
+Writers receive only frozen inputs, cancellation, progress,
 and the owned stage path. `StagedExport` in `_export_paths.py` separates worker
 serialisation from GUI-thread publication. It revalidates the source, destination
 and active database protections before publishing the file. Cancellation
 discards the stage and retains an existing destination. Shutdown counts tasks
 until GUI cleanup finishes, including cancelled queued tasks; completed history
-releases callbacks and Qt/data owners.
+releases callbacks and Qt/data owners. A completed error retains a bounded
+diagnostic after handing the original exception to the failure callback.
+Registration follows construction of all controls. Rollback and completion
+use the same summary update. Publication checks cancellation under the task
+lock after the final validators and before either atomic name operation.
 
 `windows/_export_sources.py` defines the `DatabaseSourceOwner` contract.
 The main window, plots and export manager register weakly with
@@ -1029,6 +1149,15 @@ when the main file still matches. Native proof of SQLite's open handles and
 the separate snapshot reader's consistency and WAL provenance checks remain
 mandatory on their respective paths.
 
+For selected runs the table supplies each run ID together with its GUID
+before the Save dialogue. The export checks the pairs in the private backup
+before filtering it. New runs can be appended without changing those pairs.
+
+The copy watchdog measures page progress within each backup attempt.
+A backward jump starts a new attempt. The restart cap, silence deadline,
+single-step deadline and total deadline are independent. The GUI checks
+source continuity again after destination callbacks.
+
 Plot CSV captures copies of loaded arrays and operation flags on the GUI thread.
 `tools/plot_csv.py` transforms and serialises those detached values in the worker.
 Line exports explicitly select underlying or native-transformed samples.
@@ -1037,7 +1166,8 @@ metadata. Neither mode triggers a source read.
 
 `_numeric_arrays.py` shares NPY header inspection and bounded numeric BLOB
 slices. The worker retains ownership of its read-only SQLite handle; preview
-decoding retains its stricter real-only dtype and sample-budget policy. Header
+decoding requires real setpoints and permits complex measurements with the
+selected projection, subject to the preview sample budget. Header
 inspection does not allocate or deserialize payloads.
 
 `datahandling/database.py` owns background database workers and reports.
@@ -1066,8 +1196,11 @@ one-entry overflow probe and ordered deduplication after shortening. These
 labels have no role in constructing SQL identifiers.
 
 `run_metadata.py` owns shared bounded parameter/shape interpretation and derived
-run fields. Both readers use its observed-setpoint publication rules; trusted
-queries no longer import the snapshot reader to materialize primitive results.
+run fields. Both readers use its observed-setpoint publication rules. The run
+table and trusted Qt bridge use its progress reconciliation rule to keep
+counts, dimensions and size attached to the same observation. A later row
+count invalidates earlier observed dimensions while preserving declared plans.
+Late details may supply stable properties without restoring obsolete progress.
 
 `src/qplot/datahandling/trusted_live_queries.py` coordinates the trusted
 metadata and preview query plans, run cache, and primitive-result publication.
@@ -1117,7 +1250,9 @@ retaining only constant-size counters, endpoints, direction/fingerprint state,
 and the prior coordinate. There is no database-size or 100,000-row gate and no
 whole-prefix `COUNT`/`DISTINCT`/`GROUP BY` or `dbstat` aggregate.
 
-Only a structurally verified layout produces acquired logical
+A final capture with a changed row watermark discards the earlier observed
+shape, acquired counts and dependent summaries. The declared shape remains
+available as a plan. Only a structurally verified layout produces acquired logical
 `read_setpoint_count`. A valid shape from the run description can produce a
 planned `setpoint_count`, but it is a provisional expected extent whose product
 can differ from the acquired logical count of an unfinished run. A full
@@ -1436,6 +1571,26 @@ rollback-journal recovery; the source is never opened in a mode that can
 recover or change it. Ambiguous or continuously changing state fails closed,
 and each private snapshot is removed after failure or when its owner closes.
 
+An access probe or snapshot keeps a native main-file identity across
+attempts. Signature checks and the handle used to copy the main file must
+agree with it. A changed identity scheme blocks the attempt without proving
+replacement. Each WAL or journal copy checks its own open descriptor
+against the observation for that attempt, including before a Linux clone.
+A mismatch discards the attempt and withholds WAL clearance. Sidecar
+turnover permits bounded reobservation without marking the main replaced.
+On macOS, all bound inputs use the cancellable copy path because the
+path-based clone cannot verify the opened handle. Native
+identities and the GUI's file identities are compared within their own
+domains.
+
+Before recovery or WAL clearance, both snapshot openers also compare the
+observed WAL and journal with the caller's accepted database instance. A
+substitution lasting for the entire open can evade checks on either side.
+Metadata, previews, dataset loads and exports retain previously accepted
+identities while allowing additions. A retained plot's shared snapshot
+requires an exact match, including an initially empty set. The access
+probe tests availability only and does not supply recovered readings.
+
 During one plot acquisition the worker owns a `PlotReadSnapshot`. Completion,
 point counting and acquisition may share its stable private copy when no
 journal exists and the WAL is absent or empty. Each phase closes its own
@@ -1491,8 +1646,9 @@ call the reader's cross-thread-safe `interrupt()` method.
 Parent and child communicate through a bounded, explicitly versioned protocol
 containing only validated primitive values. All application startup
 configuration is carried in the same session-bound, generation-zero `startup`
-frame; spawn bootstrap arguments are limited to the unavoidable pipe handles,
-that bytes frame, and fixed private test plumbing. Every later request and reply
+frame. Spawn bootstrap arguments comprise the pipe handles, that bytes frame,
+one shared byte for evidence of replacement and fixed private test plumbing.
+Every later request and reply
 is bound to the helper incarnation and a monotonically increasing job
 generation. Conservative aggregate wire budgets reject oversized text, blobs,
 base64, and nested values before constructing amplified payloads, followed by
@@ -1781,13 +1937,25 @@ connection the writer hook can explicitly migrate that database, rotate its
 token, seed a fresh chain root, and install current triggers. The viewer never
 performs that migration.
 
-Process-local replacement quarantine is negative safety evidence only: it can
-prevent an unpaired WAL from being consumed after an observed main-file
-replacement, but it cannot establish that an unknown WAL belongs to the
-replacement. Ordinary QCoDeS input becomes readable after all owning
-connections close cleanly and SQLite checkpoints the WAL, or after the owning
-writer performs that checkpoint. qPlot never performs a source checkpoint
-itself.
+The identity registry in `datahandling/readonly.py` retains the last known
+main identity through failed observations. A confirmed change excludes
+unverified WAL data even if the original identity returns. A missing path
+before opening a file does not establish replacement. Once SQLite has opened
+the main file, the native `open_actual` check compares the opened handle,
+proof handle and path. A source change at this boundary excludes the WAL
+even if a later lookup sees the original file. The native status cannot
+distinguish a different opened handle from the path disappearing during
+this check. Reader and copy children signal the parent through a shared
+byte for that source. The parent checks this evidence before starting
+another helper.
+The parent retains this evidence even after a failed reply or forced exit.
+The byte cannot authorise a read. The separate access probe uses a typed
+error on its output pipe. Even when abandoning that request, the parent
+checks any returned error for evidence of replacement. Window and plot
+checks record the failed observation before initiating a reload.
+Ordinary sidecar changes alone do not
+establish replacement. Neither reopening nor a checkpoint proves continuity,
+and qPlot never performs a source checkpoint.
 
 Deferred direct SQLite reads, QCoDeS `AtomicConnection` reads, and dataset
 loading go through the snapshot policy. Trusted run-list, refresh, and metadata
@@ -1917,6 +2085,14 @@ SQL can omit a sort key or repeated filters. It always checks signal finiteness.
 Neither approach creates a source table. The reduction module identifies totals that need another
 pass over original samples and shares grouped means between snapshot plots
 and spatial previews. The trusted reader retains its bounded query pages.
+The trusted completed-prefix cache charges exact numeric grids for the arrays
+and retained scalar objects. It checks the run and watermark on reuse.
+Acquisition marks dense QCoDeS cache input explicitly. Its scalar NUMERIC
+columns can contain integer counts stored as floats. Direct floating arrays
+and SQL records with their storage types intact keep their own semantics.
+An exact fractional count can need decimal text even when it fits in a
+binary float. The cell reduction preserves that precision when a shorter
+round-trip string could coincide with another count.
 Relative preview colours can preserve steps in a large integer counter even
 when a physical plot must reject unrepresentable coordinates.
 
@@ -1938,7 +2114,11 @@ cancellation checks, sums exactly the cells whose rounded total could be
 inexact (replaying their original samples when the plot reduces in chunks; the
 preview's single pass needs no replay), and averages complex samples before
 projecting them. Results are a frozen `HeatmapGrid` of centres, values and
-source counts. Empty cells stay NaN; the module never interpolates. Plot processing adds its cell budget,
+source counts. Membership records occupied cells, repeated visits to one
+site and cells combining different sites. A spatial cell includes every
+contributing visit in its mean. The three counts precede any user-requested
+interpolation. `HeatmapResolutionReport` translates them into the descriptions
+used by the display and exports. Empty cells stay NaN. Plot processing adds its cell budget,
 memory guard and resolution metadata. The legacy snapshot preview uses the same
 assignment and means, including the exact-axis rule for its density bins, but
 keeps its own policy: bin counts from sample density in `tools/preview_gridding.py`, and
@@ -2092,6 +2272,25 @@ between verified grid probes and sampling windows. Both image cache keys carry
 the two complex preferences; changing either rejects older image publications.
 Preview widgets paint a small ℂ badge and describe the component in tooltips.
 
+`complex_data.Quantity` describes raw complex samples, projected directions,
+ordinary scalars, offsets and slopes. Measurement cells combine components
+before projection. Reductions of displayed directions combine equal unit
+vectors and use `resultant_degrees` to reject unresolved means. Subtracting a
+row or column mean instead uses arithmetic on the wrapped degrees and
+produces offsets. The operation
+registry supplies the same transitions to the physical limit signature and
+the displayed parameter. An overlay retains its own quantity with its grid.
+Native line rendering consults the effective quantity of each source or
+generated trace before PyQtGraph can cache a downsampled curve. Arithmetic
+Mean downsampling is suppressed for wrapped directions.
+The image retains one reduced array until the pixels or footprint change.
+The image and mesh share render-only scaling. The measurement buffers, level
+values and exported grid keep their original units.
+
+For short finite binary64 rows `sample_statistics.exact_short_row_residuals`
+checks an exact integer representation and bounds the residual numerator
+before a single rounded division. Other inputs use the general exact path.
+
 `datahandling/LoadFromDB.py` prepares shaped and unshaped cache merges through
 separate helpers. A `_PreparedMerge` record keeps columns, insertion shape, and
 any planned-overflow sample count together. Shaped preparation owns private
@@ -2107,8 +2306,13 @@ and uses the same derivative axis for execution and metadata. An
 `OperationSpec` converts inputs, applies defaults and binds a call independently
 of its display label. `windows/_widgets/operations.py` retains Qt syntax checks,
 draft text and order, and updates slice labels without exposing rows to the
-volume window. Source promotion can query enabled rows without validating
-unfinished edits or applying a cut.
+volume window. Applying captures a request. Only a successfully published
+result advances the accepted state. A passive refresh, overlay, promotion or
+export takes its operations from that state. Promotion can retain an
+independent unfinished draft. Limits remember the parameter, component and
+ordered quantity changes, including physical derivative axes. Reapplying is
+required when that input changes. A frozen slice retains its accepted
+parent processing and orients its description with the displayed grid.
 
 `execute_operations` runs an ordered sequence on private arrays and
 checks cancellation before consuming each returned mapping. Lines pass
@@ -2147,7 +2351,11 @@ They share these rules:
 
 * **No invented values.** No preview interpolates. Missing, infinite and
   not-yet-measured cells take the neutral missing colour. Reducing cells to
-  pixels averages finite cells only. Snapshot and plot-derived rasters
+  pixels averages finite cells only. For dense axes, trusted and array
+  rasters use `tools/preview_raster.pixel_spans` to find each shrinking
+  footprint. `datahandling/_trusted_preview_raster.py` averages its finite
+  measurements before choosing colours. Sparse representative axes retain
+  their measured spacing. Snapshot and plot-derived rasters
   assign centres to equal pixel widths, rebase tightly spaced coordinates
   and compute a single finite mean for each rectangular footprint. This
   avoids weighting rows equally when their valid counts differ.
@@ -2160,7 +2368,9 @@ They share these rules:
 * **Planned extent by sweep direction.** An interrupted run is framed in its
   planned shape. The unmeasured cells are reserved at the end that each sweep
   has not reached. The trusted renderer reads this from its proved row layout.
-  Both snapshot routes use `preview_raster.direction_from_ends` to compare
+  The complex and array renderer reserves space only when the observed
+  rows form a complete sample and the plan belongs to the selected output.
+  It and both snapshot routes use `preview_raster.direction_from_ends` to compare
   each axis's first and latest acquired positions before reducing to pixels.
   An accepted group counts as one position, even when its first and last
   read-backs differ. Ungrouped axes use exact coordinates. One noisy early step
@@ -2189,6 +2399,12 @@ They share these rules:
 * **One colour scale.** `tools/preview_raster.py` owns the 256-entry Viridis
   table, min–max normalisation over finite cells, and the missing colour.
   Equal normalised values have identical colours in every renderer.
+  For a plot-derived thumbnail the sampled range determines whether the
+  projected floating-point buffer has enough precision. Check the range
+  again after averaging pixels as widely separated inputs can produce
+  almost identical means. Narrow ranges
+  and large counters retain the exact path. This display decision is
+  independent of the palette check for grouped SQL means.
   Grouped snapshot previews compare the range of the cell means with the
   spacing of representable numbers. If rounding could lose a colour step,
   the reader recomputes the means exactly before normalising. Constant cells

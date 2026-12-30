@@ -1,6 +1,7 @@
 """Exact WAL/SHM binding regressions for retained explicit plots."""
 
 import os
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,6 +10,11 @@ from PyQt6 import QtWidgets as qtw
 from PyQt6 import sip
 
 from qplot.datahandling.file_identity import database_sidecar_identities
+from qplot.datahandling.readonly import (
+    DatabaseInstanceChangedError,
+    load_by_guid_read_only,
+    replacement_wal_is_quarantined,
+)
 from qplot.tools import worker as worker_module
 from qplot.tools.worker import loader
 from qplot.windows import _plot_refresh as plot_refresh_module
@@ -22,6 +28,7 @@ from qplot.windows._plotWin import plotWidget
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot2d import plot2d
 from tests._plot_results import capture_fake_plot_result
+from tests.support.datahandling.trusted_plot import make_run
 from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.run_actions import RunActionHost
@@ -139,9 +146,48 @@ def test_retained_plot_rejects_wal_shm_swap_before_automatic_refresh(tmp_path, p
 
     assert plot.load_calls == []
     assert plot.monitor.stopped
+    assert not replacement_wal_is_quarantined(database_path)
     assert _normalized_paths(
         path for (path,) in plot.database_replaced.values
     ) == _normalized_paths([database_path])
+
+
+@pytest.mark.parametrize("inject", [False, True])
+def test_retained_worker_rejects_journal_only_present_inside_open(tmp_path, monkeypatch, inject):
+    path = tmp_path / "scan.db"
+    _, guid, _ = make_run(path, dimensions=1)
+    key = DatasetKey(str(path), guid)
+    journal = Path(f"{path}-journal")
+    original = worker_module.qcodes_read_only_connection
+
+    def open_snapshot(*args, **kwargs):
+        if not inject:
+            return original(*args, **kwargs)
+        journal.touch(exist_ok=False)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            journal.unlink()
+
+    dataset = load_by_guid_read_only(guid, str(path))
+    with closing(dataset.conn):
+        params = dataset.paramspecs
+        worker = loader(dataset.cache, params["z"], params, {"x": "x"}, database_identity=key.database_identity)
+        worker.expected_database_path = key.database_path
+        worker.expected_resolved_database_path = key.resolved_database_path
+        worker.expected_sidecar_identities = key.sidecar_identities
+        errors, finished = [], []
+        worker.emitter.errorOccurred.connect(errors.append)
+        worker.emitter.finished.connect(finished.append)
+        monkeypatch.setattr(worker_module, "qcodes_read_only_connection", open_snapshot)
+        worker.run()
+        assert finished == [not inject]
+        if inject:
+            assert len(errors) == 1 and isinstance(errors[0], DatabaseInstanceChangedError)
+            assert worker.result is None
+            assert not replacement_wal_is_quarantined(path)
+        else:
+            assert not errors and worker.result is not None
 
 
 def test_sidecar_swap_during_worker_read_is_rejected_before_publication(
@@ -569,7 +615,6 @@ def test_old_invalid_heatmap_callback_cannot_overwrite_reentrant_newer_state(
     plot.renderer_state = "older geometry"
     plot.statuses = []
     plot.states = []
-    plot._source_database_matches_key = lambda: True
     plot._update_large_heatmap_state = lambda _worker: None
     plot.refresh_secondary_heatmaps = lambda: None
     plot._has_plottable_heatmap_data = lambda: True

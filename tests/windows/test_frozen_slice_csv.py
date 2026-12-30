@@ -13,9 +13,13 @@ from qcodes.dataset import (
     load_or_create_experiment,
 )
 
+from qplot.windows._export_tasks import owner_export_tasks
 from qplot.windows._plot_csv_selection import csv_measurements
 from qplot.windows._plot_drop_axes import DropAxisPlan
-from qplot.windows._plot_export import CSV_TRANSFORMED_VALUES
+from qplot.windows._plot_export import (
+    CSV_TRANSFORMED_VALUES,
+    capture_heatmap_csv_metadata,
+)
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     assert_database_artifacts_unchanged_except_trusted_shm,
@@ -88,7 +92,7 @@ def export_csv(plot, path, monkeypatch, *, source_guid=None, transformed=False):
         dialog.currentExporter.params["values"] = CSV_TRANSFORMED_VALUES
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(path), ""))
     dialog.ui.exportBtn.click()
-    wait_for(lambda: path.exists() and not plot._export_tasks)
+    wait_for(lambda: path.exists() and not owner_export_tasks(plot))
     dialog.close()
     with path.open(encoding="utf-8", newline="") as stream:
         reader = csv.DictReader(stream)
@@ -147,6 +151,21 @@ def test_frozen_menu_uses_captured_cell_after_hover_clears(slices, horizontal):
     np.testing.assert_array_equal(cut.axis_data["y"], expected)
     key, value = ("bias (mV)", BIASES[2]) if horizontal else ("delay (s)", DELAYS[0])
     assert dict(cut._displayed_frozen_metadata)[key] == value
+
+
+def test_frozen_swap_preserves_the_physical_operation_and_draft(slices):
+    _window, _live, frozen, _guid = slices
+    row = apply_operation(frozen, "row_mean")
+    before = frozen.dataGrid.copy()
+    row.input.click()
+    swap_axes(frozen)
+    np.testing.assert_allclose(frozen.dataGrid, before.T)
+    state = frozen.oper_widget.capture_state()
+    assert [entry.key for entry in state.entries] == ["column_mean"]
+    assert state.draft == ()
+    assert frozen.set_plot_axes_swapped(False)
+    wait_for(lambda: frozen.display_synchronized and frozen.axis_param["x"].name == "delay")
+    np.testing.assert_allclose(frozen.dataGrid, before)
 
 
 def test_swapped_frozen_slice_derivative_csv_matches_display(slices, tmp_path, monkeypatch):
@@ -390,3 +409,49 @@ def test_selected_overlay_keeps_its_own_csv_metadata_after_adding_volume(main, t
         assert export_csv(restored, tmp_path / "restored.csv", monkeypatch) == original
     assert not errors
     assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+def test_swapped_frozen_csv_orients_operations_from_before_and_after_freeze(slices, tmp_path, monkeypatch):
+    window, live, _, _ = slices
+    apply_operation(live, "row_mean")
+    frozen = next_plot(window, live.freeze_slice)
+    apply_operation(frozen, "derivative_x")
+    original = frozen.dataGrid.copy()
+    swap_axes(frozen)
+    np.testing.assert_allclose(frozen.dataGrid, original.T)
+    row = export_csv(frozen, tmp_path / "swapped.csv", monkeypatch)[0]
+    assert "column_mean" in row["slice_operations"] and "derivative_y" in row["frozen_operations"]
+    assert "Subtract Column Mean then dz/dy" in frozen.source_annotation.text
+    overlay = capture_heatmap_csv_metadata(frozen, ("y", "x"))
+    assert overlay.processing == "Subtract Row Mean then dz/dx"
+    fields = dict(overlay.constants)
+    assert "row_mean" in str(fields["slice_operations"]) and "derivative_x" in str(fields["frozen_operations"])
+    assert frozen.set_plot_axes_swapped(False)
+    wait_for(lambda: frozen.display_synchronized and frozen.axis_param["x"].name == "delay")
+    row = export_csv(frozen, tmp_path / "restored.csv", monkeypatch)[0]
+    assert "row_mean" in row["slice_operations"] and "derivative_x" in row["frozen_operations"]
+
+
+def test_combined_traces_distinguish_identical_run_numbers_and_file_names(main, tmp_path, monkeypatch):
+    window, errors = main
+    paths = [tmp_path / name / "measurement.db" for name in ("first", "second")]
+    traces = []
+    protected = []
+    for path in paths:
+        path.parent.mkdir()
+        guid = write_volume(path)
+        protected.append(trusted_database_artifact_state(path))
+        assert window.load_file(str(path))
+        wait_for(lambda guid=guid: not window._database_load_active and window.run_selection.guid == guid)
+        live = next_plot(window, window.plotRunButton.click)
+        frozen = next_plot(window, live.freeze_slice)
+        frozen.show_hover_pixel_outline(0, 1)
+        traces.append(next_plot(window, menu_action(frozen, "Horizontal cut").trigger))
+    host, overlay = traces
+    assert host.add_preview_trace(overlay, axis_plan=None)
+    columns = list(export_csv(host, tmp_path / "combined.csv", monkeypatch)[0])
+    assert len(columns) == 4
+    for path, state, headers in zip(paths, protected, (columns[:2], columns[2:]), strict=True):
+        assert all("Run 1" in label and str(path).lower() in label.lower() for label in headers)
+        assert_database_artifacts_unchanged_except_trusted_shm(path, state)
+    assert not errors

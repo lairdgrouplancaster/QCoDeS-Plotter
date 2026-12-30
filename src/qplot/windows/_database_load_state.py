@@ -25,7 +25,7 @@ class DatabaseLoadSession:
     load_instance: DatabaseInstance
     load_started_at: float = field(default_factory=perf_counter)
     reload_same_path: bool = False
-    replacement_reload: bool = False
+    reload_notice: str | None = None
     generation_recovery: bool = False
     worker: DatabaseLoadWorker | None = None
     trusted_service: TrustedLiveReadService | None = None

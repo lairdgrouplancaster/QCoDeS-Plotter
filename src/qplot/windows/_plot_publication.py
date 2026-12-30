@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
     from qplot.tools.plot_result import PlotLoadResult
 
+    from ._widgets.operations import OperationsState
+
 from qplot.datahandling.qcodes_cache import (
     CacheParameterPublicationState,
     cache_parameter_is_synchronized,
@@ -67,6 +69,7 @@ class DisplaySamples:
     display_param: Any
     complex_samples: ComplexSamples | None | Absent
     dataGrid: np.ndarray | None | Absent
+    colour_projection: tuple[np.ndarray, np.ndarray] | None | Absent
 
     @classmethod
     def capture(cls, state: Mapping[str, Any]) -> Self:
@@ -80,6 +83,10 @@ class DisplaySamples:
             display_param=result.display_param if result.display_param is not None else parameter,
             complex_samples=result.complex_samples,
             dataGrid=result.dataGrid if result.dataGrid is not None else Absent.FIELD,
+            colour_projection=(
+                (result.dataGrid, result.colour_grid)
+                if result.dataGrid is not None and result.colour_grid is not None else None
+            ),
         )
 
     def install(self, state: MutableMapping[str, Any]) -> None:
@@ -192,6 +199,7 @@ class PlotPublicationOwner:
 
     def __init__(self) -> None:
         self._generation = 0
+        self._operations: OperationsState | None = None
         self._current: RefreshPublication | None = None
         self._display = DisplaySync.PENDING
         self._restoration_pending = False
@@ -282,10 +290,18 @@ class PlotPublicationOwner:
             publication.outcome = PublicationOutcome.DISCARDED
             self._current = None
 
-    def commit(self, publication: RefreshPublication, current_worker: Any) -> bool:
+    @property
+    def operations(self) -> OperationsState | None:
+        """The state attached to the accepted display even during a plane change."""
+        return self._operations
+
+    def commit(
+        self, publication: RefreshPublication, current_worker: Any, operations: OperationsState | None = None,
+    ) -> bool:
         if not self.owns(publication, current_worker):
             return False
         self._display = publication.display_at_commit()
+        self._operations = operations
         self._restoration_pending = False
         publication.outcome = PublicationOutcome.COMMITTED
         self._current = None

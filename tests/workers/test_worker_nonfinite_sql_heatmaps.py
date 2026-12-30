@@ -13,6 +13,7 @@ from qcodes.dataset import (
 
 import qplot.tools.worker as worker_module
 from qplot.datahandling.readonly import load_by_id_read_only
+from tests.support.workers.measurement_routes import assert_counter_mean
 
 
 @contextmanager
@@ -205,7 +206,9 @@ def test_sql_bounds_need_finite_pairs_and_means_need_finite_readings(
             assert worker.total_point_count_estimate == 18
             assert worker.processing.heatmap_read.rows == 18
             assert worker.processing.heatmap_read.matching == 12
-            np.testing.assert_array_equal(worker.dataGrid, grid)
+            np.testing.assert_array_equal(worker.dataGrid.astype(float), grid)
+            if has_outlier and binned:
+                assert_counter_mean(worker.dataGrid[1, 1], [0, 2, 3, 10, 11, 12, 13, 20, 21, 30, 31, 8])
             for axis in ("x", "y"):
                 np.testing.assert_array_equal(worker.axis_data[axis], axis_values)
             assert worker.loaded_point_count == (12 if mode == "raw" else np.count_nonzero(np.isfinite(grid)))

@@ -25,6 +25,7 @@ from qplot.testdata import (
     RunSpecification,
     generate_database,
 )
+from qplot.windows._export_tasks import owner_export_tasks
 
 __all__ = [
     'append_nonuniform_heatmap_run',
@@ -90,7 +91,7 @@ def force_snapshot_fallback(monkeypatch):
     )
 
 
-def build_synthetic_database(db_path, *, shaped_heatmap=False):
+def build_synthetic_database(db_path, *, shaped_heatmap=False, heatmap_axes=None):
     initialise_or_create_database_at(str(db_path), journal_mode="DELETE")
     experiment = load_or_create_experiment("qplot_integration", sample_name="synthetic")
 
@@ -115,11 +116,13 @@ def build_synthetic_database(db_path, *, shaped_heatmap=False):
         heatmap_meas.register_parameter(gate)
         heatmap_meas.register_parameter(bias)
         heatmap_meas.register_parameter(conductance, setpoints=(gate, bias))
+        if heatmap_axes is None:
+            heatmap_axes = np.linspace(-1., 1., 7), np.linspace(-0.6, 0.6, 5)
         if shaped_heatmap:
-            heatmap_meas.set_shapes({"conductance": (7, 5)})
+            heatmap_meas.set_shapes({"conductance": tuple(map(len, heatmap_axes))})
         with heatmap_meas.run() as datasaver:
-            for gate_value in np.linspace(-1.0, 1.0, 7):
-                for bias_value in np.linspace(-0.6, 0.6, 5):
+            for gate_value in heatmap_axes[0]:
+                for bias_value in heatmap_axes[1]:
                     value = np.cos(gate_value * 2.0) + np.sin(bias_value * 3.0)
                     datasaver.add_result(
                         (gate, float(gate_value)),
@@ -210,7 +213,7 @@ def export_real_plot_csv(monkeypatch, plot_window, target, *, separator="comma")
     exporter.params["separator"] = separator
     accepted = plot_window._export_pyqtgraph_exporter(exporter)
     if accepted:
-        tasks = tuple(getattr(plot_window, "_export_tasks", ()))
+        tasks = tuple(owner_export_tasks(plot_window))
         wait_for(lambda: all(task.done for task in tasks))
         return all(task.error is None and not task.cancelled for task in tasks)
     return False

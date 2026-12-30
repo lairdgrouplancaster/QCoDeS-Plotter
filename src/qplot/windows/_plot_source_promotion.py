@@ -10,6 +10,7 @@ from PyQt6 import QtWidgets as qtw
 from ._plot1d_traces import TraceStyle
 from ._plot2d_layers import DEFAULT_OVERLAY_OPACITY, HeatmapStyle
 from ._plot_appearance import PlotEntry
+from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import DropAxisPlan, approved_drop_axes, heatmap_colour_source
 from ._plot_title import inherit_plot_title
 from ._refresh_interval import refresh_interval_value
@@ -113,7 +114,7 @@ def _restore_source_controls(replacement: Any, primary: _DatasetAppearance) -> N
         transpose=primary.plan.axis_order == ("y", "x"),
     ))
     order = primary.plan.axis_order
-    axis_options = dict(source.axis_options)
+    axis_options = displayed_axis_names(source)
     for dimension, source_axis in zip(("x", "y"), order, strict=True):
         combo = replacement.axis_dropdown[dimension]
         with blocked_signals(combo):
@@ -210,6 +211,10 @@ def promote_plot_source(
         datasets = _remaining_datasets(owner, selected)
         primary = next(item for item in datasets if (item.kind, item.key) == removal.replacement)
     source = primary.source if primary is not None else None
+    accepted = source.displayed_operations if source is not None else None
+    restoring = accepted is not None and bool(accepted.entries)
+    if source is not None and accepted is not None and source.oper_widget.applied_state != accepted:
+        raise ValueError("Wait for the source axes and processing to finish updating before promotion.")
     dialog = owner.__dict__.get("_plot_appearance_dialog")
     show_dialog = dialog is not None and dialog.isVisible()
     dialog_geometry = dialog.saveGeometry() if show_dialog else None
@@ -243,7 +248,8 @@ def promote_plot_source(
             widget, (key, param) = plot3d, volume
             args = (param,)
         main.openWin(widget, key, *args,
-                     refrate=refresh_interval_value(owner.spinBox), show=True, place=place_replacement)
+                     refrate=refresh_interval_value(owner.spinBox), show=True, place=place_replacement,
+                     defer_initial_load=restoring)
         if replacement is None or not still_open(replacement):
             return None
         replacement.snap_to_trace_action.setChecked(owner.snap_to_trace_action.isChecked())
@@ -266,7 +272,21 @@ def promote_plot_source(
         _restore_display(owner, replacement)
         if volume is not None and replacement._colorbar_manual_levels is not None:
             replacement._set_locked_mode()
-        replacement.refreshWindow(force=True)
+        if restoring:
+            assert source is not None
+            # Keep the old composition and all of its leases until the
+            # replacement actually publishes the restored calculation.
+            expected = replacement.oper_widget.applied_state
+            launched = replacement.load_data(wait_on_thread=True)
+            if not still_open(replacement):
+                return None
+            if (not launched or replacement.displayed_operations != expected
+                    or source.displayed_operations != accepted):
+                raise ValueError(
+                    "The processed source could not be restored. The original plot has been kept."
+                )
+        else:
+            replacement.refreshWindow(force=True)
         if not still_open(replacement):
             return None
     except Exception:

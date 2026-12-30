@@ -21,13 +21,17 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
 
+from qplot.datahandling.complex_data import Quantity, resultant_degrees
 from qplot.datahandling.numeric_samples import numeric_isfinite
+from qplot.tools.display_precision import coarse_display_scale
+from qplot.tools.finite_means import COUNTER_FLOAT_LIMIT
 from qplot.tools.heatmap_geometry import AxisGeometry, HeatmapPrecisionError
-from qplot.tools.sample_statistics import packed_float_mean
+from qplot.tools.sample_statistics import packed_float_mean, sample_fraction
 
 MISSING_CELL_RGB = (230, 230, 230)
 # Matplotlib's 256-entry viridis table, as packed RGB bytes.
@@ -92,6 +96,17 @@ class AxisFrame:
     offset: int
 
 
+def preview_frame_shape(
+    shape: tuple[int, int] | None, acquired: int, observed: tuple[int, int],
+) -> tuple[int, int] | None:
+    """Stop padding a completed scan but retain its spatial bin budget."""
+    if shape is None or len(shape) != 2:
+        return None
+    if acquired < int(shape[0]) * int(shape[1]):
+        return shape
+    return min(shape[0], observed[0]), min(shape[1], observed[1])
+
+
 def planned_axis_frame(observed: int, planned: int, direction: int) -> AxisFrame:
     """Frame ``observed`` cells (sorted by coordinate) in a planned extent.
 
@@ -112,31 +127,40 @@ def planned_axis_frame(observed: int, planned: int, direction: int) -> AxisFrame
     return AxisFrame(observed, 0)
 
 
-def display_grid(grid, size, *, x=None, y=None) -> np.ndarray:
-    """Reduce a ``(rows, columns)`` cell grid to at most ``size`` pixels per axis.
+def display_grid(grid, size: int | tuple[int, int], *, x=None, y=None,
+                 quantity: Quantity = Quantity.SCALAR) -> np.ndarray:
+    """Reduce a cell grid to a square or explicit ``(rows, columns)`` pixel budget.
 
     ``x`` and ``y`` are the column and row cell centres, when known. A
-    non-uniform axis is resampled to exactly ``size`` pixels by coordinate;
-    any other axis keeps its cells in index order, averaged down to at most
-    ``size`` cells, for the caller to stretch evenly. Averages use finite
+    non-uniform axis uses its full pixel budget by coordinate. Every
+    other axis keeps its cells in index order, averaged down to the
+    budget for the caller to stretch evenly. Averages use finite
     cells only, and a pixel with no finite cell stays missing.
     """
     grid = np.asarray(grid, dtype=float)
     if grid.size == 0:
         return grid
-    size = max(1, int(size))
+    height, width = size if isinstance(size, tuple) else (size, size)
     try:
-        rows = _pixel_spans(y, grid.shape[0], size)
-        columns = _pixel_spans(x, grid.shape[1], size)
+        rows = pixel_spans(y, grid.shape[0], max(1, int(height)))
+        columns = pixel_spans(x, grid.shape[1], max(1, int(width)))
     except HeatmapPrecisionError:
         # An unresolved coordinate mapping cannot be replaced by index space.
         return np.full((1, 1), np.nan)
-    if rows is None:
-        if columns is None:
-            return grid
-        # Only one axis changes. Keep that sweep contiguous within a strip.
-        return _reduce_strips(grid.T, columns, None).T
-    return _reduce_strips(grid, rows, columns)
+    if rows is None and columns is None:
+        return grid
+
+    def reduce(values):
+        if rows is None:
+            assert columns is not None
+            # Only one axis changes. Keep that sweep contiguous within a strip.
+            return _reduce_strips(values.T, columns, None).T
+        return _reduce_strips(values, rows, columns)
+
+    if quantity is Quantity.DIRECTION:
+        radians = np.deg2rad(grid)
+        return resultant_degrees(reduce(np.cos(radians)), reduce(np.sin(radians)))
+    return reduce(grid)
 
 
 def _reduce_strips(grid: np.ndarray, rows: list[slice], columns: list[slice] | None) -> np.ndarray:
@@ -172,8 +196,8 @@ def _reduce_strips(grid: np.ndarray, rows: list[slice], columns: list[slice] | N
     return result
 
 
-def _pixel_spans(centres, length: int, size: int) -> list[slice] | None:
-    """Return the contiguous source interval represented by each pixel."""
+def pixel_spans(centres, length: int, size: int) -> list[slice] | None:
+    """Return each pixel's cell interval, or None to stretch uniform cells."""
     geometry = non_uniform_axis(centres, length)
     if geometry is None:
         if length <= size:
@@ -251,13 +275,13 @@ def normalised_position(value, low, high):
         return 0.
     samples = (value, low, high)
     integer_count = sum(isinstance(sample, int) for sample in samples)
-    if (any(isinstance(sample, Fraction) for sample in samples)
-            or (0 < integer_count < 3 and max(map(abs, samples)) >= 2**53)):
+    if (any(isinstance(sample, (Decimal, Fraction)) for sample in samples)
+            or (0 < integer_count < 3 and max(map(abs, samples)) >= COUNTER_FLOAT_LIMIT)):
         # Mixed array records can retain an integer between adjacent floats.
         # Subtract exactly before normalizing, rather than rounding that
         # integer to its neighbouring float and losing a recorded step.
         # Repeated integer heatmap cells retain their exact fractional means.
-        value, low, high = map(Fraction, samples)
+        value, low, high = map(sample_fraction, samples)
         return float((value - low) / (high - low))
     span = high - low
     if math.isfinite(span):
@@ -338,22 +362,34 @@ def sampled_line_indices(valid: np.ndarray, limit: int) -> np.ndarray:
     return np.union1d(indices, invalid[first])
 
 
-def preview_values(values) -> np.ndarray:
+def preview_values(values, *, projected: np.ndarray | None = None) -> np.ndarray:
     """Convert a bounded, autoscaled preview after preserving relative steps."""
     values = np.asarray(values)
     if values.dtype.kind in "iu" and values.size:
         low, high = int(values.min()), int(values.max())
-        if max(abs(low), abs(high)) >= 2**53 and high - low <= 2**53:
+        if max(abs(low), abs(high)) >= COUNTER_FLOAT_LIMIT and high - low <= COUNTER_FLOAT_LIMIT:
             return (values - values.min()).astype(float)
     if values.dtype.kind == "O":
+        if projected is not None and not np.isinf(projected).any():
+            # Judge the sampled region on its own scale. Rounded fractions
+            # can use the painting buffer on a broad display scale. A lost
+            # whole count still needs the exact path.
+            finite_values = projected[np.isfinite(projected)]
+            if finite_values.size:
+                lo, hi = float(finite_values.min()), float(finite_values.max())
+                scale = max(abs(lo), abs(hi))
+                if scale < COUNTER_FLOAT_LIMIT and not coarse_display_scale(lo, hi):
+                    return projected
         finite = numeric_isfinite(values)
         samples = values[finite].tolist()
         if samples:
             low, high = min(samples), max(samples)
             # Even when both endpoints fit, an exact average halfway between
             # adjacent floats can disappear if we round before normalisation.
+            if isinstance(low, Decimal) or isinstance(high, Decimal):
+                low, high = sample_fraction(low), sample_fraction(high)
             magnitude = max(abs(low), abs(high))
-            if ((magnitude >= 2**53 and high - low <= 2**53)
+            if ((magnitude >= COUNTER_FLOAT_LIMIT and high - low <= COUNTER_FLOAT_LIMIT)
                     or (high - low < magnitude / 2 and any(v != float(v) for v in samples))):
                 result = np.full(values.shape, np.nan)
                 result[finite] = [normalised_position(value, low, high) for value in samples]
@@ -372,3 +408,27 @@ def relative_preview_signal(values: np.ndarray) -> np.ndarray:
     if low < high and high - low <= max(abs(low), abs(high)) / 2:
         return values - low
     return values
+
+
+def preview_grid(
+    values, size: int, *, x=None, y=None, quantity: Quantity = Quantity.SCALAR,
+    projected: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """Reduce an autoscaled thumbnail, checking precision at its final pixel scale."""
+    samples = preview_values(values, projected=projected)
+    if not samples.size or np.all(np.isnan(samples)):
+        return None
+    signal = samples if quantity is Quantity.DIRECTION else relative_preview_signal(samples)
+    pixels = display_grid(signal, size, x=x, y=y, quantity=quantity)
+    # The helpers return their inputs unchanged when no offset was removed
+    # or no reduction took place. Only recheck a projection after both.
+    if samples is projected and signal is not samples and pixels is not signal:
+        # Averaging adjacent cells can leave a much narrower range. Restore
+        # the subtracted background for the scale test. If the projection
+        # is too coarse, repeat once from the original cells.
+        finite = pixels[np.isfinite(pixels)]
+        if finite.size > 1:
+            low = float(np.nanmin(samples))
+            if coarse_display_scale(low + float(finite.min()), low + float(finite.max())):
+                return preview_grid(values, size, x=x, y=y, quantity=quantity)
+    return pixels

@@ -13,16 +13,15 @@ from qplot.datahandling.qcodes_cache import (
     set_cache_parameter_synchronized,
     update_cache_parameter_data,
 )
-from qplot.datahandling.readonly import quarantine_wal_for_replaced_database
 from qplot.datahandling.trusted_live_service import trusted_reader_unavailable
 from qplot.datahandling.trusted_plot import TrustedPlotDataset
 from qplot.diagnostics import log_exception
 from qplot.tools.heatmap_resolution import planned_binning_status
-from qplot.tools.operation_registry import OperationValidationError
+from qplot.tools.operation_registry import OperationQuantity, OperationValidationError
 from qplot.tools.plot_result import PlotLoadResult
 
 from ._complex_plots import configured_complex_mode, sync_complex_axes
-from ._dataset_handle import DatasetKey, dataset_key_matches_current_source
+from ._dataset_handle import DatasetKey, dataset_key_change_notice
 from ._plot_host import PlotHost
 from ._plot_publication import (
     DisplaySamples,
@@ -38,13 +37,14 @@ from ._refresh_interval import refresh_interval_value
 if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
 
+    from ._widgets.operations import OperationsState
+
     class _PlotRefreshBase(PlotHost, qtw.QMainWindow):
         _last_error_text: str | None
         _requested_complex_mode: Any
         _live: bool
         axis_data: dict[str, Any]
         axis_param: dict[str, Any]
-        complex_samples: ComplexSamples | None
         config: Any
         dataGrid: Any
         display_param: Any
@@ -62,6 +62,10 @@ if TYPE_CHECKING:
         @property
         def axis_options(self) -> dict[str, str]: ...
 
+        def _bind_viewport_request(
+            self, request: PlotRefreshRequest, full: dict[str, tuple[float, float]],
+        ) -> PlotRefreshRequest: ...
+
         def _set_param_axis_labels(self) -> None: ...
         def monitorIntervalChanged(self, interval: float) -> None: ...
 else:
@@ -69,9 +73,13 @@ else:
         pass
 
 
-def _retired_plot_reader(dataset: Any) -> bool:
+def _automatic_reader_issue(dataset: Any) -> str | None:
     # A retained plot can belong to a different reader from the run table.
-    return isinstance(dataset, TrustedPlotDataset) and trusted_reader_unavailable(dataset.service)
+    if isinstance(dataset, TrustedPlotDataset):
+        if trusted_reader_unavailable(dataset.service):
+            return "Trusted reader unavailable. Reopen the database and plot."
+        return dataset.service.monitoring_issue
+    return None
 
 
 def plot_refresh_required(source: Any) -> bool:
@@ -87,6 +95,10 @@ def plot_refresh_required(source: Any) -> bool:
 
 def overlay_waiting_for_worker(source: Any, *, source_ready: bool) -> bool:
     """A retained source can outlive its worker and still have accepted data."""
+    # A host can change axes while its source is loading a replacement.
+    # Reorient its stable, already published samples until the new ones arrive.
+    if isinstance(source, PlotRefreshMixin) and source.overlay_source_ready and source.displayed_operations is not None:
+        return False
     worker = getattr(source, "worker", None)
     return not source_ready and bool(getattr(worker, "running", False))
 
@@ -97,6 +109,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
     """
 
+    complex_samples: "ComplexSamples | None" = None
     _display_snapshot: type[PlotSnapshot] = PlotSnapshot
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
@@ -216,41 +229,37 @@ class PlotRefreshMixin(_PlotRefreshBase):
         """Require a retained plot owner before checking the selected source."""
         return self._can_process_refresh() and self._source_database_is_current()
 
-    def _source_database_matches_key(self) -> bool:
-        """Return whether the retained key still exactly names its source."""
+    def _source_database_change(self) -> tuple[str, str] | None:
+        """Retain the affected path and reason even if a callback restores the source."""
         dataset_key = self.__dict__.get("_dataset_key")
-        if not isinstance(dataset_key, DatasetKey):
-            return True
-        database_path = getattr(dataset_key, "database_path", None)
-        if not database_path:
-            return True
-        return dataset_key_matches_current_source(dataset_key)
+        if not isinstance(dataset_key, DatasetKey) or not dataset_key.database_path:
+            return None
+        reason = dataset_key_change_notice(dataset_key)
+        return None if reason is None else (dataset_key.database_path, reason)
 
 
     def _source_database_is_current(self) -> bool:
         """Stop before a replaced main, WAL, or SHM can back this plot."""
 
-        dataset_key = self.__dict__.get("_dataset_key")
-        database_path = getattr(dataset_key, "database_path", None)
-        if self._source_database_matches_key():
+        change = self._source_database_change()
+        if change is None:
             return True
+        self._retire_changed_source(*change)
+        return False
 
-        quarantine_wal_for_replaced_database(database_path)
+
+    def _retire_changed_source(self, database_path: str, reason: str) -> None:
         self.cancel_plot_refresh()
-        self.show_status(
-            "Database or SQLite sidecar was replaced; reloading source data.",
-            5000,
-        )
+        self.show_status(f"{reason}. Closing affected plots.", 5000)
         self.show_plot_state(
-            "Database replaced",
-            "qPlot is reloading the replacement before this plot can refresh.",
+            reason,
+            "qPlot is closing affected plots to avoid mixing data.",
             kind="info",
         )
         replacement_signal = getattr(self, "database_replaced", None)
         emit = getattr(replacement_signal, "emit", None)
         if callable(emit):
             emit(str(database_path))
-        return False
 
 
     def _begin_refresh_publication(self, worker: Any) -> RefreshPublication:
@@ -301,7 +310,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             try:
                 owner.restore_display(self._restore_display_labels)
             except Exception as error:
-                if self._source_database_matches_key():
+                if self._source_database_change() is None:
                     raise
                 # The replacement guard must still retire the invalid source.
                 # Capture remains disabled until the next accepted publication.
@@ -325,13 +334,14 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 self.show_plot_state("Plot load cancelled")
             return False
 
-        if self._source_database_matches_key():
+        change = self._source_database_change()
+        if change is None:
             return True
         self._rollback_refresh_publication(worker, replaced=True)
         if worker is controller.worker and callable(clear_display):
             clear_display()
         if worker is controller.worker:
-            self._source_database_is_current()
+            self._retire_changed_source(*change)
         return False
 
 
@@ -356,9 +366,25 @@ class PlotRefreshMixin(_PlotRefreshBase):
         self._complete_plot_publication(worker)
         if not self._refresh_publication_source_is_current(worker, clear_display=clear_display):
             return
-        if not self._publication_owner().commit(publication, self._refresh_controller().worker):
+        controller = self._refresh_controller()
+        session = controller.session
+        assert session is not None
+        state = session.request.operation_state
+        previous = self.displayed_operations
+        if not self._publication_owner().commit(publication, controller.worker, state):
             return
-        self._refresh_controller().record_display_outcome(worker, committed=True)
+        if state is not None:
+            self.oper_widget.accept_state(state)
+        controller.record_display_outcome(worker, committed=True)
+        if not self._committed_display(publication):
+            return
+        self._display_committed(publication)
+        if not self._committed_display(publication):
+            return
+        if "source_annotation" in self.__dict__ and state != previous:
+            # The renderer can signal while the previous processing is still
+            # authoritative. Publish the new description only after commit.
+            self._update_plot_annotation()
         publish_preview = self.__dict__.get("_plot_preview_sink")
         result = getattr(worker, "result", None)
         if (
@@ -368,7 +394,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             and callable(publish_preview)
             and not getattr(worker, "operations", None)
             and getattr(worker, "heatmap_axis_ranges", None) is None
-            and self._source_database_matches_key()
+            and self._source_database_change() is None
         ):
             try:
                 publish_preview(self, result)
@@ -396,10 +422,14 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _complete_plot_publication(self, worker: Any) -> None:
         """Renderer-specific dependent views finish before the publication commits."""
 
+    def _display_committed(self, publication: RefreshPublication) -> None:
+        """Synchronise linked controls before publishing previews or overlays."""
+
     @contextmanager
     def _render_publication(
             self, worker: Any, clear_display: Callable[[], None], notify: Callable[[], None],
             *, restore_renderer: Callable[[], None],
+            finish_renderer: Callable[[], bool] | None = None,
             ) -> Iterator[None]:
         """Separate accepted display outcomes from interrupted rendering.
 
@@ -415,7 +445,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
         try:
             yield
             if self._refresh_publication_for(worker) is not None:
-                self._commit_refresh_publication(worker, clear_display=clear_display)
+                preview_ready = finish_renderer() if finish_renderer is not None else False
+                self._commit_refresh_publication(worker, preview_ready=preview_ready, clear_display=clear_display)
             # Overlays can synchronously export a cut or start another refresh.
             # Only announce a fully committed, still current display.
             if (self._publication_owner().committed(publication)
@@ -445,7 +476,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return False
         if dataset is None:
             dataset = self.ds
-        if _retired_plot_reader(dataset):
+        if _automatic_reader_issue(dataset):
             return False
         if getattr(dataset, "running", False):
             return True
@@ -479,11 +510,99 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return
         self.monitorIntervalChanged(refresh_interval_value(spin_box))
 
+    def show_operation_error(self, message: str) -> None:
+        self.show_status(message, 10_000)
+        self.show_plot_state("Operations not applied", message, kind="error")
+
+    def _axis_change_blocked_by_apply(self, *, swap_grid: Mapping[str, str] | None = None) -> bool:
+        """Keep incompatible selectors on the input the calculation still needs."""
+        state = self._refresh_controller().pending_apply
+        if state is None or state.cut_input_x is not None:
+            return False
+        # An ordinary cut changes its varying coordinate. A direct signal
+        # limit survives, but a cut or fixed operation would change input.
+        if self.oper_widget.operation_kind == "sweeper" and state == state.transposed("sweeper"):
+            return False
+        if swap_grid is not None:
+            # Ordinary heatmaps recalculate in screen coordinates. Check
+            # that any limit would still operate on the original quantity.
+            try:
+                self._bind_operation_input(state, configured_complex_mode(self), axes=swap_grid)
+            except OperationValidationError:
+                pass
+            else:
+                return False
+        self.show_status("Wait for Apply/Refresh to finish before changing axes.", 10_000)
+        return True
+
+    @property
+    def displayed_operations(self) -> "OperationsState | None":
+        """Read the accepted calculation, including during a pending replacement."""
+        return self._publication_owner().operations
+
+    @property
+    def processing_description(self) -> str:
+        state = self.displayed_operations
+        return state.description(self.oper_widget.operation_kind) if state and state.entries else ""
+
+    def operation_quantity(
+        self, state: "OperationsState", mode: str, result: PlotLoadResult | None = None,
+    ) -> OperationQuantity | None:
+        """Use actual array samples to identify a projected measurement."""
+        samples = result.complex_samples if result is not None else self.complex_samples
+        if self.param.type == "array" and result is None and self.displayed_operations is None:
+            # A promoted setpoint limit cannot tell us whether the other
+            # axis contains complex samples. Validate on the returned data.
+            if state.limit_quantity is not None:
+                return None
+            if self.oper_widget.protects_quantity(state):
+                raise OperationValidationError("Wait for the first plot before applying a limit.")
+        complex_input = self.param.type == "complex" or samples is not None
+        return OperationQuantity(self.param.name, mode if complex_input else None)
+
+    def _bind_operation_input(
+        self, state: "OperationsState", mode: str, result: PlotLoadResult | None = None,
+        *, axes: Mapping[str, str] | None = None,
+    ) -> "OperationsState":
+        if not state.entries:
+            return state
+        measured = self.operation_quantity(state, mode, result)
+        if measured is None:
+            return state
+        return state.for_input(self.oper_widget.operation_kind, self.axis_options if axes is None else axes, measured)
+
+    def submit_operations(self, state: "OperationsState") -> None:
+        """Queue the validated click, retaining its physical input until admission."""
+        if not self.can_refresh_source():
+            return
+        controller = self._refresh_controller()
+        if controller.busy:
+            try:
+                state = self._bind_operation_input(state, configured_complex_mode(self))
+            except OperationValidationError as error:
+                self.show_operation_error(str(error))
+                return
+            controller.queue(submission=state)
+            self.show_status("Refresh queued after the current load.", 3000)
+            return
+        controller.restore_pending(False)
+        self.monitor.stop()
+        self.load_data(submission=state)
+
+    def _load_navigation(self, *, automatic: bool = False) -> None:
+        """Redirect a pending click, leaving ordinary passive reads on published data."""
+        controller = self._refresh_controller()
+        submission = controller.pending_apply
+        if submission is not None:
+            controller.restore_pending(False)
+        self.load_data(automatic=automatic, submission=submission)
+
     def load_data(
             self,
             wait_on_thread: bool = False,
             *,
             automatic: bool = False,
+            submission: "OperationsState | None" = None,
             force_sql_heatmap: bool = False,
             heatmap_axis_ranges: dict[str, tuple[float, float]] | None = None,
             heatmap_full_axis_ranges: dict[str, tuple[float, float]] | None = None,
@@ -506,30 +625,38 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not self.can_refresh_source():
             return False
 
+        controller = self._refresh_controller()
+        applying = submission is not None
         try:
-            operations = self.oper_widget.get_data()
+            if submission is not None:
+                operations = self.oper_widget.get_data(submission)
+            else:
+                operations = self.oper_widget.get_data()
+                submission = self.oper_widget.applied_state
+            mode = configured_complex_mode(self)
+            state = self._bind_operation_input(submission, mode) if submission is not None else None
         except OperationValidationError as error:
-            message = str(error)
-            self.show_status(message, 10_000)
-            self.show_plot_state(
-                "Operations not applied",
-                message,
-                kind="error",
-                )
+            if controller.busy:
+                # A redirected cut can change quantity before the previous
+                # calculation finishes. Neither request may now publish.
+                self.cancel_plot_refresh()
+            self.show_operation_error(str(error))
             return False
 
-        controller = self._refresh_controller()
         request = PlotRefreshRequest(
             operations, force_sql_heatmap, heatmap_axis_ranges,
-            heatmap_full_axis_ranges, status_message, automatic=automatic,
+            status_message=status_message, automatic=automatic,
+            operation_state=state, complex_mode=mode,
         )
+        if heatmap_full_axis_ranges is not None:
+            request = self._bind_viewport_request(request, heatmap_full_axis_ranges)
         # Connect before submission, and do not enter a nested loop when a
         # synchronous completion or failed startup already settled the job.
         hold_up = QtCore.QEventLoop() if wait_on_thread else None
         if hold_up is not None:
             self.end_wait.connect(hold_up.quit)
         try:
-            launched = controller.start(request)
+            launched = controller.start(request, applying=applying)
             session = controller.session
             if (hold_up is not None and launched and session is not None
                     and controller.accepts(session)):
@@ -579,8 +706,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         if not self._refresh_controller().allows_refresh(automatic=not force):
             return
-        if not force and _retired_plot_reader(self.ds):
-            self.show_status("Trusted reader unavailable. Reopen the database and plot.", 0)
+        if not force and (issue := _automatic_reader_issue(self.ds)):
+            self.show_status(issue, 0)
             return
 
         retry = False
@@ -709,8 +836,16 @@ class PlotRefreshMixin(_PlotRefreshBase):
             if (result.complex_samples is not None
                     and "_frozen_result" not in self.__dict__
                     and worker.complex_mode != configured_complex_mode(self)):
-                self._queue_pending_refresh(force=True)
+                controller.queue(force=True, submission=controller.pending_apply)
                 return False
+            session = controller.session
+            state = session.request.operation_state if session is not None else None
+            if state is not None and state.limit_quantity is not None and self.param.type == "array":
+                try:
+                    self._bind_operation_input(state, worker.complex_mode, result)
+                except OperationValidationError as error:
+                    self.show_operation_error(str(error))
+                    return False
             publication = self._begin_refresh_publication(worker)
             # Update qcodes dataset variables if db read happened
             cache_update = result.cache_update
@@ -727,7 +862,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     dataset_completed=result.dataset_completed,
                     )
                 if not cache_updated:
-                    self._queue_pending_refresh()
+                    controller.queue(submission=controller.pending_apply)
                     raise RefreshSkipped("A newer refresh finished first. Synchronising this plot...")
 
                 self._record_refresh_cache_publication(worker)
@@ -757,16 +892,17 @@ class PlotRefreshMixin(_PlotRefreshBase):
             )
             if result.loaded_from_sql_heatmap:
                 loaded_points = result.loaded_point_count
-                if result.aggregated_heatmap_source:
+                reduction = result.heatmap_downsample_info or {}
+                # A grouped read can return one reading per cell. A buffered
+                # read can load all readings before reducing the display.
+                if result.aggregated_heatmap_source and reduction.get("source_aggregated"):
                     point_text = (
                         f"{loaded_points:,} aggregated cells"
                         if loaded_points is not None
                         else "aggregated cells"
                         )
                 else:
-                    sampled = result.sampled_heatmap_source or bool(
-                        (result.heatmap_downsample_info or {}).get("source_sampled")
-                    )
+                    sampled = result.sampled_heatmap_source or bool(reduction.get("source_sampled"))
                     point_kind = "sampled points" if sampled else "points"
                     point_text = (
                         f"{loaded_points:,} {point_kind}"

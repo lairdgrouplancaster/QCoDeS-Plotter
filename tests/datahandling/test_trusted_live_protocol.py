@@ -77,6 +77,12 @@ def test_generic_decoder_enforces_aggregate_collection_item_limit(
         decode_request_frame(_request_frame(b'{"values":[0,1]}'))
 
 
+@pytest.mark.parametrize("mode", [None, [], "delete", "WAL"])
+def test_unknown_journal_mode_rejected_on_job_success(mode):
+    with pytest.raises(TrustedLiveProtocolValidationError, match="journal mode"):
+        validate_job_success("data_version", {"status": "ok", "value": 1, "journal_mode": mode})
+
+
 def test_tagged_sqlite_reals_preserve_supported_canonical_values() -> None:
     values = (
         0.0,
@@ -96,7 +102,7 @@ def test_tagged_sqlite_reals_preserve_supported_canonical_values() -> None:
         _SESSION,
         1,
         "query",
-        {"results": encoded},
+        {"results": encoded, "journal_mode": "wal"},
     )
     assert len(frame) <= MAX_REPLY_BYTES
 
@@ -126,7 +132,7 @@ def test_numeric_page_preserves_sqlite_types_and_mixed_batch_results() -> None:
     mixed = TrustedQueryResult(page.columns, rows + ((1, b"", "late text"),))
     empty = TrustedQueryResult(page.columns, ())
     encoded = encode_query_results((mixed, page, empty))
-    frame = encode_success_reply(_SESSION, 1, "query_batch", {"results": encoded})
+    frame = encode_success_reply(_SESSION, 1, "query_batch", {"results": encoded, "journal_mode": "rollback"})
     envelope = decode_reply_frame(frame)
     _, payload = decode_reply_payload(envelope)
     decoded = validate_job_success(envelope.operation, payload)
@@ -227,7 +233,7 @@ def test_qcodes_snapshot_text_survives_live_query_transport(
     )
     result = TrustedQueryResult(("snapshot",), ((snapshot_json,),))
     frame = encode_success_reply(
-        _SESSION, 1, "query", {"results": encode_query_results((result,))}
+        _SESSION, 1, "query", {"results": encode_query_results((result,)), "journal_mode": "wal"}
     )
     envelope = decode_reply_frame(frame)
     status, payload = decode_reply_payload(envelope)

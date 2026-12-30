@@ -5,13 +5,14 @@ import numpy as np
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from qplot.tools.heatmap_resolution import resolution_report
 from qplot.windows._commands import bind_panel_toggle
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._native_transforms import NativePlotDataItem
 from qplot.windows._plot1d_snap import Plot1DSnapMixin
 from qplot.windows._plot_export import CutCsvMetadata
 from qplot.windows._plot_publication import Absent, PlotSnapshot
-from qplot.windows._plot_title import update_plot_title
+from qplot.windows._plot_title import INDEPENDENT_CUT_SOURCE, update_plot_title
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._signal_blocking import blocked_signals
 from qplot.windows._widgets import (
@@ -115,13 +116,16 @@ class sweeper(Plot1DSnapMixin, plotWidget):
 
     @property
     def cut_csv_metadata(self) -> CutCsvMetadata:
-        label = f"cut {self.sweep_id + 1}"
-        if not self._cut_grid:
-            return CutCsvMetadata((), label)
-        return CutCsvMetadata((
-            ("cut_grid", self._cut_grid), ("fixed_parameter", self.fixed_indep),
-            ("fixed_value", self.fixed_value), ("fixed_unit", self.param_dict[self.fixed_indep].unit),
-        ), f"{label} · {self._cut_grid}")
+        unit = self.param_dict[self.fixed_indep].unit
+        fixed = f"{self.fixed_indep} = {self.fixed_value} {unit}".rstrip()
+        label = f"cut {self.sweep_id + 1} · {fixed} · {INDEPENDENT_CUT_SOURCE}"
+        constants = (
+            ("cut_source", INDEPENDENT_CUT_SOURCE), ("fixed_parameter", self.fixed_indep),
+            ("fixed_value", self.fixed_value), ("fixed_unit", unit),
+        )
+        if self._cut_grid:
+            return CutCsvMetadata((("cut_grid", self._cut_grid), *constants), f"{label} · {self._cut_grid}")
+        return CutCsvMetadata(constants, label)
 
 
     def _set_cut_trace_identity(self) -> None:
@@ -569,14 +573,12 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 if not self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut):
                     return
 
-            info = plot_worker.result.heatmap_downsample_info or {}
+            report = resolution_report(plot_worker.result)
             labels = []
             if self.__dict__.get("_cut_region"):
                 labels.append("Zoomed")
-            if info.get("grid_binned"):
-                labels.append("Binned")
-            elif info.get("source_sampled"):
-                labels.append("Sampled")
+            if report is not None and report.grid_label:
+                labels.append(report.grid_label)
             self._cut_grid = ", ".join(labels)
             update_plot_title(self)
             self._refresh_publication_source_is_current(plot_worker, clear_display=restore_cut)
@@ -671,7 +673,9 @@ class sweeper(Plot1DSnapMixin, plotWidget):
         worker = transaction.worker
         self._finalize_axis_change(transaction, "failure")
         if worker is not None and getattr(worker, "running", False):
-            self._refresh_controller().request_cancel(worker)
+            controller = self._refresh_controller()
+            controller.retain_apply()
+            controller.request_cancel(worker)
 
 
     def _begin_axis_change(
@@ -679,6 +683,13 @@ class sweeper(Plot1DSnapMixin, plotWidget):
             requested_sweep: str,
             requested_fixed: str,
             ) -> None:
+        if self._axis_change_blocked_by_apply():
+            current = self._axis_change_transaction
+            if current is None:
+                self._set_axis_controls(self.sweep_indep, self.fixed_indep)
+            else:
+                self._set_axis_controls(current.requested_sweep, current.requested_fixed)
+            return
         if self._refresh_publication is not None:
             self.supersede_pending_display()
         self._supersede_axis_change()
@@ -704,8 +715,11 @@ class sweeper(Plot1DSnapMixin, plotWidget):
                 f"Loading {requested_sweep} at fixed {requested_fixed}.",
                 kind="loading",
                 )
-            self._cancel_current_refresh()
-            self.refreshWindow(force=True)
+            if self._refresh_controller().pending_apply is not None:
+                self._load_navigation()
+            else:
+                self._cancel_current_refresh()
+                self.refreshWindow(force=True)
         except Exception:
             self._finalize_axis_change(transaction, "failure")
             raise

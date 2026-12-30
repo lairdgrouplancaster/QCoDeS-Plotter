@@ -13,6 +13,7 @@ from PyQt6 import QtWidgets as qtw
 from pyqtgraph.exporters import CSVExporter
 
 from qplot.tools.plot_csv import CsvColumns, HeatmapCsv, TransformedTrace, frozen_array
+from qplot.windows._export_tasks import owner_export_tasks
 from qplot.windows._native_transforms import NativePlotDataItem
 from qplot.windows._plot_export import (
     CSV_HEATMAP_VALUES,
@@ -96,7 +97,7 @@ def test_default_csv_headers_identify_run_and_processed_quantity(real_plot, tmp_
     path = tmp_path / "descriptive.csv"
     monkeypatch.setattr(qtw.QFileDialog, "getSaveFileName", lambda *_a, **_kw: (str(path), ""))
     dialog.ui.exportBtn.click()
-    wait_for(lambda: path.exists() and not plot._export_tasks)
+    wait_for(lambda: path.exists() and not owner_export_tasks(plot))
     headers, _ = read_csv(path)
     assert all(f"Run {plot.ds.run_id}" in header for header in headers)
     quantity = plot.display_param if dimensions == 2 else plot.axis_param["y"]
@@ -126,7 +127,7 @@ def test_plot_csv_worker_can_cancel_without_publishing(real_plot, tmp_path, monk
     task = None
     try:
         assert plot._export_pyqtgraph_exporter(CSVExporter(plot.plot))
-        task, = plot._export_tasks
+        task, = owner_export_tasks(plot)
         wait_for(entered.is_set)
         assert not task.done
         assert target.read_bytes() == b"existing destination"

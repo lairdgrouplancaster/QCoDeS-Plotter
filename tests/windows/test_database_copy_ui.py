@@ -19,6 +19,7 @@ from qcodes.dataset.sqlite.database import connect
 
 from qplot.datahandling import database_export
 from qplot.datahandling.file_identity import database_instance
+from qplot.datahandling.readonly import sqlite_read_only_uri
 from qplot.windows import _database_export
 from qplot.windows._export_paths import UnsafeExportDestinationError
 from qplot.windows._export_tasks import export_task_manager
@@ -131,31 +132,108 @@ def test_switch_database_before_publication_cancels(export_window, tmp_path, mon
         wait_for(lambda: task.done)
 
 
-def test_selected_database_action_captures_only_run_selection(export_window, tmp_path, monkeypatch):
-    window, errors = export_window
-    _, target = prepare(window, tmp_path, monkeypatch)
-    monkeypatch.setattr(window.RunList, "selected_run_ids", lambda: [197])
-    window.sync_database_actions()
+def test_selected_database_action_captures_only_run_selection(copy_request, monkeypatch):
+    window, target, _ = copy_request
+    window.RunList.item_for_run_id(1).setSelected(True)
+    guid, = window.RunList.table_selection().selected
     captured = []
+
+    def choose(*args, **kwargs):
+        window.RunList.clearSelection()
+        return str(target), ""
+
     def write(filename, **kwargs):
-        captured.append(kwargs["run_ids"])
+        captured.append(kwargs["selected_runs"])
         Path(filename).write_bytes(b"test copy")
         return kwargs["instance"]
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose)
     monkeypatch.setattr(_database_export, "export_database_copy", write)
     action = window.findChild(QtGui.QAction, "exportSelectedRunsDatabaseAction")
     assert action.isEnabled()
     action.trigger()
-    wait_for(lambda: not window._export_task_manager.tasks)
-    assert captured == [(197,)]
+    wait_for(lambda: not export_task_manager(window).tasks)
+    assert captured == [((1, guid),)]
     assert target.exists()
-    assert not errors
 
 
 def test_selected_database_empty_selection_does_not_export(export_window, monkeypatch):
     window, _ = export_window
-    monkeypatch.setattr(window.RunList, "selected_run_ids", lambda: [])
-    monkeypatch.setattr(_database_export, "start_export_task", lambda **_: pytest.fail("Unexpected export"))
+    window.RunList.clearSelection()
+    monkeypatch.setattr(_database_export, "start_export_task", lambda *a, **k: pytest.fail("Unexpected export"))
     _database_export.export_database(window, selected=True)
+
+
+@pytest.mark.parametrize("mode", ["DELETE", "WAL"])
+@pytest.mark.parametrize("reuse", [False, True], ids=["append", "reuse"])
+def test_selected_copy_binds_the_run_before_the_save_dialogue(
+    export_window, tmp_path, monkeypatch, mode, reuse,
+):
+    import qcodes
+
+    window, errors = export_window
+    source, target = tmp_path / "source.db", tmp_path / "copy.db"
+    initialise_or_create_database_at(str(source), journal_mode=mode)
+
+    def record(sample, value):
+        experiment = load_or_create_experiment("selection", sample_name=sample, conn=writer)
+        measurement = Measurement(exp=experiment, name=sample)
+        measurement.register_custom_parameter("field")
+        measurement.register_custom_parameter("flux", setpoints=("field",))
+        with measurement.run(write_in_background=False) as saver:
+            saver.add_result(("field", 0), ("flux", value))
+        return saver.dataset.run_id, saver.dataset.guid
+
+    with closing(connect(str(source))) as writer:
+        record("baseline", 0)
+        with monkeypatch.context() as backend:
+            if reuse:
+                # QCoDeS can remove a split dataset and reuse its tail number.
+                config = qcodes.config.dataset
+                if "sqlite_per_dataset_db" not in config.get("raw_data_backend_config", {}):
+                    pytest.skip("QCoDeS does not support split datasets.")
+                backend.setitem(config, "raw_data_backend", "sqlite_per_dataset_db")
+                backend.setitem(config.raw_data_backend_config.sqlite_per_dataset_db,
+                                "raw_data_path", str(tmp_path / "raw"))
+            run_id, guid = record("temporary", 11)
+        assert window.load_file(str(source))
+        wait_for(lambda: window.exportDatabaseAction.isEnabled() and window.RunList.topLevelItemCount() == 2)
+        window.monitor.stop()
+        window.RunList.clearSelection()
+        window.RunList.item_for_run_id(run_id).setSelected(True)
+        assert window.RunList.table_selection().selected == (guid,)
+        approved = database_instance(source)
+        before = []
+
+        def choose(*args, **kwargs):
+            if reuse:
+                from qcodes.dataset import cleanup_datasets
+
+                cleanup_datasets(source, sample_name="temporary", dry_run=False)
+            added_id, added_guid = record("added", 99)
+            assert (added_id == run_id) == reuse and added_guid != guid
+            assert database_instance(source) == approved
+            before.append(trusted_database_artifact_state(source))
+            return str(target), ""
+
+        monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose)
+        action = window.findChild(QtGui.QAction, "exportSelectedRunsDatabaseAction")
+        assert action.isEnabled()
+        action.trigger()
+        task = export_task_manager(window).history[-1]
+        wait_for(lambda: task.done)
+        assert not errors and not task.cancelled
+        assert_database_artifacts_unchanged_except_trusted_shm(source, before[0])
+        assert not list(tmp_path.glob(".copy.db.*"))
+        if reuse:
+            assert not target.exists() and not task.stage.published
+            assert "selected runs" in str(task.error)
+        else:
+            assert task.error is None
+            with closing(sqlite3.connect(sqlite_read_only_uri(target, immutable=True), uri=True)) as copy:
+                assert copy.execute("SELECT run_id, guid FROM runs").fetchall() == [(run_id, guid)]
+                table, = copy.execute("SELECT result_table_name FROM runs").fetchone()
+                assert copy.execute(f'SELECT flux FROM "{table}"').fetchall() == [(11,)]
 
 
 def record_export_runs(source, storage):

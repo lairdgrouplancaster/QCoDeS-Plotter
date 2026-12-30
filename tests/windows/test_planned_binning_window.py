@@ -96,19 +96,21 @@ def test_jittered_run_plots_a_filled_planned_grid(tmp_path, monkeypatch, full_po
         assert np.isfinite(grid).all()
         bias = plot.axis_data["x" if plot.axis_param["x"].name == "bias_readback" else "y"]
         np.testing.assert_allclose(bias, np.linspace(-1.0, 1.0, SIZE), atol=1e-4)
-        report = plot._heatmap_resolution_report
+        report = plot.heatmap_resolution_report
         assert report is not None and report.planned_binned
-        assert "binned to the planned setpoints" in resolution_summary(report)
-        assert "binned to the planned setpoints" in resolution_details(report)
+        assert "inferred groups" in resolution_summary(report)
+        assert "inferred groups" in resolution_details(report)
         assert not plot.heatmap_downsample_button.isHidden()
-        assert "binned" in plot.heatmap_downsample_button.toolTip()
+        tooltip = plot.heatmap_downsample_button.toolTip()
+        assert "inferred groups" in tooltip and "planned shape" in tooltip
+        assert "spatial averaging" not in tooltip
         assert "binned read-back" in plot.plot_status.message
 
 
 def test_jittered_run_without_a_plan_keeps_its_exact_grid(tmp_path, monkeypatch):
     with _jittered_plot(tmp_path, monkeypatch, planned=False) as plot:
         assert np.asarray(plot.dataGrid).shape[0] * np.asarray(plot.dataGrid).shape[1] > SIZE * SIZE
-        assert plot._heatmap_resolution_report is None or not plot._heatmap_resolution_report.planned_binned
+        assert plot.heatmap_resolution_report is None or not plot.heatmap_resolution_report.planned_binned
         assert "binned read-back" not in plot.plot_status.message
 
 
@@ -132,9 +134,37 @@ def test_planned_hover_cut_marquee_and_csv_use_the_displayed_grid(tmp_path, monk
         np.testing.assert_array_equal(capture.x, x)
         np.testing.assert_array_equal(capture.y, y)
         np.testing.assert_array_equal(capture.grid, plot.dataGrid)
+        assert "Inferred groups" in plot._capture_heatmap_csv(descriptive=True).headers[2]
         dialog = select_exporter(plot, CSVExporter)
         try:
-            assert "bin centres" in dialog.csv_scope.text()
-            assert "bin centres" in dialog.csv_scope.toolTip()
+            assert "inferred groups" in dialog.csv_scope.text()
+            assert "inferred groups" in dialog.csv_scope.toolTip()
+            assert "Includes spatial averaging" not in dialog.csv_scope.text()
+        finally:
+            dialog.close()
+
+
+def test_overlay_csv_keeps_grid_warning_after_source_loses_report(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pyqtgraph.exporters import CSVExporter
+
+    from qplot.windows import _plot_export as export
+    from qplot.windows._plot_csv_selection import CsvMeasurement
+    from tests.support.windows.svg_export_integration import select_exporter
+
+    with _jittered_plot(tmp_path, monkeypatch) as plot:
+        # The retained layer still has its accepted grid. Its hidden source
+        # has no accepted report after a failed redraw.
+        layer = SimpleNamespace(
+            data_grid=plot.dataGrid,
+            csv_metadata=export.capture_heatmap_csv_metadata(plot, ("x", "y")),
+        )
+        chosen = CsvMeasurement("heatmap", "overlay", layer, object(), "Overlay")
+        monkeypatch.setattr(export, "selected_csv_measurements", lambda *_a, **_kw: [chosen])
+        dialog = select_exporter(plot, CSVExporter)
+        try:
+            assert "inferred groups" in dialog.csv_scope.text()
+            assert "inferred groups" in dialog.csv_scope.toolTip()
         finally:
             dialog.close()
