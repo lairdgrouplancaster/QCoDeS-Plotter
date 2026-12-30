@@ -226,6 +226,23 @@ def test_inactive_volume_readout_keeps_only_the_current_slice_depth(volume):
     retain_coordinates(plot, 3., 0.)
 
 
+@pytest.mark.parametrize("scope", ["slice", "volume"])
+def test_unlocking_restores_the_chosen_automatic_scope(volume, scope):
+    _, plot = volume
+    plot.open_colorbar_scale_dialog()
+    plot.colour_source_buttons[scope].click()
+    assert plot.color_mode.currentData() == scope
+    assert plot.setColorbarManualRange(-50., 700.)
+    assert plot.color_mode.currentData() == "locked"
+    assert plot.colour_source_buttons[scope].isChecked()
+    assert plot.manual_colour_limits == (-50., 700.)
+    plot.setColorbarAuto()
+    assert plot.manual_colour_limits is None
+    assert plot.color_mode.currentData() == scope
+    assert plot.colour_source_buttons[scope].isChecked()
+    assert plot.colorbar_range_entry.state.automatic
+
+
 def test_skipped_unit_change_preserves_manual_colour_scale(volume, monkeypatch):
     _, plot = volume
     plot.setColorbarManualRange(-50., 700.)

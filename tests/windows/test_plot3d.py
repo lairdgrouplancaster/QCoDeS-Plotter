@@ -127,7 +127,7 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     entry.locks["centre"].click()
     enter_colour_value(plot, "centre", 0)
     assert plot.bar.levels()[0] == -plot.bar.levels()[1]
-    plot.color_mode.setCurrentIndex(2)
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("locked"))
     assert plot.color_mode.currentText() == "Manual"
     assert plot.colour_source_buttons["slice"].isChecked()
     assert not entry.state.automatic
@@ -144,7 +144,7 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     plot.colorbar_auto_radio.click()
     assert plot.colour_source_buttons["slice"].isChecked()
     assert plot.color_mode.currentData() == "slice"
-    plot.color_mode.setCurrentIndex(0)
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("volume"))
     wait_for(lambda: plot._range_complete)
     assert plot.colour_source_buttons["volume"].isChecked()
     plot._context_menu_action("Autoscale colour range").trigger()
@@ -1227,7 +1227,7 @@ def test_slice_colours_axis_swap_and_cut_marker_units(tmp_path, main):
     wait_for(lambda: bool(window.windows))
     plot = window.windows[0]
     wait_for(lambda: loaded(plot))
-    plot.color_mode.setCurrentIndex(1)
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))
     assert plot.bar.levels() == (100, 155)
     assert plot.range_status.text() == ""
     plot.select_slice(2)
