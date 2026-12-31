@@ -22,7 +22,7 @@ def test_interrupted_render_restores_plot_fields_and_can_retry(tmp_path, monkeyp
         previous_axes = plot.axis_data
         previous_grid = getattr(plot, "dataGrid", None)
         published = []
-        monkeypatch.setattr(plot, "_plot_preview_sink", lambda *args: published.append(args), raising=False)
+        monkeypatch.setattr(window, "publish_displayed_plot_preview", lambda *args: published.append(args))
         records = []
         owner = plot._publication_owner()
         begin = owner.begin
@@ -79,7 +79,7 @@ def test_nested_publication_is_not_finalised_by_the_outer_callback(
         older = []
         replacement = []
         previews = []
-        monkeypatch.setattr(plot, "_plot_preview_sink", lambda host, result: previews.append(result), raising=False)
+        monkeypatch.setattr(window, "publish_displayed_plot_preview", lambda key, param, result: previews.append(result))
 
         def replace(*args, **kwargs):
             original(*args, **kwargs)
@@ -108,7 +108,7 @@ def test_cancel_during_drawing_cannot_commit_or_publish_a_preview(tmp_path, monk
         original = getattr(plot, stage)
         records = []
         previews = []
-        monkeypatch.setattr(plot, "_plot_preview_sink", lambda *args: previews.append(args), raising=False)
+        monkeypatch.setattr(window, "publish_displayed_plot_preview", lambda *args: previews.append(args))
 
         def cancel():
             original()

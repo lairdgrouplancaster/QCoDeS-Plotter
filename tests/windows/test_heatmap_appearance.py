@@ -102,12 +102,10 @@ def test_heatmap_appearance_applies_visibility_opacity_order_and_axis_swap(no_ca
         _retire_appearance_widgets(host, dialog)
 
 
-def test_heatmap_appearance_add_and_remove_use_owner_lifecycle_hooks(no_callback_errors):
+def test_heatmap_appearance_add_and_remove_use_owner_lifecycle_hooks(no_callback_errors, monkeypatch):
     host = _Host()
     candidate_key = _key("candidate-guid", "candidate")
-    host._heatmap_candidate_provider = lambda: [
-        ("ID:3 candidate", candidate_key)
-    ]
+    monkeypatch.setattr(host, "available_heatmap_candidates", lambda: [("ID:3 candidate", candidate_key)])
     added = []
     removed = []
 

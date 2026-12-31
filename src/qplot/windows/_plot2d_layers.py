@@ -29,6 +29,7 @@ from ._appearance_feedback import mixed_values
 from ._colorbar import FALLBACK_COLOUR_MAP, _colorbar_colormap_for_name
 from ._colour_limits import ColourLimits
 from ._colour_map_picker import ColourMapButton, ColourMapDialog
+from ._dataset_handle import TraceKey
 from ._display_precision import (
     HEATMAP_DISPLAY_RANGE_MESSAGE,
     HEATMAP_PRECISION_MESSAGE,
@@ -694,20 +695,16 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
     def available_heatmap_candidates(self) -> list[tuple[str, Any]]:
         """Return database-backed heatmaps eligible for the Add control."""
 
-        provider = self.__dict__.get("_heatmap_candidate_provider")
-        if callable(provider):
-            return list(provider())
-        return []
+        if self.source_actions is None:
+            return []
+        return self.source_actions.candidates("heatmap")
 
     def add_heatmap_from_dialog(self, label: str, heatmap_key: Any) -> bool:
         """Ask the main window to construct and retain one selected layer."""
 
-        request = self.__dict__.get("_heatmap_add_request")
-        dataset_key = getattr(heatmap_key, "dataset_key", None)
-        parameter_name = getattr(heatmap_key, "parameter_name", None)
-        if callable(request) and dataset_key is not None and parameter_name:
-            return bool(request(dataset_key, parameter_name))
-        return False
+        if self.source_actions is None or not isinstance(heatmap_key, TraceKey) or not heatmap_key.parameter_name:
+            return False
+        return bool(self.source_actions.add_heatmap(heatmap_key))
 
     def _heatmap_display_label(self, key: Any, layer: Any) -> str:
         if layer is self:

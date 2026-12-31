@@ -2118,6 +2118,9 @@ class SnapToTraceTestCase(unittest.TestCase):
         trace_key = TraceKey(source_key, "current")
 
         class Host(Plot1DTraceMixin, qtw.QMainWindow):
+            def available_trace_candidates(self):
+                return [("ID:2 current", trace_key)]
+
             def add_trace_from_dialog(self, label, selected_trace_key):
                 self.added.append((label, selected_trace_key))
                 self.lines[selected_trace_key] = type("Line", (), {})()
@@ -2133,7 +2136,6 @@ class SnapToTraceTestCase(unittest.TestCase):
             host._trace_styles = {host.label: host._initial_trace_style()}
             host.mergable = []
             host.added = []
-            host._trace_candidate_provider = lambda: [("ID:2 current", trace_key)]
 
             dialog = _TraceAppearanceDialog(host)
             dialog.refresh_rows()

@@ -116,6 +116,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
     _display_snapshot: type[PlotSnapshot] = PlotSnapshot
     # Standalone plots have a Qt pool but no main-window lifetime to track.
     plot_workers: "PlotWorkerRegistry | None" = None
+    preview_sink: Callable[[PlotLoadResult], None] | None = None
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
 
@@ -390,19 +391,19 @@ class PlotRefreshMixin(_PlotRefreshBase):
             # The renderer can signal while the previous processing is still
             # authoritative. Publish the new description only after commit.
             self._update_plot_annotation()
-        publish_preview = self.__dict__.get("_plot_preview_sink")
+        publish_preview = self.preview_sink
         result = getattr(worker, "result", None)
         if (
             preview_ready
             and self._committed_display(publication)
             and result is not None
-            and callable(publish_preview)
+            and publish_preview is not None
             and not getattr(worker, "operations", None)
             and getattr(worker, "heatmap_axis_ranges", None) is None
             and self._source_database_change() is None
         ):
             try:
-                publish_preview(self, result)
+                publish_preview(result)
             except Exception as error:
                 # A supplementary image must never turn a successful plot
                 # publication into a plot load failure.

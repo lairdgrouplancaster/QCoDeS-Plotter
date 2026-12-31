@@ -53,6 +53,7 @@ from ._plot_chrome import install_plot_chrome
 from ._plot_cursor_hover import PlotCursorHoverMixin
 from ._plot_export import PlotExportMixin
 from ._plot_feedback import PlotWindowFeedbackMixin
+from ._plot_host import PlotSourceActions
 from ._plot_marquee import PlotMarqueeMixin
 from ._plot_refresh import PlotRefreshMixin
 from ._plot_state import PlotStateOverlay
@@ -96,6 +97,7 @@ if TYPE_CHECKING:
 
     import qplot
     from qplot.tools.operation_registry import OperationKind
+    from qplot.tools.plot_result import PlotLoadResult
 
     from ._plot_refresh_ui import PlotWorkerRegistry
 
@@ -439,6 +441,8 @@ class plotWidget(
     def initialize_plot_window(
         self, *, defer_initial_load: bool = False, refresh_rate: float | None = None,
         workers: "PlotWorkerRegistry | None" = None,
+        source_actions: PlotSourceActions | None = None,
+        preview_sink: "Callable[[PlotLoadResult], None] | None" = None,
     ) -> None:
         """Build controls and start reading after every constructor has returned.
 
@@ -536,16 +540,20 @@ class plotWidget(
         
         # Read only after the full control tree and its callbacks are ready.
         self._plot_setup_complete = True
-        if defer_initial_load:
-            # A processed overlay must never first publish an unprocessed read.
-            return
-        if self.load_data():
-            self.show_status(self._initial_load_message, 5000)
+        # A promoted, processed source must never show an unprocessed read.
+        if not defer_initial_load:
+            if self.load_data():
+                self.show_status(self._initial_load_message, 5000)
 
-        # Keep the timer alive through this plot's own terminal display commit,
-        # even if another parameter publishes shared dataset completion first.
-        if self._refresh_monitor_required(self.ds):
-            self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
+            # Keep the timer alive through this plot's own terminal display commit,
+            # even if another parameter publishes shared dataset completion first.
+            if self._refresh_monitor_required(self.ds):
+                self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
+
+        # A synchronous read during construction must not publish to the run
+        # table or make a provisional source available for editing.
+        self.source_actions = source_actions
+        self.preview_sink = preview_sink
 
 
     def close(self) -> bool:

@@ -1,11 +1,14 @@
 """Shared host requirements for the plot-window feature mixins.
 
 A mixin requires these methods; it does not supply a second implementation of
-another feature's methods. Keep the declarations in one place so both typing
-and method ownership follow that distinction. At runtime this is an empty,
-cooperative base; the feature mixins and plotWidget provide the implementations.
+another feature's methods. The cooperative base also gives standalone
+plots an explicit absence of database-backed composition commands.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -13,9 +16,24 @@ if TYPE_CHECKING:
     from PyQt6 import QtGui
 
     from ._commands import CommandSpec
+    from ._dataset_handle import TraceKey
+    from ._mixed_plots import MixedPlotMixin
+    from ._plot_appearance import PlotEntry, PlotKind
+
+
+@dataclass(frozen=True, slots=True)
+class PlotSourceActions:
+    """Database operations bound to the plot receiving an edit."""
+
+    candidates: Callable[[PlotKind], list[tuple[str, TraceKey]]]
+    add_trace: Callable[[TraceKey], bool | None]
+    add_heatmap: Callable[[TraceKey], bool | None]
+    promote: Callable[[Sequence[PlotEntry]], MixedPlotMixin | None]
 
 
 class PlotHost:
+    source_actions: PlotSourceActions | None = None
+
     if TYPE_CHECKING:
         def show_status(self, message: str, timeout: int = 5000) -> None: ...
         def show_plot_state(

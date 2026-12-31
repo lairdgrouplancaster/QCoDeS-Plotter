@@ -253,33 +253,33 @@ def test_refresh_skips_rendering_when_background_preview_is_available(tmp_path, 
         assert renders == [plot.param.name]
 
 
-def test_completed_plot_publishes_only_unmodified_committed_data():
+@pytest.mark.parametrize("ready, modified, expected", [
+    (True, False, 1), (True, True, 0), (False, False, 0),
+])
+def test_completed_plot_publishes_only_unmodified_committed_data(ready, modified, expected):
     published = []
-    plot = PlotRefreshMixin()
-    # The callback is installed on each plot by MainWindow.
-    plot.__dict__["_plot_preview_sink"] = lambda _plot, _worker: published.append(True)
+
+    class Plot(PlotRefreshMixin):
+        def preview_sink(self, result):
+            published.append(result)
+
+    plot = Plot()
     worker = SimpleNamespace(
         dataset_completed=True,
         axis_data={"x": np.array([0, 1]), "y": np.array([2, 3])},
         axis_param={"x": object(), "y": object()},
         read_data=False,
-        operations={},
+        operations={"differentiate": object()} if modified else {},
         is_cancelled=lambda: False,
     )
     worker.result = capture_fake_plot_result(worker)
     set_plot_worker(plot, worker)
     plot._publication_owner().begin(worker, plot.__dict__, cache=None, parameter_name="signal")
-    plot._commit_refresh_publication(worker, preview_ready=True)
-    assert published == [True]
+    plot._commit_refresh_publication(worker, preview_ready=ready)
+    assert published == [worker.result] * expected
     assert plot._refresh_publication is None
-
-    worker.operations = {"differentiate": object()}
-    PlotRefreshMixin._commit_refresh_publication(plot, worker, preview_ready=True)
-    assert published == [True]
-
-    worker.operations = {}
-    PlotRefreshMixin._commit_refresh_publication(plot, worker)
-    assert published == [True]
+    plot._commit_refresh_publication(worker, preview_ready=True)
+    assert published == [worker.result] * expected
 
 
 @pytest.mark.parametrize("plot_mode", ["phase", "magnitude"])
@@ -291,17 +291,17 @@ def test_complex_plot_preview_reuse_requires_current_display_preference(plot_mod
         database_instance=SimpleNamespace(logical_path=key.database_path,
                                          resolved_path=key.resolved_database_path,
                                          identity=key.database_identity),
-        _trusted_derived_mode=False,
+        uses_trusted_previews=False,
         accepts_plot_preview=lambda guid, parameter: True,
         publish_plot_preview=lambda guid, image: published.append((guid, image)),
     )
     window = SimpleNamespace(infoBox=SimpleNamespace(preview=preview),
                              config={"user_preference.complex_1d": "phase"})
-    plot = SimpleNamespace(_dataset_key=key, param=SimpleNamespace(name="S11", depends_on_=("frequency",)))
-    result = SimpleNamespace(axis_data={"x": [0., 1.], "y": [3., 2.]}, dataset_completed=True,
+    plot = SimpleNamespace(dataset_key=key, param=SimpleNamespace(name="S11", depends_on_=("frequency",)))
+    result = SimpleNamespace(axis_data={"x": [0., 1.], "y": [3., 2.]}, dataset_completed=True, dataset_length_at_start=2,
                              complex_samples=SimpleNamespace(mode=plot_mode))
     with patch("qplot.windows._plot_actions.dataset_key_matches_current_source", return_value=True):
-        PlotActionsMixin._publish_displayed_plot_preview(window, plot, result)
+        PlotActionsMixin.publish_displayed_plot_preview(window, plot.dataset_key, plot.param, result)
     if plot_mode == "phase":
         assert len(published) == 1
         assert published[0][1]["complex"]
@@ -322,18 +322,18 @@ def test_plot_preview_rechecks_source_before_publishing():
             resolved_path=key.resolved_database_path,
             identity=key.database_identity,
         ),
-        _trusted_derived_mode=False,
+        uses_trusted_previews=False,
         accepts_plot_preview=lambda guid, parameter: True,
         publish_plot_preview=lambda guid, image: published.append((guid, image)),
     )
     window = SimpleNamespace(infoBox=SimpleNamespace(preview=preview))
     plot = SimpleNamespace(
-        _dataset_key=key,
+        dataset_key=key,
         param=SimpleNamespace(name="signal", depends_on_=("x",)),
     )
     worker = SimpleNamespace(
         axis_data={"x": [0, 1], "y": [2, 3]},
-        dataset_completed=True,
+        dataset_completed=True, dataset_length_at_start=2,
     )
     with (
         patch(
@@ -341,14 +341,14 @@ def test_plot_preview_rechecks_source_before_publishing():
             side_effect=[True, False],
         ),
     ):
-        PlotActionsMixin._publish_displayed_plot_preview(window, plot, worker)
+        PlotActionsMixin.publish_displayed_plot_preview(window, plot.dataset_key, plot.param, worker)
     assert published == []
 
     with patch(
         "qplot.windows._plot_actions.dataset_key_matches_current_source",
         return_value=True,
     ):
-        PlotActionsMixin._publish_displayed_plot_preview(window, plot, worker)
+        PlotActionsMixin.publish_displayed_plot_preview(window, plot.dataset_key, plot.param, worker)
     assert published[0][0] == "run"
     assert published[0][1]["parameter"] == "signal"
 
@@ -359,7 +359,7 @@ def test_plot_preview_rechecks_source_before_publishing():
         "qplot.windows._plot_actions.dataset_key_matches_current_source",
         return_value=True,
     ):
-        PlotActionsMixin._publish_displayed_plot_preview(window, plot, worker)
+        PlotActionsMixin.publish_displayed_plot_preview(window, plot.dataset_key, plot.param, worker)
     assert len(published) == 1
 
     preview.run_metadata["run"]["result_count"] = 2
@@ -367,7 +367,7 @@ def test_plot_preview_rechecks_source_before_publishing():
         "qplot.windows._plot_actions.dataset_key_matches_current_source",
         return_value=True,
     ):
-        PlotActionsMixin._publish_displayed_plot_preview(window, plot, worker)
+        PlotActionsMixin.publish_displayed_plot_preview(window, plot.dataset_key, plot.param, worker)
     assert len(published) == 2
 
 

@@ -194,8 +194,8 @@ def test_nested_newer_sql_publication_owns_accepted_range_and_preview(tmp_path, 
         original = plot._complete_plot_publication
         replaced = []
         previews = []
-        monkeypatch.setattr(plot, "_plot_preview_sink", lambda host, result: previews.append(
-            (AxisRanges.normalise(result.heatmap_axis_ranges), host._viewport_state.displayed)), raising=False)
+        monkeypatch.setattr(_window, "publish_displayed_plot_preview", lambda key, param, result: previews.append(
+            (AxisRanges.normalise(result.heatmap_axis_ranges), plot._viewport_state.displayed)))
 
         def replace(worker):
             original(worker)

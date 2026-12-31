@@ -472,6 +472,10 @@ class PreviewTab(qtw.QWidget):
             for p in previews
         ]
 
+    @property
+    def uses_trusted_previews(self) -> bool:
+        return self._trusted_derived_mode
+
     def accepts_plot_preview(self, guid: str, parameter: str) -> bool:
         """Check before rendering and again at publication without touching LRU order."""
         if self._shutting_down or not guid or not parameter or guid not in self.run_metadata:

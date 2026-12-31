@@ -134,8 +134,8 @@ def test_newer_nested_publication_owns_report_and_preview(tmp_path, monkeypatch)
             assert plot.load_data(wait_on_thread=True, force_sql_heatmap=True)
 
         monkeypatch.setattr(plot, "_complete_plot_publication", replace)
-        monkeypatch.setattr(plot, "_plot_preview_sink",
-                            lambda host, result: previews.append(host.heatmap_resolution_report), raising=False)
+        monkeypatch.setattr(_window, "publish_displayed_plot_preview",
+                            lambda key, param, result: previews.append(plot.heatmap_resolution_report))
         view(plot, subset(plot._viewport_state.full, .2, .8))
         plot._reload_visible_heatmap_data()
         idle(plot)

@@ -40,9 +40,8 @@ def _commit_removal(dialog):
     owner = dialog.owner
     dialog.remove_item_button.click()
     dialog.accept()
-    replacement_ref = owner.__dict__.get('_preview_drop_replacement')
-    replacement = replacement_ref() if replacement_ref is not None else None
-    if replacement is not None:
+    replacement = owner.drop_target()
+    if replacement is not None and replacement is not owner:
         replacement.open_plot_appearance_dialog()
 
 

@@ -52,6 +52,7 @@ from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
 from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import approved_drop_axes, window_display_unit
+from ._plot_host import PlotSourceActions
 from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
@@ -128,15 +129,21 @@ if TYPE_CHECKING:
 
     from qplot.configuration.config import config as Config
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
+    from qplot.tools.plot_result import PlotLoadResult
 
     from ._export_sources import DatabaseSourceOwner
+    from ._plot_appearance import PlotKind
     from ._plot_refresh_ui import PlotWorkerRegistry
+    from ._trusted_derived_qt import TrustedDerivedQtBridge
     from ._widgets import RunList as RunTable
+    from ._widgets import moreInfo
 
     # MainWindow supplies the Qt base and the database action interface.
     class _PlotActionsBase(qtw.QMainWindow):
         config: Config
         RunList: RunTable
+        infoBox: moreInfo
+        _trusted_derived_bridge: TrustedDerivedQtBridge
         windows: list[plotWidget]
         fileTextbox: qtw.QLineEdit
         spinBox: qtw.QDoubleSpinBox
@@ -553,22 +560,19 @@ class PlotActionsMixin(_PlotActionsBase):
         del win
 
 
-    def _publish_displayed_plot_preview(self, plot, result):
+    def publish_displayed_plot_preview(
+        self, key: DatasetKey, parameter: ParamSpec, result: PlotLoadResult,
+    ) -> None:
         """Show one displayed measurement while run previews are queued."""
-
-        preview = getattr(getattr(self, "infoBox", None), "preview", None)
-        if preview is None:
+        preview = self.infoBox.preview
+        if not preview.accepts_plot_preview(key.guid, parameter.name):
             return
-        key = getattr(plot, "_dataset_key", None)
-        parameter = getattr(plot, "param", None)
-        if not isinstance(key, DatasetKey) or not preview.accepts_plot_preview(
-            key.guid, getattr(parameter, "name", "")
-        ):
-            return
-        if getattr(result, "dataset_completed", None) is not True:
+        if result.dataset_completed is not True:
             # For an active run, reuse only the same row prefix currently
             # advertised by the run list. Its next metadata update will
             # discard the provisional image and request fresh derived work.
+            if result.dataset_length_at_start is None:
+                return
             try:
                 displayed_count = int(result.dataset_length_at_start)
                 listed_count = int(
@@ -580,13 +584,13 @@ class PlotActionsMixin(_PlotActionsBase):
                 return
         if not dataset_key_matches_current_source(key):
             return
-        if getattr(preview, "_trusted_derived_mode", False):
-            bridge = getattr(self, "_trusted_derived_bridge", None)
-            instance = getattr(bridge, "_database_instance", None)
-            if not getattr(bridge, "_accepting_publications", False):
-                return
-        else:
-            instance = getattr(preview, "database_instance", None)
+
+        def preview_source() -> DatabaseInstance | None:
+            if preview.uses_trusted_previews:
+                return self._trusted_derived_bridge.publication_source
+            return preview.database_instance
+
+        instance = preview_source()
         if database_instances_differ(key.database_instance, instance):
             return
         preview_generation = preview.generation
@@ -606,18 +610,11 @@ class PlotActionsMixin(_PlotActionsBase):
             or not dataset_key_matches_current_source(key)
         ):
             return
-        if getattr(preview, "_trusted_derived_mode", False):
-            bridge = getattr(self, "_trusted_derived_bridge", None)
-            if (
-                not getattr(bridge, "_accepting_publications", False)
-                or getattr(bridge, "_database_instance", None) != instance
-            ):
-                return
-        elif preview.database_instance != instance:
+        if preview_source() != instance:
             return
-        if getattr(result, "dataset_completed", None) is True:
+        if result.dataset_completed is True:
             # Physical rows identify the displayed prefix, not the setpoint count.
-            plot_preview["_completed_result_count"] = getattr(result, "dataset_length_at_start", None)
+            plot_preview["_completed_result_count"] = result.dataset_length_at_start
         preview.publish_plot_preview(key.guid, plot_preview)
 
     def _open_subplot(self, widget, key, args, source):
@@ -689,8 +686,15 @@ class PlotActionsMixin(_PlotActionsBase):
                 if isinstance(win, plotWidget):
                     if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
                         win.inherit_grid_region(sweep_source)
+                    # Cuts and frozen planes reuse parameter names but show
+                    # only a subset of the original measurement.
                     win.initialize_plot_window(
+                        preview_sink=(
+                            (lambda result: self.publish_displayed_plot_preview(win.dataset_key, win.param, result))
+                            if widget in (plot1d, plot2d) else None
+                        ),
                         workers=self.plot_workers,
+                        source_actions=self._source_actions(win) if isinstance(win, (plot1d, plot2d)) else None,
                         defer_initial_load=defer_initial_load,
                         refresh_rate=refresh_interval_value(self.spinBox),
                     )
@@ -701,12 +705,6 @@ class PlotActionsMixin(_PlotActionsBase):
                         window_type = legacy_window_type
                 if window_type not in {"plot1d", "plot2d", "sweeper"}:
                     raise TypeError(f"Unknown window of type: {win.__class__.__name__}")
-                # Only original measurements can supply a missing run preview.
-                # Cuts and frozen planes subclass these plots and reuse the source
-                # parameter name, but represent only a subset of its coordinates.
-                if widget in (plot1d, plot2d):
-                    win._plot_preview_sink = self._publish_displayed_plot_preview
-
                 database_replaced = getattr(win, "database_replaced", None)
                 connect_replacement = getattr(database_replaced, "connect", None)
                 if callable(connect_replacement):
@@ -721,18 +719,6 @@ class PlotActionsMixin(_PlotActionsBase):
                 win.make_ds.connect(self.add_ds_at)
                 win.previewTraceDropRequested.connect(self.add_dropped_preview_to_plot)
                 win.previewTracesDropRequested.connect(self.add_dropped_previews_to_plot)
-                if window_type in {"plot1d", "plot2d"}:
-                    win._plot_source_replacement_request = lambda selected, target_window=win: promote_plot_source(
-                        self, target_window, selected,
-                    )
-                    win._trace_candidate_provider = lambda target_window=win: self._trace_candidates_for_plot(target_window)
-                    win._heatmap_candidate_provider = lambda target_window=win: self._heatmap_candidates_for_plot(target_window)
-                    win._trace_add_request = lambda key, name, target_window=win: self.add_trace_to_plot(
-                        target_window, key, name, axes_from_drop=True,
-                    )
-                    win._heatmap_add_request = lambda key, name, target_window=win: self.add_heatmap_to_plot(
-                        target_window, key, name, axes_from_drop=True, preview=target_window.appearance_session,
-                    )
                 if window_type == "plot1d":
                     win.get_mergables.connect(lambda: self.get_1d_wins(win))
                     win.remove_dataset.connect(self.remove_ds_at)
@@ -1386,10 +1372,10 @@ class PlotActionsMixin(_PlotActionsBase):
             while index < len(sources):
                 # A volume can replace the receiving window while retaining
                 # its overlays. The rest of this drop follows that owner.
-                while (replacement_ref := getattr(target, "_preview_drop_replacement", None)) is not None:
-                    target = replacement_ref()
-                    if target is None:
+                while (successor := target.drop_target()) is not target:
+                    if successor is None:
                         return
+                    target = successor
                 if (getattr(target, "_closed", False)
                         or getattr(self, "_shutdown_started", False)
                         or launch_generation != self.plot_launches.generation):
@@ -1539,78 +1525,47 @@ class PlotActionsMixin(_PlotActionsBase):
         return True
 
 
-    def _trace_candidates_for_plot(self, target_win):
-        """Return loaded-database 1D measurements compatible with a plot."""
-
-        target_axes = tuple(
-            getattr(getattr(target_win, "param", None), "depends_on_", ())
+    def _source_actions(self, target: plot1d | plot2d) -> PlotSourceActions:
+        # The editor may open or close after the plot is constructed. Capture
+        # its session when the user adds the layer, including a deferred add.
+        return PlotSourceActions(
+            candidates=lambda kind: self._plot_candidates(target, kind),
+            add_trace=lambda key: self.add_trace_to_plot(
+                target, key.dataset_key, key.parameter_name, axes_from_drop=True,
+            ),
+            add_heatmap=lambda key: self.add_heatmap_to_plot(
+                target, key.dataset_key, key.parameter_name, axes_from_drop=True,
+                preview=target.appearance_session,
+            ),
+            promote=lambda selected: promote_plot_source(self, target, list(selected)),
         )
-        if len(target_axes) not in (1, 2, 3):
-            return []
 
-        run_list = getattr(self, "RunList", None)
-        all_run_metadata = getattr(run_list, "all_run_metadata", None)
-        if not callable(all_run_metadata):
+    def _plot_candidates(self, target: plot1d | plot2d, kind: PlotKind) -> list[tuple[str, TraceKey]]:
+        """Filter individual measurements, falling back to the run's sweep axes."""
+        if len(target.param.depends_on_) not in (1, 2, 3):
             return []
-
+        primary = TraceKey(target.dataset_key, target.param.name)
+        if kind == "trace":
+            eligible: tuple[int, ...] = (1,)
+            plotted = set(target.lines)
+        else:
+            eligible = (2,) if isinstance(target, plot3d) else (2, 3)
+            plotted = set(target.heatmap_keys)
         candidates = []
-        primary_trace_key = TraceKey(target_win._dataset_key, target_win.param.name)
-        for run_id, metadata in all_run_metadata().items():
-            axes = tuple(metadata.get("sweep_parameters") or ())
-            dimensions = preview_placeholder_dimensions(metadata)
+        for run_id, metadata in self.RunList.all_run_metadata().items():
             guid = metadata.get("guid")
             if not guid:
                 continue
-            source_key = self._current_dataset_key(guid)
-            for index, parameter_name in enumerate(metadata.get("measure_parameters") or ()):
-                dimension = dimensions[index] if index < len(dimensions) else None
-                if (dimension if dimension is not None else len(axes)) != 1:
-                    continue
-                trace_key = TraceKey(source_key, parameter_name)
-                if (
-                    trace_key == primary_trace_key
-                    or trace_key in getattr(target_win, "lines", {})
-                ):
-                    continue
-                candidates.append((f"ID:{run_id} {parameter_name}", trace_key))
-        return candidates
-
-
-    def _heatmap_candidates_for_plot(self, target_win):
-        """Return eligible 2D and 3D measurements from the loaded database."""
-
-        target_axes = tuple(
-            getattr(getattr(target_win, "param", None), "depends_on_", ())
-        )
-        if len(target_axes) not in (1, 2, 3):
-            return []
-
-        run_list = getattr(self, "RunList", None)
-        all_run_metadata = getattr(run_list, "all_run_metadata", None)
-        if not callable(all_run_metadata):
-            return []
-
-        candidates = []
-        primary_key = TraceKey(target_win._dataset_key, target_win.param.name)
-        plotted = getattr(target_win, "heatmaps", {})
-        for run_id, metadata in all_run_metadata().items():
-            axes = tuple(metadata.get("sweep_parameters") or ())
             dimensions = preview_placeholder_dimensions(metadata)
-            guid = metadata.get("guid")
-            if not guid:
-                continue
-            source_key = self._current_dataset_key(guid)
-            for index, parameter_name in enumerate(metadata.get("measure_parameters") or ()):
+            fallback = len(metadata.get("sweep_parameters") or ())
+            source = self._current_dataset_key(guid)
+            for index, name in enumerate(metadata.get("measure_parameters") or ()):
                 dimension = dimensions[index] if index < len(dimensions) else None
-                dimension = dimension if dimension is not None else len(axes)
-                if dimension not in (2, 3) or (dimension == 3 and isinstance(target_win, plot3d)):
+                if (dimension if dimension is not None else fallback) not in eligible:
                     continue
-                heatmap_key = TraceKey(source_key, parameter_name)
-                if heatmap_key == primary_key or heatmap_key in plotted:
-                    continue
-                candidates.append(
-                    (f"ID:{run_id} {parameter_name}", heatmap_key)
-                )
+                key = TraceKey(source, name)
+                if key != primary and key not in plotted:
+                    candidates.append((f"ID:{run_id} {name}", key))
         return candidates
 
 

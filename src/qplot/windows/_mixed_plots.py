@@ -3,6 +3,7 @@
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
+from weakref import ref
 
 import pyqtgraph as pg
 from PyQt6 import QtGui, sip
@@ -48,6 +49,7 @@ def _restored_order[Key](saved: Sequence[Key], current: Collection[Key]) -> tupl
 
 
 class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _MixedPlotBase):
+    _drop_successor: "ref[MixedPlotMixin] | None" = None
     _appearance_preview_hidden: bool = False
     _appearance_closing: bool = False
     _plot_item_order: tuple[PlotEntry, ...] = ()
@@ -86,6 +88,14 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self._trace_appearance_dialog = dialog
         self._heatmap_appearance_dialog = dialog
 
+    def hand_over_drops(self, replacement: "MixedPlotMixin") -> None:
+        """Direct the remaining measurements of a grouped drop to its new owner."""
+        self._drop_successor = ref(replacement)
+
+    def drop_target(self) -> "MixedPlotMixin | None":
+        """Resolve one promotion, distinguishing a lost replacement from no handoff."""
+        return self if self._drop_successor is None else self._drop_successor()
+
     def suspend_appearance(self) -> None:
         """Move the editor to a temporary volume without releasing its source."""
         self._appearance_preview_hidden = True
@@ -96,7 +106,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             return
         self._appearance_preview_hidden = False
         if restore:
-            self.__dict__.pop("_preview_drop_replacement", None)
+            self._drop_successor = None
             self.show()
 
     def open_plot_appearance_dialog(self, key=None, *, kind=None, page="Datasets"):
@@ -193,7 +203,8 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self.show_status(plan.error, 5000)
             return self
         if plan.replacement is not None:
-            return self.__dict__["_plot_source_replacement_request"](selected)
+            assert self.source_actions is not None  # checked by plan_removal
+            return self.source_actions.promote(selected)
         for kind, key in dict.fromkeys(selected):
             if kind == "trace":
                 self.remove_line(self._trace_display_label(key, self.lines[key]), key)

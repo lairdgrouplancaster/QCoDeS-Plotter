@@ -10,6 +10,7 @@ from qplot.configuration.trace import TRACE_COLOUR_KEY, TRACE_STYLE_KEY, TRACE_W
 from qplot.diagnostics import log_exception
 
 from ._appearance_feedback import mixed_values
+from ._dataset_handle import TraceKey
 from ._drawing_controls import (
     CUSTOM_COLOUR,
     TRACE_COLOR_PALETTE,
@@ -696,17 +697,15 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     def add_trace_from_dialog(self, label: str, trace_key: Any) -> None:
         """Add a trace selected in Trace appearance."""
 
-        request = self.__dict__.get("_trace_add_request")
-        dataset_key = getattr(trace_key, "dataset_key", None)
-        parameter_name = getattr(trace_key, "parameter_name", None)
+        actions = self.source_actions
         if getattr(trace_key, "sweep_id", None) is not None:
             # A cut is an open, linked source, not its parent measurement.
             # Recheck compatibility after changes in the modeless dialogue.
             self.get_mergables.emit()
             if not any(self.window_trace_key(item) == trace_key for item in self.mergable):
                 raise ValueError("This cut is no longer available on the selected axis.")
-        elif callable(request) and dataset_key is not None and parameter_name:
-            request(dataset_key, parameter_name)
+        elif actions is not None and isinstance(trace_key, TraceKey) and trace_key.parameter_name:
+            actions.add_trace(trace_key)
             return
 
         self._select_trace_picker(label, trace_key)
@@ -737,9 +736,8 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     def available_trace_candidates(self) -> list[tuple[str, Any]]:
         """Offer database traces and compatible open cuts on line plots."""
 
-        provider = self.__dict__.get("_trace_candidate_provider")
-        if callable(provider):
-            candidates = list(provider())
+        if self.source_actions is not None:
+            candidates = self.source_actions.candidates("trace")
             if getattr(self, "operation_kind", "plot1d") == "plot1d":
                 candidates.extend(
                     (source.label, self.window_trace_key(source))

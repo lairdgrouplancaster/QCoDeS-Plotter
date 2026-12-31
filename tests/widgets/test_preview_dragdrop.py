@@ -64,7 +64,7 @@ def test_group_drop_dispatches_one_ordered_batch():
 
 def test_group_add_waits_for_metadata_without_hitting_pending_request_limit():
     pending, added, loaded = [], [], set()
-    target = SimpleNamespace()
+    target = SimpleNamespace(drop_target=lambda: target)
 
     def defer(key, resume, **_kwargs):
         if key in loaded:
@@ -90,7 +90,8 @@ def test_group_add_waits_for_metadata_without_hitting_pending_request_limit():
 
 @pytest.mark.parametrize("cancel", [False, True])
 def test_group_add_follows_promoted_window_and_stops_after_source_switch(cancel):
-    original, replacement = SimpleNamespace(), SimpleNamespace()
+    original = SimpleNamespace(drop_target=lambda: original)
+    replacement = SimpleNamespace(drop_target=lambda: replacement)
     added = []
     harness = SimpleNamespace(
         plot_launches=PlotLaunches(QtCore.QObject(), lambda: None),
@@ -101,8 +102,7 @@ def test_group_add_follows_promoted_window_and_stops_after_source_switch(cancel)
     def add(target, key, name):
         added.append((target, name))
         if target is original:
-            original._preview_drop_replacement = lambda: replacement
-            original._closed = True
+            original.drop_target = lambda: replacement
             if cancel:
                 harness.plot_launches.cancel()
 
