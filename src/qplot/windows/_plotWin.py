@@ -71,6 +71,7 @@ from ._refresh_interval import (
     RefreshIntervalSpinBox,
     connect_refresh_interval_edits,
     refresh_interval_value,
+    refresh_milliseconds,
     remember_refresh_interval,
     set_refresh_interval,
 )
@@ -425,7 +426,9 @@ class plotWidget(
         self._incomplete_view_seen = self.source_may_be_incomplete
         self._incomplete_warning.setVisible(self._incomplete_view_seen)
 
-    def initialize_plot_window(self, *, defer_initial_load: bool = False) -> None:
+    def initialize_plot_window(
+        self, *, defer_initial_load: bool = False, refresh_rate: float | None = None,
+    ) -> None:
         """Build controls and start reading after every constructor has returned.
 
         The window owner calls this once before registering or showing the plot.
@@ -435,7 +438,8 @@ class plotWidget(
         if self._plot_setup_started:
             raise RuntimeError("Plot window setup has already started.")
         self._plot_setup_started = True
-        refrate = self._initial_refresh_rate
+        # The main window may have changed the interval during construction.
+        refrate = self._initial_refresh_rate if refresh_rate is None else refresh_rate
 
         ### WIDGETS
         self._window_layout = qtw.QVBoxLayout()
@@ -911,7 +915,7 @@ class plotWidget(
         """
         # The main window owns the visible refresh controls. Retain exact
         # interval storage for each source's bounded, independent worker.
-        self.spinBox = RefreshIntervalSpinBox(self)
+        self.spinBox = RefreshIntervalSpinBox(self.config.schema_for(DEFAULT_REFRESH_RATE_KEY), self)
         self.spinBox.hide()
         self.plot_status = PlotStatusWidget(self)
         self.plot_status.hide()
@@ -1973,7 +1977,7 @@ class plotWidget(
         remember_refresh_interval(self.spinBox, interval)
         self.monitor.stop()
         if interval > 0 and self._can_process_refresh() and self._refresh_monitor_required():
-            self.monitor.start(max(1, round(interval * 1000)))
+            self.monitor.start(refresh_milliseconds(interval))
             
             
     def add_or_remove_operations(self, key: str, func: Callable[..., object] | None = None) -> None:

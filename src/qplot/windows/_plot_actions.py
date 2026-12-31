@@ -678,8 +678,10 @@ class PlotActionsMixin(_PlotActionsBase):
                 if isinstance(win, plotWidget):
                     if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
                         win.inherit_grid_region(sweep_source)
-                    win._initial_refresh_rate = refresh_interval_value(self.spinBox)
-                    win.initialize_plot_window(defer_initial_load=defer_initial_load)
+                    win.initialize_plot_window(
+                        defer_initial_load=defer_initial_load,
+                        refresh_rate=refresh_interval_value(self.spinBox),
+                    )
                 window_type = getattr(win, "operation_kind", None)
                 if window_type is None:
                     legacy_window_type = win.__class__.__name__

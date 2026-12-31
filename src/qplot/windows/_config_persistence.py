@@ -8,6 +8,25 @@ from qplot.diagnostics import log_exception
 from ._signal_blocking import blocked_signals
 
 
+def apply_numeric_bounds(
+    control: qtw.QSpinBox | qtw.QDoubleSpinBox, key: str, schema: Mapping[str, Any],
+) -> None:
+    """Use the setting's bounds at the resolution of this numeric editor."""
+    # The smallest change the control can make excludes an exclusive bound.
+    resolution = 1 if isinstance(control, qtw.QSpinBox) else 10 ** -control.decimals()
+    minimum = schema.get("minimum")
+    if "exclusiveMinimum" in schema:
+        minimum = schema["exclusiveMinimum"] + resolution
+    maximum = schema.get("maximum")
+    if "exclusiveMaximum" in schema:
+        maximum = schema["exclusiveMaximum"] - resolution
+    if minimum is None or maximum is None:
+        raise ValueError(f"The settings schema must bound {key}.")
+    if isinstance(control, qtw.QSpinBox):
+        control.setRange(int(minimum), int(maximum))
+    else:
+        control.setRange(float(minimum), float(maximum))
+
 def set_widget_value_without_signals(
         widget: Any,
         setter: Callable[[Any], None],

@@ -17,6 +17,7 @@ from qplot.windows._plotWin import plotWidget
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
 from tests.support.datahandling.trusted_plot import make_run, prohibit_snapshots
+from tests.support.windows.preferences import FakeConfig
 from tests.support.windows.trusted_plot_launch import wait_for
 
 
@@ -290,6 +291,7 @@ def test_header_messages_persist_and_fit_narrow_windows(qapplication, monkeypatc
 
     window = Window()
     window.monitor = QtCore.QTimer(window)
+    window.config = FakeConfig()
     plotWidget.initRefresh(window, 1.0)
     feedback = window.plot_status
     install_plot_chrome(window, feedback)

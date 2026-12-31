@@ -1,15 +1,27 @@
 """Keep timer precision independent of the refresh control's display precision."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
-from ._config_persistence import set_widget_value_without_signals
+from ._config_persistence import apply_numeric_bounds, set_widget_value_without_signals
 
 DEFAULT_REFRESH_RATE_KEY = "user_preference.default_refresh_rate"
+
+
+def configure_refresh_display(spin_box: qtw.QDoubleSpinBox) -> None:
+    """Show tenths of a second without rounding the accepted timer value."""
+    spin_box.setSingleStep(0.1)
+    spin_box.setDecimals(1)
+    spin_box.setSuffix(" s")
+
+
+def refresh_milliseconds(seconds: float) -> int:
+    """A positive interval always arms a timer, even below one millisecond."""
+    return max(1, round(seconds * 1000))
 
 
 class RefreshIntervalSpinBox(qtw.QDoubleSpinBox):
@@ -18,21 +30,17 @@ class RefreshIntervalSpinBox(qtw.QDoubleSpinBox):
     heightChanged = QtCore.pyqtSignal(int)
 
     def __init__(
-        self, parent=None, *,
+        self, schema: Mapping[str, Any], parent=None, *,
         refresh_description="How often this plot checks for new measurement data.",
     ):
         super().__init__(parent)
         self.setObjectName("refreshIntervalSpin")
         self.setAccessibleName("Refresh interval in seconds")
-        self.setRange(0.0, 10_000.0)
-        self.setSingleStep(0.1)
-        self.setDecimals(1)
-        self.setSuffix(" s")
+        configure_refresh_display(self)
+        apply_numeric_bounds(self, DEFAULT_REFRESH_RATE_KEY, schema)
         self.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
-        self._refresh_tooltip = (
-            refresh_description + "\nSet to 0 to disable automatic refresh."
-        )
-        self.setToolTip(self._refresh_tooltip)
+        self.setToolTip(refresh_description + "\nSet to 0 to disable automatic refresh.")
+        _refresh_state(self).tooltip = self.toolTip()
         self.setLocale(QtCore.QLocale(
             QtCore.QLocale.Language.English, QtCore.QLocale.Country.UnitedKingdom,
         ))
@@ -126,6 +134,7 @@ class RefreshIntervalSpinBox(qtw.QDoubleSpinBox):
 class _RefreshIntervalState:
     """One control's accepted precision, displayed value, and pending edit."""
 
+    tooltip: str = "Automatic refresh interval in seconds.\nSet to 0 to disable automatic refresh."
     interval: float | None = None
     displayed: float | None = None
     text_edited: bool = False
@@ -156,11 +165,7 @@ def remember_refresh_interval(spin_box: qtw.QDoubleSpinBox, interval: float) -> 
     state.interval = float(interval)
     state.displayed = float(spin_box.value())
     state.text_edited = False
-    tooltip = getattr(
-        spin_box, "_refresh_tooltip",
-        "Automatic refresh interval in seconds.\n"
-        "Set to 0 to disable automatic refresh.",
-    )
+    tooltip = state.tooltip
     if state.displayed != interval:
         tooltip += f"\nConfigured interval: {interval!r} s"
     spin_box.setToolTip(tooltip)

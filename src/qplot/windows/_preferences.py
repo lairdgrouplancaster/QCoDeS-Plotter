@@ -31,7 +31,7 @@ from qplot.updates import CHECK_ON_LAUNCH_KEY, INCLUDE_PRERELEASES_KEY
 from ._colorbar import _colorbar_colormaps
 from ._colour_map_picker import ColourMapButton, ColourMapChooser
 from ._commands import create_action
-from ._config_persistence import persist_config_values
+from ._config_persistence import apply_numeric_bounds, persist_config_values
 from ._csv_filenames import CSV_FILENAME_FORMAT_KEY, CSV_FILENAME_FORMAT_OPTIONS
 from ._database_actions import DEFAULT_LOAD_PATH_KEY
 from ._dataset_registry import DEL_GRACE_PERIOD_KEY
@@ -46,7 +46,7 @@ from ._drawing_controls import (
 from ._plot2d_colorbar import BAR_COLOUR_KEY, COLORBAR_WIDTH_KEY
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_tiling import PLOT_TILE_COLUMNS_KEY, PLOT_TILE_ROWS_KEY
-from ._refresh_interval import DEFAULT_REFRESH_RATE_KEY
+from ._refresh_interval import DEFAULT_REFRESH_RATE_KEY, configure_refresh_display
 from ._run_controls import PREVIEW_SIZE_KEY
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import DialogTabs, confirm_action
@@ -221,24 +221,8 @@ class _PreferenceBinding:
             control.setValue(float(value))
 
     def apply_schema_bounds(self, schema: dict[str, Any]) -> None:
-        """Limit a numeric control to the values its setting's schema accepts."""
-        control = self.control
-        if not isinstance(control, (qtw.QSpinBox, qtw.QDoubleSpinBox)):
-            return
-        # The smallest change the control can make excludes an exclusive bound.
-        resolution = 1 if isinstance(control, qtw.QSpinBox) else 10 ** -control.decimals()
-        minimum = schema.get("minimum")
-        if "exclusiveMinimum" in schema:
-            minimum = schema["exclusiveMinimum"] + resolution
-        maximum = schema.get("maximum")
-        if "exclusiveMaximum" in schema:
-            maximum = schema["exclusiveMaximum"] - resolution
-        if minimum is None or maximum is None:
-            raise ValueError(f"The settings schema must bound {self.key}.")
-        if isinstance(control, qtw.QSpinBox):
-            control.setRange(int(minimum), int(maximum))
-        else:
-            control.setRange(float(minimum), float(maximum))
+        if isinstance(self.control, (qtw.QSpinBox, qtw.QDoubleSpinBox)):
+            apply_numeric_bounds(self.control, self.key, schema)
 
     def track_edits(self, on_edit) -> None:
         def mark_edited(_value):
@@ -656,9 +640,7 @@ class PreferencesDialog(qtw.QDialog):
         self.refreshRateSpin.setObjectName("refreshRatePreferenceSpin")
         self.refreshRateSpin.setToolTip("Default interval between automatic refreshes, in seconds. Zero disables automatic refresh.")
         self.refreshRateSpin.setAccessibleName("Default refresh interval")
-        self.refreshRateSpin.setSingleStep(0.1)
-        self.refreshRateSpin.setDecimals(1)
-        self.refreshRateSpin.setSuffix(" s")
+        configure_refresh_display(self.refreshRateSpin)
         self.refreshRateSpin.setSpecialValueText("Manual")
         self._add_row(form, "&Default refresh interval:", self.refreshRateSpin)
 

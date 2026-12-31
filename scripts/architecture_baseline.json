@@ -211,7 +211,7 @@
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
-    "foreign-private-access": 32,
+    "foreign-private-access": 31,
     "self-getattr-default": 20
   },
   "src/qplot/windows/_plot_annotation.py": {
@@ -274,9 +274,6 @@
   },
   "src/qplot/windows/_preferences.py": {
     "self-hasattr": 1
-  },
-  "src/qplot/windows/_refresh_interval.py": {
-    "foreign-private-access": 1
   },
   "src/qplot/windows/_run_controls.py": {
     "self-getattr-default": 19,

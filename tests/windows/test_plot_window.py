@@ -45,6 +45,7 @@ from qplot.windows.plot1d import plot1d
 from tests._plot_results import capture_fake_plot_result
 from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 from tests.support.windows.axis_limit_precision import AxisLimitWindow
+from tests.support.windows.preferences import FakeConfig
 from tests.support.windows.run_selection import seed_run_selection
 
 _PRINT_DATABASE_ARTIFACT_SUFFIXES = ("", *SQLITE_SIDECAR_SUFFIXES)
@@ -263,6 +264,7 @@ class PlotWindowRefreshTestCase(unittest.TestCase):
         refreshes = []
         window.refreshWindow = lambda force=False: refreshes.append(force)
         try:
+            window.config = FakeConfig()
             window.initRefresh(refrate=1.5)
             window.refresh_plot_data()
             self.assertEqual(refreshes, [True])

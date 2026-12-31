@@ -36,6 +36,7 @@ from ._refresh_interval import (
     RefreshIntervalSpinBox,
     connect_refresh_interval_edits,
     refresh_interval_value,
+    refresh_milliseconds,
     remember_refresh_interval,
     set_refresh_interval,
 )
@@ -114,6 +115,7 @@ class RunControlsMixin(_RunControlsBase):
         style = self.style()
         assert style is not None
         self.spinBox = RefreshIntervalSpinBox(
+            self.config.schema_for(DEFAULT_REFRESH_RATE_KEY),
             refresh_description="How often the run list and live plots check for new data.",
         )
         # Stack the step buttons instead of reserving a wide native button pair.
@@ -722,7 +724,7 @@ class RunControlsMixin(_RunControlsBase):
             timer = self._mode_monitor
         self._automatic_refresh_load_generation = self.database_load_generation
         self._automatic_refresh_instance = instance
-        timer.start(max(1, round(interval * 1000)))
+        timer.start(refresh_milliseconds(interval))
         self._update_refresh_state_label()
         return timer is self.monitor
 

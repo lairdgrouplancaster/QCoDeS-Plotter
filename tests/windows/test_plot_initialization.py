@@ -122,7 +122,7 @@ def test_owner_does_not_publish_a_failed_setup_or_steal_dataset_ownership(
             self.dataset_holder = registry_for(self, {key: dataset}, timer_factory=lambda: delete_timer)
             self.dataset_holder.release(key, lambda: 60)
             self.windows = []
-            self.spinBox = RefreshIntervalSpinBox()
+            self.spinBox = RefreshIntervalSpinBox(settings.schema_for("user_preference.default_refresh_rate"))
             set_refresh_interval(
                 self.spinBox, self.config.get("user_preference.default_refresh_rate"),
             )
