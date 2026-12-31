@@ -1208,7 +1208,8 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         """Compare the live PyQtGraph bindings, including after a failed update."""
 
         items = self._heatmap_colorbar_items()
-        bound = tuple(reference() for reference in bar.img_list)
+        previous = bar.img_list
+        bound = tuple(reference() for reference in previous)
         if len(bound) == len(items) and all(
             old is new for old, new in zip(bound, items, strict=True)
         ):
@@ -1217,6 +1218,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         # setImageItem replaces the weak references but leaves old signals
         # connected, including those for meshes that will be bound again.
         handler = getattr(bar, "_levelsChangedHandler", None)
+        disconnected = []
         if handler is not None:
             for item in bound:
                 signal = getattr(item, "sigLevelsChanged", None)
@@ -1224,10 +1226,20 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                     continue
                 try:
                     signal.disconnect(handler)
+                    disconnected.append(signal)
                 except (TypeError, RuntimeError):
                     # A deleted sender or disconnected signal needs no work.
                     pass
-        bar.setImageItem(items)
+        try:
+            bar.setImageItem(items)
+        except Exception:
+            # If the bar rejected the change before replacing its bindings,
+            # normal reconciliation will see the old list as already current.
+            if bar.img_list is previous:
+                for signal in disconnected:
+                    quietly(lambda signal=signal: signal.connect(handler),
+                            "Colour bar reconnection failed", __name__)
+            raise
 
     def _set_layer_opacity(self, layer: Any, opacity: float) -> None:
         if layer is not self:

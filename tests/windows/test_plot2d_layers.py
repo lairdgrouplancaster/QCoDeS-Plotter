@@ -521,7 +521,7 @@ def test_source_refresh_respects_colour_range_mode(tmp_path):
         source.spinBox.deleteLater()
 
 
-def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path, monkeypatch):
+def _colorbar_host_and_source(tmp_path):
     host = _LayerHost(
         _trace_key(tmp_path, "host-guid", "host_signal"),
         axis_options={"x": "field", "y": "gate"},
@@ -534,8 +534,39 @@ def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path, monke
         data_grid=((1.0, 2.0), (3.0, 4.0)),
     )
 
+    host._init_heatmap_layers()
+    return host, source
+
+
+@pytest.mark.parametrize("after_connect", [False, True])
+def test_failed_rebind_restores_the_surviving_mesh_connection(tmp_path, monkeypatch, after_connect):
+    host, source = _colorbar_host_and_source(tmp_path)
     try:
-        host._init_heatmap_layers()
+        bar = _install_test_colorbar(host)
+        bind = bar.setImageItem
+        mesh = host.heatmap_mesh
+        original = [host.image, mesh]
+
+        def reject_new_layer(items):
+            if len(items) > len(original):
+                if after_connect:
+                    bind(items)
+                raise RuntimeError("Colour bar unavailable")
+            bind(items)
+
+        monkeypatch.setattr(bar, "setImageItem", reject_new_layer)
+        with pytest.raises(RuntimeError, match="Colour bar unavailable"):
+            host.add_heatmap(source)
+        assert [reference() for reference in bar.img_list] == original
+        assert mesh.receivers(mesh.sigLevelsChanged) == 1
+    finally:
+        host.close()
+        source.spinBox.deleteLater()
+
+
+def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path, monkeypatch):
+    host, source = _colorbar_host_and_source(tmp_path)
+    try:
         bar = _install_test_colorbar(host)
         changes = []
         bind = bar.setImageItem
