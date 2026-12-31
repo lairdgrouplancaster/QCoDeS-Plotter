@@ -73,6 +73,11 @@ from .plot2d import plot2d
 from .plot3d import plot3d
 
 
+def _can_add_to_plot(host: PlotActionsMixin, target: plot1d | plot2d, generation: int) -> bool:
+    return (not target.is_closed and not host.shutdown_started
+            and generation == host.plot_launches.generation)
+
+
 def _trusted_plot_action(method):
     """Resume a plot action only after broker metadata is available."""
     call_signature = signature(method)
@@ -82,20 +87,30 @@ def _trusted_plot_action(method):
         arguments = call_signature.bind(self, *args, **kwargs).arguments
         target_window = arguments.get("target_win")
         # A deferred drop remains owned by the window that received it.
-        if target_window is not None and target_window.is_closed:
-            return False
         target = arguments.get("source_identity", arguments.get("guid"))
-        appearance_session = target_window.appearance_session if target_window is not None else None
+        if target_window is not None:
+            generation = self.plot_launches.generation
+            appearance_session = target_window.appearance_session
+
+        def current():
+            return target_window is None or (
+                _can_add_to_plot(self, target_window, generation)
+                and (appearance_session is None or appearance_session.accepts_addition(target_window))
+            )
 
         def resume():
-            if appearance_session is None or appearance_session.accepts_addition(target_window):
+            if current():
                 invoke(self, *args, **kwargs)
 
+        if not current():
+            return False
         if self._defer_trusted_plot_action(
             target, resume,
             target_window=target_window,
         ):
             return None
+        if not current():
+            return False
         return method(self, *args, **kwargs)
     return invoke
 
@@ -1369,10 +1384,6 @@ class PlotActionsMixin(_PlotActionsBase):
         ) for preview in previews)
         launch_generation = self.plot_launches.generation
 
-        def current(target: plotWidget) -> bool:
-            return (not target.is_closed and not self.shutdown_started
-                    and launch_generation == self.plot_launches.generation)
-
         def add_remaining(index=0, target=target_win):
             while index < len(sources):
                 # A volume can replace the receiving window while retaining
@@ -1381,7 +1392,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     if successor is None:
                         return
                     target = successor
-                if not current(target):
+                if not _can_add_to_plot(self, target, launch_generation):
                     return
                 key, parameter = sources[index]
                 if self._defer_trusted_plot_action(
@@ -1389,7 +1400,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     target_window=target,
                 ):
                     return
-                if not current(target):
+                if not _can_add_to_plot(self, target, launch_generation):
                     return
                 self.add_dropped_preview_to_plot(target, key, parameter)
                 index += 1
@@ -1431,6 +1442,7 @@ class PlotActionsMixin(_PlotActionsBase):
         layer workflow; line targets retain the existing secondary-trace path.
 
         """
+        generation = self.plot_launches.generation
         source_path = (
             source_identity.database_path
             if isinstance(source_identity, DatasetKey)
@@ -1461,6 +1473,8 @@ class PlotActionsMixin(_PlotActionsBase):
                 )
                 return False
 
+        if not _can_add_to_plot(self, target_win, generation):
+            return False
         if param is None or not getattr(param, "depends_on", ""):
             self.show_status(f"No preview plot found for {parameter_name}.", 5000)
             return False
@@ -1493,41 +1507,45 @@ class PlotActionsMixin(_PlotActionsBase):
             if from_win is None:
                 return False
 
-        if axes_from_drop:
-            try:
+        try:
+            if not _can_add_to_plot(self, target_win, generation):
+                return False
+            if axes_from_drop:
                 if target_win._has_trace_window(from_win):
                     self.show_status(f"Skipped {parameter_name}; that trace is already shown.", 5000)
                     return False
                 plan = approved_drop_axes(target_win, from_win)
-                return plan is not None and target_win.add_preview_trace(from_win, plan)
-            finally:
-                if not getattr(from_win, "visible", False):
-                    from_win.close()
+                if plan is None or not _can_add_to_plot(self, target_win, generation):
+                    return False
+                return target_win.add_preview_trace(from_win, plan)
 
-        self.get_1d_wins(target_win)
-        if target_win.option_boxes[-1].isEnabled():
-            box = target_win.option_boxes[-1]
-        else:
-            target_win.add_option_box()
-            box = target_win.option_boxes[-1]
+            self.get_1d_wins(target_win)
+            if not _can_add_to_plot(self, target_win, generation):
+                return False
+            if target_win.option_boxes[-1].isEnabled():
+                box = target_win.option_boxes[-1]
+            else:
+                target_win.add_option_box()
+                box = target_win.option_boxes[-1]
 
-        source_trace_key = getattr(from_win, "_trace_key", from_win.label)
-        index = _combo_index_for_data(box.option_box, source_trace_key)
-        if index < 0:
-            index = box.option_box.findText(from_win.label)
-        if index < 0:
-            self.show_status(
-                f"Cannot add {parameter_name}; it is already shown or incompatible.",
-                5000,
-            )
+            source_trace_key = getattr(from_win, "_trace_key", from_win.label)
+            index = _combo_index_for_data(box.option_box, source_trace_key)
+            if index < 0:
+                index = box.option_box.findText(from_win.label)
+            if index < 0:
+                self.show_status(
+                    f"Cannot add {parameter_name}; it is already shown or incompatible.",
+                    5000,
+                )
+                return False
+
+            if not _can_add_to_plot(self, target_win, generation):
+                return False
+            box.option_box.setCurrentIndex(index)
+            return True
+        finally:
             if not from_win.visible:
                 from_win.close()
-            return False
-
-        box.option_box.setCurrentIndex(index)
-        if not getattr(from_win, "visible", False):
-            from_win.close()
-        return True
 
 
     def _source_actions(self, target: plot1d | plot2d) -> PlotSourceActions:
@@ -1587,6 +1605,7 @@ class PlotActionsMixin(_PlotActionsBase):
             ):
         """Add a heatmap layer, or rebuild the composition with its own volume."""
 
+        generation = self.plot_launches.generation
         source_path = (
             source_identity.database_path
             if isinstance(source_identity, DatasetKey)
@@ -1624,6 +1643,8 @@ class PlotActionsMixin(_PlotActionsBase):
                 )
                 return False
 
+        if not _can_add_to_plot(self, target_win, generation):
+            return False
         if param is None or not getattr(param, "depends_on", ""):
             self.show_status(f"No preview plot found for {parameter_name}.", 5000)
             return False
@@ -1681,28 +1702,29 @@ class PlotActionsMixin(_PlotActionsBase):
             if from_win is None:
                 return False
 
-        _axis_order, compatibility_error = _heatmap_layer_compatibility(
-            target_win,
-            from_win,
-        )
-        if not axes_from_drop and compatibility_error is not None:
-            if compatibility_error == "the displayed value units do not match":
-                compatibility_error += (
-                    f" (source: {window_display_unit(from_win) or 'unitless'};"
-                    f" target: {window_display_unit(target_win) or 'unitless'})"
-                )
-            self.show_status(
-                f"Cannot add {parameter_name}; {compatibility_error}.",
-                5000,
-            )
-            if not getattr(from_win, "visible", False):
-                from_win.close()
-            return False
-
         try:
+            if not _can_add_to_plot(self, target_win, generation):
+                return False
+
+            _axis_order, compatibility_error = _heatmap_layer_compatibility(
+                target_win,
+                from_win,
+            )
+            if not axes_from_drop and compatibility_error is not None:
+                if compatibility_error == "the displayed value units do not match":
+                    compatibility_error += (
+                        f" (source: {window_display_unit(from_win) or 'unitless'};"
+                        f" target: {window_display_unit(target_win) or 'unitless'})"
+                    )
+                self.show_status(
+                    f"Cannot add {parameter_name}; {compatibility_error}.",
+                    5000,
+                )
+                return False
+
             if axes_from_drop:
                 plan = approved_drop_axes(target_win, from_win)
-                if plan is None:
+                if plan is None or not _can_add_to_plot(self, target_win, generation):
                     return False
                 added = bool(add_heatmap(from_win, axis_plan=plan))
             else:
@@ -1716,7 +1738,7 @@ class PlotActionsMixin(_PlotActionsBase):
             )
             added = False
         finally:
-            if not getattr(from_win, "visible", False):
+            if not from_win.visible:
                 from_win.close()
 
         if not added:

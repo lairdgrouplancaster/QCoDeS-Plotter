@@ -6,6 +6,7 @@ import pytest
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows import _plot_actions
 from qplot.windows import main as main_window
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._dragdrop import (
@@ -23,6 +24,7 @@ from tests.support.windows.run_actions import RunActionHost
 
 
 class _PlotActionHarness(RunActionHost):
+    shutdown_started = False
     _defer_trusted_plot_action = main_window.MainWindow._defer_trusted_plot_action
 
 
@@ -117,25 +119,58 @@ def test_group_add_follows_promoted_window_and_stops_after_source_switch(cancel)
     assert added == [(original, "volume")] + ([] if cancel else [(replacement, "line")])
 
 
+@pytest.mark.parametrize("during", ["group", "trace", "parameter", "approval"])
 @pytest.mark.parametrize("stop", ["close", "shutdown", "switch"])
-def test_group_add_rechecks_after_metadata_lookup_even_when_already_loaded(stop):
+def test_group_add_rechecks_before_attaching_to_the_target(monkeypatch, during, stop):
     class Target(MixedPlotMixin):
         is_closed = False
+        operation_kind = "plot1d"
+        option_boxes = ()
 
-    target = Target()
-    added = []
+        def _has_trace_window(self, source):
+            return False
 
-    def lookup(key, resume):
+        def add_preview_trace(self, source, plan):
+            added.append(source)
+            return True
+
+    def interrupt(stage):
+        if stage != during:
+            return
+        interruptions.append(stage)
         if stop == "switch":
-            harness.plot_launches.cancel()
+            host.plot_launches.cancel()
         elif stop == "close":
             target.is_closed = True
         else:
-            harness.shutdown_started = True
-        return False
+            host.shutdown_started = True
 
-    harness = _GroupDropHost(lambda *args: added.append(args), lookup)
-    harness.add_dropped_previews_to_plot(target, [{"guid": "run", "parameter": "line"}])
+    class Host(RunActionHost, PlotActionsMixin):
+        shutdown_started = False
+
+        def _defer_trusted_plot_action(self, key, resume, *, target_window):
+            interrupt(next(lookups))
+            return False
+
+        def _parameter_from_key(self, key, name):
+            interrupt("parameter")
+            return SimpleNamespace(name=name, depends_on="x", depends_on_=("x",))
+
+        def _plot_window_for_param(self, key, param):
+            return SimpleNamespace(visible=True)
+
+    def approve(target, source):
+        interrupt("approval")
+        return object()
+
+    target, host = Target(), Host()
+    lookups = iter(("group", "trace"))
+    added, interruptions = [], []
+    monkeypatch.setattr(_plot_actions, "approved_drop_axes", approve)
+    host.add_dropped_previews_to_plot(target, [
+        {"database_path": "absent.db", "guid": "run", "parameter": "line"},
+    ])
+    assert interruptions == [during]
     assert not added
 
 
