@@ -51,7 +51,6 @@ def _restored_order[Key](saved: Sequence[Key], current: Collection[Key]) -> tupl
 class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _MixedPlotBase):
     _drop_successor: "ref[MixedPlotMixin] | None" = None
     _appearance_preview_hidden: bool = False
-    _appearance_closing: bool = False
     _plot_item_order: tuple[PlotEntry, ...] = ()
     _plot_appearance_dialog: PlotAppearanceDialog | None = None
 
@@ -76,7 +75,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     @property
     def appearance_available(self) -> bool:
         """A preview can outlive both its source and the source's native widgets."""
-        return not sip.isdeleted(self) and not self._appearance_closing
+        return not sip.isdeleted(self) and self.accepts_plot_edits
 
     def bind_appearance_dialog(self, dialog: PlotAppearanceDialog | None) -> None:
         if dialog is None:
@@ -629,6 +628,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         pass
 
     def closeEvent(self, event: Any):
+        self._closing = True
         self.close_secondary_heatmaps()
         super().closeEvent(event)
         for layer in self.__dict__.get("_plot_data_viewboxes", {}).values():

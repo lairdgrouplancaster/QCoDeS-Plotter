@@ -39,6 +39,7 @@ class PlotClosedDuringSetup(InterruptedError):
 
 class PlotHost:
     source_actions: PlotSourceActions | None = None
+    _closing = False
     _closed = False
     _source_lifetime: PlotLifetime | None = None
 
@@ -53,8 +54,13 @@ class PlotHost:
         """A closed plot may still supply samples to an overlay or cut."""
         return self._closed
 
+    @property
+    def accepts_plot_edits(self) -> bool:
+        """Overlay cleanup can call editors before the window releases its dataset."""
+        return not self._closing and not self.is_closed
+
     def require_open_for_setup(self) -> None:
-        if self.is_closed:
+        if not self.accepts_plot_edits:
             raise PlotClosedDuringSetup("The plot was closed during initialisation.")
 
     if TYPE_CHECKING:

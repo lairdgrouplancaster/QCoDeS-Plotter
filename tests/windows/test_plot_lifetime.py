@@ -120,6 +120,67 @@ def test_overlay_admission_owns_one_lease_during_warning_setup(tmp_path, monkeyp
         assert dataset.users == 0
 
 
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_rejected_dialog_cannot_attach_to_closing_plot(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        plan = approved_drop_axes(host, source)
+        assert plan is not None
+        attached = []
+
+        def rejected():
+            if heatmap:
+                attached.append(host.add_heatmap(source, axis_plan=plan))
+            else:
+                attached.append(host.add_preview_trace(source, plan))
+
+        dialog = QtWidgets.QDialog(host)
+        dialog.rejected.connect(rejected)
+        host.close()
+        assert attached == [False]
+        assert source.source_lifetime.consumer_count == 0
+        source.close()
+        wait_for(lambda: deleted(source) and deleted(host))
+        assert dataset.users == 0
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_removed_layer_cannot_commit_or_release_twice(tmp_path, monkeypatch, fail):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=True) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        initial = dataset.users
+        key = host.window_trace_key(source)
+        released = []
+        host.remove_dataset.connect(released.append)
+        sync = host.sync_plot_item_order
+
+        def remove_layer():
+            sync()
+            if key in host.heatmaps:
+                assert host.remove_heatmap(trace_key=key)
+                if fail:
+                    raise RuntimeError("removed during ordering")
+
+        monkeypatch.setattr(host, "sync_plot_item_order", remove_layer)
+        if fail:
+            with pytest.raises(RuntimeError, match="removed during ordering"):
+                host.add_heatmap(source)
+        else:
+            assert not host.add_heatmap(source)
+        assert key not in host.heatmaps
+        assert released == [source.dataset_key]
+        assert source.source_lifetime.consumer_count == 0
+        assert dataset.users == initial
+        source.close()
+        host.close()
+        wait_for(lambda: deleted(source) and deleted(host))
+        assert dataset.users == 0
+
+
 def test_label_only_picker_adopts_the_resolved_source_key(tmp_path, monkeypatch):
     with live_view(tmp_path, monkeypatch, 0.) as (_window, open_plot):
         host = open_plot("signal_a")

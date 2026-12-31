@@ -1824,7 +1824,6 @@ class plotWidget(
         Unused but required by slot.
 
         """
-        self._appearance_closing = True
         self._clear_cursor_hover()
         # Qt leaves child windows visible when their parent is merely closed.
         # Hide detached panels and reject editors before releasing the dataset

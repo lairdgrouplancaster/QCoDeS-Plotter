@@ -910,7 +910,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
 
         if not isinstance(self.__dict__.get("heatmaps"), dict):
             self._init_heatmap_layers()
-        if self.is_closed or from_win is None or from_win is self or self._has_heatmap_window(from_win):
+        if not self.accepts_plot_edits or from_win is None or from_win is self or self._has_heatmap_window(from_win):
             return False
 
         _axis_order, compatibility_error = _heatmap_layer_compatibility(
@@ -934,7 +934,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             return admitted and self._attach_heatmap(from_win, trace_key, axis_plan)
 
     def _attach_heatmap(self, from_win: Any, trace_key: Any, axis_plan: Any) -> bool:
-        dataset_key = getattr(from_win, "_dataset_key", None)
+        dataset_key = getattr(from_win, "dataset_key", None)
         try:
             make_ds = getattr(self, "make_ds", None)
         except RuntimeError:
@@ -961,29 +961,47 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 colour_unit_override=None if axis_plan is None else axis_plan.colour_unit_override,
             )
             self.require_open_for_setup()
-            self.heatmaps[trace_key] = layer
+        except Exception as error:
+            if layer is not None:
+                layer.retire()
+            if retained:
+                self._emit_remove_dataset(dataset_key)
+            if isinstance(error, PlotClosedDuringSetup):
+                return False
+            raise
+
+        # From here on the registry owns the layer and its lease. A nested
+        # removal can retire both before any of the following calls returns.
+        self.heatmaps[trace_key] = layer
+
+        def current() -> bool:
+            return self.heatmaps.get(trace_key) is layer
+
+        try:
             self._heatmap_axis_assignments[trace_key] = {
                 "x": "Bottom" if axis_plan is None else axis_plan.x_side,
                 "y": "Left" if axis_plan is None else axis_plan.y_side,
             }
             self._install_heatmap_double_click_handlers(layer, trace_key)
-            self._apply_heatmap_axis_assignment(layer, auto_range=False)
-            self._sync_heatmap_layer_order()
-            self._sync_heatmap_colorbar_items(rescale=True)
-            self._sync_secondary_heatmap_view_ranges(layer=layer)
-        except Exception as error:
-            if layer is not None:
-                layer.retire()
-            self.heatmaps.pop(trace_key, None)
-            self.__dict__.get("_heatmap_axis_assignments", {}).pop(
-                trace_key,
-                None,
-            )
-            if retained:
-                self._emit_remove_dataset(dataset_key)
-            if isinstance(error, PlotClosedDuringSetup):
+            if not current():
                 return False
-            if layer is not None:
+            self._apply_heatmap_axis_assignment(layer, auto_range=False)
+            if not current():
+                return False
+            self._sync_heatmap_layer_order()
+            if not current():
+                return False
+            self._sync_heatmap_colorbar_items(rescale=True)
+            if not current():
+                return False
+            self._sync_secondary_heatmap_view_ranges(layer=layer)
+            dialog = self.__dict__.get("_heatmap_appearance_dialog")
+            if current() and dialog is not None:
+                dialog.refresh_rows()
+            return current()
+        except Exception:
+            if current():
+                self._detach_heatmap(trace_key, layer)
                 # Rebinding can fail after Qt has already connected the new
                 # mesh. Restore the surviving renderers without losing the error.
                 quietly(self._sync_heatmap_layer_order, "Heatmap order restoration failed", __name__)
@@ -991,10 +1009,6 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                     quietly(lambda: self._sync_heatmap_colorbar_items(rescale=True),
                             "Colour bar restoration failed", __name__)
             raise
-        dialog = self.__dict__.get("_heatmap_appearance_dialog")
-        if dialog is not None:
-            dialog.refresh_rows()
-        return True
 
     def remove_heatmap(self, label: str = "", trace_key: Any = None) -> bool:
         """Remove one secondary heatmap selected by stable key or display label."""
@@ -1018,15 +1032,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         if layer is None or selected_key is None:
             return False
 
-        heatmaps.pop(selected_key, None)
-        self.__dict__.get("_heatmap_axis_assignments", {}).pop(
-            selected_key,
-            None,
-        )
-        layer.retire()
-        dataset_key = getattr(getattr(layer, "from_win", None), "_dataset_key", None)
-        if dataset_key is not None:
-            self._emit_remove_dataset(dataset_key)
+        self._detach_heatmap(selected_key, layer)
         self._sync_heatmap_layer_order()
         self._sync_heatmap_axis_visibility()
         self._sync_heatmap_colorbar_items(rescale=True)
@@ -1034,6 +1040,14 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         if dialog is not None:
             dialog.refresh_rows()
         return True
+
+    def _detach_heatmap(self, key: Any, layer: HeatmapLayer) -> None:
+        self.heatmaps.pop(key)
+        self.__dict__.get("_heatmap_axis_assignments", {}).pop(key, None)
+        layer.retire()
+        dataset_key = getattr(getattr(layer, "from_win", None), "dataset_key", None)
+        if dataset_key is not None:
+            self._emit_remove_dataset(dataset_key)
 
     def refresh_secondary_heatmaps(self) -> None:
         """Refresh layers and restart monitors retained by hidden live sources."""

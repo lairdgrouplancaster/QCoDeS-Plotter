@@ -693,8 +693,12 @@ data and completion signals remain separate from publication ownership.
 heatmap, reserve the source key with `reserve_overlay` until the receiving
 plot adopts the renderer or rolls it back. A nested request for the same
 source cannot claim that slot. Recheck `require_open_for_setup` after
-callbacks and balance any dataset lease on failure. Native deletion waits
-for pending attachments to unwind.
+callbacks and balance any dataset lease on failure. Inserting a heatmap
+transfers its lease to the layer registry. Recheck the layer by identity
+after ordering and colour callbacks before continuing or rolling back.
+The host stops accepting edits before draining layers or rejecting child
+dialogs, while the dataset is still available for cleanup. Native deletion
+waits for pending attachments to unwind.
 
 `PlotLifetime` also owns the plot's consumers and native retirement timer.
 Use `SourceConsumerRegistration` for an overlay or
