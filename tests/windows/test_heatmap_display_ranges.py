@@ -122,8 +122,7 @@ def test_heatmap_display_range_rejection_retains_samples_and_recovers(
             _paint(plot, qapplication)
         finally:
             plot.heatmaps.pop("range-test-overlay")
-            layer.disconnect_source_updates()
-            layer.remove_renderers()
+            layer.retire()
     assert callback_errors == []
 
 
@@ -153,8 +152,7 @@ def test_finite_display_spans_remain_supported(tmp_path, monkeypatch, qapplicati
                 assert np.all(np.isfinite([transform.m11(), transform.m22(), transform.dx(), transform.dy()]))
         finally:
             plot.heatmaps.pop("range-test-overlay")
-            layer.disconnect_source_updates()
-            layer.remove_renderers()
+            layer.retire()
     assert callback_errors == []
 
 
@@ -250,8 +248,7 @@ def test_wide_uniform_heatmap_keeps_partial_bands_and_empty_bands(
                         assert sum(opaque) == (0 if band == 1 else length)
                 np.testing.assert_array_equal(image.image.T[0] if vertical else image.image[0], partial)
         finally:
-            layer.disconnect_source_updates()
-            layer.remove_renderers()
+            layer.retire()
 
 
 @pytest.mark.parametrize("manual", [False, True])
@@ -382,5 +379,4 @@ def test_wide_phase_recolour_reuses_directional_footprints(tmp_path, monkeypatch
             wrap = raster.pixelColor(raster.width() // 8, 0)
             assert min(wrap.red(), 255 - wrap.red()) <= 1
         finally:
-            layer.disconnect_source_updates()
-            layer.remove_renderers()
+            layer.retire()

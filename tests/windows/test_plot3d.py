@@ -569,7 +569,7 @@ def test_keyboard_cycles_visible_volume_probes_and_moves_selected_probe(tmp_path
     wait_for(lambda: bool(window.windows))
     plot = window.windows[0]
     wait_for(lambda: loaded(plot))
-    plot._selected_coordinates.update(gate=0., bias=0.)
+    plot.show_hover_pixel_outline(1, 0)
     cuts = []
     for kind in ("h", "h", "v", "d", "mean"):
         if kind == "mean":
@@ -581,12 +581,15 @@ def test_keyboard_cycles_visible_volume_probes_and_moves_selected_probe(tmp_path
         wait_for(lambda: loaded(cuts[-1]) or bool(errors))
         assert not errors
     first, second, vertical, depth, mean = cuts
+
+    def assert_selected(expected):
+        assert [cut for cut in cuts if cut.marker is not None and cut.marker.pen.widthF() == 3.] == [expected]
+
     cut_control = first.cut_toolbar.toggleViewAction()
     assert cut_control.property("qplotCommandId") == "toolbar.axis_control"
     assert cut_control.shortcuts() == command_spec("toolbar.axis_control").resolved_shortcuts()
     assert mean.marker is None
-    assert plot._active_volume_cut is depth
-    assert depth.marker.pen.widthF() == 3.
+    assert_selected(depth)
     plot.activateWindow()
     plot.widget.setFocus()
     qapplication.processEvents()
@@ -597,27 +600,26 @@ def test_keyboard_cycles_visible_volume_probes_and_moves_selected_probe(tmp_path
         QtTest.QTest.keyClick(plot.widget, key, modifiers)
 
     press(QtCore.Qt.Key.Key_Tab, control)
-    assert plot._active_volume_cut is first
-    assert first.marker.pen.widthF() == 3.
+    assert_selected(first)
     assert depth.marker.pen.widthF() == 1.
     press(QtCore.Qt.Key.Key_Up)
     assert first.selection.y_value == 3.
     assert second.selection.y_value == 0.
     press(QtCore.Qt.Key.Key_Tab, control)
-    assert plot._active_volume_cut is second
+    assert_selected(second)
     press(QtCore.Qt.Key.Key_Tab, control)
-    assert plot._active_volume_cut is vertical
+    assert_selected(vertical)
     press(QtCore.Qt.Key.Key_Right)
     assert vertical.selection.x_value == 5.
     press(QtCore.Qt.Key.Key_Tab, control)
-    assert plot._active_volume_cut is depth
+    assert_selected(depth)
     press(QtCore.Qt.Key.Key_Up)
     press(QtCore.Qt.Key.Key_Right)
     assert (depth.selection.x_value, depth.selection.y_value) == (5., 3.)
     assert qapplication.activeWindow() is plot
     assert plot.widget.hasFocus()
     press(QtCore.Qt.Key.Key_Tab, backwards)
-    assert plot._active_volume_cut is vertical
+    assert_selected(vertical)
 
     # Pinned cuts on another slice and cuts without a source marker are skipped.
     first.pin_slice.setChecked(True)
@@ -626,15 +628,107 @@ def test_keyboard_cycles_visible_volume_probes_and_moves_selected_probe(tmp_path
     assert not first.marker.isVisible()
     plot.activate_volume_cut(depth)
     press(QtCore.Qt.Key.Key_Tab, control)
-    assert plot._active_volume_cut is second
+    assert_selected(second)
     second.marker.sigClicked.emit(second.marker, None)
-    assert plot._active_volume_cut is second
+    assert_selected(second)
     depth.marker.sigClicked.emit(depth.marker, None)
-    assert plot._active_volume_cut is depth
+    assert_selected(depth)
+    retired = depth.marker
     depth.close()
     press(QtCore.Qt.Key.Key_Tab, backwards)
-    assert plot._active_volume_cut is vertical
+    assert_selected(vertical)
+    # A delayed click from the detached probe must not steal the next move.
+    retired.sigClicked.emit(retired, None)
+    assert_selected(vertical)
+    press(QtCore.Qt.Key.Key_Left)
+    assert vertical.selection.x_value == 0.
     assert not errors
+
+
+def test_close_during_attachment_cancels_cut_construction(tmp_path, main, monkeypatch):
+    window, errors = main
+    path = tmp_path / "cancelled-cut.db"
+    guid = build_volume(path)
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: window.run_selection.guid == guid)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    volume = window.windows[0]
+    handle, = window.dataset_holder.values()
+    previous = handle.users
+    volume.show_hover_pixel_outline(1, 0)
+    attach = volume.attach_volume_cut
+    destroyed = []
+
+    def interrupt(cut):
+        cut.destroyed.connect(lambda: destroyed.append("cut"))
+        cut.widget.destroyed.connect(lambda: destroyed.append("canvas"))
+        attach(cut)
+        assert cut.close()
+
+    with monkeypatch.context() as during:
+        during.setattr(volume, "attach_volume_cut", interrupt)
+        volume.openSweep("h")
+    assert window.windows == [volume]
+    assert handle.users == previous
+    wait_for(lambda: "cut" in destroyed)
+    assert "canvas" in destroyed
+    volume.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+    assert handle.users == previous + 1
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+@pytest.mark.parametrize("before_removal", [False, True])
+def test_cut_retires_even_if_marker_cleanup_fails(tmp_path, main, monkeypatch, before_removal):
+    window, errors = main
+    path = tmp_path / "retained-volume.db"
+    guid = build_volume(path)
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: not window._database_load_active)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    volume = window.windows[0]
+    volume.show_hover_pixel_outline(1, 0)
+    for count, kind in enumerate(("h", "d"), start=2):
+        volume.openSweep(kind)
+        wait_for(lambda count=count: len(window.windows) == count and loaded(window.windows[-1]))
+    first, last = window.windows[1:]
+    if not before_removal:
+        volume.close()
+        first.close()
+    assert volume.volume is not None
+    np.testing.assert_array_equal(last.line.getOriginalDataset()[1], [100., 250., 400.])
+
+    marker = last.marker
+    assert marker.isVisible()
+    owner = marker.getViewBox()
+    remove = owner.removeItem
+    detached = []
+
+    def fail_removal(item):
+        if item is not marker or not before_removal:
+            remove(item)
+        if item is marker:
+            detached.append(item)
+            raise RuntimeError("marker removal failed")
+
+    monkeypatch.setattr(owner, "removeItem", fail_removal)
+    assert last.close()
+    assert detached == [marker]
+    if before_removal:
+        assert not marker.isVisible()
+        assert window.windows == [volume, first]
+        assert first.marker.isVisible()
+        first.close()
+        volume.close()
+    assert not window.windows
+    assert volume.volume is None
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
 
 
 @pytest.mark.parametrize("kind", ["h", "v", "d"])
@@ -651,12 +745,12 @@ def test_volume_probe_double_click_closes_profiles_without_opening_appearance(
     wait_for(lambda: bool(window.windows))
     plot = window.windows[0]
     wait_for(lambda: loaded(plot))
-    plot._selected_coordinates.update(gate=0., bias=0.)
+    plot.show_hover_pixel_outline(1, 0)
     plot.openSweep(kind)
     wait_for(lambda: len(window.windows) == 2)
     target = window.windows[-1]
     wait_for(lambda: loaded(target))
-    plot._selected_coordinates.update(gate=5., bias=3.)
+    plot.show_hover_pixel_outline(2, 1)
     plot.openSweep("h")
     wait_for(lambda: len(window.windows) == 3)
     other = window.windows[-1]

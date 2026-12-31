@@ -50,7 +50,7 @@ def pending_plot_window(tmp_path, monkeypatch, qapplication):
             window.config.config["runtime_settings"]["del_grace_period"] = 0
             assert window.load_file(str(database))
             wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
-            service = window._trusted_read_service
+            service = window.committed_reader
             assert window.run_selection.guid == guids[-1]
             yield window, guids, writer, experiment, database
         finally:
@@ -101,22 +101,15 @@ def _pending_count(window, automatic):
     return window.plot_launches.pending
 
 
-@pytest.mark.parametrize("accept", [False, True], ids=["cancel", "accept"])
-@pytest.mark.parametrize("automatic", [False, True], ids=["manual", "automatic"])
-@pytest.mark.parametrize("publish_before_answer", [False, True], ids=["pending", "published"])
-def test_close_all_confirmation_retires_only_accepted_pending_launches(
-    pending_plot_window, qapplication, monkeypatch, accept, automatic, publish_before_answer,
-):
-    window, guids, _writer, _experiment, _database = pending_plot_window
-    original = _open_original(window, guids[-1])
+def _hold_plot_publication(window, monkeypatch):
+    """Let the broker finish while keeping publication under the test's control."""
+    service = window.committed_reader
+    submit = service.submit_plot_dataset
     released = False
-    submit = window._trusted_read_service.submit_plot_dataset
 
     class HeldRequest:
-        # Keep the real broker request, but choose when Qt can publish it.
-        # Timer ordering alone cannot guarantee a pending launch in a modal loop.
-        def __init__(self, request):
-            self.request = request
+        def __init__(self, guid):
+            self.request = submit(guid)
 
         @property
         def done(self):
@@ -126,10 +119,25 @@ def test_close_all_confirmation_retires_only_accepted_pending_launches(
             return self.request.wait(timeout)
 
         def cancel(self):
-            self.request.cancel()
+            return self.request.cancel()
 
-    monkeypatch.setattr(window._trusted_read_service, "submit_plot_dataset",
-                        lambda guid: HeldRequest(submit(guid)))
+    def release():
+        nonlocal released
+        released = True
+
+    monkeypatch.setattr(service, "submit_plot_dataset", HeldRequest)
+    return release
+
+
+@pytest.mark.parametrize("accept", [False, True], ids=["cancel", "accept"])
+@pytest.mark.parametrize("automatic", [False, True], ids=["manual", "automatic"])
+@pytest.mark.parametrize("publish_before_answer", [False, True], ids=["pending", "published"])
+def test_close_all_confirmation_retires_only_accepted_pending_launches(
+    pending_plot_window, qapplication, monkeypatch, accept, automatic, publish_before_answer,
+):
+    window, guids, _writer, _experiment, _database = pending_plot_window
+    original = _open_original(window, guids[-1])
+    release = _hold_plot_publication(window, monkeypatch)
     _queue_plot(window, guids[0], automatic)
     assert _pending_count(window, automatic) == 1
     assert window.windows == [original]
@@ -139,10 +147,9 @@ def test_close_all_confirmation_retires_only_accepted_pending_launches(
     timeout.setSingleShot(True)
 
     def answer():
-        nonlocal released
         dialog = qapplication.activeModalWidget()
         if publish_before_answer:
-            released = True
+            release()
             _drain_plot_publication(window)
         observations.append((isinstance(dialog, qtw.QMessageBox),
                              _pending_count(window, automatic), len(window.windows)))
@@ -165,7 +172,7 @@ def test_close_all_confirmation_retires_only_accepted_pending_launches(
         timeout.stop()
     assert not timeouts
     assert observations == [(True, 0, 2) if publish_before_answer else (True, 1, 1)]
-    released = True
+    release()
     _drain_plot_publication(window)
     if accept:
         assert window.windows == []
@@ -182,19 +189,24 @@ def test_close_all_confirmation_retires_only_accepted_pending_launches(
 @pytest.mark.parametrize("confirm", [False, True])
 @pytest.mark.parametrize("automatic", [False, True], ids=["manual", "automatic"])
 def test_close_all_without_visible_plots_retires_pending_launches(
-    pending_plot_window, confirm, automatic,
+    pending_plot_window, monkeypatch, confirm, automatic,
 ):
     window, guids, _writer, _experiment, _database = pending_plot_window
     window.config.config["user_preference"]["confirm_close_all"] = confirm
     assert not window.closeAllPlotsButton.isEnabled()
     assert not window.closeAllPlotsAction.isEnabled()
+    # The second Auto-plot poll can already publish the first request.
+    release = _hold_plot_publication(window, monkeypatch)
     _queue_plot(window, guids[0], automatic)
+    assert _pending_count(window, automatic) == 1
     _queue_plot(window, guids[1], automatic)
     assert _pending_count(window, automatic) == 2
     assert window.windows == []
     assert window.closeAllPlotsButton.isEnabled()
     assert window.closeAllPlotsAction.isEnabled()
     window.closeAllPlotsButton.click()
+    assert _pending_count(window, automatic) == 0
+    release()
     _drain_plot_publication(window)
     assert window.windows == []
     assert not window.closeAllPlotsButton.isEnabled()

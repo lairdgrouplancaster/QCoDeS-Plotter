@@ -20,6 +20,7 @@ from qplot.tools import (
 
 from ._axis_ticks import _configure_major_ticks
 from ._commands import (
+    COMMAND_ID_PROPERTY,
     bind_panel_toggle,
     command_spec,
     command_with_status,
@@ -70,6 +71,7 @@ from ._refresh_interval import (
     RefreshIntervalSpinBox,
     connect_refresh_interval_edits,
     refresh_interval_value,
+    refresh_milliseconds,
     remember_refresh_interval,
     set_refresh_interval,
 )
@@ -292,6 +294,10 @@ class _CursorReadout(qtw.QWidget):
         return super().eventFilter(source, event)
 
 
+class PlotClosedDuringSetup(InterruptedError):
+    """A synchronous callback closed a provisional plot before registration."""
+
+
 class plotWidget(
     PlotCursorHoverMixin,
     PlotAnnotationMixin,
@@ -402,6 +408,10 @@ class plotWidget(
         self._publication_owner()
         register_database_source_owner(self)
 
+    def require_open_for_launch(self) -> None:
+        if self._closed:
+            raise PlotClosedDuringSetup("The plot was closed during initialisation.")
+
     def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
         if self._closed and self._merged_trace_users <= 0:
             return ()
@@ -424,7 +434,9 @@ class plotWidget(
         self._incomplete_view_seen = self.source_may_be_incomplete
         self._incomplete_warning.setVisible(self._incomplete_view_seen)
 
-    def initialize_plot_window(self, *, defer_initial_load: bool = False) -> None:
+    def initialize_plot_window(
+        self, *, defer_initial_load: bool = False, refresh_rate: float | None = None,
+    ) -> None:
         """Build controls and start reading after every constructor has returned.
 
         The window owner calls this once before registering or showing the plot.
@@ -434,7 +446,8 @@ class plotWidget(
         if self._plot_setup_started:
             raise RuntimeError("Plot window setup has already started.")
         self._plot_setup_started = True
-        refrate = self._initial_refresh_rate
+        # The main window may have changed the interval during construction.
+        refrate = self._initial_refresh_rate if refresh_rate is None else refresh_rate
 
         ### WIDGETS
         self._window_layout = qtw.QVBoxLayout()
@@ -442,7 +455,8 @@ class plotWidget(
         # exposing the window background as an unintended surround around it.
         self._window_layout.setContentsMargins(0, 0, 0, 0)
         
-        self.widget = pg.GraphicsLayoutWidget()
+        # A close during frame setup can precede installation of the central widget.
+        self.widget = pg.GraphicsLayoutWidget(parent=self)
         self.widget.setToolTip(
             "Left-drag to select a region. Middle-drag or Space+left-drag to pan. "
             "Hold Shift while panning to constrain movement to one axis. "
@@ -485,6 +499,7 @@ class plotWidget(
         self.plot_state_overlay = PlotStateOverlay(self.widget, self.plot_status)
         self.show_status("Working, please wait", 0)
         self.initFrame() # See plot1d, plot2d
+        self.require_open_for_launch()
         self._init_plot_annotation()
         self._init_native_transform_labels()
         
@@ -910,7 +925,7 @@ class plotWidget(
         """
         # The main window owns the visible refresh controls. Retain exact
         # interval storage for each source's bounded, independent worker.
-        self.spinBox = RefreshIntervalSpinBox(self)
+        self.spinBox = RefreshIntervalSpinBox(self.config.schema_for(DEFAULT_REFRESH_RATE_KEY), self)
         self.spinBox.hide()
         self.plot_status = PlotStatusWidget(self)
         self.plot_status.hide()
@@ -1163,7 +1178,7 @@ class plotWidget(
         insert_before = next(
             (
                 action for action in window_menu.actions()
-                if action.text().replace("&", "") == "Minimise"
+                if action.property(COMMAND_ID_PROPERTY) == "window.minimize"
                 ),
             None,
             )
@@ -1297,7 +1312,7 @@ class plotWidget(
         y_layout.addWidget(y_dropdown)
         
         # Store for later use
-        self.axis_dropdown = {"x": x_dropdown, "y": y_dropdown}
+        self.axis_dropdown: dict[str, qtw.QComboBox] = {"x": x_dropdown, "y": y_dropdown}
         x_dropdown.setToolTip("Choose the measurement coordinate plotted horizontally.")
         y_dropdown.setToolTip("Choose the measurement coordinate plotted vertically.")
         
@@ -1635,7 +1650,7 @@ class plotWidget(
         
         self.setStyleSheet(self.config.theme.main)
         self.config.theme.style_plotItem(self)
-        plotWidget.apply_cursor_label_widths(self)
+        self.apply_cursor_label_widths()
         reformat_cursor_values(self)
 
 
@@ -1972,7 +1987,7 @@ class plotWidget(
         remember_refresh_interval(self.spinBox, interval)
         self.monitor.stop()
         if interval > 0 and self._can_process_refresh() and self._refresh_monitor_required():
-            self.monitor.start(max(1, round(interval * 1000)))
+            self.monitor.start(refresh_milliseconds(interval))
             
             
     def add_or_remove_operations(self, key: str, func: Callable[..., object] | None = None) -> None:

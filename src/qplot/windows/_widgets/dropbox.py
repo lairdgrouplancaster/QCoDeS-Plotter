@@ -3,6 +3,8 @@ from PyQt6 import QtWidgets as qtw
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 
+from .._drawing_controls import CUSTOM_COLOUR
+from .._plot_appearance import populate_axis_sides
 from .._plot_axes import Y_SIDES
 from .._signal_blocking import blocked_signals
 
@@ -58,7 +60,7 @@ class picker_1d(qtw.QWidget):
         # Axis side picker
         self.axis_side = expandingComboBox()
         self.axis_side.setToolTip("Choose whether this trace uses the left or right vertical axis.")
-        self.axis_side.addItems(Y_SIDES)
+        populate_axis_sides(self.axis_side, Y_SIDES)
         self.axis_side.setCurrentIndex(0)
         row_2.addWidget(self.axis_side)
         
@@ -209,7 +211,7 @@ class colorBox(qtw.QComboBox):
         for col in cfg.theme.colors:
             self.addItem('', userData = col)
             self.setItemData(self.count()-1, col, Qt.ItemDataRole.BackgroundRole)
-        self.addItem('Custom')
+        self.addItem("Custom", CUSTOM_COLOUR)
      
         
     def color(self):
@@ -254,7 +256,7 @@ class colorBox(qtw.QComboBox):
 
         """
         # Allow user to select a custom colour
-        if index and self.itemText(index) == "Custom":
+        if index is not None and self.itemData(index) == CUSTOM_COLOUR:
             self.setCurrentText("") 
             color = qtw.QColorDialog.getColor(parent=self, title="Select colour")
 

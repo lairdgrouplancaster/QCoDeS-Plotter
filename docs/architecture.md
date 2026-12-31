@@ -94,8 +94,13 @@ generation, coalesced request and staged basic rows. Its typed
 `DatabaseRefreshHost` interface is implemented by `_database_refresh_ui.py`.
 The adapter collects selected/visible/watched runs and connects workers on the
 GUI thread; the action mixin retains the widget transaction and source checks.
-Read-only `_database_refresh_*` properties expose observations to neighbouring
-components, and shutdown cancels and invalidates the controller directly.
+The adapter receives a frozen `RefreshContext` for the current callback.
+The controller keeps its own copy of each bounded page, so edits to nested
+metadata during publication cannot change its staged rows. Only failure
+recovery needs the published GUIDs. The controller hands the staged rows to
+the host once, before its final callback. Neighbouring components read the
+`_database_refresh_*` properties. Shutdown cancels and invalidates the
+controller directly.
 
 Refresh startup failures restore idle ownership and permit retry with the
 accepted reader. Publication retains its gate through the bounded basic-row
@@ -301,7 +306,7 @@ by an explicit GUID remains independent of row selection.
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
 
-* opening 1D and 2D plot windows
+* opening line, heatmap and volume windows and their cuts
 * exporting measurement data
 * preview plot/export actions
 * adding compatible preview traces to existing 1D plots
@@ -363,7 +368,12 @@ multiple windows, start in `main.py`; put database-specific behaviour in
 plot-opening/export behaviour in `_plot_actions.py`, and run-selection or
 refresh-control behaviour in `_run_controls.py`.
 
-`_refresh_interval.py` keeps each control's accepted interval, displayed value,
+Main and plot controls take their interval bounds from the settings schema.
+`_refresh_interval.py` configures display precision and converts a positive
+interval to timer milliseconds. Each caller decides whether a timer may run.
+Zero selects manual refresh.
+
+The same module keeps each control's accepted interval, displayed value,
 and pending text edit in one `_RefreshIntervalState` record. The state is
 transient and works with ordinary Qt spin boxes as well as the custom control;
 rounded display values do not silently replace the accepted timer precision.
@@ -443,7 +453,10 @@ quantity with the CSV metadata captured at publication.
 
 `src/qplot/windows/_plotWin.py` is the shared base for plot windows. It owns
 common plotting behaviour such as refresh timers, axis selection controls,
-context menus, plot-area resizing, and operation panels.
+context menus, plot-area resizing, and operation panels. The plot owns its
+canvas before frame setup can run callbacks. If a callback closes the plot,
+`PlotClosedDuringSetup` aborts the provisional dataset registration. The
+launch path checks again before connecting the window to the main list.
 
 `windows/_colorbar.py` resolves bundled colour maps without discovering the
 whole Matplotlib catalogue. Only equivalent local tables can stand in for
@@ -464,7 +477,9 @@ precision preference.
 cancellation and coalesced refresh requests. Its typed `PlotRefreshHost` interface
 is implemented by `_plot_refresh_ui.py`, which constructs workers, binds Qt
 signals to GUI-thread receivers and manages status feedback. The controller
-admits one session at a time. The session owns the worker, a single phase
+admits one session at a time. Consumers read the admitted `PlotRefreshRequest`,
+which captures the operation sequence and copies the viewport bounds before
+startup callbacks can change them. The session owns the worker, a single phase
 (starting, submitted, publishing or retired) and any completion received
 before submission returns. The generation fence decides which session may
 publish. A cancelled or replaced job still releases its registration when its
@@ -782,6 +797,14 @@ sides and tooltips. The drop planner, side selectors, renderers, cursor and
 range editor share these definitions. Swapping axes transposes the assignments
 of both renderer types and the settings owned by the edit session.
 
+`PlotAxisSelection` reads an `AxisSwap` from the primary renderer. This
+describes the physical pair, whether a change is available and how to request
+it. A line exchanges its samples immediately. A heatmap keeps its displayed
+coordinates until publication, even if its selectors already request a retry.
+Volume depth and fixed cut coordinates have separate controls. Each appearance
+editor uses one `SwapAxesControl`, including when a mixed plot changes primary
+renderer. Side controls store side keys independently of their captions.
+
 `tools/native_transform_math.py` owns sample differences, secants, interpolation
 and FFT sampling policy. Preflight, rendering, snapping and transformed CSV
 use the same finite, ordered input and interval checks. A supported interval
@@ -898,10 +921,22 @@ schedule their own heatmap reloads when their ranges change.
 `src/qplot/windows/_plot2d_layers.py` owns secondary heatmap layers added by
 preview drag-and-drop, including per-layer renderers and opacity controls,
 hidden source-window refresh ownership, shared colour bar membership, and layer
-cleanup.
+cleanup. Both failed attachment and removal call `HeatmapLayer.retire`. A
+failure to detach one renderer leaves the other renderer, the source
+connection and the host's dataset lease free to retire independently.
 
 `src/qplot/windows/_source_consumer.py` owns each secondary trace or heatmap's
 shared source-consumer registration and hidden-source interval connection.
+`attached_plot_sources` snapshots immediate sources before callbacks can
+change the registry. A title counts entries. A plot action visits each
+source once. The main window's `_shared_refresh.py` also follows retained
+volume parents and breaks cycles. Frozen plots keep their captured projection.
+
+The volume window in `plot3d.py` owns cut registration, active selection and
+release. A dependent cut requests attachment, activation and detachment through
+the parent. Only a registered cut can become active. The parent clears
+selection and hides the marker before asking the scene to remove it.
+
 A new secondary line owns rollback until it is attached. Its host then owns
 rollback of the picker, line and dataset lease until registration completes.
 Release is idempotent. The line and heatmap owners decide when their final
@@ -910,7 +945,15 @@ consumer should stop refreshing. The registration then asks the source's
 fence the worker. Heatmaps also cancel a standalone worker when the source has
 no refresh controller.
 
-`windows/_colour_limits.py` owns the accepted manual colour limits and the
+The layer mixin compares ordered renderer identities with the live PyQtGraph
+colour bar bindings. Rebinding disconnects the old level signals, including
+when the final heatmap leaves a line plot. PyQtGraph can replace the list
+before it finishes connecting the meshes. If binding fails, the layer mixin
+discards partial bindings so the next update can restore the surviving
+renderers. The mixed plot decides when to hide or show the bar.
+
+`windows/_colour_limits.py` checks for finite, ordered endpoints. Rendering
+also requires a representable span. The module owns manual colour limits and the
 snapshot field used to restore them on volume rollback. Heatmaps, overlays
 and the range editor read the same automatic-mode decision. Retaining or
 releasing limits does not redraw the bar. The caller still controls when to
@@ -1055,6 +1098,12 @@ worker code imports helpers from their defining modules, avoiding a cycle
 through the package exports.
 `tests/infrastructure/test_numerical_imports.py` enforces this boundary in fresh
 processes with the application dependencies blocked.
+
+`windows/_csv_batch_review.py` defines the actions available for each
+destination. The combo box stores the action name separately from its
+caption. Approval checks the key against the current destination. An unknown
+or inapplicable choice keeps the row under review. The export transaction
+still verifies the destination at publication.
 
 `datahandling/export_data.py` selects exportable measurements and expands CSV
 columns within each acquisition record. Keep its singleton broadcasting and

@@ -239,16 +239,38 @@ def test_page_is_staged_before_acknowledgement_and_merged_on_completion(refresh)
     assert refresh.host.results == [({**page, 2: {"guid": "second"}}, {}, None)]
 
 
-def test_failed_page_preserves_previously_published_staging(refresh):
+def test_refresh_observers_cannot_rewrite_an_acknowledged_page(refresh):
+    assert refresh.start()
+    controller = refresh.controller
+    page = {1: {"guid": "accepted", "inputs": ["x"]}}
+    controller.publish_page(controller.generation, "refresh.db", page, controller.worker)
+    page[1]["inputs"].append("changed after acknowledgement")
+    observed = controller.staged_runs
+    observed[1]["inputs"].clear()
+    observed[1]["guid"] = "rewritten"
+    staged_during_handover = []
+    refresh.host.hooks["finish"] = lambda: staged_during_handover.append(dict(controller.staged_runs))
+    refresh.finish()
+    assert staged_during_handover == [{}]
+    assert refresh.host.results == [({1: {"guid": "accepted", "inputs": ["x"]}}, {}, None)]
+
+
+@pytest.mark.parametrize("clear_page", [False, True])
+def test_failed_page_preserves_previously_published_staging(refresh, clear_page):
     refresh.start()
     controller = refresh.controller
     worker = controller.worker
     first = {1: {"guid": "first"}}
     controller.publish_page(controller.generation, "refresh.db", first, worker)
-    refresh.host.hooks["page"] = fail
-    controller.publish_page(controller.generation, "refresh.db", {
-        1: {"guid": "changed"}, 2: {"guid": "bad"},
-    }, worker)
+    rejected = {1: {"guid": "changed"}, 2: {"guid": "bad"}}
+
+    def reject():
+        if clear_page:
+            rejected.clear()
+        fail()
+
+    refresh.host.hooks["page"] = reject
+    controller.publish_page(controller.generation, "refresh.db", rejected, worker)
     assert dict(controller.staged_runs) == first
     assert worker.acknowledgements == 1
     assert len(worker.rejections) == 1

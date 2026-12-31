@@ -83,9 +83,12 @@ def test_heatmap_appearance_applies_visibility_opacity_order_and_axis_swap(no_ca
         assert dialog.opacity_slider.value() == 37
         assert overlay.opacity == 0.37
 
-        dialog.x_axis.setCurrentText("Top")
-        dialog.y_axis.setCurrentText("Right")
-        assert host._heatmap_axis_sides(overlay) == ("Top", "Right")
+        dialog.x_axis.setItemText(dialog.x_axis.findText("Top"), "Upper")
+        dialog.y_axis.setItemText(dialog.y_axis.findText("Right"), "Outer")
+        dialog.x_axis.setCurrentText("Upper")
+        dialog.y_axis.setCurrentText("Outer")
+        assert host.heatmap_style(overlay_key).x_axis == "Top"
+        assert host.heatmap_style(overlay_key).y_axis == "Right"
 
         dialog._move_rows_to_position([0], 2)
         assert list(host.heatmaps) == [overlay_key, host._trace_key]

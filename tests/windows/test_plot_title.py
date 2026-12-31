@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from PyQt6 import QtWidgets as qtw
 
+from qplot.windows import _window_controls
 from qplot.windows._plot_title import assign_plot_title, inherit_plot_title
 from tests.support.windows.mixed_plot_drops import _added, _drop
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
@@ -23,27 +24,41 @@ def test_reused_settings_title_tracks_a_dropped_measurement(mixed_plot):
     assert reopened.windowTitle() == f"{plot.windowTitle()} — Plot settings"
 
 
-def test_shared_title_counts_runs_by_database_and_lists_every_source(qapplication):
-    window = qtw.QMainWindow()
+def test_shared_title_counts_runs_by_database_and_lists_every_source(qapplication, monkeypatch):
+    class Plot(qtw.QMainWindow):
+        def __init__(self, database, run, label, parent=None):
+            super().__init__(parent)
+            self._plot_source_info = (database, run, label)
+
+    main = qtw.QMainWindow()
+    window = Plot("first/data.db", 42, "conductance", main)
+    main.windows = [window]
+    monkeypatch.setattr(_window_controls, "main_window_for", lambda _window: main)
     try:
-        window._plot_source_info = ("first/data.db", 42, "conductance")
-        source = SimpleNamespace(_plot_source_info=("first/data.db", 42, "current"))
-        window.lines = {"second": SimpleNamespace(from_win=source)}
+        item = SimpleNamespace(from_win=Plot("first/data.db", 42, "current", window))
+        window.line = object()
+        window.lines = {"primary": window.line, "second": item}
         number = assign_plot_title(window)
         prefix = f"Plot {number} — "
         assert window.windowTitle() == prefix + "Run 42, conductance + current"
-        source._plot_source_info = ("first/data.db", 47, "conductance")
+        item.from_win = Plot("first/data.db", 47, "conductance", window)
         assign_plot_title(window)
         assert window.windowTitle() == prefix + "conductance, runs 42 and 47"
-        source._plot_source_info = ("second/data.db", 42, "conductance")
+        item.from_win = Plot("second/data.db", 42, "conductance", window)
         assign_plot_title(window)
         assert window.windowTitle() == prefix + "2 measurements from 2 runs"
-        assert window._plot_sources_tooltip.splitlines() == [
+        menu = qtw.QMenu(window)
+        _window_controls.populate_available_window_actions(window, menu)
+        assert menu.actions()[-1].toolTip().splitlines() == [
             "first/data.db — Run 42, conductance",
             "second/data.db — Run 42, conductance",
         ]
+        # The title counts entries, whereas refresh visits a source just once.
+        window.lines["third"] = SimpleNamespace(from_win=item.from_win)
+        assign_plot_title(window)
+        assert window.windowTitle() == prefix + "3 measurements from 2 runs"
     finally:
-        window.deleteLater()
+        main.deleteLater()
 
 
 def test_visible_numbers_are_stable_and_hidden_sources_do_not_consume_them(qapplication):

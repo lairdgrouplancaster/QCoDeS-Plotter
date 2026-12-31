@@ -33,7 +33,7 @@ from qplot.windows import _database_actions as database_actions
 from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
-from tests._database_refresh_fakes import RefreshObservations, seed_refresh
+from tests._database_refresh_fakes import RefreshObservations, start_refresh
 from tests.support.fences import advance_to
 
 _SQLITE_ARTIFACT_SUFFIXES = ("", "-wal", "-shm", "-journal")
@@ -1119,12 +1119,8 @@ def test_refresh_instance_error_discards_results_invalidates_and_reloads(tmp_pat
         def __init__(self):
             self.fileTextbox = Field()
             seed_load(self)
-            seed_refresh(self, generation=100)
-            seed_refresh(self, active=True)
-            seed_refresh(self, pending=True)
-            seed_refresh(self, instance=accepted_instance)
-            seed_refresh(self, worker=Worker())
-            self.cancelled_worker = self._database_refresh_worker
+            self.cancelled_worker = Worker()
+            self.refresh = start_refresh(self, self.cancelled_worker, instance=accepted_instance, pending=True)
             self.reloads = []
 
         def _reload_replaced_database(self, path):
@@ -1136,8 +1132,9 @@ def test_refresh_instance_error_discards_results_invalidates_and_reloads(tmp_pat
 
     harness = Harness()
 
+    generation = harness.refresh.generation
     harness.database_refresh_finished(
-        100,
+        generation,
         str(database_path),
         {2: {"guid": "must-not-commit"}},
         {"watched": {"result_count": 999}},
@@ -1145,10 +1142,10 @@ def test_refresh_instance_error_discards_results_invalidates_and_reloads(tmp_pat
     )
 
     assert harness.cancelled_worker.cancelled
-    assert harness._database_refresh_generation == 101
-    assert not harness._database_refresh_active
-    assert not harness._database_refresh_pending
-    assert harness._database_refresh_worker is None
+    assert harness.refresh.generation == generation + 1
+    assert not harness.refresh.active
+    assert not harness.refresh.pending
+    assert harness.refresh.worker is None
     assert harness.reloads == [str(database_path)]
 
 

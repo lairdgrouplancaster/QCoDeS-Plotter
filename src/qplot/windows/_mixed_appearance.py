@@ -39,7 +39,7 @@ class _HeatmapControls(_HeatmapAppearanceControls):
 
     def __init__(self, dialog: "PlotAppearanceDialog"):
         self.dialog = dialog
-        super().__init__(dialog.owner, table=dialog.table)
+        super().__init__(dialog.owner, table=dialog.table, swap_axes=dialog.swap_axes)
         self.setParent(dialog)
         layout = self.layout()
         if layout is not None:
@@ -244,10 +244,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
         colours.addWidget(controls.color_scale_button, 1)
         layout.addWidget(self.global_colour_row)
         self.plot_axes_group.hide()
-        controls.plot_axes_group.hide()
-        controls.swap_axes.toggled.disconnect(controls._swap_axes_toggled)
-        controls.swap_axes.hide()
-        controls.swap_axes = self.swap_axes
         layout.addWidget(self.swap_axes)
 
     def _sync_whole_plot_controls(self):
@@ -358,7 +354,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
 
     def apply_common_property(self, controls, name):
         value = {"visible": controls.visible.isChecked(), "opacity": controls.opacity.value() / 100,
-                 "x_axis": controls.x_axis.currentText(), "y_axis": controls.y_axis.currentText()}[name]
+                 "x_axis": controls.x_axis.currentData(), "y_axis": controls.y_axis.currentData()}[name]
         for kind, key in self._selected_entries():
             self.owner.set_dataset_property(kind, key, name, value)
         self.refresh_rows()
@@ -561,13 +557,6 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
             event.accept()
             return
         super().keyPressEvent(event)
-
-
-    def sync_swap_axes_control(self):
-        super().sync_swap_axes_control()
-        controls = self.__dict__.get("heatmap_controls")
-        if controls is not None:
-            controls.sync_swap_axes_control()
 
     def refresh_rows(self):
         if "heatmap_controls" not in self.__dict__:

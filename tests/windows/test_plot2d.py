@@ -35,6 +35,7 @@ from tests.support.heatmap_viewport import set_viewport, stage_viewport
 from tests.support.plot_refresh import seed_cache_display, set_plot_worker
 from tests.support.windows.heatmap_window import heatmap_window
 from tests.support.windows.mixed_plot_drops import mixed_plot as mixed_plot
+from tests.support.windows.preferences import FakeConfig
 
 
 @pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
@@ -112,7 +113,7 @@ def test_heatmap_resolution_dialog_details_resize_and_preferences(qapplication):
         assert not dialog.isVisible()
         assert calls == []
         qapplication.processEvents()
-        assert calls == [{"initial_tab": "Performance", "focus_setting": None}]
+        assert calls == [{"initial_tab": "performance", "focus_setting": None}]
     finally:
         dialog.deleteLater()
         host.deleteLater()
@@ -155,6 +156,7 @@ def test_heatmap_refresh_controls_accept_base_class_keyword():
     qtw.QMainWindow.__init__(window)
     window.monitor = QtCore.QTimer(window)
     try:
+        window.config = FakeConfig()
         window.initRefresh(refrate=1.5)
         assert window.spinBox.value() == 1.5
         assert window.spinBox.isHidden()
@@ -2120,6 +2122,27 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIsNone(follower.vb.linkedView(pg.ViewBox.XAxis))
 
+    def test_resize_menu_stays_before_relabelled_minimise(self):
+        from qplot.windows import _window_controls
+
+        host = self.menu_window()
+        create_action = _window_controls.create_action
+
+        def relabel(command, *args, **kwargs):
+            action = create_action(command, *args, **kwargs)
+            if command == "window.minimize":
+                action.setText("Send to dock")
+            return action
+
+        with pytest.MonkeyPatch.context() as patcher:
+            patcher.setattr(_window_controls, "create_action", relabel)
+            host.initMenu()
+        resize = host.findChild(qtw.QMenu, "plotAreaResizeMenu").menuAction()
+        window_menu = next(a.menu() for a in host.menuBar().actions() if resize in a.menu().actions())
+        actions = window_menu.actions()
+        minimise = next(a for a in actions if a.text() == "Send to dock")
+        self.assertLess(actions.index(resize), actions.index(minimise))
+
     def test_context_menu_uses_short_cut_labels(self):
         host = self.menu_window()
         action_texts = [action.text().replace("&", "") for action in host.vbMenu.actions()]
@@ -2763,7 +2786,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
                 window.dataGrid = np.full((2, 2), value)
 
                 levels = window._data_colorbar_levels()
-                rounding = window._data_colorbar_rounding()
+                rounding = window._colorbar_rounding_for_levels(levels)
 
                 self.assertIsNotNone(levels)
                 low, high = levels
@@ -2785,7 +2808,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window.dataGrid = np.array([[0.0, smallest]])
 
         levels = window._data_colorbar_levels()
-        rounding = window._data_colorbar_rounding()
+        rounding = window._colorbar_rounding_for_levels(levels)
         bar = pg.ColorBarItem(values=levels, rounding=rounding)
         bar._regionChanging()
 

@@ -70,9 +70,7 @@ Find more gestures in <b>Help → Keyboard and mouse controls</b>.</p>
 """
 
 
-def add_help_menu(
-    window: qtw.QMainWindow, *, include_desktop_integration: bool = False,
-) -> qtw.QMenu:
+def add_help_menu(window: qtw.QMainWindow) -> qtw.QMenu:
     """
     Adds qPlot's shared Help menu to a main or plot window.
 
@@ -119,20 +117,6 @@ def add_help_menu(
     update_action.setStatusTip("Check PyPI for a newer qPlot release")
     update_action.triggered.connect(lambda: check_for_updates(window))
     help_menu.addAction(update_action)
-
-    if include_desktop_integration:
-        desktop_action = QtGui.QAction("Desktop integration…", window)
-        desktop_action.setObjectName("desktopIntegrationAction")
-        desktop_action.triggered.connect(lambda: show_desktop_integration(window))
-        settings_menu = next(
-            (action.menu() for action in menu_bar.actions()
-             if action.text().replace("&", "") == "Settings"),
-            None,
-        )
-        if settings_menu is None:
-            settings_menu = qtw.QMenu("&Settings", menu_bar)
-            menu_bar.addMenu(settings_menu)
-        settings_menu.addAction(desktop_action)
 
     about_action = QtGui.QAction("&About qPlot", window)
     about_action.setObjectName("aboutQplotAction")
@@ -422,7 +406,7 @@ def _show_help_dialog(
 
     buttons = qtw.QDialogButtonBox(qtw.QDialogButtonBox.StandardButton.Close)
     if object_name == "qplotAboutDialog":
-        desktop_button = qtw.QPushButton("Desktop integration…")
+        desktop_button = qtw.QPushButton(COMMANDS["desktop.integration"].text)
         buttons.addButton(desktop_button, qtw.QDialogButtonBox.ButtonRole.ActionRole)
         desktop_button.setObjectName("desktopIntegrationButton")
         desktop_button.clicked.connect(lambda: show_desktop_integration(dialog))

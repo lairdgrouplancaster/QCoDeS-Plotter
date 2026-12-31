@@ -6,6 +6,7 @@ import pytest
 from PyQt6 import QtCore, QtTest
 from PyQt6 import QtWidgets as qtw
 
+from qplot.configuration.config import config
 from qplot.windows._preferences import PreferencesDialog
 from qplot.windows._refresh_interval import (
     connect_refresh_interval_edits,
@@ -23,6 +24,30 @@ from tests.support.windows.refresh_interval_precision import (
 from tests.support.windows.refresh_interval_precision import (
     wait_for_plot_load as wait_for_plot_load,
 )
+
+
+def test_live_controls_and_preferences_follow_the_same_schema(tmp_path, monkeypatch):
+    schema_for = config.schema_for
+
+    def shorter_range(settings, key):
+        schema = schema_for(settings, key)
+        if key == "user_preference.default_refresh_rate":
+            return {**schema, "maximum": 31.5}
+        return schema
+
+    monkeypatch.setattr(config, "schema_for", shorter_range)
+    with live_view(tmp_path, monkeypatch, .149) as (window, open_plot):
+        plot = open_plot("signal_a")
+        dialog = PreferencesDialog(window.config, window)
+        try:
+            for spin in (window.spinBox, plot.spinBox, dialog.refreshRateSpin):
+                assert (spin.minimum(), spin.maximum()) == (0., 31.5)
+                assert (spin.decimals(), spin.singleStep(), spin.suffix()) == (1, .1, " s")
+            assert_interval(window, .149)
+            assert_interval(plot, .149)
+        finally:
+            dialog.close()
+            dialog.deleteLater()
 
 
 def test_plain_spin_box_edits_before_and_after_precise_interval_load():

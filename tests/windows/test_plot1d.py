@@ -1081,7 +1081,6 @@ class SnapToTraceTestCase(unittest.TestCase):
                 dropdown.addItems(["gate", "conductance"])
                 dropdown.setCurrentText(current)
                 host.axis_dropdown[axis] = dropdown
-            host._axis_selection = {"x": "gate", "y": "conductance"}
             host.axis_data = {
                 "x": np.array([1.0, 2.0]),
                 "y": np.array([10.0, 20.0]),
@@ -1112,16 +1111,12 @@ class SnapToTraceTestCase(unittest.TestCase):
             secondary.refresh()
             host.label = "main"
             host.lines = {host.label: host.line, "secondary": secondary}
-            host._trace_styles = {
-                host.label: host._initial_trace_style(),
-                "secondary": host._initial_trace_style(order=1),
-            }
-            host._trace_styles["secondary"].y_axis = "Right"
             host.right_vb = None
             host.top_vb = None
             host.top_right_vb = None
             host.marquee = None
-            host._trace_appearance_dialog = None
+            host.set_trace_style(host.label, TraceStyle())
+            host.set_trace_style("secondary", TraceStyle(order=1, y_axis="Right"))
             refreshes = []
             host.refreshWindow = lambda force=False: refreshes.append(force)
 
@@ -1138,8 +1133,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             np.testing.assert_array_equal(secondary.getData()[0], [100.0, 200.0])
             np.testing.assert_array_equal(secondary.getData()[1], [1.0, 2.0])
             self.assertEqual(secondary.choose_from, ("y", "x"))
-            self.assertEqual(host._trace_styles["secondary"].x_axis, "Top")
-            self.assertEqual(host._trace_styles["secondary"].y_axis, "Left")
+            self.assertEqual(host.trace_style("secondary").x_axis, "Top")
+            self.assertEqual(host.trace_style("secondary").y_axis, "Left")
             self.assertEqual(host.plot.getAxis("bottom").labelText, "Conductance")
             self.assertEqual(host.plot.getAxis("left").labelText, "Gate voltage")
             self.assertEqual(host.plot.getAxis("top").labelText, "Current")
@@ -1155,8 +1150,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             np.testing.assert_array_equal(secondary.getData()[0], [1.0, 2.0])
             np.testing.assert_array_equal(secondary.getData()[1], [100.0, 200.0])
             self.assertEqual(secondary.choose_from, ("x", "y"))
-            self.assertEqual(host._trace_styles["secondary"].x_axis, "Bottom")
-            self.assertEqual(host._trace_styles["secondary"].y_axis, "Right")
+            self.assertEqual(host.trace_style("secondary").x_axis, "Bottom")
+            self.assertEqual(host.trace_style("secondary").y_axis, "Right")
             self.assertFalse(host.plot.getAxis("top").style["showValues"])
             self.assertTrue(host.plot.getAxis("right").style["showValues"])
             self.assertEqual(host.plot.getAxis("right").labelText, "Current")
@@ -1177,7 +1172,11 @@ class SnapToTraceTestCase(unittest.TestCase):
                     raise AssertionError("Subclass controls have not been built")
                 super().sync_swap_axes_control()
 
-        host = qtw.QMainWindow()
+        class Host(qtw.QMainWindow):
+            def can_swap_plot_axes(self):
+                return False
+
+        host = Host()
         host.lines = {}
         try:
             dialog = Dialog(host)
@@ -1384,17 +1383,17 @@ class SnapToTraceTestCase(unittest.TestCase):
         self.assertFalse(window.plot.axes["top"].show_values)
         self.assertEqual(window.plot.axes["top"].label, ("", ""))
 
-        window._set_trace_y_axis("secondary", "Right")
+        window.set_trace_y_axis("secondary", "Right")
         self.assertEqual(secondary.side, "right")
         self.assertTrue(window.plot.axes["right"].show_values)
         self.assertEqual(window.plot.axes["right"].label, ("Current", "A"))
 
-        window._set_trace_y_axis("secondary", "Left")
+        window.set_trace_y_axis("secondary", "Left")
         self.assertEqual(secondary.side, "left")
         self.assertFalse(window.plot.axes["right"].show_values)
         self.assertEqual(window.plot.axes["right"].label, ("", ""))
 
-        window._set_trace_y_axis("main", "Right")
+        window.set_trace_y_axis("main", "Right")
         self.assertEqual(window.trace_style("main").y_axis, "Right")
         self.assertEqual(window.line.side, "right")
         self.assertTrue(window.plot.axes["right"].show_values)
@@ -1402,7 +1401,7 @@ class SnapToTraceTestCase(unittest.TestCase):
         self.assertTrue(window.plot.axes["left"].show_values)
         self.assertEqual(window.plot.axes["left"].label, ("Current", "A"))
 
-        window._set_trace_y_axis("main", "Left")
+        window.set_trace_y_axis("main", "Left")
         self.assertEqual(window.line.side, "left")
         self.assertFalse(window.plot.axes["right"].show_values)
 
@@ -1967,8 +1966,9 @@ class SnapToTraceTestCase(unittest.TestCase):
             dialog.table.selectRow(0)
             dialog._sync_controls_from_selection()
             self.assertTrue(dialog.y_axis.isEnabled())
-            dialog.x_axis.setCurrentText("Top")
-            self.assertEqual(host._trace_styles[host.label].x_axis, "Top")
+            dialog.x_axis.setItemText(dialog.x_axis.findText("Top"), "Upper")
+            dialog.x_axis.setCurrentText("Upper")
+            self.assertEqual(host.trace_style(host.label).x_axis, "Top")
 
             dialog.marker_enable.setChecked(True)
             self.assertTrue(dialog.marker_enable.isChecked())
@@ -2201,7 +2201,7 @@ class SnapToTraceTestCase(unittest.TestCase):
                     len(TRACE_COLOR_PALETTE),
                     QtCore.Qt.ItemDataRole.UserRole,
                     ),
-                dialog._CUSTOM_COLOR_DATA,
+                "custom",
                 )
             self.assertEqual(dialog.line_color.itemText(len(TRACE_COLOR_PALETTE)), "Custom")
         finally:
@@ -2243,7 +2243,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             dialog = _TraceAppearanceDialog(host)
             dialog.refresh_rows()
 
-            custom_index = dialog.line_color.findData(dialog._CUSTOM_COLOR_DATA)
+            custom_index = dialog.line_color.findData("custom")
             with patch.object(
                     qtw.QColorDialog,
                     "getColor",

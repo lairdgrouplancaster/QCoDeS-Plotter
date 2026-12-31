@@ -368,11 +368,12 @@ file protection, cleanup and writer checkpoint progress after termination.
 
 ## Static analysis
 
-The explicit mypy targets in `pyproject.toml` cover 216 of the 240 application
-modules. The other 24 have individual reasons in `[tool.qplot.typing.deferred]`.
-`follow_imports = "silent"` allows mypy to use imported types while suppressing
-diagnostics from modules outside the explicit targets; this is partial coverage,
-not a claim that every function is fully annotated.
+Every application module belongs to exactly one list in `pyproject.toml`.
+`tool.mypy.files` names the checked modules. Each entry in
+`[tool.qplot.typing.deferred]` gives a reason for deferral. Run the inventory
+check below to verify both lists against the source tree. Mypy reports how many
+files it checked. With `follow_imports = "silent"`, mypy uses imported types
+while suppressing diagnostics from modules outside the explicit targets.
 
 When adding or renaming a module, add its exact `src/qplot/...py` path to
 `tool.mypy.files`, or record a specific reason for deferring it. When bringing a
@@ -431,10 +432,16 @@ so clear counted patterns before renaming a file. The check also rejects any imp
 `qplot.windows`, including lazy imports, from `qplot.datahandling`,
 `qplot.tools` or `qplot.configuration`; no baseline applies to that rule.
 
+Dispatch checks use project class definitions as well as conventional class
+names. They cover private and lower-case classes, imported aliases and local
+choices between mixins. Use cooperative `super()` for the next implementation
+or ask the owner for an operation. Selecting a class and calling its method
+with the current receiver bypasses that interface.
+
 The same check reserves the small set of fields in `STATE_OWNERS` for
 their defining modules. This catches a mixin using the same `self` to read or
 write another owner's plot order, renderer registries, manual colour limits,
-colour map, axis ranges and link revisions, refresh state or selected-run
+colour map, volume cuts, axis ranges and link revisions, refresh state or selected-run
 publication records. The check covers attribute names, assignment targets
 (including class defaults) and exact string literals, including dictionary
 keys. It does not resolve computed names or aliases of the underlying objects.
@@ -684,9 +691,10 @@ tests continue to exercise their separate boundaries.
 
 `test_database_refresh_controller.py` applies the same small-host approach to
 refresh ownership, coalescing, stale callbacks, queued cancellation, startup
-failure and nested page/completion events. Refresh window doubles use
-`seed_refresh` from `tests/_database_refresh_fakes.py`; they do not make the
-production observations writable. Real-window refresh startup failures verify
+failure and nested page/completion events. In `tests/_database_refresh_fakes.py`,
+`seed_refresh` installs the controller. `start_refresh` admits a controlled
+worker through normal startup. A second request exercises coalescing.
+Real-window refresh startup failures verify
 that the accepted reader, selection and source artefacts survive and that a
 subsequent refresh succeeds. Existing source checks and basic-page rollback
 assertions remain in the UI tests, including Qt receiver disconnection on
@@ -700,8 +708,9 @@ coalescing and publication ownership without worker threads.
 `test_plot_refresh_startup.py` injects failures into real line and heatmap windows,
 preserves the displayed arrays and source database, then performs a successful
 retry. It also verifies GUI-thread publication and pool ownership through concrete
-rendering. Focused window doubles use `tests/support/plot_refresh.py` to arrange
-controller state; the production observations remain read-only. Existing cache
+rendering. Focused window doubles use `tests/support/plot_refresh.py` to
+admit a controlled worker. Deliver late signals through the original connection
+so the test exercises the generation fence. Existing cache
 rollback, source-sidecar, overlay, volume, cut and shutdown tests remain in use.
 
 `test_plot_publication.py` exercises exact snapshots, explicit terminal outcomes

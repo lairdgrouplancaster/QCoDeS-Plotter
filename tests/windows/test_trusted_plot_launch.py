@@ -666,9 +666,12 @@ def test_retirement_during_synchronous_launch_cannot_publish(
         if message == "Opening plots...":
             retire()
 
-    def construction(plot, *, defer_initial_load=False):
+    def construction(plot, *, refresh_rate, defer_initial_load=False):
+        from qplot.windows._refresh_interval import refresh_interval_value
+
         assert not defer_initial_load
-        initialise(plot, defer_initial_load=defer_initial_load)
+        assert refresh_rate == refresh_interval_value(window.spinBox)
+        initialise(plot, refresh_rate=refresh_rate, defer_initial_load=defer_initial_load)
         retire()
 
     if stage == "feedback":

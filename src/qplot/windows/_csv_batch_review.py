@@ -3,6 +3,7 @@
 import os
 from collections import Counter
 from dataclasses import dataclass, replace
+from enum import Enum, unique
 
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
@@ -13,7 +14,18 @@ from ._export_paths import (
     export_path_alias_key,
     inspect_export_destination,
 )
+from ._signal_blocking import blocked_signals
 from ._small_dialogs import resize_dialog
+
+
+@unique
+class _Action(Enum):
+    """Qt stores the member name. The value is only the displayed label."""
+
+    REVIEW = "Review"
+    REPLACE = "Replace"
+    EXPORT = "Export"
+    SKIP = "Skip"
 
 
 @dataclass
@@ -25,6 +37,20 @@ class _FileRow:
     message: str = ""
     needs_action: bool = False
 
+    @property
+    def choices(self) -> tuple[_Action, ...]:
+        if self.target is None:
+            return _Action.REVIEW, _Action.SKIP
+        if self.target.target_existed:
+            return _Action.REVIEW, _Action.REPLACE, _Action.SKIP
+        return _Action.EXPORT, _Action.SKIP
+
+    @property
+    def choice(self) -> _Action:
+        """A missing or inapplicable choice never authorises an export."""
+        key = self.action.currentData()
+        return next((item for item in self.choices if item.name == key), _Action.REVIEW)
+
 
 class CsvFilenameReview(qtw.QDialog):
     def __init__(self, owner, folder, proposed):
@@ -33,7 +59,7 @@ class CsvFilenameReview(qtw.QDialog):
         self.folder = os.path.abspath(folder)
         self.rows: list[_FileRow] = []
         self.issue_rows: list[int] = []
-        self.approved: list[tuple[int, ExportDestinationTransaction]] = []
+        self.approved: tuple[tuple[int, ExportDestinationTransaction], ...] = ()
         layout = qtw.QVBoxLayout(self)
         destination = qtw.QHBoxLayout()
         self.folder_path = qtw.QLineEdit(self.folder)
@@ -47,7 +73,9 @@ class CsvFilenameReview(qtw.QDialog):
         change_folder.clicked.connect(self._change_folder)
         destination.addWidget(change_folder)
         layout.addLayout(destination)
-        hint = qtw.QLabel("Double-click a filename to edit it. Choose Replace to overwrite an existing file.")
+        hint = qtw.QLabel(
+            f"Double-click a filename to edit it. Choose {_Action.REPLACE.value} to overwrite an existing file."
+        )
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.table = qtw.QTableWidget(len(proposed), 4)
@@ -125,11 +153,11 @@ class CsvFilenameReview(qtw.QDialog):
         self.folder_path.setText(self.folder)
         self.folder_path.setToolTip(self.folder)
         for row in self.rows:
-            skipped = row.action.currentText() == "Skip"
+            skipped = row.choice is _Action.SKIP
             self._inspect(row)
             if skipped:
-                with QtCore.QSignalBlocker(row.action):
-                    row.action.setCurrentText("Skip")
+                with blocked_signals(row.action):
+                    row.action.setCurrentIndex(row.action.findData(_Action.SKIP.name))
         self._update()
 
     def _edited(self, item):
@@ -139,7 +167,7 @@ class CsvFilenameReview(qtw.QDialog):
 
     def _inspect(self, row):
         name = row.filename.text()
-        with QtCore.QSignalBlocker(self.table):
+        with blocked_signals(self.table):
             row.filename.setToolTip(name)
         target = None
         try:
@@ -156,20 +184,15 @@ class CsvFilenameReview(qtw.QDialog):
         row.target = target
         row.message = status
         action = row.action
-        with QtCore.QSignalBlocker(action):
+        with blocked_signals(action):
             action.clear()
-            if target is None:
-                action.addItem("Review")
-            elif target.target_existed:
-                action.addItems(["Review", "Replace"])
-            else:
-                action.addItem("Export")
-            action.addItem("Skip")
+            for choice in row.choices:
+                action.addItem(choice.value, choice.name)
 
     def _update(self):
         counts = Counter(
             export_path_alias_key(row.target.filename) for row in self.rows
-            if row.target is not None and row.action.currentText() != "Skip"
+            if row.target is not None and row.choice is not _Action.SKIP
         )
         self.issue_rows.clear()
         can_rename = False
@@ -178,14 +201,14 @@ class CsvFilenameReview(qtw.QDialog):
         for index, row in enumerate(self.rows):
             status = row.message
             row.needs_action = False
-            action = row.action.currentText()
-            if action == "Skip":
+            action = row.choice
+            if action is _Action.SKIP:
                 skipped += 1
             elif row.target and counts[export_path_alias_key(row.target.filename)] > 1:
                 status = f"Duplicate filename · {status}"
                 self.issue_rows.append(index)
                 can_rename = True
-            elif action == "Review":
+            elif action is _Action.REVIEW:
                 row.needs_action = row.target is not None and row.target.target_existed
                 self.issue_rows.append(index)
                 can_rename |= row.target is not None
@@ -219,15 +242,15 @@ class CsvFilenameReview(qtw.QDialog):
                 self.table.editItem(row.filename)
 
     def _use_unique_names(self):
-        active = [row for row in self.rows if row.target is not None and row.action.currentText() != "Skip"]
+        active = [row for row in self.rows if row.target is not None and row.choice is not _Action.SKIP]
         reserved = {export_path_alias_key(row.filename.text()) for row in active}
         kept = set()
         next_suffix: dict[str, int] = {}
         # Honour an explicit replacement even if its row follows a duplicate.
-        for row in sorted(active, key=lambda row: row.action.currentText() != "Replace"):
+        for row in sorted(active, key=lambda row: row.choice is not _Action.REPLACE):
             name = row.filename.text()
             key = export_path_alias_key(name)
-            if key not in kept and row.action.currentText() != "Review":
+            if key not in kept and row.choice is not _Action.REVIEW:
                 kept.add(key)
                 continue
             number = next_suffix.get(key, 2)
@@ -240,7 +263,7 @@ class CsvFilenameReview(qtw.QDialog):
                     break
             reserved.add(alias)
             next_suffix[key] = number
-            with QtCore.QSignalBlocker(self.table):
+            with blocked_signals(self.table):
                 row.filename.setText(candidate)
             self._inspect(row)
         self._update()
@@ -251,11 +274,14 @@ class CsvFilenameReview(qtw.QDialog):
         approved = []
         changed = False
         for index, row in enumerate(self.rows):
-            action = row.action.currentText()
-            if action == "Skip":
+            action = row.choice
+            if action is _Action.SKIP:
                 continue
+            if action is _Action.REVIEW:
+                self._update()
+                return
             assert row.target is not None
-            destination = replace(row.target, replacement_confirmed=action == "Replace")
+            destination = replace(row.target, replacement_confirmed=action is _Action.REPLACE)
             try:
                 destination.validate()
             except (OSError, UnsafeExportDestinationError):
@@ -269,5 +295,5 @@ class CsvFilenameReview(qtw.QDialog):
         if changed:
             self._update()
             return
-        self.approved = approved
+        self.approved = tuple(approved)
         super().accept()

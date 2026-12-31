@@ -8,6 +8,7 @@ import numpy as np
 from qplot.datahandling.complex_data import COMPLEX_1D_KEY, COMPLEX_ND_KEY
 
 from ._plot_transform_labels import displays_spectrum
+from ._source_consumer import attached_plot_sources, is_frozen_plot
 
 
 def configured_complex_mode(window: Any) -> str:
@@ -17,15 +18,10 @@ def configured_complex_mode(window: Any) -> str:
 
 def apply_complex_preference(window: Any, *, include_sources: bool = True) -> None:
     if include_sources:
-        seen = {id(window)}
-        for registry in ("lines", "heatmaps"):
-            for item in window.__dict__.get(registry, {}).values():
-                source = getattr(item, "from_win", None)
-                if source is not None and id(source) not in seen:
-                    seen.add(id(source))
-                    apply_complex_preference(source, include_sources=False)
-    if "_frozen_result" in window.__dict__ or getattr(window, "param", None) is None:
-        return  # Snapshots retain the display captured when they were frozen.
+        for source in attached_plot_sources(window):
+            apply_complex_preference(source, include_sources=False)
+    if is_frozen_plot(window) or getattr(window, "param", None) is None:
+        return
     mode = configured_complex_mode(window)
     previous = window.__dict__.get("_requested_complex_mode", mode)
     if mode != previous:

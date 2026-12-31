@@ -2,6 +2,8 @@
 
 from PyQt6 import QtWidgets as qtw
 
+from ._source_consumer import attached_plot_sources
+
 INDEPENDENT_CUT_SOURCE = "Excludes heatmap operations"
 
 
@@ -11,11 +13,7 @@ def update_plot_title(window: qtw.QWidget) -> None:
     number = state.get("_plot_window_number")
     if number is None:
         return
-    sources = [window]
-    sources.extend(line.from_win for line in state.get("lines", {}).values()
-                   if line is not None and line is not state.get("line"))
-    sources.extend(layer.from_win for layer in state.get("heatmaps", {}).values()
-                   if layer is not window)
+    sources = (window, *attached_plot_sources(window, per_entry=True))
     info = [s.__dict__["_plot_source_info"] for s in sources if "_plot_source_info" in s.__dict__]
     title = f"Plot {number}"
     if info:

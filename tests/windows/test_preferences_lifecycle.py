@@ -57,6 +57,7 @@ def dialog_owners(tmp_path, monkeypatch, qapplication):
         close_main_window(main)
 
 
+@pytest.mark.parametrize("page_label", ["Performance", "Processing"])
 @pytest.mark.parametrize("metadata, control", [
     ({"source_aggregated": True, "source_row_count": 25, "full_resolution_point_limit": 10},
      "maxFullHeatmapPointsSpin"),
@@ -64,13 +65,20 @@ def dialog_owners(tmp_path, monkeypatch, qapplication):
     ({"grid_binned": True}, None),
 ])
 def test_adjust_heatmap_limits_focuses_the_displayed_reports_setting(
-        dialog_owners, qapplication, monkeypatch, metadata, control):
+        dialog_owners, qapplication, monkeypatch, page_label, metadata, control):
     _, plot = dialog_owners
     ui = plot.resolution_ui
     ui.show()
     ui.sync(HeatmapResolutionReport.from_metadata(metadata))
     observed = []
     original_exec = PreferencesDialog.exec
+    select_page = PreferencesDialog.select_page
+
+    def rename_and_select(dialog, *args):
+        tabs = dialog.tabs
+        index = next(i for i in range(tabs.count()) if tabs.tabText(i) == "Performance")
+        tabs.setTabText(index, page_label)
+        select_page(dialog, *args)
 
     def inspect_preferences(dialog):
         def inspect_and_close():
@@ -83,10 +91,11 @@ def test_adjust_heatmap_limits_focuses_the_displayed_reports_setting(
         QtCore.QTimer.singleShot(0, inspect_and_close)
         return original_exec(dialog)
 
+    monkeypatch.setattr(PreferencesDialog, "select_page", rename_and_select)
     monkeypatch.setattr(PreferencesDialog, "exec", inspect_preferences)
-    ui._dialog.findChild(qtw.QPushButton, "openHeatmapLimitPreferencesButton").click()
+    plot.findChild(qtw.QPushButton, "openHeatmapLimitPreferencesButton").click()
     qapplication.processEvents()
-    assert observed == [("Performance", True, 0, False)]
+    assert observed == [(page_label, True, 0, False)]
 
 
 # The error-dialog cases answer and destroy real dialogs.

@@ -248,9 +248,9 @@ def test_merged_controls_secondary_axes_and_source_operations(merged_plots, cont
                     derivative_unit if derivative else input_unit)
         # Moving a transformed trace preserves its processing and re-resolves
         # the first trace supplying each shared axis label.
-        host._set_trace_y_axis(key, "Left")
+        host.set_trace_y_axis(key, "Left")
         assert_axis(host, "right", "", "")
-        host._set_trace_y_axis(key, "Right")
+        host.set_trace_y_axis(key, "Right")
         assert_display(line, *expected_mapping(x, input_y, controls))
     set_controls(host, controls, False)
     assert_axis(host, "top", "Gate voltage", "V")

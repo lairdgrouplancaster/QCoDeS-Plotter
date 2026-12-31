@@ -80,8 +80,7 @@ def test_exact_heatmap_rejects_collapsed_colors_and_recovers_after_subtraction(
             np.testing.assert_array_equal(plot.dataGrid, expected)
             np.testing.assert_array_equal(layer.data_grid, expected)
         finally:
-            layer.disconnect_source_updates()
-            layer.remove_renderers()
+            layer.retire()
 
 
 @pytest.mark.parametrize("dtype", [np.int64, np.float64])

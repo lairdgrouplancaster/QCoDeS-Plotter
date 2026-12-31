@@ -136,13 +136,15 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         def _reset_heatmap_hover(self) -> None: ...
         def _set_sweep_lines_visible(self, visible: bool) -> None: ...
 
-    def _add_heatmap_colorbar(self, items, rounding):
+    def _add_heatmap_colorbar(self, levels: tuple[float, float] | None) -> None:
         bar = self.plot.addColorBar(
-            items, colorMap=self._colorbar_colormap(), rounding=rounding,
+            self._heatmap_colorbar_items(), colorMap=self._colorbar_colormap(),
+            rounding=self._colorbar_rounding_for_levels(levels),
             width=self._configured_colorbar_width(), colorMapMenu=False,
         )
         _ColorbarHandleHover(bar)
-        return bar
+        self.bar = bar
+        self._set_colorbar_tick_formatter()
 
     @QtCore.pyqtSlot(bool)
     def scaleColorbar(self, event = None):
@@ -278,19 +280,13 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
             return None
         return lower, upper
 
-    def _data_colorbar_rounding(self):
-        """Return a finite, positive colorbar interaction step."""
-
-        levels = self._data_colorbar_levels()
-        if levels is None:
-            return 1e-5
-
-        return self._colorbar_rounding_for_levels(*levels)
-
     @staticmethod
-    def _colorbar_rounding_for_levels(vmin, vmax):
+    def _colorbar_rounding_for_levels(levels: tuple[float, float] | None) -> float:
         """Return an interaction step appropriate for specific levels."""
 
+        if levels is None:
+            return 1e-5
+        vmin, vmax = levels
         with np.errstate(over="ignore", invalid="ignore"):
             span = float(vmax) - float(vmin)
         if not np.isfinite(span) or span <= 0:
@@ -315,7 +311,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         bar = self.__dict__.get("bar")
         if bar is not None:
-            bar.rounding = self._colorbar_rounding_for_levels(vmin, vmax)
+            bar.rounding = self._colorbar_rounding_for_levels((vmin, vmax))
             finite_limit = np.finfo(float).max
             bar.lo_lim = -finite_limit
             bar.hi_lim = finite_limit
@@ -1051,27 +1047,6 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
             return None
 
         return float(low), float(high)
-
-    def _colorbar_levels_from_bar(self, bar):
-        """
-        Return validated numeric levels from a pyqtgraph colorbar.
-
-        """
-        try:
-            low, high = bar.levels()
-        except (AttributeError, TypeError, ValueError):
-            return None
-
-        try:
-            low = float(low)
-            high = float(high)
-        except (TypeError, ValueError):
-            return None
-
-        if not np.isfinite(low) or not np.isfinite(high) or low >= high:
-            return None
-
-        return low, high
 
     def _colorbar_interactive_levels_changed(self, bar):
         """

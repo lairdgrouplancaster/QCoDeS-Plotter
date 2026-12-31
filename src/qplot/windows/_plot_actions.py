@@ -56,7 +56,7 @@ from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
 from ._plot_tiling import place_plot_window
-from ._plotWin import plotWidget
+from ._plotWin import PlotClosedDuringSetup, plotWidget
 from ._refresh_interval import refresh_interval_value
 from ._run_selection import RunDataset, RunSelection, measurement_number
 from ._signal_blocking import blocked_signals
@@ -614,6 +614,8 @@ class PlotActionsMixin(_PlotActionsBase):
     def _open_subplot(self, widget, key, args, source):
         try:
             self.openWin(widget, key, args, sweep_source=source)
+        except PlotClosedDuringSetup:
+            return
         except DatabaseInstanceChangedError:
             # The binding check has already requested recovery. Do not let
             # the refusal escape the Qt signal handler.
@@ -678,8 +680,10 @@ class PlotActionsMixin(_PlotActionsBase):
                 if isinstance(win, plotWidget):
                     if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
                         win.inherit_grid_region(sweep_source)
-                    win._initial_refresh_rate = refresh_interval_value(self.spinBox)
-                    win.initialize_plot_window(defer_initial_load=defer_initial_load)
+                    win.initialize_plot_window(
+                        defer_initial_load=defer_initial_load,
+                        refresh_rate=refresh_interval_value(self.spinBox),
+                    )
                 window_type = getattr(win, "operation_kind", None)
                 if window_type is None:
                     legacy_window_type = win.__class__.__name__
@@ -750,7 +754,12 @@ class PlotActionsMixin(_PlotActionsBase):
                 if launch_current is not None and not launch_current():
                     raise InterruptedError("Plot launch was superseded.")
                 self._ensure_bound_plot_dataset_key_can_be_read(dataset_key)
+                if isinstance(win, plotWidget):
+                    win.require_open_for_launch()
                 win.closed.connect(self.onClose)
+        except PlotClosedDuringSetup:
+            # The close event already released the window's resources.
+            raise
         except Exception:
             if "win" in locals():
                 worker = getattr(win, "worker", None)

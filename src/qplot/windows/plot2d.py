@@ -77,7 +77,7 @@ class plot2d(
         
     """
     operation_kind = "plot2d"
-    _cut_commands: tuple[tuple[str, str], ...] = (
+    cut_commands: tuple[tuple[str, str], ...] = (
         ("heatmap.horizontal_cut", "h"),
         ("heatmap.vertical_cut", "v"),
     )
@@ -400,7 +400,7 @@ class plot2d(
         self.vbMenu.insertAction(self.autoscaleSep, autoColor)
 
         after_cuts = self.vbMenu.insertSeparator(self.savePlotPdfAction)
-        for command, side in self._cut_commands:
+        for command, side in self.cut_commands:
             cut = create_action(command, self)
             self.register_shortcut(cut, command_spec(command))
             cut.triggered.connect(lambda _checked, side=side: self.openSweep(side))
@@ -633,21 +633,8 @@ class plot2d(
                 if not exchanged:
                     self.refresh_auto_ranges()
 
-                # Produce color bar on first run
-                if not hasattr(self, "bar"):
-                    colorbar_items = self._heatmap_colorbar_items()
-                    self.bar = self._add_heatmap_colorbar(
-                        colorbar_items,
-                        self._colorbar_rounding_for_levels(*color_levels) if color_levels else 1e-5,
-                        )
-                    self._heatmap_colorbar_item_ids = tuple(
-                        id(item) for item in colorbar_items
-                        )
-                    self._set_colorbar_tick_formatter()
-                    # The colour bar is created after the initial plot theme has
-                    # been applied, so style its axes immediately as well.
-                    self.config.theme.style_plotItem(self)
-                    self.apply_axis_major_tick_count_preference()
+                if "bar" not in self.__dict__:
+                    self._install_heatmap_colorbar(color_levels)
                 self._sync_colour_visibility()
                 if color_levels is not None:
                     self._set_colorbar_levels(*color_levels)
@@ -698,7 +685,7 @@ class plot2d(
         """Translate a viewport on the retained image into the next worker's axes."""
         shown, target = self._displayed_axes(), self.axis_options
 
-        def remap(bounds: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+        def remap(bounds: Mapping[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
             by_name = {shown[axis]: values for axis, values in bounds.items()}
             return {axis: by_name[name] for axis, name in target.items() if name in by_name}
 
@@ -721,11 +708,10 @@ class plot2d(
         were clipped before the read, possibly against a shorter live scan.
         """
         controller = self._refresh_controller()
-        session = controller.session
-        if (session is None or not controller.publishing(worker)
-                or worker.is_cancelled()):
+        generation = controller.generation
+        request = controller.request
+        if request is None or not controller.can_refine(worker, generation):
             return False
-        request = session.request
         result = worker.result
         if result is None or not supports_viewport(result):
             return False
@@ -734,7 +720,7 @@ class plot2d(
             # Both a monitor refinement and a direct zoom must use an extent
             # observed after completion before this plot can stop polling.
             final_bounds = overview.completed if overview is not None else self._viewport_state.full_completed
-            if result.dataset_completed and not final_bounds:
+            if result.dataset_completed and not final_bounds and controller.can_refine(worker, generation):
                 controller.start(PlotRefreshRequest(
                     request.operations, automatic=request.automatic,
                     operation_state=request.operation_state, complex_mode=request.complex_mode,
@@ -761,7 +747,7 @@ class plot2d(
             "y": full.y if self._axis_range_state("y").automatic else tuple(y),
         })
         ranges = visible.visible_within(full) if visible is not None else None
-        if ranges is None or not controller.accepts(session) or worker.is_cancelled():
+        if ranges is None or not controller.can_refine(worker, generation):
             return False
         controller.start(replace(
             request, force_sql_heatmap=True, heatmap_axis_ranges=ranges.as_dict(),
@@ -784,8 +770,7 @@ class plot2d(
             accepted = controller.accepted
             full, full_view = accepted.full, accepted.full_view
             full_completed = accepted.full_completed
-            session = self._refresh_controller().session
-            request = session.request if session is not None else None
+            request = self._refresh_controller().request
             overview = request.heatmap_overview if request is not None else None
             if displayed is not None and overview is not None:
                 full, full_view = overview.full, overview.full_view

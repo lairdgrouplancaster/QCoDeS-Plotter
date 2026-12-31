@@ -52,8 +52,8 @@ from ._database_load_state import DatabaseLoadSession, DatabaseViewSnapshot
 from ._database_load_ui import DatabaseLoadUi
 from ._database_refresh_controller import (
     DatabaseRefreshController,
+    RefreshContext,
     RefreshPublicationAborted,
-    RefreshSession,
     RunMetadata,
     RunStatuses,
 )
@@ -365,10 +365,6 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
     @property
     def _database_refresh_instance(self) -> DatabaseInstance | None:
         return self._database_refresher.instance
-
-    @property
-    def _database_refresh_staged_new_runs(self):
-        return self._database_refresher.staged_runs
 
     @property
     def _database_refresh_publication_active(self) -> bool:
@@ -864,13 +860,13 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         self._database_refresher.publish_page(generation, database_path, new_runs, source_worker)
 
     def publish_database_refresh_page(
-        self, session: RefreshSession, new_runs: RunMetadata, publication_is_current: Callable[[], bool],
+        self, session: RefreshContext, new_runs: RunMetadata, publication_is_current: Callable[[], bool],
     ) -> None:
         """Apply a basic-row transaction inside the controller's publication gate."""
         publication_source_changed = False
         # The worker adopts additions before emitting a page and waits for
         # acknowledgement. Freeze that observation across all GUI callbacks.
-        refresh_instance = session.publication_instance
+        refresh_instance = session.instance
         database_path = session.path
         publication_baseline_instance = self._loaded_database_instance
         def publication_source_is_current():
@@ -964,7 +960,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         )
 
     def complete_database_refresh(
-        self, session: RefreshSession, new_runs: RunMetadata, statuses: RunStatuses,
+        self, session: RefreshContext, new_runs: RunMetadata, statuses: RunStatuses,
         error: object, is_current: Callable[[], bool],
     ) -> None:
         database_path = session.path
@@ -978,7 +974,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             self._cancel_database_refresh()
             self._reload_replaced_database(database_path)
             return
-        refresh_instance = session.publication_instance
+        refresh_instance = session.instance
         current_instance = database_instance(database_path)
         loaded_instance = self._loaded_database_instance
         if (
@@ -1017,10 +1013,8 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 return
             # A trusted page has already advanced maxRunId. A retry after a
             # later status failure cannot rediscover those published runs.
-            if (session.staged_runs and session.publication_error is None
-                    and self.trusted_live
-                    and self.autoPlotBox.isChecked()):
-                enqueue_auto_plot(self, [run["guid"] for run in session.staged_runs.values()])
+            if session.published_guids and self.trusted_live and self.autoPlotBox.isChecked():
+                enqueue_auto_plot(self, list(session.published_guids))
             if issue and session.automatic and isinstance(error, TrustedReadSessionFailedError):
                 # Another operation reported the original failure. This tick
                 # was waiting behind it, or lost the race to submit.
@@ -1036,7 +1030,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             return
         self._apply_database_refresh_result(
             new_runs, statuses, is_current=is_current,
-            unchanged_bootstrap_source=getattr(session.worker, "unchanged_bootstrap_source", False) is True,
+            unchanged_bootstrap_source=session.unchanged_bootstrap_source,
         )
         if not is_current():
             return

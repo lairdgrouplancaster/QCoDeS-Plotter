@@ -1,12 +1,13 @@
 """Editing one Appearance property preserves each selected dataset's others."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import numpy as np
 import pytest
 from PyQt6 import QtCore, QtGui, QtTest
 from PyQt6 import QtWidgets as qtw
 
+from qplot.configuration.trace import TRACE_STYLE_KEY
 from qplot.windows._plot_data_viewbox import coordinate_viewbox
 from tests.support.windows.appearance_numeric_keyboard import (
     _replace_text,
@@ -27,9 +28,73 @@ typed_run_window = _typed_run_window
 mixed_plot = _mixed_plot
 
 
+def test_relabelled_axes_still_assign_the_selected_side(mixed_plot):
+    _window, host, _runs = mixed_plot
+    [(kind, key)] = host.plot_item_order
+    dialog = host.open_plot_appearance_dialog(key, kind=kind)
+    controls = dialog if kind == "trace" else dialog.heatmap_controls
+    original = host.dataset_style(kind, key)
+    for combo in (controls.x_axis, controls.y_axis):
+        combo.setItemText(0, "Primary")
+        combo.setItemText(1, "Secondary")
+    assert host.dataset_style(kind, key) == original
+    controls.x_axis.setCurrentIndex(1)
+    controls.y_axis.setCurrentIndex(1)
+    assert host.dataset_style(kind, key) == replace(original, x_axis="Top", y_axis="Right")
+    dialog.reject()
+    assert host.dataset_style(kind, key) == original
+
+
+def test_relabelled_drawing_choices_match_the_schema_and_rendered_trace(trace_editor):
+    host, dialog, lines = trace_editor
+    key = _select_line(host, dialog, lines[0])
+    names = host.config.schema_for(TRACE_STYLE_KEY)["enum"]
+    assert [dialog.line_style.itemData(i) for i in range(dialog.line_style.count())] == names
+    # The first label deliberately collides with another option's key.
+    dialog.line_style.setItemText(0, "Dot")
+    pen_styles = (QtCore.Qt.PenStyle.SolidLine, QtCore.Qt.PenStyle.DashLine,
+                  QtCore.Qt.PenStyle.DotLine, QtCore.Qt.PenStyle.DashDotLine)
+    for index, (name, pen) in enumerate(zip(names, pen_styles, strict=True)):
+        dialog.line_style.setCurrentIndex(index)
+        assert host.trace_style(key).line_style == dialog.line_style.currentData() == name
+        assert lines[0].opts["pen"].style() == pen
+    dialog.marker_enable.setChecked(True)
+    dialog.marker_symbol.setItemText(0, "s")
+    dialog.marker_symbol.setCurrentIndex(dialog.marker_symbol.findData("s"))
+    assert dialog.marker_symbol.currentData() == lines[0].opts["symbol"] == "s"
+
+
+def test_relabelled_trace_picker_uses_the_key_for_axis_and_custom_colour(trace_editor, monkeypatch):
+    host, _dialog, lines = trace_editor
+    key = next(key for key, line in host.lines.items() if line is lines[1])
+    picker = next(row for row in host.option_boxes if row.option_box.currentData() == key)
+    picker.axis_side.setItemText(1, "Secondary")
+    picker.axis_side.setCurrentIndex(1)
+    assert host.trace_style(key).y_axis == "Right"
+    assert lines[1].side == "right"
+
+    colour = picker.color_box
+    calls = []
+
+    def choose(**kwargs):
+        calls.append(kwargs["parent"])
+        return QtGui.QColor("#123456")
+
+    monkeypatch.setattr(qtw.QColorDialog, "getColor", choose)
+    custom = colour.findText("Custom")
+    colour.setItemText(1, "Custom")
+    colour.activated.emit(1)
+    assert not calls
+    assert host.trace_style(key).line_color == colour.itemData(1).name()
+    colour.setItemText(custom, "Choose…")
+    colour.activated.emit(custom)
+    assert calls == [colour]
+    assert host.trace_style(key).line_color == "#123456"
+
+
 def test_mixed_feedback_and_revert_preserve_individual_styles(trace_editor, qapplication, tmp_path):
     host, dialog, lines = trace_editor
-    initial = {key: asdict(style) for key, style in host._trace_styles.items()}
+    initial = {key: host.trace_style(key) for key in host.lines}
     dialog.grab().save(str(tmp_path / "appearance.png"))
     keys = _prepare_traces(host, dialog, lines, "line_width", multiple=True)
     assert "Mixed" in dialog.selection_summary.text()
@@ -39,8 +104,8 @@ def test_mixed_feedback_and_revert_preserve_individual_styles(trace_editor, qapp
     assert "Mixed" in dialog.line_width.accessibleDescription()
     assert dialog.line_width.lineEdit().placeholderText() == "—"
     dialog.line_width.setValue(5.5)
-    assert all(host._trace_styles[key].line_width == 5.5 for key in keys)
-    host._trace_styles[keys[1]].visible = False
+    assert all(host.trace_style(key).line_width == 5.5 for key in keys)
+    host.set_dataset_property("trace", keys[1], "visible", False)
     dialog.refresh_rows()
     hidden_row = next(row for row in range(dialog.table.rowCount())
                       if dialog._row_entry(row) == ("trace", keys[1]))
@@ -51,12 +116,12 @@ def test_mixed_feedback_and_revert_preserve_individual_styles(trace_editor, qapp
     assert hidden_name.flags() & QtCore.Qt.ItemFlag.ItemIsSelectable
     assert dialog.visible.checkState() == QtCore.Qt.CheckState.PartiallyChecked
     dialog.visible.click()
-    assert all(host._trace_styles[key].visible for key in keys)
+    assert all(host.trace_style(key).visible for key in keys)
     assert all(not dialog.table.item(row, dialog._COL_MEASUREMENT).font().strikeOut()
                for row in range(dialog.table.rowCount()))
     dialog.reject()
     qapplication.processEvents()
-    assert {key: asdict(style) for key, style in host._trace_styles.items()} == initial
+    assert {key: host.trace_style(key) for key in host.lines} == initial
     host.open_export_dialog()
     exporter = host.widget.scene().exportDialog
     qapplication.processEvents()
@@ -84,28 +149,24 @@ _TRACE_EDITS = [
 
 def _prepare_traces(host, dialog, lines, field, multiple):
     keys = [next(key for key, item in host.lines.items() if item is line) for line in lines]
-    first, second = (host._trace_styles[key] for key in keys)
-    first.line_color, second.line_color = "#1f77b4", "#ff7f0e"
-    first.line_width, second.line_width = 2., 7.5
-    first.line_style, second.line_style = "Solid", "Dash"
-    first.markers_color, second.markers_color = "#1f77b4", "#d62728"
-    first.markers_size, second.markers_size = 10., 12.5
-    first.markers_symbol, second.markers_symbol = "o", "+"
-    first.x_axis, first.y_axis = "Bottom", "Left"
-    second.x_axis, second.y_axis = "Top", "Right"
-    first.opacity, second.opacity = 1., .37
-    first.visible = second.visible = True
-    for style in (first, second):
-        style.markers_enabled = field.startswith("marker_") and field != "marker_enable"
-    for key, line in zip(keys, lines, strict=True):
-        host._apply_trace_style(label=key, line=line)
+    markers = field.startswith("marker_") and field != "marker_enable"
+    host.set_trace_style(keys[0], replace(
+        host.trace_style(keys[0]), line_color="#1f77b4", line_width=2., line_style="Solid",
+        markers_enabled=markers, markers_color="#1f77b4", markers_size=10., markers_symbol="o",
+        x_axis="Bottom", y_axis="Left", opacity=1., visible=True,
+    ))
+    host.set_trace_style(keys[1], replace(
+        host.trace_style(keys[1]), line_color="#ff7f0e", line_width=7.5, line_style="Dash",
+        markers_enabled=markers, markers_color="#d62728", markers_size=12.5, markers_symbol="+",
+        x_axis="Top", y_axis="Right", opacity=.37, visible=True,
+    ))
     dialog.refresh_rows()
     if multiple:
         _select_line(host, dialog, lines[0])
         _select_line(host, dialog, lines[1], QtCore.Qt.KeyboardModifier.ControlModifier)
     else:
         _select_line(host, dialog, lines[1])
-    assert len(dialog._selected_entries()) == (2 if multiple else 1)
+    assert len(dialog.table.selectionModel().selectedRows()) == (2 if multiple else 1)
     return keys
 
 
@@ -122,8 +183,6 @@ def _edit_widget(widget, value):
         QtTest.QTest.mouseClick(widget, QtCore.Qt.MouseButton.LeftButton)
     elif isinstance(widget, qtw.QComboBox):
         index = widget.findData(value)
-        if index < 0:
-            index = widget.findText(value)
         assert index >= 0
         assert widget.currentIndex() != index
         widget.setFocus()
@@ -143,15 +202,15 @@ def test_trace_edit_preserves_unedited_properties(
 ):
     host, dialog, lines = trace_editor
     keys = _prepare_traces(host, dialog, lines, field, multiple)
-    before = [asdict(host._trace_styles[key]) for key in keys]
+    before = [asdict(host.trace_style(key)) for key in keys]
     _edit_widget(getattr(dialog, field), round(value * 100) if field == "opacity" else value)
     for index, (key, original) in enumerate(zip(keys, before, strict=True)):
         expected = dict(original)
         if multiple or index == 1:
             expected[property_name] = value
-        style = host._trace_styles[key]
+        style = host.trace_style(key)
         assert asdict(style) == expected
-        assert coordinate_viewbox(lines[index].getViewBox()) is host._trace_axis_viewbox(style)
+        assert coordinate_viewbox(lines[index].getViewBox()) is host.axis_pair_viewbox(style.x_axis, style.y_axis)
 
 
 @pytest.mark.parametrize("accept", [False, True], ids=["cancel", "accept"])
@@ -161,7 +220,7 @@ def test_custom_trace_color_preserves_other_properties_and_csv(
 ):
     host, dialog, lines = trace_editor
     keys = _prepare_traces(host, dialog, lines, "line_color", multiple)
-    before = [asdict(host._trace_styles[key]) for key in keys]
+    before = [asdict(host.trace_style(key)) for key in keys]
     before_csv = tmp_path / "before.csv"
     after_csv = tmp_path / "after.csv"
     assert export_real_plot_csv(monkeypatch, host, before_csv)
@@ -203,7 +262,7 @@ def test_custom_trace_color_preserves_other_properties_and_csv(
         expected = dict(original)
         if accept and (multiple or index == 1):
             expected["line_color"] = "#123456"
-        assert asdict(host._trace_styles[key]) == expected
+        assert asdict(host.trace_style(key)) == expected
     assert export_real_plot_csv(monkeypatch, host, after_csv)
     assert before_csv.read_bytes() == after_csv.read_bytes()
 
@@ -217,13 +276,6 @@ def _select_heatmap(dialog, key, modifier=QtCore.Qt.KeyboardModifier.NoModifier)
     QtTest.QTest.mouseClick(dialog.table.viewport(), QtCore.Qt.MouseButton.LeftButton,
                            modifier, dialog.table.visualItemRect(item).center())
     qtw.QApplication.processEvents()
-
-
-def _heatmap_state(host, layer):
-    x_axis, y_axis = host._heatmap_axis_sides(layer)
-    return {"visible": host._heatmap_is_visible(layer),
-            "opacity": host._heatmap_opacity(layer),
-            "x_axis": x_axis, "y_axis": y_axis}
 
 
 @pytest.mark.parametrize("field,value", [("visible", False), ("opacity", .61),
@@ -244,31 +296,29 @@ def test_heatmap_edit_preserves_unedited_properties(
     second = _added(host, runs["other_heatmap"])
     _wait_for(lambda: not second.from_win.worker.running)
     layers = [first, second]
-    keys = [host._heatmap_key_for_layer(layer) for layer in layers]
+    keys = [next(key for key, item in host.heatmaps.items() if item is layer) for layer in layers]
     grids = [np.array(layer.dataGrid if layer is host else layer.data_grid, copy=True)
              for layer in layers]
-    for layer, axes, opacity in zip(layers, [("Bottom", "Left"), ("Top", "Right")],
-                                    [1., .37], strict=True):
-        host._set_layer_axes(layer, *axes)
-        host._set_layer_opacity(layer, opacity)
-        host._set_layer_visibility(layer, True)
     # Opacity edits must not also reveal a separately hidden layer.
-    if field == "opacity":
-        host._set_layer_visibility(first, False)
-    host.appearance_action.trigger()
-    dialog = host._plot_appearance_dialog
+    host.set_heatmap_style(keys[0], replace(
+        host.heatmap_style(keys[0]), x_axis="Bottom", y_axis="Left", opacity=1., visible=field != "opacity",
+    ))
+    host.set_heatmap_style(keys[1], replace(
+        host.heatmap_style(keys[1]), x_axis="Top", y_axis="Right", opacity=.37, visible=True,
+    ))
+    dialog = host.open_plot_appearance_dialog()
     if multiple:
         _select_heatmap(dialog, keys[0])
         _select_heatmap(dialog, keys[1], QtCore.Qt.KeyboardModifier.ControlModifier)
     else:
         _select_heatmap(dialog, keys[1])
-    before = [_heatmap_state(host, layer) for layer in layers]
+    before = [asdict(host.heatmap_style(key)) for key in keys]
     _edit_widget(getattr(dialog.heatmap_controls, field),
                  round(value * 100) if field == "opacity" else value)
     for index, (layer, original) in enumerate(zip(layers, before, strict=True)):
         expected = dict(original)
         if multiple or index == 1:
             expected[field] = value
-        assert _heatmap_state(host, layer) == expected
+        assert asdict(host.heatmap_style(keys[index])) == expected
         actual = layer.dataGrid if layer is host else layer.data_grid
         np.testing.assert_array_equal(actual, grids[index])

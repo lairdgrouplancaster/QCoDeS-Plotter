@@ -32,7 +32,8 @@ from ._plot_publication import (
     RefreshSkipped,
 )
 from ._plot_refresh_controller import PlotRefreshController, PlotRefreshRequest
-from ._refresh_interval import refresh_interval_value
+from ._refresh_interval import refresh_interval_value, set_refresh_interval
+from ._source_consumer import attached_plot_sources
 
 if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
@@ -110,6 +111,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
     """
 
     complex_samples: "ComplexSamples | None" = None
+    is_frozen_plot = False
     _display_snapshot: type[PlotSnapshot] = PlotSnapshot
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
@@ -367,9 +369,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not self._refresh_publication_source_is_current(worker, clear_display=clear_display):
             return
         controller = self._refresh_controller()
-        session = controller.session
-        assert session is not None
-        state = session.request.operation_state
+        request = controller.request
+        assert request is not None
+        state = request.operation_state
         previous = self.displayed_operations
         if not self._publication_owner().commit(publication, controller.worker, state):
             return
@@ -644,7 +646,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return False
 
         request = PlotRefreshRequest(
-            operations, force_sql_heatmap, heatmap_axis_ranges,
+            tuple(operations), force_sql_heatmap, heatmap_axis_ranges,
             status_message=status_message, automatic=automatic,
             operation_state=state, complex_mode=mode,
         )
@@ -657,9 +659,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             self.end_wait.connect(hold_up.quit)
         try:
             launched = controller.start(request, applying=applying)
-            session = controller.session
-            if (hold_up is not None and launched and session is not None
-                    and controller.accepts(session)):
+            if hold_up is not None and launched and controller.busy:
                 hold_up.exec()
             return launched
         finally:
@@ -667,23 +667,19 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 self.end_wait.disconnect(hold_up.quit)
 
 
+    def set_shared_refresh_interval(self, interval: float) -> None:
+        """Apply a main-window change without withdrawing a manual refresh or Apply."""
+        set_refresh_interval(self.spinBox, interval)
+        if interval <= 0:
+            self._refresh_controller().discard_automatic()
+        self.monitorIntervalChanged(interval)
+
     @QtCore.pyqtSlot()
     def refresh_plot_data(self) -> None:
         """Manually reload each source whose data is shown in this plot."""
         if not self._can_process_refresh():
             return
-        sources = [self]
-        seen = {id(self)}
-        for registry_name in ("lines", "heatmaps"):
-            for item in self.__dict__.get(registry_name, {}).values():
-                source = getattr(item, "from_win", None)
-                if source is not None and id(source) not in seen:
-                    sources.append(source)
-                    seen.add(id(source))
-        # A source contributes only its own primary data to an overlay.
-        # Refreshing its overlays recursively would do unrelated work and
-        # could cycle when two visible plots contain each other's traces.
-        for source in sources:
+        for source in (self, *attached_plot_sources(self)):
             source.refreshWindow(force=True)
 
 
@@ -821,8 +817,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 return False
 
             if not finished:  # error in worker
-                session = controller.session
-                limitation = session.display_limitation if session is not None else None
+                limitation = controller.display_limitation
                 self.show_plot_state(
                     "Cannot display heatmap" if limitation else "Plot load failed",
                     limitation or "Check the diagnostic log for details.",
@@ -834,12 +829,12 @@ class PlotRefreshMixin(_PlotRefreshBase):
             if result is None:
                 raise RuntimeError("The completed plot worker has no result.")
             if (result.complex_samples is not None
-                    and "_frozen_result" not in self.__dict__
+                    and not self.is_frozen_plot
                     and worker.complex_mode != configured_complex_mode(self)):
                 controller.queue(force=True, submission=controller.pending_apply)
                 return False
-            session = controller.session
-            state = session.request.operation_state if session is not None else None
+            request = controller.request
+            state = request.operation_state if request is not None else None
             if state is not None and state.limit_quantity is not None and self.param.type == "array":
                 try:
                     self._bind_operation_input(state, worker.complex_mode, result)

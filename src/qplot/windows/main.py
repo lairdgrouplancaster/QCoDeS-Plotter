@@ -28,6 +28,7 @@ from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.diagnostics import log_user_error
 from qplot.windows._database_detail_state import detail_controller
 
+from . import _help
 from ._commands import create_action
 from ._complex_plots import apply_complex_preference
 from ._config_persistence import (
@@ -40,7 +41,6 @@ from ._dataset_registry import DatasetRegistry
 from ._error_dialog import ErrorDialog
 from ._export_paths import register_database_source_owner
 from ._export_tasks import cancel_owner_exports
-from ._help import add_help_menu
 from ._plot_actions import PlotActionsMixin
 from ._plot_launches import PlotLaunches
 from ._plot_refresh_ui import PlotWorkerRegistry
@@ -442,8 +442,11 @@ class MainWindow(
         advanced_settings = prefMenu.addMenu("Advanced")
         if advanced_settings is not None:
             add_restore_defaults_option(self, advanced_settings)
+        desktop_action = create_action("desktop.integration", self)
+        desktop_action.triggered.connect(lambda: _help.show_desktop_integration(self))
+        prefMenu.addAction(desktop_action)
         add_standard_window_controls(self)
-        add_help_menu(self, include_desktop_integration=True)
+        _help.add_help_menu(self)
 
     def initFile(self):
         """

@@ -11,7 +11,7 @@ from qplot.diagnostics import log_exception
 
 from ._appearance_feedback import mixed_values
 from ._drawing_controls import (
-    LINE_STYLES,
+    CUSTOM_COLOUR,
     TRACE_COLOR_PALETTE,
     ColourSwatchCombo,
     DrawingCheckBox,
@@ -20,12 +20,14 @@ from ._drawing_controls import (
     LineStyleCombo,
     colour_swatch_icon,
     drawing_controls_row,
+    line_pen_style,
 )
 from ._native_averaging import NativePlotItem, visible_trace
 from ._plot_appearance import (
     CenteredPreviewDelegate,
     PlotAppearance,
     ReorderAppearanceTable,
+    SwapAxesControl,
     _OpacitySpinBox,
     configure_appearance_table,
     configure_opacity_spinbox,
@@ -34,7 +36,13 @@ from ._plot_appearance import (
     reordered_rows,
     visibility_opacity_row,
 )
-from ._plot_axes import X_SIDES, Y_SIDES, transposed_sides
+from ._plot_axes import (
+    Y_SIDES,
+    AxisSwap,
+    PlotAxisSelection,
+    reversible_axes,
+    transposed_sides,
+)
 from ._plot_host import PlotHost
 from ._plot_refresh import plot_refresh_required
 from ._plot_transform_labels import (
@@ -103,7 +111,7 @@ class TraceStyle:
     order: int = 0
 
 
-class Plot1DTraceMixin(_Plot1DTraceBase):
+class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     """Trace controls and secondary-axis handling for 1D plot windows."""
 
     _trace_styles: dict[Any, TraceStyle]
@@ -174,7 +182,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         return style
 
     @staticmethod
-    def _window_trace_key(window: Any) -> Any:
+    def window_trace_key(window: Any) -> Any:
         """Return a database-aware identity, with labels as a legacy fallback."""
 
         return getattr(window, "_trace_key", getattr(window, "label", None))
@@ -195,12 +203,12 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         if line is self.__dict__.get("line"):
             return getattr(self, "_trace_key", key)
         from_win = getattr(line, "from_win", None)
-        return self._window_trace_key(from_win) if from_win is not None else key
+        return self.window_trace_key(from_win) if from_win is not None else key
 
     def _has_trace_window(self, window: Any) -> bool:
         """Return whether ``window`` is already represented on this plot."""
 
-        trace_key = self._window_trace_key(window)
+        trace_key = self.window_trace_key(window)
         return any(
             self._stored_trace_key(stored_key, line) == trace_key
             for stored_key, line in self.__dict__.get("lines", {}).items()
@@ -491,12 +499,12 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         style.line_color = color.name() if hasattr(color, "name") else str(color)
         self._apply_trace_style(label, self.__dict__.get("lines", {}).get(label))
 
-    def _set_trace_y_axis(self, label: Any, side: str) -> None:
+    def set_trace_y_axis(self, label: Any, side: str) -> None:
         style = self._ensure_trace_styles().setdefault(
             label,
             self._initial_trace_style(),
             )
-        style.y_axis = "Right" if side.lower() == "right" else "Left"
+        style.y_axis = next((key for key in Y_SIDES if key.lower() == side.lower()), Y_SIDES[0])
         self._apply_trace_style(label, self.__dict__.get("lines", {}).get(label))
 
     def _sync_trace_control(self, label: Any) -> None:
@@ -510,9 +518,9 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             color_box.setColor(QtGui.QColor(style.line_color))
 
         axis_side = getattr(control, "axis_side", None)
-        if axis_side is not None and axis_side.currentText() != style.y_axis:
+        if axis_side is not None and axis_side.currentData() != style.y_axis:
             with blocked_signals(axis_side):
-                axis_side.setCurrentText(style.y_axis)
+                axis_side.setCurrentIndex(axis_side.findData(style.y_axis))
 
 
     def initAxes(self) -> None:
@@ -617,7 +625,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             new_option = picker_1d(self, self.config, options)
         else:
             labels = [item.label for item in self.mergable]
-            trace_keys = [self._window_trace_key(item) for item in self.mergable]
+            trace_keys = [self.window_trace_key(item) for item in self.mergable]
             new_option = picker_1d(
                 self,
                 self.config,
@@ -673,13 +681,13 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                 }
             available = [
                 item for item in self.mergable
-                if self._window_trace_key(item) not in selected_keys
+                if self.window_trace_key(item) not in selected_keys
                 ]
             for box in self.option_boxes:
                 if box.option_box.isEnabled():
                     box.reset_box(
                         [item.label for item in available],
-                        item_data=[self._window_trace_key(item) for item in available],
+                        item_data=[self.window_trace_key(item) for item in available],
                         )
         dialog = self.__dict__.get("_trace_appearance_dialog")
         if dialog is not None:
@@ -695,7 +703,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             # A cut is an open, linked source, not its parent measurement.
             # Recheck compatibility after changes in the modeless dialogue.
             self.get_mergables.emit()
-            if not any(self._window_trace_key(item) == trace_key for item in self.mergable):
+            if not any(self.window_trace_key(item) == trace_key for item in self.mergable):
                 raise ValueError("This cut is no longer available on the selected axis.")
         elif callable(request) and dataset_key is not None and parameter_name:
             request(dataset_key, parameter_name)
@@ -734,12 +742,12 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             candidates = list(provider())
             if getattr(self, "operation_kind", "plot1d") == "plot1d":
                 candidates.extend(
-                    (source.label, self._window_trace_key(source))
+                    (source.label, self.window_trace_key(source))
                     for source in self.mergable if source.operation_kind == "sweeper"
                 )
             return candidates
         return [
-            (source.label, self._window_trace_key(source))
+            (source.label, self.window_trace_key(source))
             for source in getattr(self, "mergable", [])
         ]
 
@@ -788,7 +796,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         # shared by copied runs opened from different databases.
         if trace_key is not None:
             for item in self.mergable:
-                if self._window_trace_key(item) == trace_key:
+                if self.window_trace_key(item) == trace_key:
                     win = item
                     self.mergable.remove(item)
                     break
@@ -808,7 +816,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             
         # Create and track new line
         self.make_ds.emit(win._dataset_key)
-        trace_key = self._window_trace_key(win)
+        trace_key = self.window_trace_key(win)
         subplot = None
         previous_pickers = tuple(self.option_boxes)
         try:
@@ -840,7 +848,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                 box.del_box.setEnabled(False)
                 box.reset_box(
                     [item.label for item in self.mergable],
-                    item_data=[self._window_trace_key(item) for item in self.mergable],
+                    item_data=[self.window_trace_key(item) for item in self.mergable],
                     )
                 break
             raise
@@ -859,12 +867,11 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                         )
                     )
                 
-                box.axis_side.currentTextChanged.connect(
-                    lambda side, selected_key=trace_key: self._set_trace_y_axis(
-                        selected_key,
-                        side,
-                        )
+                box.axis_side.currentIndexChanged.connect(
+                    lambda index, selected_key=trace_key, combo=box.axis_side: self.set_trace_y_axis(
+                        selected_key, combo.itemData(index),
                     )
+                )
                 box._trace_key = trace_key
                 selected_box = box
                 break
@@ -874,7 +881,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         
         styles = self._ensure_trace_styles()
         style = styles.setdefault(trace_key, self._initial_trace_style(order=len(styles)))
-        style.y_axis = "Right" if selected_box.axis_side.currentText().lower() == "right" else "Left"
+        style.y_axis = selected_box.axis_side.currentData()
         if self.plot_axes_swapped():
             self._transpose_trace_axis_style(style)
         if axis_plan is not None:
@@ -894,7 +901,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         """Add an approved drop using the selected physical axes."""
         if self._has_trace_window(source):
             return False
-        key = self._window_trace_key(source)
+        key = self.window_trace_key(source)
         if source not in self.mergable:
             self.mergable.append(source)
         self._select_trace_picker(source.label, key)
@@ -949,7 +956,7 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             if selected_key is None and option.option_box.currentText() != label:
                 continue
             selected_key = option_key if option_key is not None else label
-            side = option.axis_side.currentText()
+            side = option.axis_side.currentData()
             self.option_boxes.remove(option)
             if option.parent() is not None:
                 option.setParent(None)
@@ -1000,29 +1007,18 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         self._update_native_precision_status()
 
-    def _default_plot_axis_names(self) -> tuple[str, str] | None:
-        """Return the independent/dependent axis pair for a 1D plot."""
-
+    def _axis_swap(self) -> AxisSwap | None:
         independent = tuple(getattr(self.param, "depends_on_", ()))
         dependent = getattr(self.param, "name", "")
         if len(independent) != 1 or not dependent or independent[0] == dependent:
             return None
-        return str(independent[0]), str(dependent)
+        names = str(independent[0]), str(dependent)
+        enabled = reversible_axes(self.__dict__.get("axis_dropdown", {}), names) and self._line_data_reversible()
+        return AxisSwap(names, self._request_line_swap, enabled)
 
-    def can_swap_plot_axes(self) -> bool:
-        """Return whether this window has a valid, reversible 1D axis pair."""
-
+    def _line_data_reversible(self) -> bool:
         if getattr(self.__dict__.get("complex_samples"), "mode", None) == "imag_vs_real":
             return False
-        names = self._default_plot_axis_names()
-        dropdowns = self.__dict__.get("axis_dropdown", {})
-        if names is None or set(dropdowns) != {"x", "y"}:
-            return False
-
-        for dropdown in dropdowns.values():
-            if any(dropdown.findText(name) < 0 for name in names):
-                return False
-
         axis_data = self.__dict__.get("axis_data")
         if isinstance(axis_data, dict) and {"x", "y"}.issubset(axis_data):
             try:
@@ -1032,41 +1028,15 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                 return False
         return True
 
-    def plot_axes_swapped(self) -> bool:
-        """Return whether the dependent variable is currently horizontal."""
-
-        names = self._default_plot_axis_names()
-        if names is None:
-            return False
-        independent, dependent = names
-        options = self.axis_options
-        return options.get("x") == dependent and options.get("y") == independent
-
-    def set_plot_axes_swapped(self, swapped: bool) -> bool:
-        """Apply the requested 1D axis orientation and refresh the plot."""
-
-        if not self.can_swap_plot_axes():
-            return False
-
-        names = self._default_plot_axis_names()
-        assert names is not None
-        independent, dependent = names
-        target = (
-            {"x": dependent, "y": independent}
-            if swapped
-            else {"x": independent, "y": dependent}
-            )
-        previous = dict(self.axis_options)
-        if previous == target:
+    def _request_line_swap(self, target: dict[str, str]) -> None:
+        if self.axis_options == target:
             self._update_axis_context_message()
-            return True
+            return
+        self._apply_line_swap(target)
 
-        for axis, name in target.items():
-            dropdown = self.axis_dropdown[axis]
-            with blocked_signals(dropdown):
-                dropdown.setCurrentIndex(dropdown.findText(name))
-        self._axis_selection = dict(target)
-
+    def _apply_line_swap(self, target: dict[str, str]) -> None:
+        previous = self.axis_options
+        self.restore_axis_selection(target["x"], target["y"])
         if previous == {"x": target["y"], "y": target["x"]}:
             self._transpose_trace_axis_assignments()
             self._swap_loaded_plot_axes()
@@ -1076,7 +1046,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         if dialog is not None:
             dialog.sync_swap_axes_control()
         self.refreshWindow(force=True)
-        return True
 
     @staticmethod
     def _transpose_trace_axis_style(style: TraceStyle) -> None:
@@ -1175,17 +1144,11 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         self._sync_trace_control(label)
         if line is None:
             return
-        pen_style_map = {
-            "Solid": QtCore.Qt.PenStyle.SolidLine,
-            "Dash": QtCore.Qt.PenStyle.DashLine,
-            "Dot": QtCore.Qt.PenStyle.DotLine,
-            "Dash Dot": QtCore.Qt.PenStyle.DashDotLine,
-        }
         if style.line_enabled:
             pen = pg.mkPen(
                 color=QtGui.QColor(style.line_color),
                 width=style.line_width,
-                style=pen_style_map.get(style.line_style, QtCore.Qt.PenStyle.SolidLine),
+                style=line_pen_style(style.line_style),
             )
         else:
             pen = None
@@ -1218,9 +1181,8 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
             set_opacity(style.opacity)
         line.setVisible(style.visible)
 
-        target_side = "right" if style.y_axis == "Right" else "left"
         if hasattr(line, "side"):
-            line.side = target_side
+            line.side = style.y_axis.lower()
         if "vb" in self.__dict__ and "plot" in self.__dict__:
             target_viewbox = self._trace_axis_viewbox(style)
             self._move_trace_to_axis_viewbox(line, target_viewbox)
@@ -1258,9 +1220,6 @@ class _TraceAppearanceDialog(qtw.QDialog):
     _COL_ID = 0
     _COL_PREVIEW = 1
     _COL_MEASUREMENT = 2
-    _CUSTOM_COLOR_DATA = "__custom_color__"
-    _LINE_STYLES = LINE_STYLES
-    _MARKER_SYMBOLS = ("o", "s", "t", "d", "+", "x")
 
     def __init__(self, owner: Plot1DTraceMixin):
         super().__init__(owner)
@@ -1352,15 +1311,11 @@ class _TraceAppearanceDialog(qtw.QDialog):
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(100)
         self.opacity_slider.setToolTip("Set opacity for selected traces.")
-        self.x_axis = qtw.QComboBox(); self.x_axis.addItems(X_SIDES)
+        self.x_axis = qtw.QComboBox()
         self.x_axis.setToolTip("Choose the horizontal axis for the selected traces.")
-        self.y_axis = qtw.QComboBox(); self.y_axis.addItems(Y_SIDES)
+        self.y_axis = qtw.QComboBox()
         self.y_axis.setToolTip("Choose the vertical axis for the selected traces.")
-        self.swap_axes = qtw.QCheckBox("Swap X/Y")
-        self.swap_axes.setToolTip(
-            "Plot the dependent variable horizontally and the independent "
-            "variable vertically."
-            )
+        self.swap_axes = SwapAxesControl(lambda: self.owner)
         self.visible = qtw.QCheckBox("Visible")
         self.visible.setToolTip("Show or hide the selected traces without removing them from the plot.")
         self.visible.setChecked(True)
@@ -1451,7 +1406,6 @@ class _TraceAppearanceDialog(qtw.QDialog):
         )
         self.add_trace_button.clicked.connect(self._add_selected_trace)
         self.remove_trace_button.clicked.connect(self._remove_selected_traces)
-        self.swap_axes.toggled.connect(self._swap_axes_toggled)
         for property_name, signal in [
             ("line_enabled", self.line_enable.checkStateChanged),
             ("line_color", self.line_color.currentIndexChanged),
@@ -1461,8 +1415,8 @@ class _TraceAppearanceDialog(qtw.QDialog):
             ("markers_color", self.marker_color.currentIndexChanged),
             ("markers_symbol", self.marker_symbol.currentIndexChanged),
             ("markers_size", self.marker_size.valueChanged),
-            ("x_axis", self.x_axis.currentTextChanged),
-            ("y_axis", self.y_axis.currentTextChanged),
+            ("x_axis", self.x_axis.currentIndexChanged),
+            ("y_axis", self.y_axis.currentIndexChanged),
             ("visible", self.visible.checkStateChanged),
             ("opacity", self.opacity.valueChanged),
         ]:
@@ -1470,26 +1424,9 @@ class _TraceAppearanceDialog(qtw.QDialog):
                 lambda _value, name=property_name: self._apply_selection(name)
             )
         self._update_control_enabled_states(False)
-        # Subclass controls do not exist until their own constructor runs.
-        _TraceAppearanceDialog.sync_swap_axes_control(self)
 
     def sync_swap_axes_control(self) -> None:
-        """Synchronise the global Swap X/Y checkbox with the plot window."""
-
-        can_swap = getattr(self.owner, "can_swap_plot_axes", None)
-        is_swapped = getattr(self.owner, "plot_axes_swapped", None)
-        enabled = bool(callable(can_swap) and can_swap())
-        checked = bool(enabled and callable(is_swapped) and is_swapped())
-        with blocked_signals(self.swap_axes):
-            self.swap_axes.setEnabled(enabled)
-            self.swap_axes.setChecked(checked)
-
-    def _swap_axes_toggled(self, checked: bool) -> None:
-        """Apply a requested plot-axis orientation immediately."""
-
-        setter = getattr(self.owner, "set_plot_axes_swapped", None)
-        if not callable(setter) or not setter(checked):
-            self.sync_swap_axes_control()
+        self.swap_axes.sync()
 
     def refresh_available_traces(self) -> None:
         """Refresh measurements available to the Add Trace control."""
@@ -1563,19 +1500,17 @@ class _TraceAppearanceDialog(qtw.QDialog):
         for color in colors:
             combo.addItem(self._color_icon(color), color, color)
             combo.setItemData(combo.count() - 1, color, QtCore.Qt.ItemDataRole.ToolTipRole)
-        combo.addItem("Custom", self._CUSTOM_COLOR_DATA)
+        combo.addItem("Custom", CUSTOM_COLOUR)
 
     def _add_marker_symbol_items(self, combo: qtw.QComboBox) -> None:
         names = {"o": "Circle", "s": "Square", "t": "Triangle", "d": "Diamond", "+": "Plus", "x": "Cross"}
-        for symbol in self._MARKER_SYMBOLS:
-            combo.addItem(self._marker_symbol_icon(symbol), names[symbol], symbol)
+        for symbol, label in names.items():
+            combo.addItem(self._marker_symbol_icon(symbol), label, symbol)
 
     def refresh_theme(self) -> None:
-        for index, symbol in enumerate(self._MARKER_SYMBOLS):
-            self.marker_symbol.setItemIcon(
-                index,
-                self._marker_symbol_icon(symbol),
-                )
+        for index in range(self.marker_symbol.count()):
+            symbol = self.marker_symbol.itemData(index)
+            self.marker_symbol.setItemIcon(index, self._marker_symbol_icon(symbol))
         self.refresh_rows()
 
     def _color_icon(self, color: str) -> QtGui.QIcon:
@@ -1600,57 +1535,23 @@ class _TraceAppearanceDialog(qtw.QDialog):
         painter.end()
         return QtGui.QIcon(pixmap)
 
-    def _line_pen_style(self, style: str) -> QtCore.Qt.PenStyle:
-        return dict(self._LINE_STYLES).get(style, QtCore.Qt.PenStyle.SolidLine)
-
     def _combo_value(self, combo: qtw.QComboBox) -> str:
-        data = combo.itemData(combo.currentIndex(), QtCore.Qt.ItemDataRole.UserRole)
-        if data == self._CUSTOM_COLOR_DATA:
+        data = combo.currentData()
+        if data == CUSTOM_COLOUR:
             return self._selected_style_color(combo)
-        if data is None:
-            return combo.currentText()
-        return str(data)
+        return str(data or "")
 
-    def _set_combo_value(self, combo: qtw.QComboBox, value: str) -> None:
-        try:
-            with blocked_signals(combo):
-                normalized_value = (
-                    QtGui.QColor(value).name()
-                    if isinstance(value, str) and (value.startswith("#")
-                       or isinstance(combo, ColourSwatchCombo) and QtGui.QColor(value).isValid())
-                    else value
-                    )
-                for index in range(combo.count()):
-                    data = combo.itemData(index, QtCore.Qt.ItemDataRole.UserRole)
-                    if isinstance(data, str) and data.startswith("#"):
-                        data = QtGui.QColor(data).name()
-                    if combo.itemText(index) == value or data == normalized_value:
-                        combo.setCurrentIndex(index)
-                        return
-
-                if isinstance(normalized_value, str) and normalized_value.startswith("#"):
-                    custom_index = self._custom_color_index(combo)
-                    insert_index = custom_index if custom_index >= 0 else combo.count()
-                    combo.insertItem(
-                        insert_index,
-                        self._color_icon(normalized_value),
-                        normalized_value,
-                        normalized_value,
-                        )
-                    combo.setCurrentIndex(insert_index)
-                    combo.setItemData(insert_index, normalized_value, QtCore.Qt.ItemDataRole.ToolTipRole)
-                    return
-
-                combo.setCurrentText(value)
-        finally:
-            if isinstance(combo, IconPreviewCombo):
-                combo.refresh_tooltip()
-
-    def _custom_color_index(self, combo: qtw.QComboBox) -> int:
-        for index in range(combo.count()):
-            if combo.itemData(index, QtCore.Qt.ItemDataRole.UserRole) == self._CUSTOM_COLOR_DATA:
-                return index
-        return -1
+    def _set_combo_value(self, combo: IconPreviewCombo, value: str) -> None:
+        with blocked_signals(combo):
+            if isinstance(combo, ColourSwatchCombo):
+                value = QtGui.QColor(value).name()
+            index = combo.findData(value)
+            if index < 0 and isinstance(combo, ColourSwatchCombo):
+                index = combo.findData(CUSTOM_COLOUR)
+                combo.insertItem(index, self._color_icon(value), value, value)
+                combo.setItemData(index, value, QtCore.Qt.ItemDataRole.ToolTipRole)
+            combo.setCurrentIndex(index)
+        combo.refresh_tooltip()
 
     def _selected_style_color(self, combo: qtw.QComboBox) -> str:
         attributes: dict[qtw.QComboBox, str] = {
@@ -1665,7 +1566,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
 
     def _resolve_custom_color_selection(self) -> bool:
         for combo in (self.line_color, self.marker_color):
-            if combo.itemData(combo.currentIndex(), QtCore.Qt.ItemDataRole.UserRole) != self._CUSTOM_COLOR_DATA:
+            if combo.currentData() != CUSTOM_COLOUR:
                 continue
 
             previous_color = self._selected_style_color(combo)
@@ -1704,7 +1605,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
             pen = QtGui.QPen(QtGui.QColor(style.line_color))
             pen.setWidthF(max(1.0, min(style.line_width, 4.0)))
             pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-            pen.setStyle(self._line_pen_style(style.line_style))
+            pen.setStyle(line_pen_style(style.line_style))
             painter.setPen(pen)
             painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
             painter.drawPolyline(QtGui.QPolygonF(points))
@@ -1921,7 +1822,10 @@ class _TraceAppearanceDialog(qtw.QDialog):
         try:
             self.line_enable.setChecked(style.line_enabled); self._set_combo_value(self.line_color, style.line_color); self.line_width.setValue(style.line_width); self._set_combo_value(self.line_style, style.line_style)
             self.marker_enable.setChecked(style.markers_enabled); self._set_combo_value(self.marker_color, style.markers_color); self._set_combo_value(self.marker_symbol, style.markers_symbol); self.marker_size.setValue(style.markers_size)
-            self.x_axis.setCurrentText(style.x_axis); self.y_axis.setCurrentText(style.y_axis); self.visible.setChecked(style.visible); self.opacity.setValue(round(style.opacity * 100))
+            self.x_axis.setCurrentIndex(self.x_axis.findData(style.x_axis))
+            self.y_axis.setCurrentIndex(self.y_axis.findData(style.y_axis))
+            self.visible.setChecked(style.visible)
+            self.opacity.setValue(round(style.opacity * 100))
         finally:
             self._building = False
 
@@ -1986,8 +1890,8 @@ class _TraceAppearanceDialog(qtw.QDialog):
             "markers_color": self._combo_value(self.marker_color),
             "markers_symbol": self._combo_value(self.marker_symbol),
             "markers_size": self.marker_size.value(),
-            "x_axis": self.x_axis.currentText(),
-            "y_axis": self.y_axis.currentText(),
+            "x_axis": self.x_axis.currentData(),
+            "y_axis": self.y_axis.currentData(),
             "visible": self.visible.isChecked(),
             "opacity": self.opacity.value() / 100,
         }

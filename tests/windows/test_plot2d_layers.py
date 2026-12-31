@@ -144,8 +144,7 @@ class _LayerHost(Plot2DLayerMixin, Plot2DColorbarMixin, PlotAxisScalingMixin, Qt
         heatmaps = getattr(self, "heatmaps", {})
         for layer in list(heatmaps.values()):
             if isinstance(layer, HeatmapLayer):
-                layer.disconnect_source_updates()
-                layer.remove_renderers()
+                layer.retire()
         heatmaps.clear()
         self.widget.close()
         self.spinBox.deleteLater()
@@ -375,8 +374,8 @@ def test_source_consumer_is_released_exactly_once(tmp_path):
         assert source._merged_trace_users == 1
         stops_before_disconnect = source.monitor.stop_count
 
-        layer.disconnect_source_updates()
-        layer.disconnect_source_updates()
+        layer.retire()
+        layer.retire()
 
         assert source._merged_trace_users == 0
         assert source.monitor.stop_count == stops_before_disconnect + 1
@@ -481,10 +480,8 @@ def _install_test_colorbar(host):
         colorMap=pg.colormap.get("viridis"),
         interactive=True,
     )
-    items = host._heatmap_colorbar_items()
-    bar.setImageItem(items)
+    bar.setImageItem([host.image, host.heatmap_mesh])
     host.bar = bar
-    host._heatmap_colorbar_item_ids = tuple(id(item) for item in items)
     assert host.setColorbarManualRange(0., 10.)
     return bar
 
@@ -523,30 +520,141 @@ def test_source_refresh_respects_colour_range_mode(tmp_path):
         source.spinBox.deleteLater()
 
 
-def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path):
+def _colorbar_host_and_source(tmp_path):
     host = _LayerHost(
         _trace_key(tmp_path, "host-guid", "host_signal"),
         axis_options={"x": "field", "y": "gate"},
     )
-    source = _SourceWindow(
-        _trace_key(tmp_path, "source-guid", "source_signal"),
+    host._init_heatmap_layers()
+    return host, _colorbar_source(tmp_path, host, "source-guid")
+
+
+def _colorbar_source(tmp_path, host, guid):
+    return _SourceWindow(
+        _trace_key(tmp_path, guid, "source_signal"),
         axis_options=host.axis_options,
         x_values=(0.0, 1.0),
         y_values=(10.0, 12.0),
         data_grid=((1.0, 2.0), (3.0, 4.0)),
     )
 
+
+@pytest.mark.parametrize("position", [1, 2], ids=["image", "mesh"])
+@pytest.mark.parametrize("insert_first", [False, True], ids=["before", "after"])
+def test_failed_renderer_insertion_restores_plot_membership(tmp_path, monkeypatch, position, insert_first):
+    host, source = _colorbar_host_and_source(tmp_path)
+    original_items = tuple(host.plot.items)
+    original_keys = host.heatmap_keys
+    add_item = host.plot.addItem
+    attempts = []
+
+    def interrupted_add(item):
+        attempts.append(item)
+        if len(attempts) != position or insert_first:
+            add_item(item)
+        if len(attempts) == position:
+            raise RuntimeError("renderer insertion interrupted")
+
     try:
-        host._init_heatmap_layers()
-        _install_test_colorbar(host)
+        with monkeypatch.context() as patch:
+            patch.setattr(host.plot, "addItem", interrupted_add)
+            with pytest.raises(RuntimeError, match="renderer insertion interrupted"):
+                host.add_heatmap(source)
+        assert tuple(host.plot.items) == original_items
+        assert host.heatmap_keys == original_keys
+        assert host.add_heatmap(source)
+    finally:
+        host.close()
+        source.spinBox.deleteLater()
+
+
+@pytest.mark.parametrize("during_binding", [False, True])
+def test_removal_failure_cannot_keep_or_duplicate_a_mesh_connection(tmp_path, monkeypatch, during_binding):
+    host, source = _colorbar_host_and_source(tmp_path)
+    removed = _colorbar_source(tmp_path, host, "removed")
+    try:
+        bar = pg.ColorBarItem(colorMap=pg.colormap.get("viridis"))
+        bar.setImageItem([host.image, host.heatmap_mesh])
+        host.bar = bar
+        assert host.add_heatmap(source)
+        assert host.add_heatmap(removed)
+        key, = (key for key, layer in host.heatmaps.items() if layer is not host and layer.from_win is removed)
+        removed_mesh = host.heatmaps[key].heatmap_mesh
+        mesh = host.heatmap_mesh
+        assert mesh.receivers(mesh.sigLevelsChanged) == 1
+        bind = bar.setImageItem
+
+        def fail(*args):
+            raise RuntimeError("Binding interrupted")
+
+        with monkeypatch.context() as fault:
+            if during_binding:
+                fault.setattr(host.image, "getLevels", fail)
+            else:
+                fault.setattr(bar, "setImageItem", lambda items: fail() if items else bind(items))
+            with pytest.raises(RuntimeError, match="Binding interrupted"):
+                host.remove_heatmap(trace_key=key)
+        assert removed_mesh.receivers(removed_mesh.sigLevelsChanged) == 0
+        source.trace_updated.emit()
+        assert mesh.receivers(mesh.sigLevelsChanged) == 1
+        assert removed_mesh.receivers(removed_mesh.sigLevelsChanged) == 0
+    finally:
+        host.close()
+        source.spinBox.deleteLater()
+        removed.spinBox.deleteLater()
+
+
+@pytest.mark.parametrize("after_connect", [False, True])
+def test_failed_rebind_restores_the_surviving_mesh_connection(tmp_path, monkeypatch, after_connect):
+    host, source = _colorbar_host_and_source(tmp_path)
+    try:
+        bar = _install_test_colorbar(host)
+        bind = bar.setImageItem
+        mesh = host.heatmap_mesh
+        original = [host.image, mesh]
+
+        def reject_new_layer(items):
+            if len(items) > len(original):
+                if after_connect:
+                    bind(items)
+                raise RuntimeError("Colour bar unavailable")
+            bind(items)
+
+        monkeypatch.setattr(bar, "setImageItem", reject_new_layer)
+        with pytest.raises(RuntimeError, match="Colour bar unavailable"):
+            host.add_heatmap(source)
+        assert [reference() for reference in bar.img_list] == original
+        assert mesh.receivers(mesh.sigLevelsChanged) == 1
+    finally:
+        host.close()
+        source.spinBox.deleteLater()
+
+
+def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path, monkeypatch):
+    host, source = _colorbar_host_and_source(tmp_path)
+    try:
+        bar = _install_test_colorbar(host)
+        changes = []
+        bind = bar.setImageItem
+
+        def record(items):
+            changes.append(list(items))
+            bind(items)
+
+        monkeypatch.setattr(bar, "setImageItem", record)
         assert host.heatmap_mesh.receivers(host.heatmap_mesh.sigLevelsChanged) == 1
 
         assert host.add_heatmap(source)
-        layer = host.heatmaps[source._trace_key]
+        key, = (key for key in host.heatmap_keys if host.heatmaps[key] is not host)
+        layer = host.heatmaps[key]
+        source.trace_updated.emit()
+        assert changes == [[host.image, host.heatmap_mesh, layer.image, layer.heatmap_mesh]]
         assert host.heatmap_mesh.receivers(host.heatmap_mesh.sigLevelsChanged) == 1
         assert layer.heatmap_mesh.receivers(layer.heatmap_mesh.sigLevelsChanged) == 1
 
-        assert host.remove_heatmap(trace_key=source._trace_key)
+        assert host.remove_heatmap(trace_key=key)
+        assert len(changes) == 2
+        assert changes[-1] == [host.image, host.heatmap_mesh]
         assert host.heatmap_mesh.receivers(host.heatmap_mesh.sigLevelsChanged) == 1
         assert layer.heatmap_mesh.receivers(layer.heatmap_mesh.sigLevelsChanged) == 0
     finally:

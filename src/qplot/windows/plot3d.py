@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyqtgraph as pg
@@ -19,12 +19,17 @@ from qplot.tools.volume_worker import VolumeLoader, VolumeTask, processed_plane
 
 from ._commands import command_spec, create_action
 from ._complex_plots import set_cursor_value
+from ._fenced_work import quietly
 from ._plot_transform_labels import statistics_row
 from ._range_controls import RangeState
 from ._signal_blocking import blocked_signals
+from ._source_consumer import SourceConsumerRegistration
 from ._volume_publication import DisplayedPlane, VolumePublication, VolumeSnapshot
 from ._widgets.operations import OperationsState
 from .plot2d import plot2d
+
+if TYPE_CHECKING:
+    from ._volume_cut import VolumeCut
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +44,7 @@ class plot3d(plot2d):
     """One volume and one independently selectable, processed viewing plane."""
 
     cursor_has_depth = True
-    _cut_commands = (*plot2d._cut_commands, ("slice.depth_cut", "d"))
+    cut_commands = (*plot2d.cut_commands, ("slice.depth_cut", "d"))
     # Slice workers read full-resolution planes from their private index.
     _uses_heatmap_viewport = False
     plane_changed = QtCore.pyqtSignal()
@@ -59,7 +64,8 @@ class plot3d(plot2d):
         self._range_key = None
         self._range_complete = False
         self._shared_levels = None
-        self._cuts = []
+        self._cuts: dict[VolumeCut, SourceConsumerRegistration] = {}
+        self._active_volume_cut: VolumeCut | None = None
         self._color_mode = "volume"
         self._last_auto_mode = "volume"
         self._frozen = False
@@ -95,10 +101,7 @@ class plot3d(plot2d):
 
     def initAxes(self):
         super().initAxes()
-        for axis, name in zip(("x", "y"), self.param.depends_on_[-1:-3:-1], strict=True):
-            with QtCore.QSignalBlocker(self.axis_dropdown[axis]):
-                self.axis_dropdown[axis].setCurrentText(name)
-        self._axis_selection = self.axis_options
+        self.restore_axis_selection(*self.param.depends_on_[-1:-3:-1])
 
     def initOperations(self):
         super().initOperations()
@@ -398,7 +401,7 @@ class plot3d(plot2d):
         if not values.size:
             return
         index = min(max(0, int(index)), len(values) - 1)
-        with QtCore.QSignalBlocker(self.follow_latest):
+        with blocked_signals(self.follow_latest):
             self.follow_latest.setChecked(False)
         self._requested_depth = index, float(values[index])
         self._navigate()
@@ -439,7 +442,7 @@ class plot3d(plot2d):
         old_pair = (previous["x"], previous["y"])
         other = "y" if key == "x" else "x"
         if self.axis_dropdown[key].currentText() == self.axis_dropdown[other].currentText():
-            with QtCore.QSignalBlocker(self.axis_dropdown[other]):
+            with blocked_signals(self.axis_dropdown[other]):
                 self.axis_dropdown[other].setCurrentText(previous[key])
         current = self.axis_options
         pair = (current["x"], current["y"])
@@ -585,9 +588,9 @@ class plot3d(plot2d):
             return
         # Never launch work for a plane that a dependent view rejected. A
         # callback can synchronously start a newer refresh or close this plot.
-        session = self._refresh_controller().session
-        assert session is not None
-        automatic = session.request.automatic
+        request = self._refresh_controller().request
+        assert request is not None
+        automatic = request.automatic
         self._requested_depth = None
         if not self._publication_step(worker, self._sync_depth_controls):
             return
@@ -633,7 +636,7 @@ class plot3d(plot2d):
         depth = plane.depth_parameter
         depths = plane.volume.axes[depth.name]
         for widget in (self.slice_slider, self.slice_index):
-            with QtCore.QSignalBlocker(widget):
+            with blocked_signals(widget):
                 widget.setRange(0, max(0, len(depths) - 1))
                 widget.setValue(frame.index)
         index_range = f"Slice index: 0-{len(depths) - 1}" if depths.size else "No recorded slices"
@@ -689,9 +692,8 @@ class plot3d(plot2d):
             self._sync_depth_controls()
             self._update_depth_readout()
             self._update_cursor_tooltip()
-            for cut in self._cuts:
-                cut._sync_marker()
-                cut._sync_depth_marker()
+            for cut in tuple(self._cuts):
+                cut.source_cleared()
         if rect is not None and self.slice_frame is not None:
             self.set_marquee_rect(rect)
 
@@ -1024,8 +1026,46 @@ class plot3d(plot2d):
     def _primary_heatmap_axis_items(self) -> list[Any]:
         """Move live probes with the slice, including hidden pinned cuts."""
         items = super()._primary_heatmap_axis_items()
-        items.extend(cut.marker for cut in self.__dict__.get("_cuts", ()) if cut.marker is not None)
+        items.extend(cut.marker for cut in self._cuts if cut.marker is not None)
         return items
+
+    def attach_volume_cut(self, cut: "VolumeCut") -> None:
+        """Retain the source once for each profile, including markerless means."""
+        if cut in self._cuts:
+            return
+        registration = SourceConsumerRegistration(self)
+        self._cuts[cut] = registration
+        try:
+            registration.register(cut)
+            if self._cuts.get(cut) is not registration or cut.marker is None:
+                return
+            marker = cut.marker
+            self._add_plot_overlay(marker)
+            if self._cuts.get(cut) is registration:
+                self.activate_volume_cut(cut)
+            else:
+                # A scene callback closed the cut while the item was being added.
+                self._remove_plot_overlay(marker)
+        except Exception:
+            if self._cuts.get(cut) is registration:
+                self.detach_volume_cut(cut)
+            raise
+
+    def detach_volume_cut(self, cut: "VolumeCut") -> None:
+        """Retire selection before scene callbacks and release the source even on failure."""
+        registration = self._cuts.pop(cut, None)
+        if registration is None:
+            return
+        if self._active_volume_cut is cut:
+            self._active_volume_cut = None
+        marker = cut.marker
+        if marker is not None:
+            quietly(marker.hide, "Volume marker hiding failed", __name__)
+            quietly(lambda: self._remove_plot_overlay(marker), "Volume marker removal failed", __name__)
+        registration.release()
+        if self._closed and not self._merged_trace_users:
+            self.cancel_plot_refresh()
+            self._release_volume()
 
     def displays_cut_plane(self, selection: CutSelection) -> bool:
         """A depth probe crosses every depth of this pair of axes."""
@@ -1053,16 +1093,20 @@ class plot3d(plot2d):
         self.open_subplot.emit(VolumeCut, self._dataset_key, (self.param, self, selection))
 
     def move_sweep_with_arrow_key(self, key):
-        cut = self.__dict__.get("_active_volume_cut")
-        if cut is not None and cut in self._cuts:
+        cut = self._active_volume_cut
+        if cut is not None:
             cut.move_marker(key)
 
     def _move_keyboard_selected_cut(self, key):
         self.move_sweep_with_arrow_key(key)
 
-    def activate_volume_cut(self, cut):
+    def activate_volume_cut(self, cut: "VolumeCut") -> None:
+        if cut not in self._cuts or cut.marker is None:
+            return
         self._active_volume_cut = cut
-        for candidate in self._cuts:
+        for candidate in tuple(self._cuts):
+            if self._active_volume_cut is not cut:
+                return
             if candidate.marker is not None:
                 width = 3 if candidate is cut else (1 if candidate.selection.kind == "d" else 2)
                 candidate.marker.setPen(pg.mkPen(candidate.cut_color, width=width))
@@ -1070,13 +1114,12 @@ class plot3d(plot2d):
 
     def cycle_selected_cut(self, backwards=False):
         cuts = sorted(
-            (cut for cut in self._cuts if not cut._closed
-             and cut.marker is not None and cut.marker.isVisible()),
+            (cut for cut in self._cuts if cut.marker is not None and cut.marker.isVisible()),
             key=lambda cut: cut.cut_id,
         )
         if not cuts:
             return
-        selected = self.__dict__.get("_active_volume_cut")
+        selected = self._active_volume_cut
         if selected in cuts:
             index = (cuts.index(selected) + (-1 if backwards else 1)) % len(cuts)
         else:
@@ -1084,7 +1127,7 @@ class plot3d(plot2d):
         self.activate_volume_cut(cuts[index])
 
     def handle_sweep_line_double_click(self, event):
-        cuts = [cut for cut in self._cuts if not cut._closed and cut.marker is not None]
+        cuts = [cut for cut in self._cuts if cut.marker is not None]
         marker = self._probe_at_scene_position([cut.marker for cut in cuts], event.scenePos())
         if marker is None:
             return False
@@ -1130,10 +1173,12 @@ class plot3d(plot2d):
         if self.__dict__.get("_range_timer") is not None:
             self._range_timer.stop()
         super().closeEvent(event)
-        if not self._merged_trace_users:
-            self._release_volume()
+        self._release_volume()
 
     def _release_volume(self):
+        # Cancellation can transfer ownership to a new consumer.
+        if self._merged_trace_users:
+            return
         self._planes.clear()
         self._refresh_controller().forget_worker()
         for name in ("_range_task", "_range_key", "_prefetch_task"):

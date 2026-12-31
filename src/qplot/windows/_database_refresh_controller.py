@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -31,12 +32,23 @@ class RefreshPublicationAborted(RuntimeError):
     """A callback no longer owns the refresh being published."""
 
 
-@dataclass
-class RefreshSession:
+@dataclass(frozen=True, slots=True)
+class RefreshContext:
+    """Source and publication facts visible to the host at one callback."""
+
     generation: int
     path: str
     instance: DatabaseInstance | None
-    automatic: bool = False
+    automatic: bool
+    unchanged_bootstrap_source: bool = False
+    published_guids: tuple[str, ...] = ()
+
+
+@dataclass
+class RefreshSession:
+    """Only the controller owns the worker, pending intent and page transaction."""
+
+    request: RefreshContext
     worker: DatabaseRefreshWorker | None = None
     pending_automatic: bool | None = None
     staged_runs: RunMetadata = field(default_factory=dict)
@@ -45,14 +57,23 @@ class RefreshSession:
     )
     publication_error: Exception | None = None
 
-    @property
-    def publication_instance(self) -> DatabaseInstance | None:
-        """The worker advances the initial source at each page and completion."""
-        return getattr(self.worker, "database_instance", self.instance)
+    def publication(self, *, failed: bool = False) -> RefreshContext:
+        """Freeze the worker's current source across a single host callback."""
+        # A failed final status read cannot rediscover acknowledged pages.
+        # Never walk the growing prefix for an individual page.
+        published: tuple[str, ...] = ()
+        if failed and self.publication_error is None:
+            published = tuple(run["guid"] for run in self.staged_runs.values())
+        return replace(
+            self.request,
+            instance=getattr(self.worker, "database_instance", self.request.instance),
+            unchanged_bootstrap_source=getattr(self.worker, "unchanged_bootstrap_source", False) is True,
+            published_guids=published,
+        )
 
 
 class DatabaseRefreshHost(Protocol):
-    def create_worker(self, session: RefreshSession) -> DatabaseRefreshWorker | None: ...
+    def create_worker(self, session: RefreshContext) -> DatabaseRefreshWorker | None: ...
     def connect_worker(self, worker: DatabaseRefreshWorker) -> None: ...
     def submit_worker(self, worker: DatabaseRefreshWorker) -> None: ...
     def show_status(self, message: str, timeout: int) -> None: ...
@@ -63,10 +84,10 @@ class DatabaseRefreshHost(Protocol):
     def begin_publication(self) -> str: ...
     def end_publication(self, selected_guid: str) -> None: ...
     def publish_page(
-        self, session: RefreshSession, runs: RunMetadata, is_current: Callable[[], bool],
+        self, session: RefreshContext, runs: RunMetadata, is_current: Callable[[], bool],
     ) -> None: ...
     def finish(
-        self, session: RefreshSession, runs: RunMetadata, statuses: RunStatuses,
+        self, session: RefreshContext, runs: RunMetadata, statuses: RunStatuses,
         error: object, is_current: Callable[[], bool],
     ) -> None: ...
 
@@ -87,7 +108,7 @@ class DatabaseRefreshController:
             instance
             for session in (self._session, self._finishing_session)
             if session is not None
-            for instance in database_observations(session.instance, session.worker, path=session.path)
+            for instance in database_observations(session.request.instance, session.worker, path=session.request.path)
         )
 
     @property
@@ -95,48 +116,45 @@ class DatabaseRefreshController:
         return self._fence.generation
 
     @property
-    def session(self) -> RefreshSession | None:
-        return self._session
-
-    @property
     def active(self) -> bool:
-        return self.session is not None
+        return self._session is not None
 
     @property
     def worker(self) -> DatabaseRefreshWorker | None:
-        return self.session.worker if self.session else None
+        return self._session.worker if self._session else None
 
     @property
     def instance(self) -> DatabaseInstance | None:
-        return self.session.instance if self.session else None
+        return self._session.request.instance if self._session else None
 
     @property
     def pending(self) -> bool:
-        return self.session is not None and self.session.pending_automatic is not None
+        return self._session is not None and self._session.pending_automatic is not None
 
     @property
     def staged_runs(self) -> Mapping[int, dict[str, Any]]:
-        return MappingProxyType(self.session.staged_runs if self.session else {})
+        """A detached observation, never a writable path into nested metadata."""
+        return MappingProxyType(deepcopy(self._session.staged_runs) if self._session else {})
 
     @property
     def publication_active(self) -> bool:
         return self._publication_active
 
     def _current(self, session: RefreshSession) -> bool:
-        return self.session is session and self._fence.current(session.generation)
+        return self._session is session and self._fence.current(session.request.generation)
 
     def _can_publish(self, session: RefreshSession) -> bool:
-        return self._current(session) and self.host.can_refresh(session.path)
+        return self._current(session) and self.host.can_refresh(session.request.path)
 
     def _callback_session(
         self, generation: int, path: str, worker: DatabaseRefreshWorker | None,
     ) -> RefreshSession | None:
-        session = self.session
+        session = self._session
         if session is None or not self._fence.current(generation):
             return None
         if worker is not None and worker is not session.worker:
             return None
-        if logical_database_path(path) != logical_database_path(session.path):
+        if logical_database_path(path) != logical_database_path(session.request.path):
             return None
         return session
 
@@ -156,15 +174,15 @@ class DatabaseRefreshController:
             self._cancel(worker)
 
     def start(self, path: str, instance: DatabaseInstance, *, automatic: bool = False) -> bool:
-        if self.session is not None:
+        if self._session is not None:
             # A timer tick must neither become a manual retry nor displace one.
-            if self.session.pending_automatic is None or not automatic:
-                self.session.pending_automatic = automatic
+            if self._session.pending_automatic is None or not automatic:
+                self._session.pending_automatic = automatic
             self.host.show_status("Database refresh queued.", 3000)
             return False
         if self.publication_active:
             return False
-        session = RefreshSession(self._fence.advance(), path, instance, automatic=automatic)
+        session = RefreshSession(RefreshContext(self._fence.advance(), path, instance, automatic))
         self._session = session
         missing_worker = False
 
@@ -174,7 +192,7 @@ class DatabaseRefreshController:
 
         def create() -> None:
             nonlocal missing_worker
-            session.worker = self.host.create_worker(session)
+            session.worker = self.host.create_worker(session.request)
             missing_worker = session.worker is None
             if missing_worker and self._current(session):
                 self.invalidate()
@@ -221,20 +239,23 @@ class DatabaseRefreshController:
         # Only this page can change the staging map. Keep replaced entries
         # until the host accepts the page, including a repeated run ID.
         page = runs or {}
-        previous = {key: session.staged_runs[key] for key in page if key in session.staged_runs}
+        staged: RunMetadata = {}
+        previous: RunMetadata = {}
         selected_guid = ""
         error = None
         try:
+            staged = deepcopy(page)
+            previous = {key: session.staged_runs[key] for key in staged if key in session.staged_runs}
             selected_guid = self.host.begin_publication()
-            session.staged_runs.update(page)
+            session.staged_runs.update(staged)
             self.host.publish_page(
-                session, page,
+                session.publication(), page,
                 lambda: self._can_publish(session),
             )
         except Exception as caught:
             error = caught
             session.publication_error = caught
-            for key in page:
+            for key in staged:
                 session.staged_runs.pop(key, None)
             session.staged_runs.update(previous)
             log_exception("Trusted refresh basic-row publication failed", caught, __name__)
@@ -273,9 +294,14 @@ class DatabaseRefreshController:
         previous_finishing = self._finishing_session
         self._finishing_session = session
         try:
-            effective_runs = {**session.staged_runs, **(runs or {})}
+            context = session.publication(failed=error is not None)
+            # Hand the acknowledged pages to the host exactly once. The
+            # controller no longer observes their nested metadata during finish.
+            effective_runs, session.staged_runs = session.staged_runs, {}
+            effective_runs.update(runs or {})
             self.host.finish(
-                session, effective_runs, statuses or {}, session.publication_error or error,
+                context, effective_runs, statuses or {},
+                session.publication_error or error,
                 lambda: self._can_publish(session),
             )
         except Exception as caught:
@@ -290,6 +316,6 @@ class DatabaseRefreshController:
                     self.schedule(lambda: self._retry_if_current(session))
 
     def _retry_if_current(self, session: RefreshSession) -> None:
-        if (session.pending_automatic is not None and self._fence.current(session.generation) and not self.active
-                and not self.publication_active and self.host.can_refresh(session.path)):
+        if (session.pending_automatic is not None and self._fence.current(session.request.generation) and not self.active
+                and not self.publication_active and self.host.can_refresh(session.request.path)):
             self.host.refresh(automatic=session.pending_automatic)

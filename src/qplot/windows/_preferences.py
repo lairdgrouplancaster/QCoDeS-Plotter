@@ -31,11 +31,12 @@ from qplot.updates import CHECK_ON_LAUNCH_KEY, INCLUDE_PRERELEASES_KEY
 from ._colorbar import _colorbar_colormaps
 from ._colour_map_picker import ColourMapButton, ColourMapChooser
 from ._commands import create_action
-from ._config_persistence import persist_config_values
+from ._config_persistence import apply_numeric_bounds, persist_config_values
 from ._csv_filenames import CSV_FILENAME_FORMAT_KEY, CSV_FILENAME_FORMAT_OPTIONS
 from ._database_actions import DEFAULT_LOAD_PATH_KEY
 from ._dataset_registry import DEL_GRACE_PERIOD_KEY
 from ._drawing_controls import (
+    CUSTOM_COLOUR,
     TRACE_COLOR_PALETTE,
     ColourSwatchCombo,
     DrawingSizeSpinBox,
@@ -46,7 +47,7 @@ from ._drawing_controls import (
 from ._plot2d_colorbar import BAR_COLOUR_KEY, COLORBAR_WIDTH_KEY
 from ._plot_annotation import SHOW_SOURCE_ANNOTATION_KEY
 from ._plot_tiling import PLOT_TILE_COLUMNS_KEY, PLOT_TILE_ROWS_KEY
-from ._refresh_interval import DEFAULT_REFRESH_RATE_KEY
+from ._refresh_interval import DEFAULT_REFRESH_RATE_KEY, configure_refresh_display
 from ._run_controls import PREVIEW_SIZE_KEY
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import DialogTabs, confirm_action
@@ -55,6 +56,8 @@ from ._window_controls import (
     CONFIRM_INCOMPATIBLE_AXES_KEY,
     CONFIRM_QUIT_KEY,
 )
+
+PERFORMANCE_PAGE = "performance"
 
 THEME_OPTIONS = (
     ("Light", "light"),
@@ -154,7 +157,7 @@ class _PreferenceTraceColourCombo(ColourSwatchCombo):
         self._colour = TRACE_COLOR_PALETTE[0]
         for colour in TRACE_COLOR_PALETTE:
             self.addItem(colour_swatch_icon(colour), colour, colour)
-        self.addItem("Custom", "custom")
+        self.addItem("Custom", CUSTOM_COLOUR)
         self.currentIndexChanged.connect(self._colour_changed)
 
     def set_colour(self, colour):
@@ -169,7 +172,7 @@ class _PreferenceTraceColourCombo(ColourSwatchCombo):
 
     def _colour_changed(self):
         colour = self.currentData()
-        if colour == "custom":
+        if colour == CUSTOM_COLOUR:
             selected = qtw.QColorDialog.getColor(QtGui.QColor(self._colour), self, "Select default trace colour")
             self.set_colour(selected.name() if selected.isValid() else self._colour)
         elif colour is not None:
@@ -219,24 +222,8 @@ class _PreferenceBinding:
             control.setValue(float(value))
 
     def apply_schema_bounds(self, schema: dict[str, Any]) -> None:
-        """Limit a numeric control to the values its setting's schema accepts."""
-        control = self.control
-        if not isinstance(control, (qtw.QSpinBox, qtw.QDoubleSpinBox)):
-            return
-        # The smallest change the control can make excludes an exclusive bound.
-        resolution = 1 if isinstance(control, qtw.QSpinBox) else 10 ** -control.decimals()
-        minimum = schema.get("minimum")
-        if "exclusiveMinimum" in schema:
-            minimum = schema["exclusiveMinimum"] + resolution
-        maximum = schema.get("maximum")
-        if "exclusiveMaximum" in schema:
-            maximum = schema["exclusiveMaximum"] - resolution
-        if minimum is None or maximum is None:
-            raise ValueError(f"The settings schema must bound {self.key}.")
-        if isinstance(control, qtw.QSpinBox):
-            control.setRange(int(minimum), int(maximum))
-        else:
-            control.setRange(float(minimum), float(maximum))
+        if isinstance(self.control, (qtw.QSpinBox, qtw.QDoubleSpinBox)):
+            apply_numeric_bounds(self.control, self.key, schema)
 
     def track_edits(self, on_edit) -> None:
         def mark_edited(_value):
@@ -448,11 +435,17 @@ class PreferencesDialog(qtw.QDialog):
         tabs = DialogTabs(self)
         tabs.setObjectName("preferencesTabs")
         self.tabs = tabs
-        for title, build in (("Application", self._application_tab), ("Plots", self._plots_tab),
-                             ("Files && export", self._files_tab), ("Performance", self._performance_tab)):
+        bar = tabs.tabBar()
+        assert bar is not None
+        for key, title, build in (
+            ("application", "Application", self._application_tab),
+            ("plots", "Plots", self._plots_tab),
+            ("files", "Files && export", self._files_tab),
+            (PERFORMANCE_PAGE, "Performance", self._performance_tab),
+        ):
             page = _PreferencesPage(build())
             page.setObjectName("preferencesPage" + str(tabs.count()))
-            tabs.addTab(page, title)
+            bar.setTabData(tabs.addTab(page, title), key)
         layout.addWidget(tabs)
 
         self.buttonBox = qtw.QDialogButtonBox(
@@ -499,13 +492,13 @@ class PreferencesDialog(qtw.QDialog):
         screen = parent.screen() if parent is not None else self.screen()
         return screen.availableGeometry() if screen is not None else QtCore.QRect(0, 0, 1024, 768)
 
-    def select_page(self, title, focus_setting=None):
+    def select_page(self, key: str, focus_setting: str | None = None) -> None:
+        bar = self.tabs.tabBar()
+        assert bar is not None
         for index in range(self.tabs.count()):
-            if self.tabs.tabText(index) == title:
+            if bar.tabData(index) == key:
                 self.tabs.setCurrentIndex(index)
-                target = next((binding.control for binding in self._bindings if binding.key == focus_setting),
-                              self.tabs.tabBar())
-                assert target is not None
+                target = next((binding.control for binding in self._bindings if binding.key == focus_setting), bar)
                 target.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
                 return
 
@@ -648,9 +641,7 @@ class PreferencesDialog(qtw.QDialog):
         self.refreshRateSpin.setObjectName("refreshRatePreferenceSpin")
         self.refreshRateSpin.setToolTip("Default interval between automatic refreshes, in seconds. Zero disables automatic refresh.")
         self.refreshRateSpin.setAccessibleName("Default refresh interval")
-        self.refreshRateSpin.setSingleStep(0.1)
-        self.refreshRateSpin.setDecimals(1)
-        self.refreshRateSpin.setSuffix(" s")
+        configure_refresh_display(self.refreshRateSpin)
         self.refreshRateSpin.setSpecialValueText("Manual")
         self._add_row(form, "&Default refresh interval:", self.refreshRateSpin)
 

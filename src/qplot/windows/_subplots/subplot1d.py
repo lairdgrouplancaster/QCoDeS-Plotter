@@ -61,12 +61,6 @@ def _subplot_axis_order(
 def _subplot_shared_parameter(parent) -> str | None:
     """Return the host plot's canonical 1D independent parameter name."""
 
-    default_names = getattr(parent, "_default_plot_axis_names", None)
-    if callable(default_names):
-        names = default_names()
-        if names is not None:
-            return names[0]
-
     independent = tuple(getattr(getattr(parent, "param", None), "depends_on_", ()))
     if len(independent) == 1:
         return str(independent[0])
@@ -293,31 +287,15 @@ class subplot1d(NativePlotDataItem):
      
         
     @QtCore.pyqtSlot(str)
-    def set_side(self, side):
-        """
-        Event handler connect to qplot.windows._widgets.dropbox.picker_1d.axis_side
-        Changes the axis the line is attached to on axis_side selection
-        
-        Parameters
-        ----------
-        side : str
-            'left' or 'right', connects plot display to the corresponding y axis.
-
-        """
-        side = side.lower()
-        parent = self.parent
-        
-        # Change cancelled
-        if self.side == side:
+    def set_side(self, side: str) -> None:
+        """Move the secondary trace while retaining its horizontal assignment."""
+        if self.side == side.lower():
             return
-        
-        # Use the same registration-preserving path as Trace appearance.
-        parent._set_trace_y_axis(parent._window_trace_key(self.from_win), side)
-            
+        parent = self.parent
+        parent.set_trace_y_axis(parent.window_trace_key(self.from_win), side)
         parent.vb.enableAutoRange()
-        self.side = side
-        
-        
+
+
 class custom_viewbox(LinkedViewBox):
     """
     A custom view box used in qplot.windows.plotWin.PlotWidget which builds on

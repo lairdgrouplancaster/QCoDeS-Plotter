@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum, auto
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
 from qplot.tools.heatmap_geometry import HeatmapPrecisionError
@@ -13,6 +14,7 @@ from qplot.tools.heatmap_geometry import HeatmapPrecisionError
 from ._fenced_work import DeferredCompletion, WorkFence, quietly, run_startup
 
 if TYPE_CHECKING:
+    from qplot.tools.operation_registry import OperationCall
     from qplot.tools.worker import loader
 
     from ._heatmap_viewport import HeatmapOverview
@@ -21,14 +23,18 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class PlotRefreshRequest:
-    operations: Any
+    operations: tuple[OperationCall, ...]
     force_sql_heatmap: bool = False
-    heatmap_axis_ranges: dict[str, tuple[float, float]] | None = None
+    heatmap_axis_ranges: Mapping[str, tuple[float, float]] | None = None
     status_message: str | None = None
     heatmap_overview: HeatmapOverview | None = None
     automatic: bool = False
     operation_state: OperationsState | None = None
     complex_mode: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.heatmap_axis_ranges is not None:
+            object.__setattr__(self, "heatmap_axis_ranges", MappingProxyType(dict(self.heatmap_axis_ranges)))
 
 
 class _Phase(Enum):
@@ -126,8 +132,13 @@ class PlotRefreshController:
         self._update = _UpdateState.CURRENT
 
     @property
-    def session(self) -> PlotRefreshSession | None:
-        return self._session
+    def request(self) -> PlotRefreshRequest | None:
+        """The last admitted request, including during concrete publication."""
+        return self._session.request if self._session is not None else None
+
+    @property
+    def display_limitation(self) -> str | None:
+        return self._session.display_limitation if self._session is not None else None
 
     @property
     def pending(self) -> bool | None:
@@ -214,6 +225,13 @@ class PlotRefreshController:
     def publishing(self, worker: Any) -> bool:
         session = self._session
         return bool(session is not None and session.worker is worker and session.phase is _Phase.PUBLISHING)
+
+    def can_refine(self, worker: Any, generation: int) -> bool:
+        """A cancelled publication can still be unwinding on the GUI thread."""
+        return (
+            generation == self.generation and self.current_worker(worker)
+            and self.publishing(worker) and not worker.is_cancelled()
+        )
 
     @staticmethod
     def _cancel(worker: Any) -> None:

@@ -88,12 +88,14 @@ def test_colour_scale_menus_follow_the_last_heatmap(mixed_plot):
     check_colour_scale(False)
     _drop(plot, runs["heatmap"])
     layer = _added(plot, runs["heatmap"])
+    mesh = layer.heatmap_mesh
+    assert mesh.receivers(mesh.sigLevelsChanged) == 1
     check_colour_scale(True)
 
     # Hiding a dataset keeps its settings available. Removing it in the
     # modeless editor previews the change immediately, and Cancel restores it.
     dialog = plot.open_plot_appearance_dialog()
-    key = layer.from_win._trace_key
+    key = layer.trace_key
     assert dialog.select_heatmap(key)
     dialog.heatmap_controls.visible.setChecked(False)
     check_colour_scale(True)
@@ -101,13 +103,17 @@ def test_colour_scale_menus_follow_the_last_heatmap(mixed_plot):
     check_colour_scale(False)
     dialog.reject()
     check_colour_scale(True)
+    assert mesh.receivers(mesh.sigLevelsChanged) == 1
 
     plot.open_plot_appearance_dialog()
     assert dialog.select_heatmap(key)
     _commit_removal(dialog)
     check_colour_scale(False)
+    assert mesh.receivers(mesh.sigLevelsChanged) == 0
+    assert not plot.bar.img_list
     _drop(plot, runs["heatmap"])
-    _added(plot, runs["heatmap"])
+    replacement = _added(plot, runs["heatmap"])
+    assert [reference() for reference in plot.bar.img_list] == replacement.render_items()
     check_colour_scale(True)
     plot._context_menu_action("Colour scale…").trigger()
     assert dialog.isVisible()
@@ -116,29 +122,120 @@ def test_colour_scale_menus_follow_the_last_heatmap(mixed_plot):
 
 
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("after_binding", [False, True])
+def test_final_heatmap_detaches_even_if_empty_binding_fails(mixed_plot, monkeypatch, after_binding):
+    main, plot, runs = mixed_plot
+    _drop(plot, runs["heatmap"])
+    layer = _added(plot, runs["heatmap"])
+    mesh = layer.heatmap_mesh
+    bar = plot.bar
+    bind = bar.setImageItem
+
+    def reject_empty(items):
+        if items or after_binding:
+            bind(items)
+        if not items:
+            raise RuntimeError("Cannot bind an empty colour bar")
+
+    monkeypatch.setattr(bar, "setImageItem", reject_empty)
+    assert plot.remove_heatmap(trace_key=layer.trace_key)
+    assert not bar.isVisible()
+    assert mesh.receivers(mesh.sigLevelsChanged) == 0
+    _drop(plot, runs["heatmap"])
+    replacement = _added(plot, runs["heatmap"]).heatmap_mesh
+    assert replacement.receivers(replacement.sigLevelsChanged) == 1
+    assert plot.close()
+    assert plot not in main.windows
+    assert replacement.receivers(replacement.sigLevelsChanged) == 0
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_closing_plot_releases_heatmap_even_when_renderer_removal_fails(mixed_plot, monkeypatch):
+    main, plot, runs = mixed_plot
+    _drop(plot, runs["heatmap"])
+    layer = _added(plot, runs["heatmap"])
+    dataset = main.dataset_holder[layer.trace_key.dataset_key]
+    assert dataset.users == 1
+    image, mesh = layer.render_items()
+    owner = coordinate_viewbox(image.getViewBox())
+    remove = owner.removeItem
+    failed = []
+
+    def interrupt(item):
+        if item is image and not failed:
+            failed.append(item)
+            raise RuntimeError("Cannot remove image")
+        remove(item)
+
+    monkeypatch.setattr(owner, "removeItem", interrupt)
+    assert plot.close()
+    assert failed == [image]
+    assert plot not in main.windows
+    assert dataset.users == 0
+    assert not image.isVisible()
+    assert mesh.receivers(mesh.sigLevelsChanged) == 0
+    assert mesh not in owner.addedItems
+    _wait_for(lambda: sip.isdeleted(plot))
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_close_releases_other_layers_if_rebinding_a_survivor_fails(mixed_plot, monkeypatch):
+    main, plot, runs = mixed_plot
+    # The second measurement uses a different colour unit.
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    meshes = []
+    for name in ("heatmap", "other_heatmap"):
+        _drop(plot, runs[name])
+        meshes.append(_added(plot, runs[name]).heatmap_mesh)
+    bind = plot.bar.setImageItem
+    failures = []
+
+    def reject_survivor(items):
+        if items:
+            failures.append(True)
+            raise RuntimeError("Could not redraw the surviving layer")
+        bind(items)
+
+    monkeypatch.setattr(plot.bar, "setImageItem", reject_survivor)
+    assert plot.close()
+    assert failures
+    assert plot not in main.windows
+    assert all(mesh.receivers(mesh.sigLevelsChanged) == 0 for mesh in meshes)
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
 def test_colour_scale_stays_hidden_after_failed_heatmap_add(mixed_plot, monkeypatch):
     main, plot, runs = mixed_plot
     _drop(plot, runs["heatmap"])
     layer = _added(plot, runs["heatmap"])
-    assert plot.remove_heatmap(trace_key=layer.from_win._trace_key)
+    assert plot.remove_heatmap(trace_key=layer.trace_key)
     action = plot.colorbar_scale_action
     assert not action.isVisible()
 
-    sync_order = plot._sync_heatmap_layer_order
+    bind = plot.bar.setImageItem
+    rejected = []
 
-    def fail_after_adding_layer():
-        sync_order()
-        if plot.heatmaps:
+    def fail_after_adding_layer(items):
+        # The menu and both renderers have already been installed. Keep a
+        # reference to the failed layer to observe its signal connections.
+        bind(items)
+        if items:
+            rejected.append(next(iter(plot.heatmaps.values())))
             raise RuntimeError("Could not finish adding the heatmap")
 
     errors = []
     monkeypatch.setattr(main, "show_error", lambda *args: errors.append(args))
-    monkeypatch.setattr(plot, "_sync_heatmap_layer_order", fail_after_adding_layer)
+    monkeypatch.setattr(plot.bar, "setImageItem", fail_after_adding_layer)
     _drop(plot, runs["heatmap"])
     _wait_for(lambda: errors)
     assert errors[0][-1] == "Could not finish adding the heatmap"
     assert not plot.heatmaps
     assert not action.isVisible()
+    assert not plot.bar.isVisible()
+    assert not plot.bar.img_list
+    failed, = rejected
+    mesh = failed.heatmap_mesh
+    assert mesh.receivers(mesh.sigLevelsChanged) == 0
 
 
 def test_snap_defaults_and_heatmap_trace_readout(mixed_plot):
