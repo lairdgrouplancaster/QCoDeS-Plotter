@@ -409,6 +409,29 @@ def test_loading_indicators_follow_the_admitted_rows_even_if_the_host_changes_th
         assert host.cleared_rows == [(host.controller.columns(False), ["size", "shape"])]
 
 
+def test_failed_nested_copy_is_contained_before_returning_to_the_sender():
+    host = Host()
+    assert host.start()
+    delivered = []
+
+    class Uncopyable:
+        def __deepcopy__(self, memo):
+            fail()
+
+    def enqueue():
+        del host.hooks["publish"]
+        host.controller.publish(1, host.selected_path, {2: {"value": Uncopyable()}}, expensive=False)
+        delivered.append(host.controller.active)
+
+    host.hooks["publish"] = enqueue
+    host.controller.publish(1, host.selected_path, {1: {"guid": "first"}}, expensive=False)
+    assert delivered == [True]
+    assert host.workers[0].cancelled
+    assert not host.controller.active
+    assert not host.loading
+    assert len(host.statuses) == 1 and "Injected failure" in host.statuses[0]
+
+
 def test_nested_batch_owns_metadata_while_the_caller_is_free_to_edit_it():
     host = Host()
     assert host.start()

@@ -262,14 +262,15 @@ class DatabaseDetailController:
         channel = self._channel(expensive)
         if not self._accepts(channel, generation, path):
             return
-        if channel.publishing:
-            # The sender can reuse its rows before this publication unwinds.
-            queued = deepcopy(runs)
-            if channel.accepts(generation):
-                channel.pending_batches.append(queued)
-            return
+        nested = channel.publishing
         channel.publishing = True
         try:
+            if nested:
+                # The sender can reuse its rows before this publication unwinds.
+                queued = deepcopy(runs)
+                if channel.accepts(generation):
+                    channel.pending_batches.append(queued)
+                return
             self._publish_batch(generation, path, runs, expensive=expensive)
             while channel.accepts(generation) and channel.pending_batches:
                 self._publish_batch(generation, path, channel.pending_batches.popleft(), expensive=expensive)
@@ -279,7 +280,7 @@ class DatabaseDetailController:
                 if channel.accepts(generation):
                     channel.deferred_completion = (error,)
         finally:
-            if channel.accepts(generation):
+            if not nested and channel.accepts(generation):
                 channel.publishing = False
                 deferred = channel.deferred_completion
                 channel.deferred_completion = None
