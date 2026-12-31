@@ -31,6 +31,7 @@ class Host:
         self.hooks = {}
         self.workers = []
         self.registered = set()
+        self.connections = []
         self.submitted = []
         self.publications = []
         self.failures = []
@@ -60,6 +61,7 @@ class Host:
         self.step("prepare")
 
     def connect_worker(self, session):
+        self.connections.append(session)
         self.registered.add(session.worker)
         self.step("connect")
 
@@ -122,20 +124,63 @@ def fail():
     raise RuntimeError("injected fault")
 
 
+def test_request_keeps_the_admitted_viewport_through_nested_callbacks(job):
+    bounds = {"x": (1., 4.)}
+    request = PlotRefreshRequest((), heatmap_axis_ranges=bounds)
+    job.host.hooks["create"] = bounds.clear
+    assert job.controller.start(request)
+    assert request.heatmap_axis_ranges == {"x": (1., 4.)}
+    accepted = job.controller.request
+    assert accepted is request
+    with pytest.raises(TypeError):
+        accepted.heatmap_axis_ranges["x"] = (3., 8.)
+    job.controller.finish(job.host.connections[-1], True)
+    assert job.controller.request is accepted
+
+
+@pytest.mark.parametrize("during_callback", ["cancel", "replace", "stop_read"])
+def test_only_a_current_publication_can_start_a_refinement(job, during_callback):
+    controller = job.controller
+    assert job.start()
+    worker = controller.worker
+    generation = controller.generation
+    observations = []
+
+    def observe():
+        observations.append(controller.can_refine(worker, generation))
+
+    def interrupt():
+        observe()
+        if during_callback == "cancel":
+            controller.cancel()
+        elif during_callback == "replace":
+            job.start()
+        else:
+            controller.request_cancel(worker)
+        observe()
+
+    observe()
+    job.host.hooks["publish"] = interrupt
+    controller.finish(job.host.connections[-1], True)
+    observe()
+    assert observations == [False, True, False, False]
+    assert not job.host.failures
+
+
 def test_stale_source_warning_requires_a_current_display_commit(job):
     controller = job.controller
     assert job.start()
-    failed = controller.session
+    failed = job.host.connections[-1]
     controller.finish(failed, False)
     assert controller.update_failed and controller.allows_refresh(automatic=True)
     assert job.start()
-    skipped = controller.session
+    skipped = job.host.connections[-1]
     controller.finish(skipped, True)  # Worker finished, display skipped.
     assert controller.update_failed
     assert job.start()
     controller.record_display_outcome(skipped.worker, committed=True)
     assert controller.update_failed
-    current = controller.session
+    current = job.host.connections[-1]
     job.host.hooks["publish"] = lambda: controller.record_display_outcome(current.worker, committed=True)
     controller.finish(current, True)
     assert not controller.update_failed
@@ -145,7 +190,7 @@ def test_stale_source_warning_requires_a_current_display_commit(job):
 def test_failed_start_retires_registration_and_allows_retry(job, stage):
     job.host.hooks[stage] = fail
     assert not job.start()
-    failed = job.controller.session
+    failed = job.host.settlements[-1]
     assert not job.controller.busy
     assert not job.host.registered
     assert len(job.host.failures) == 1
@@ -154,11 +199,11 @@ def test_failed_start_retires_registration_and_allows_retry(job, stage):
         assert not failed.worker.running
     job.host.hooks.clear()
     assert job.start()
-    current = job.controller.session
+    current = job.host.connections[-1]
     job.controller.finish(failed, True)
     job.controller.status(failed, "late status")
     job.controller.error(failed, RuntimeError("late error"))
-    assert job.controller.session is current
+    assert job.controller.owns(current)
     assert job.controller.busy
     assert job.host.publications == job.host.messages == job.host.errors == []
     assert job.host.registered == {current.worker}
@@ -197,7 +242,7 @@ def test_reentrant_start_cannot_be_cleared_by_outer_start(job, stage):
 
     job.host.hooks[stage] = replace
     assert not job.start()
-    current = job.controller.session
+    current = job.host.connections[-1]
     assert job.controller.accepts(current)
     assert current.worker.cancelled == 0
     assert current.worker in job.host.registered
@@ -207,7 +252,7 @@ def test_reentrant_start_cannot_be_cleared_by_outer_start(job, stage):
 @pytest.mark.parametrize("fail_start", [False, True])
 def test_synchronous_settlement_blocks_retirement_until_start_returns(job, fail_start):
     observed = []
-    job.host.hooks["submit"] = fail if fail_start else lambda: job.controller.finish(job.controller.session, True)
+    job.host.hooks["submit"] = fail if fail_start else lambda: job.controller.finish(job.host.connections[-1], True)
     job.host.hooks["settled"] = lambda: observed.append(job.controller.blocks_retirement)
     assert job.start() is not fail_start
     assert observed == [True]
@@ -216,7 +261,7 @@ def test_synchronous_settlement_blocks_retirement_until_start_returns(job, fail_
 
 def test_synchronous_completion_waits_until_submission_returns(job):
     def complete():
-        job.controller.finish(job.controller.session, True)
+        job.controller.finish(job.host.connections[-1], True)
         assert not job.host.publications
 
     job.host.hooks["submit"] = complete
@@ -228,7 +273,7 @@ def test_synchronous_completion_waits_until_submission_returns(job):
 
 def test_submission_failure_overrides_early_completion(job):
     def complete_then_fail():
-        job.controller.finish(job.controller.session, True)
+        job.controller.finish(job.host.connections[-1], True)
         fail()
 
     job.host.hooks["submit"] = complete_then_fail
@@ -240,7 +285,7 @@ def test_submission_failure_overrides_early_completion(job):
 
 def test_duplicate_completion_and_late_messages_do_not_republish(job):
     assert job.start()
-    session = job.controller.session
+    session = job.host.connections[-1]
     job.host.hooks["publish"] = lambda: job.controller.finish(session, True)
     job.controller.finish(session, True)
     job.controller.finish(session, True)
@@ -259,7 +304,7 @@ def test_superseded_completion_cannot_replace_a_newer_presentation(job, order):
     sessions = []
     for _ in order:
         assert job.start()
-        sessions.append(job.controller.session)
+        sessions.append(job.host.connections[-1])
     current = sessions[-1]
     assert all(previous.worker.cancelled == 1 for previous in sessions[:-1])
     published = False
@@ -270,12 +315,12 @@ def test_superseded_completion_cannot_replace_a_newer_presentation(job, order):
         assert job.controller.busy == (not published), order
     assert job.host.settlements == [current]
     assert not job.host.registered
-    assert job.controller.session is current
+    assert job.controller.owns(current)
 
 
 def test_queued_refresh_waits_through_concrete_rendering(job):
     assert job.start()
-    session = job.controller.session
+    session = job.host.connections[-1]
     job.controller.queue(force=True)
 
     def publish():
@@ -294,17 +339,17 @@ def test_queued_refresh_waits_through_concrete_rendering(job):
 @pytest.mark.parametrize("stage", ["publish", "settled"])
 def test_old_finalisation_does_not_clear_replacement(job, stage):
     assert job.start()
-    old = job.controller.session
+    old = job.host.connections[-1]
     job.host.hooks[stage] = job.start
     job.controller.finish(old, True)
-    assert job.controller.session is not old
+    assert not job.controller.owns(old)
     assert job.controller.busy
     assert job.controller.worker.running
     assert job.controller.worker.cancelled == 0
     assert job.host.registered == {job.controller.worker}
     assert job.host.notifications == 0
     del job.host.hooks[stage]
-    job.controller.finish(job.controller.session, True)
+    job.controller.finish(job.host.connections[-1], True)
     assert job.host.notifications == 1
 
 
@@ -312,7 +357,7 @@ def test_publication_failure_releases_worker_and_preserves_retry(job):
     assert job.start()
     job.controller.queue(force=True)
     job.host.hooks["publish"] = fail
-    job.controller.finish(job.controller.session, True)
+    job.controller.finish(job.host.connections[-1], True)
     assert job.host.failures[0][1] is False
     assert job.controller.retry_required
     assert not job.controller.busy
@@ -329,13 +374,13 @@ def test_automatic_retry_cannot_displace_failed_job_or_pending_force(job, stage,
     controller.queue()
     job.host.hooks[stage] = fail
     if job.start():
-        controller.finish(controller.session, True)
+        controller.finish(job.host.connections[-1], True)
     assert controller.retry_required
-    failed = controller.session
+    failed = job.host.settlements[-1]
     job.host.hooks.clear()
     workers = list(job.host.workers)
     assert not controller.start(PlotRefreshRequest((), automatic=True))
-    assert controller.session is failed and controller.generation == failed.generation
+    assert controller.owns(failed) and controller.generation == failed.generation
     assert job.host.workers == workers
     for callback in job.host.callbacks:
         callback()
@@ -348,7 +393,7 @@ def test_automatic_retry_cannot_displace_failed_job_or_pending_force(job, stage,
 
 def test_cancel_fences_callbacks_before_worker_cancellation(job):
     assert job.start()
-    session = job.controller.session
+    session = job.host.connections[-1]
     session.worker.on_cancel = lambda: job.controller.finish(session, True)
     job.controller.queue(force=True)
     job.controller.schedule_pending()
@@ -403,7 +448,7 @@ def test_cancel_failure_still_invalidates_and_allows_retry(job):
 def test_cleanup_failure_does_not_leave_active_job(job):
     assert job.start()
     job.host.hooks["release"] = fail
-    job.controller.finish(job.controller.session, True)
+    job.controller.finish(job.host.connections[-1], True)
     assert not job.controller.busy
     assert len(job.host.settlements) == 1
 
@@ -411,7 +456,7 @@ def test_cleanup_failure_does_not_leave_active_job(job):
 def test_changed_source_rejects_completion_without_publishing(job):
     assert job.start()
     job.host.allowed = False
-    job.controller.finish(job.controller.session, True)
+    job.controller.finish(job.host.connections[-1], True)
     assert not job.host.publications
     assert not job.host.registered
     assert not job.controller.busy
@@ -419,10 +464,10 @@ def test_changed_source_rejects_completion_without_publishing(job):
 
 def test_forgetting_cancelled_worker_does_not_discard_reentrant_replacement(job):
     assert job.start()
-    previous = job.controller.session
+    previous = job.host.connections[-1]
     previous.worker.on_cancel = job.start
     job.controller.forget_worker()
-    assert job.controller.session is not previous
+    assert not job.controller.owns(previous)
     assert job.controller.busy
 
 
@@ -433,7 +478,7 @@ def test_queued_request_yields_without_reposting_while_worker_is_busy(job):
     job.host.callbacks.pop()()
     assert job.host.refreshes == job.host.callbacks == []
     assert job.controller.pending is True
-    job.controller.finish(job.controller.session, True)
+    job.controller.finish(job.host.connections[-1], True)
     job.host.callbacks.pop()()
     assert job.host.refreshes == [True]
 
@@ -458,7 +503,7 @@ def test_feedback_failure_does_not_escape_startup_or_prevent_retry(job, stage):
 
 def test_cancelled_read_cannot_release_a_pending_refresh_before_its_callback(job):
     assert job.start()
-    previous = job.controller.session
+    previous = job.host.connections[-1]
     job.controller.queue(force=True)
     # A cancelled reader can finish on its own thread before the Qt callback.
     previous.worker.running = False
@@ -473,7 +518,7 @@ def test_cancelled_read_cannot_release_a_pending_refresh_before_its_callback(job
 @pytest.mark.parametrize("cancel", [False, True])
 def test_obsolete_completion_retires_the_worker_exactly_once(job, cancel):
     assert job.start()
-    old = job.controller.session
+    old = job.host.connections[-1]
     releases = []
     job.host.hooks["release"] = lambda: releases.append(True)
     if cancel:
@@ -489,7 +534,7 @@ def test_obsolete_completion_retires_the_worker_exactly_once(job, cancel):
 
 def test_cancel_after_early_completion_still_retires_the_submitted_worker(job):
     def complete_then_cancel():
-        job.controller.finish(job.controller.session, True)
+        job.controller.finish(job.host.connections[-1], True)
         job.controller.cancel()
 
     job.host.hooks["submit"] = complete_then_cancel
@@ -503,7 +548,7 @@ def test_cancel_after_early_completion_still_retires_the_submitted_worker(job):
 
 def test_submission_error_inside_publication_cannot_abandon_accepted_result(job):
     assert job.start()
-    session = job.controller.session
+    session = job.host.connections[-1]
     job.host.hooks["publish"] = lambda: job.controller.submission_failed(session, RuntimeError())
     job.controller.finish(session, True)
     assert job.host.publications == [(session.worker, True)]
@@ -525,7 +570,7 @@ def test_cancellation_blocks_retirement_until_startup_or_registered_work_finishe
     assert not job.controller.blocks_retirement
     job.host.hooks.clear()
     assert job.start()
-    submitted = job.controller.session
+    submitted = job.host.connections[-1]
     job.controller.cancel()
     assert not job.controller.busy
     assert job.controller.blocks_retirement
@@ -537,7 +582,7 @@ def test_cancellation_blocks_retirement_until_startup_or_registered_work_finishe
 @pytest.mark.parametrize("forget", [False, True])
 def test_cancellation_during_completion_releases_waiter_once(job, stage, forget):
     assert job.start()
-    session = job.controller.session
+    session = job.host.connections[-1]
     job.host.hooks[stage] = job.controller.forget_worker if forget else job.controller.cancel
     if stage == "failed":
         job.controller.submission_failed(session, RuntimeError("pool rejected worker"))
@@ -557,6 +602,6 @@ def test_nested_replacement_and_close_release_only_the_replacement_waiter(job):
         job.controller.forget_worker()
 
     job.host.hooks["settled"] = replace_then_close
-    job.controller.finish(job.controller.session, True)
+    job.controller.finish(job.host.connections[-1], True)
     assert job.host.notifications == 1
-    assert job.controller.session is None
+    assert job.controller.request is None and job.controller.worker is None

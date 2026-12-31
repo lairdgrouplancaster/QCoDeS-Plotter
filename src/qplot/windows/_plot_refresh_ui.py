@@ -96,11 +96,13 @@ class PlotRefreshUi:
         axes = window.axis_options if overview is None else overview.axis_options()
         kwargs = {
             "read_data": True,
-            "operations": request.operations,
+            "operations": list(request.operations),
             "force_sql_heatmap": request.force_sql_heatmap,
             "max_full_heatmap_points": window.config.get(FULL_HEATMAP_POINTS_KEY),
             "max_heatmap_grid_cells": window.config.get(HEATMAP_GRID_CELLS_KEY),
-            "heatmap_axis_ranges": request.heatmap_axis_ranges,
+            "heatmap_axis_ranges": (
+                dict(request.heatmap_axis_ranges) if request.heatmap_axis_ranges is not None else None
+            ),
             "heatmap_full_axis_ranges": overview.full.as_dict() if overview is not None else None,
             "complex_mode": request.complex_mode or configured_complex_mode(window),
         }

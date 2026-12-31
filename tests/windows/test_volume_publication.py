@@ -49,9 +49,9 @@ def test_export_stays_with_accepted_plane_until_commit(tmp_path, main, monkeypat
         control.setattr(controller.host, "submit_worker", queued.append)
         control.setattr(volume.plot_state_overlay, "rendering", inspect_plane)
         volume.select_slice(2)
-        old = controller.session
+        old = queued[0]
         volume.select_slice(1)
-        assert old.worker.is_cancelled()
+        assert old.is_cancelled()
         assert volume._planes.accepted is first
         assert dict(volume._capture_heatmap_csv().constants)["field (V)"] == 1.
         # Navigation reuses the private volume. Run B synchronously then
@@ -61,7 +61,7 @@ def test_export_stays_with_accepted_plane_until_commit(tmp_path, main, monkeypat
         assert accepted.generation > first.generation
         assert accepted.frame.values is volume.dataGrid
         assert accepted.frame.depth == 2.5
-        controller.finish(old, True)
+        old.emitter.finished.emit(True)
         assert volume._planes.accepted is accepted
         assert not controller.busy
     (candidate, displayed, cursor, depth_text, original), = observed

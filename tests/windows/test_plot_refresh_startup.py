@@ -19,13 +19,18 @@ def test_plot_startup_failure_preserves_display_and_allows_retry(tmp_path, monke
     with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (window, open_plot):
         plot = open_plot("signal_a")
         controller = plot._refresh_controller()
-        ui = controller.host
         previous_axes = {name: values.copy() for name, values in plot.axis_data.items()}
         previous_grid = plot.dataGrid.copy() if heatmap else None
         prior_workers = set(window._plot_workers)
         settled = []
         plot.end_wait.connect(lambda: settled.append(True))
-        original = getattr(ui, stage)
+        original = getattr(PlotRefreshUi, stage)
+        settled_sessions = []
+        settle = PlotRefreshUi.settled
+
+        def record_settlement(ui, session):
+            settled_sessions.append(session)
+            settle(ui, session)
 
         def fail(*args):
             if stage not in {"create_worker", "submit_worker"}:
@@ -33,7 +38,8 @@ def test_plot_startup_failure_preserves_display_and_allows_retry(tmp_path, monke
             raise RuntimeError(f"injected {stage} failure")
 
         with monkeypatch.context() as fault:
-            fault.setattr(ui, stage, fail)
+            fault.setattr(PlotRefreshUi, "settled", record_settlement)
+            fault.setattr(PlotRefreshUi, stage, fail)
             launched = plot.load_data()
 
         assert not launched
@@ -47,16 +53,16 @@ def test_plot_startup_failure_preserves_display_and_allows_retry(tmp_path, monke
             np.testing.assert_array_equal(plot.axis_data[name], values)
         if heatmap:
             np.testing.assert_array_equal(plot.dataGrid, previous_grid)
-        failed = controller.session
+        failed, = settled_sessions
         if failed.worker is not None:
             assert failed.worker.is_cancelled()
             assert not failed.worker.running
         assert plot.load_data()
-        replacement = controller.session
+        replacement = controller.worker
         # Even callbacks already queued before a failed submission are fenced.
         controller.finish(failed, True)
         controller.status(failed, "obsolete loading message")
-        assert controller.session is replacement
+        assert controller.current_worker(replacement)
         wait_for_plot_load(window, plot)
         assert not controller.busy
         assert settled == [True, True]

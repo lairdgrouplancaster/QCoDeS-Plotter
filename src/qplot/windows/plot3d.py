@@ -588,9 +588,9 @@ class plot3d(plot2d):
             return
         # Never launch work for a plane that a dependent view rejected. A
         # callback can synchronously start a newer refresh or close this plot.
-        session = self._refresh_controller().session
-        assert session is not None
-        automatic = session.request.automatic
+        request = self._refresh_controller().request
+        assert request is not None
+        automatic = request.automatic
         self._requested_depth = None
         if not self._publication_step(worker, self._sync_depth_controls):
             return

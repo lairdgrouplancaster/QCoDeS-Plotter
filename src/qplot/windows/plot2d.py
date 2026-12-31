@@ -685,7 +685,7 @@ class plot2d(
         """Translate a viewport on the retained image into the next worker's axes."""
         shown, target = self._displayed_axes(), self.axis_options
 
-        def remap(bounds: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+        def remap(bounds: Mapping[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
             by_name = {shown[axis]: values for axis, values in bounds.items()}
             return {axis: by_name[name] for axis, name in target.items() if name in by_name}
 
@@ -708,11 +708,10 @@ class plot2d(
         were clipped before the read, possibly against a shorter live scan.
         """
         controller = self._refresh_controller()
-        session = controller.session
-        if (session is None or not controller.publishing(worker)
-                or worker.is_cancelled()):
+        generation = controller.generation
+        request = controller.request
+        if request is None or not controller.can_refine(worker, generation):
             return False
-        request = session.request
         result = worker.result
         if result is None or not supports_viewport(result):
             return False
@@ -721,7 +720,7 @@ class plot2d(
             # Both a monitor refinement and a direct zoom must use an extent
             # observed after completion before this plot can stop polling.
             final_bounds = overview.completed if overview is not None else self._viewport_state.full_completed
-            if result.dataset_completed and not final_bounds:
+            if result.dataset_completed and not final_bounds and controller.can_refine(worker, generation):
                 controller.start(PlotRefreshRequest(
                     request.operations, automatic=request.automatic,
                     operation_state=request.operation_state, complex_mode=request.complex_mode,
@@ -748,7 +747,7 @@ class plot2d(
             "y": full.y if self._axis_range_state("y").automatic else tuple(y),
         })
         ranges = visible.visible_within(full) if visible is not None else None
-        if ranges is None or not controller.accepts(session) or worker.is_cancelled():
+        if ranges is None or not controller.can_refine(worker, generation):
             return False
         controller.start(replace(
             request, force_sql_heatmap=True, heatmap_axis_ranges=ranges.as_dict(),
@@ -771,8 +770,7 @@ class plot2d(
             accepted = controller.accepted
             full, full_view = accepted.full, accepted.full_view
             full_completed = accepted.full_completed
-            session = self._refresh_controller().session
-            request = session.request if session is not None else None
+            request = self._refresh_controller().request
             overview = request.heatmap_overview if request is not None else None
             if displayed is not None and overview is not None:
                 full, full_view = overview.full, overview.full_view

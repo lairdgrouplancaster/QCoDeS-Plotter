@@ -367,9 +367,9 @@ class PlotRefreshMixin(_PlotRefreshBase):
         if not self._refresh_publication_source_is_current(worker, clear_display=clear_display):
             return
         controller = self._refresh_controller()
-        session = controller.session
-        assert session is not None
-        state = session.request.operation_state
+        request = controller.request
+        assert request is not None
+        state = request.operation_state
         previous = self.displayed_operations
         if not self._publication_owner().commit(publication, controller.worker, state):
             return
@@ -644,7 +644,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             return False
 
         request = PlotRefreshRequest(
-            operations, force_sql_heatmap, heatmap_axis_ranges,
+            tuple(operations), force_sql_heatmap, heatmap_axis_ranges,
             status_message=status_message, automatic=automatic,
             operation_state=state, complex_mode=mode,
         )
@@ -657,9 +657,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
             self.end_wait.connect(hold_up.quit)
         try:
             launched = controller.start(request, applying=applying)
-            session = controller.session
-            if (hold_up is not None and launched and session is not None
-                    and controller.accepts(session)):
+            if hold_up is not None and launched and controller.busy:
                 hold_up.exec()
             return launched
         finally:
@@ -821,8 +819,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 return False
 
             if not finished:  # error in worker
-                session = controller.session
-                limitation = session.display_limitation if session is not None else None
+                limitation = controller.display_limitation
                 self.show_plot_state(
                     "Cannot display heatmap" if limitation else "Plot load failed",
                     limitation or "Check the diagnostic log for details.",
@@ -838,8 +835,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
                     and worker.complex_mode != configured_complex_mode(self)):
                 controller.queue(force=True, submission=controller.pending_apply)
                 return False
-            session = controller.session
-            state = session.request.operation_state if session is not None else None
+            request = controller.request
+            state = request.operation_state if request is not None else None
             if state is not None and state.limit_quantity is not None and self.param.type == "array":
                 try:
                     self._bind_operation_input(state, worker.complex_mode, result)
