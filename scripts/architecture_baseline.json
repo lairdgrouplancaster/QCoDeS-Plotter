@@ -267,7 +267,7 @@
     "foreign-private-access": 11
   },
   "src/qplot/windows/_plot_source_promotion.py": {
-    "foreign-private-access": 7
+    "foreign-private-access": 6
   },
   "src/qplot/windows/_plot_tiling.py": {
     "foreign-private-access": 6
@@ -295,7 +295,7 @@
     "foreign-private-access": 7
   },
   "src/qplot/windows/_subplots/subplot1d.py": {
-    "foreign-private-access": 7
+    "foreign-private-access": 4
   },
   "src/qplot/windows/_subplots/subplot2d.py": {
     "foreign-private-access": 2,

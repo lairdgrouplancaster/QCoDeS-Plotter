@@ -108,7 +108,7 @@ def _layers(target, dimensions):
 def _sides(target, layer, dimensions):
     if dimensions == 2:
         return target._heatmap_axis_sides(layer)
-    style = target._trace_styles[target._window_trace_key(layer.from_win)]
+    style = target.trace_style(target.window_trace_key(layer.from_win))
     return style.x_axis, style.y_axis
 
 

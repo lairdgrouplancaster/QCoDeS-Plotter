@@ -97,7 +97,7 @@ def merge(window, host, source, *, x_axis="Bottom", y_axis="Right"):
     assert window.add_trace_to_plot(
         host, source._dataset_key, source.param.name, param=source.param,
     )
-    key = host._window_trace_key(source)
+    key = host.window_trace_key(source)
     line = host.lines[key]
     style = host._trace_styles[key]
     style.x_axis, style.y_axis = x_axis, y_axis

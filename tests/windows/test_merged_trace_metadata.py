@@ -157,13 +157,13 @@ def test_shared_axis_identifies_unlike_units_and_uses_current_assignment(merged_
     assert_axis(host, "right", mixed, "")
 
     # Move the first trace after merging: publication follows its current side.
-    host._set_trace_y_axis(source_key, "left")
+    host.set_trace_y_axis(source_key, "left")
     assert_axis(host, "right", "d(Signal)/d(Gate voltage)", "nA/V")
     operation_option(source, "dy/dx").input.setChecked(True)
     assert apply_operations(source)[1:] == ([True], [])
     assert_samples(source_line, x, np.gradient(y, x))
     assert_axis(host, "left", mixed, "")
-    host._set_trace_y_axis(source_key, "right")
+    host.set_trace_y_axis(source_key, "right")
     assert_axis(host, "right", "d(Signal)/d(Gate voltage)", "nA/V")
     operation_option(other, "dy/dx").input.setChecked(False)
     assert apply_operations(other)[1:] == ([True], [])

@@ -364,8 +364,11 @@ def test_removing_secondary_axis_trace_unregisters_it_for_export_and_controls(
     key, line = next((key, line) for key, line in window.lines.items() if line is not window.line)
     owner = _assign_trace_axes(window, key, *axes)
     # The legacy side setter must use the same path and retain the top axis.
-    line.set_side("left" if axes[1] == "Right" else "right")
-    assert window._trace_styles[key].x_axis == axes[0]
+    destination = "Left" if axes[1] == "Right" else "Right"
+    line.set_side(destination.lower())
+    style = window.trace_style(key)
+    assert (style.x_axis, style.y_axis) == (axes[0], destination)
+    assert coordinate_viewbox(line.getViewBox()) is window.axis_pair_viewbox(axes[0], destination)
     _assign_trace_axes(window, key, *axes)
     window.remove_line(line.label, key)
     assert line not in owner.addedItems

@@ -140,7 +140,7 @@ def _restore_datasets(
             key = replacement.label if dataset.kind == "trace" else replacement._primary_heatmap_key
         elif dataset.kind == "trace":
             replacement.add_preview_trace(dataset.source, dataset.plan)
-            key = replacement._window_trace_key(dataset.source)
+            key = replacement.window_trace_key(dataset.source)
         else:
             plan = dataset.plan
             approval = primary.plan.colour_unit_override

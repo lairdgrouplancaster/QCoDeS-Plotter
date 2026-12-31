@@ -37,6 +37,7 @@ from ._plot_appearance import (
     visibility_opacity_row,
 )
 from ._plot_axes import (
+    Y_SIDES,
     AxisSwap,
     PlotAxisSelection,
     reversible_axes,
@@ -181,7 +182,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         return style
 
     @staticmethod
-    def _window_trace_key(window: Any) -> Any:
+    def window_trace_key(window: Any) -> Any:
         """Return a database-aware identity, with labels as a legacy fallback."""
 
         return getattr(window, "_trace_key", getattr(window, "label", None))
@@ -202,12 +203,12 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         if line is self.__dict__.get("line"):
             return getattr(self, "_trace_key", key)
         from_win = getattr(line, "from_win", None)
-        return self._window_trace_key(from_win) if from_win is not None else key
+        return self.window_trace_key(from_win) if from_win is not None else key
 
     def _has_trace_window(self, window: Any) -> bool:
         """Return whether ``window`` is already represented on this plot."""
 
-        trace_key = self._window_trace_key(window)
+        trace_key = self.window_trace_key(window)
         return any(
             self._stored_trace_key(stored_key, line) == trace_key
             for stored_key, line in self.__dict__.get("lines", {}).items()
@@ -498,12 +499,12 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         style.line_color = color.name() if hasattr(color, "name") else str(color)
         self._apply_trace_style(label, self.__dict__.get("lines", {}).get(label))
 
-    def _set_trace_y_axis(self, label: Any, side: str) -> None:
+    def set_trace_y_axis(self, label: Any, side: str) -> None:
         style = self._ensure_trace_styles().setdefault(
             label,
             self._initial_trace_style(),
             )
-        style.y_axis = side
+        style.y_axis = next((key for key in Y_SIDES if key.lower() == side.lower()), Y_SIDES[0])
         self._apply_trace_style(label, self.__dict__.get("lines", {}).get(label))
 
     def _sync_trace_control(self, label: Any) -> None:
@@ -624,7 +625,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             new_option = picker_1d(self, self.config, options)
         else:
             labels = [item.label for item in self.mergable]
-            trace_keys = [self._window_trace_key(item) for item in self.mergable]
+            trace_keys = [self.window_trace_key(item) for item in self.mergable]
             new_option = picker_1d(
                 self,
                 self.config,
@@ -680,13 +681,13 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 }
             available = [
                 item for item in self.mergable
-                if self._window_trace_key(item) not in selected_keys
+                if self.window_trace_key(item) not in selected_keys
                 ]
             for box in self.option_boxes:
                 if box.option_box.isEnabled():
                     box.reset_box(
                         [item.label for item in available],
-                        item_data=[self._window_trace_key(item) for item in available],
+                        item_data=[self.window_trace_key(item) for item in available],
                         )
         dialog = self.__dict__.get("_trace_appearance_dialog")
         if dialog is not None:
@@ -702,7 +703,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             # A cut is an open, linked source, not its parent measurement.
             # Recheck compatibility after changes in the modeless dialogue.
             self.get_mergables.emit()
-            if not any(self._window_trace_key(item) == trace_key for item in self.mergable):
+            if not any(self.window_trace_key(item) == trace_key for item in self.mergable):
                 raise ValueError("This cut is no longer available on the selected axis.")
         elif callable(request) and dataset_key is not None and parameter_name:
             request(dataset_key, parameter_name)
@@ -741,12 +742,12 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             candidates = list(provider())
             if getattr(self, "operation_kind", "plot1d") == "plot1d":
                 candidates.extend(
-                    (source.label, self._window_trace_key(source))
+                    (source.label, self.window_trace_key(source))
                     for source in self.mergable if source.operation_kind == "sweeper"
                 )
             return candidates
         return [
-            (source.label, self._window_trace_key(source))
+            (source.label, self.window_trace_key(source))
             for source in getattr(self, "mergable", [])
         ]
 
@@ -795,7 +796,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         # shared by copied runs opened from different databases.
         if trace_key is not None:
             for item in self.mergable:
-                if self._window_trace_key(item) == trace_key:
+                if self.window_trace_key(item) == trace_key:
                     win = item
                     self.mergable.remove(item)
                     break
@@ -815,7 +816,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             
         # Create and track new line
         self.make_ds.emit(win._dataset_key)
-        trace_key = self._window_trace_key(win)
+        trace_key = self.window_trace_key(win)
         subplot = None
         previous_pickers = tuple(self.option_boxes)
         try:
@@ -847,7 +848,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 box.del_box.setEnabled(False)
                 box.reset_box(
                     [item.label for item in self.mergable],
-                    item_data=[self._window_trace_key(item) for item in self.mergable],
+                    item_data=[self.window_trace_key(item) for item in self.mergable],
                     )
                 break
             raise
@@ -867,7 +868,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                     )
                 
                 box.axis_side.currentIndexChanged.connect(
-                    lambda index, selected_key=trace_key, combo=box.axis_side: self._set_trace_y_axis(
+                    lambda index, selected_key=trace_key, combo=box.axis_side: self.set_trace_y_axis(
                         selected_key, combo.itemData(index),
                     )
                 )
@@ -900,7 +901,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         """Add an approved drop using the selected physical axes."""
         if self._has_trace_window(source):
             return False
-        key = self._window_trace_key(source)
+        key = self.window_trace_key(source)
         if source not in self.mergable:
             self.mergable.append(source)
         self._select_trace_picker(source.label, key)
@@ -1180,9 +1181,8 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             set_opacity(style.opacity)
         line.setVisible(style.visible)
 
-        target_side = "right" if style.y_axis == "Right" else "left"
         if hasattr(line, "side"):
-            line.side = target_side
+            line.side = style.y_axis.lower()
         if "vb" in self.__dict__ and "plot" in self.__dict__:
             target_viewbox = self._trace_axis_viewbox(style)
             self._move_trace_to_axis_viewbox(line, target_viewbox)

@@ -150,7 +150,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def plot_item_identity(self, entry: PlotEntry) -> PlotEntry:
         """A primary can become an overlay. Keep the source key including any cut ID."""
-        return entry[0], self._window_trace_key(self.plot_source(*entry))
+        return entry[0], self.window_trace_key(self.plot_source(*entry))
 
     def detach_secondary_sources(self, matches: Callable[[DatasetKey], bool]) -> None:
         """Release matching overlays before the main window evicts their handles."""

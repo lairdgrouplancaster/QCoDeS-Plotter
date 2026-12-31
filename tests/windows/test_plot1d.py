@@ -1383,17 +1383,17 @@ class SnapToTraceTestCase(unittest.TestCase):
         self.assertFalse(window.plot.axes["top"].show_values)
         self.assertEqual(window.plot.axes["top"].label, ("", ""))
 
-        window._set_trace_y_axis("secondary", "Right")
+        window.set_trace_y_axis("secondary", "Right")
         self.assertEqual(secondary.side, "right")
         self.assertTrue(window.plot.axes["right"].show_values)
         self.assertEqual(window.plot.axes["right"].label, ("Current", "A"))
 
-        window._set_trace_y_axis("secondary", "Left")
+        window.set_trace_y_axis("secondary", "Left")
         self.assertEqual(secondary.side, "left")
         self.assertFalse(window.plot.axes["right"].show_values)
         self.assertEqual(window.plot.axes["right"].label, ("", ""))
 
-        window._set_trace_y_axis("main", "Right")
+        window.set_trace_y_axis("main", "Right")
         self.assertEqual(window.trace_style("main").y_axis, "Right")
         self.assertEqual(window.line.side, "right")
         self.assertTrue(window.plot.axes["right"].show_values)
@@ -1401,7 +1401,7 @@ class SnapToTraceTestCase(unittest.TestCase):
         self.assertTrue(window.plot.axes["left"].show_values)
         self.assertEqual(window.plot.axes["left"].label, ("Current", "A"))
 
-        window._set_trace_y_axis("main", "Left")
+        window.set_trace_y_axis("main", "Left")
         self.assertEqual(window.line.side, "left")
         self.assertFalse(window.plot.axes["right"].show_values)
 
