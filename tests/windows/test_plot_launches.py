@@ -89,3 +89,85 @@ def test_only_current_metadata_failures_reach_the_window(during, retired):
         assert not timer.isActive()
     assert launches.pending == 0
     assert [str(error) for error in failures] == ([] if retired else ["metadata failed"])
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_close_all_inside_final_source_check_cannot_publish_retired_metadata(fail):
+    parent = QtCore.QObject()
+    launches = PlotLaunches(parent, lambda: None)
+    results = []
+    key = DatasetKey("absent.db", "guid")
+    ready = SimpleNamespace(done=True, wait=lambda timeout: object(), cancel=lambda: None)
+
+    def current():
+        if not launches.pending:
+            # The request has just left the queue. A nested Close All still
+            # owns this launch, even if the selected source remains current.
+            launches.cancel()
+            if fail:
+                raise RuntimeError("source closed")
+        return True
+
+    launches.submit(
+        SimpleNamespace(submit_plot_dataset=lambda guid: ready), key,
+        current=current, paused=lambda: False,
+        resume=lambda: results.append("opened"), failed=results.append,
+    )
+    timer, = parent.findChildren(QtCore.QTimer)
+    timer.timeout.emit()
+    timer.timeout.emit()
+    assert not timer.isActive()
+    assert launches.pending == 0
+    assert launches.generation == 1
+    assert results == []
+
+
+def test_close_during_request_check_cancels_once_and_leaves_nested_launch_pending():
+    parent = QtCore.QObject()
+    launches = PlotLaunches(parent, lambda: None)
+    results = []
+    cancellations = []
+
+    def start(guid, current):
+        request = SimpleNamespace(
+            done=True, wait=lambda timeout: object(), cancel=lambda: cancellations.append(guid),
+        )
+        launches.submit(
+            SimpleNamespace(submit_plot_dataset=lambda guid: request), DatasetKey("absent.db", guid),
+            current=current, paused=lambda: False,
+            resume=lambda: results.append(guid), failed=results.append,
+        )
+
+    def replace():
+        launches.cancel()
+        start("new", lambda: True)
+        return False
+
+    start("old", replace)
+    assert cancellations == ["old"]
+    assert launches.pending == 1
+    for timer in parent.findChildren(QtCore.QTimer):
+        timer.timeout.emit()
+    assert results == ["new"]
+    assert launches.pending == 0
+
+
+def test_cancel_during_failure_check_suppresses_old_error():
+    launches = PlotLaunches(QtCore.QObject(), lambda: None)
+    failures = []
+
+    def submit(guid):
+        raise RuntimeError("submission failed")
+
+    def current():
+        launches.cancel()
+        raise RuntimeError("selection retired")
+
+    launches.submit(
+        SimpleNamespace(submit_plot_dataset=submit), DatasetKey("absent.db", "guid"),
+        current=current, paused=lambda: False, resume=lambda: pytest.fail("unexpected result"),
+        failed=failures.append,
+    )
+    assert launches.generation == 1
+    assert not launches.pending
+    assert failures == []
