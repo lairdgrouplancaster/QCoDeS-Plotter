@@ -162,6 +162,30 @@ checks and omit it for visible checks. If asked to leave qPlot open, use an
 isolated profile writable by the GUI user. Save a setting from that instance
 and verify the stored value by reading it back before handover.
 
+## Worktree housekeeping
+
+- Record the existing worktrees and local branches before creating temporary
+  checkouts. Keep the primary checkout, user environments and pre-existing
+  worktrees intact unless the user explicitly authorises their removal.
+- Give each temporary checkout a purpose and a cleanup owner. Keep test
+  databases and their SQLite sidecars outside disposable worktrees. Follow
+  the database access invariant even for files in ignored directories.
+- Keep durable evidence under a dedicated directory in the user's
+  `qPlot-audits` folder outside the repository. If a tool writes reports
+  inside a checkout, copy them out and verify their hashes before cleanup.
+- At the end of a task, remove only temporary worktrees created for that
+  task whose purpose is complete. Recheck the exact path, registration,
+  revision, active use, Git operations, tracked changes, untracked files
+  and ignored files. Stop on protected data, unknown contents, inaccessible
+  paths, active use or unexpected changes.
+- Use `git worktree remove` for verified clean worktrees. Retire a temporary
+  local branch with `git branch -d` only after confirming that its tip is
+  included in the intended integration branch and no checkout still uses it.
+  Obtain explicit approval for forced removal or discarding unique history.
+- Report any temporary worktrees and branches left behind, their purpose
+  and the next safe step. Do not change remote refs, tags or reflog retention
+  as part of housekeeping.
+
 ## GitHub and releases
 
 - Obtain explicit approval before pushing, merging, tagging, publishing,
