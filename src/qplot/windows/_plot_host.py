@@ -1,8 +1,8 @@
 """Shared host requirements for the plot-window feature mixins.
 
 A mixin requires these methods; it does not supply a second implementation of
-another feature's methods. The cooperative base also gives standalone
-plots an explicit absence of database-backed composition commands.
+another feature's methods. The cooperative base shares the closed state
+and the optional commands for database-backed compositions.
 """
 
 from __future__ import annotations
@@ -33,6 +33,12 @@ class PlotSourceActions:
 
 class PlotHost:
     source_actions: PlotSourceActions | None = None
+    _closed = False
+
+    @property
+    def is_closed(self) -> bool:
+        """A closed plot may still supply samples to an overlay or cut."""
+        return self._closed
 
     if TYPE_CHECKING:
         def show_status(self, message: str, timeout: int = 5000) -> None: ...

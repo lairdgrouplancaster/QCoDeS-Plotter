@@ -186,7 +186,7 @@ class subplot1d(NativePlotDataItem):
         source = self.from_win
 
         if (
-                getattr(source, "_closed", False)
+                source.is_closed
                 and plot_refresh_required(source)
                 and not source.monitor.isActive()
                 ):

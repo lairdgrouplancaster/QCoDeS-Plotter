@@ -1573,7 +1573,7 @@ def test_adding_volume_rolls_back_without_losing_existing_plot(tmp_path, main, m
     assert window.windows == [target]
     assert target.isVisible()
     assert target.plot_item_order == original_items
-    assert target._merged_trace_users == 0
+    assert target.source_lifetime.consumer_count == 0
     assert errors == []
 
 

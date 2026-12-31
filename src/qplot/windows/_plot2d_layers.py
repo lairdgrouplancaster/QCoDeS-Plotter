@@ -479,7 +479,7 @@ class HeatmapLayer:
 
         monitor = getattr(source, "monitor", None)
         if (
-            getattr(source, "_closed", False)
+            source.is_closed
             and plot_refresh_required(source)
             and monitor is not None
             and not monitor.isActive()
@@ -494,7 +494,7 @@ class HeatmapLayer:
 
         if (
             remaining == 0
-            and getattr(source, "_closed", False)
+            and source.is_closed
             and not getattr(source, "visible", True)
         ):
             if not self._source_consumer.stop_refresh():

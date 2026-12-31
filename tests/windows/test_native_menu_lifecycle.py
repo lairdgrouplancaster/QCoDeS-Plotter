@@ -116,7 +116,7 @@ def test_retained_source_closes_native_menu_without_changing_overlay(merged_plot
     menu = _native_menu(source, level)
     try:
         source.close()
-        assert source._closed and source not in main.windows and source._merged_trace_users > 0
+        assert source.is_closed and source not in main.windows and source.source_lifetime.consumer_count > 0
         assert not menu.isVisible()
         assert not source.vbMenu.isVisible()
         assert not source.plot.ctrlMenu.isVisible()

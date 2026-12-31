@@ -1037,8 +1037,6 @@ class CutAxisTransactionQtIntegrationTestCase(unittest.TestCase):
         cut._axis_change_transaction = None
         cut._axis_selection = {"x": "gate", "y": "bias"}
         cut._refresh_controller().restore_pending(False)
-        cut._closed = False
-        cut._merged_trace_users = 0
         seed_cache_display(cut)
         cut._last_error_text = None
         cut.visible = False

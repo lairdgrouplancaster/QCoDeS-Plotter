@@ -80,7 +80,7 @@ def test_dropped_heatmap_tracks_processed_colour_units(main, tmp_path, monkeypat
     _wait_for(lambda: source._trace_key in host.heatmaps)
     layer = host.heatmaps[source._trace_key]
     np.testing.assert_array_equal(layer.image.image, secondary)
-    assert layer.from_win is source and source._merged_trace_users == 1
+    assert layer.from_win is source and source.source_lifetime.consumer_count == 1
     opacity = layer.opacity
 
     if source_failed:
@@ -108,7 +108,7 @@ def test_dropped_heatmap_tracks_processed_colour_units(main, tmp_path, monkeypat
     expected_limits = (0.999999, 1.000001) if changed is host else (primary.min(), primary.max())
     np.testing.assert_allclose(host.bar.levels(), expected_limits)
     host.colorbar_scale_dialog.close()
-    assert layer.visible and layer.opacity == opacity and source._merged_trace_users == 1
+    assert layer.visible and layer.opacity == opacity and source.source_lifetime.consumer_count == 1
 
     differentiate.click()
     assert apply_operations(changed)[1:] == ([True], [])
@@ -123,7 +123,7 @@ def test_dropped_heatmap_tracks_processed_colour_units(main, tmp_path, monkeypat
     assert "Signal A" in host.source_annotation.text and "Signal B" in host.source_annotation.text
     assert host.heatmaps[source._trace_key] is layer and layer.opacity == opacity
     assert host.remove_heatmap(trace_key=source._trace_key)
-    assert source._merged_trace_users == 0 and not errors
+    assert source.source_lifetime.consumer_count == 0 and not errors
 
 
 @pytest.mark.parametrize("sql_source", [False, True], ids=["array", "sql"])
@@ -227,7 +227,7 @@ def test_preview_drop_adds_and_removes_real_secondary_heatmap(
         assert source._closed
         assert source not in window.windows
         assert window.windows == [target]
-        assert source._merged_trace_users == 1
+        assert source.source_lifetime.consumer_count == 1
         assert dataset_handle.users == primary_owner_count + 1
 
         if sql_source:
@@ -245,7 +245,7 @@ def test_preview_drop_adds_and_removes_real_secondary_heatmap(
         assert target.heatmaps[secondary_key] is layer
         assert layer.from_win is source
         assert window.windows == [target]
-        assert source._merged_trace_users == 1
+        assert source.source_lifetime.consumer_count == 1
         assert dataset_handle.users == primary_owner_count + 1
 
         if sql_source:
@@ -255,7 +255,7 @@ def test_preview_drop_adds_and_removes_real_secondary_heatmap(
 
         assert target.remove_heatmap(trace_key=secondary_key)
         assert set(target.heatmaps) == {primary_key}
-        assert source._merged_trace_users == 0
+        assert source.source_lifetime.consumer_count == 0
         assert not source.monitor.isActive()
         assert not source._viewport_controller().pending
         assert not source._heatmap_view_reload_timer.isActive()

@@ -221,7 +221,7 @@ def test_closing_retained_source_closes_editors_and_preserves_refresh(
     wait_for(lambda: hasattr(source, "axis_data") and not source.worker.running)
     source.monitor.stop()
     assert window.add_trace_to_plot(host, source._dataset_key, source.param.name, param=source.param)
-    assert source._merged_trace_users == 1
+    assert source.source_lifetime.consumer_count == 1
     source.open_trace_appearance_dialog()
     dialog = source._trace_appearance_dialog
     source_panel = getattr(source, panel_name)

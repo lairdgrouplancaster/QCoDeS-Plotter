@@ -108,7 +108,7 @@ def test_other_target_keeps_its_pending_drop(mixed_plot, monkeypatch, source_nam
 
     assert target.plot_item_order == original_items
     assert main.windows == [other]
-    assert layer.from_win._merged_trace_users == 1
+    assert layer.from_win.source_lifetime.consumer_count == 1
     assert main.dataset_holder[source_key].users == 1
     assert main.plot_launches.dataset(source_key) is None
 

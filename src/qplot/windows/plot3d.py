@@ -364,7 +364,7 @@ class plot3d(plot2d):
         return worker
 
     def _navigate(self):
-        if self._closed or not self._plot_setup_complete:
+        if self.is_closed or not self._plot_setup_complete:
             return
         # Navigation replaces the active worker. If that worker is rebuilding
         # the index, keep its refresh as well as the new slice choice. Its
@@ -728,7 +728,7 @@ class plot3d(plot2d):
         if self._prefetch_task is not None:
             self._prefetch_task.cancel()
         plane = self._planes.accepted
-        if plane is None or self._closed:
+        if plane is None or self.is_closed:
             return
         volume = plane.volume
         x, y = plane.axes["x"], plane.axes["y"]
@@ -902,7 +902,7 @@ class plot3d(plot2d):
 
     def _start_volume_range(self):
         plane = self._planes.accepted
-        if plane is None or self._closed:
+        if plane is None or self.is_closed:
             return
         if self._effective_colour_scope() != "volume":
             # Only a completed scan can be reused after leaving this scope.
@@ -950,7 +950,7 @@ class plot3d(plot2d):
         self._range_timer.start()
         self.stop_range.setVisible(True)
         def done(levels):
-            if task is not self._range_task or task.is_cancelled() or self._closed:
+            if task is not self._range_task or task.is_cancelled() or self.is_closed:
                 return
             self._range_timer.stop()
             self.stop_range.setVisible(False)
@@ -967,14 +967,14 @@ class plot3d(plot2d):
             elif levels is not None:
                 self._set_range_status("No finite volume values")
         def failed(error):
-            if task is self._range_task and not self._closed:
+            if task is self._range_task and not self.is_closed:
                 self._set_range_status("Provisional range (scan failed)")
                 self.range_status.setToolTip(str(error))
         if not self._submit_volume_task(task, done=done, failed=failed) and self._range_task is task:
             self._range_task = self._range_key = None
             self._range_timer.stop()
             self.stop_range.setVisible(False)
-            if not self._closed and self._range_task is None:
+            if not self.is_closed and self._range_task is None:
                 self._set_range_status("Provisional range (scan failed to start)")
 
     def _slice_description(self):
@@ -1063,7 +1063,7 @@ class plot3d(plot2d):
             quietly(marker.hide, "Volume marker hiding failed", __name__)
             quietly(lambda: self._remove_plot_overlay(marker), "Volume marker removal failed", __name__)
         registration.release()
-        if self._closed and not self._merged_trace_users:
+        if not self.has_source_owner:
             self.cancel_plot_refresh()
             self._release_volume()
 
@@ -1148,7 +1148,7 @@ class plot3d(plot2d):
 
     def _can_freeze_slice(self):
         plane = self._planes.accepted
-        return (not self._closed and plane is not None and plane.frame.values.size > 0
+        return (not self.is_closed and plane is not None and plane.frame.values.size > 0
                 and not self._refresh_controller().busy)
 
     def refresh_worker_will_start(self, worker):
@@ -1177,7 +1177,7 @@ class plot3d(plot2d):
 
     def _release_volume(self):
         # Cancellation can transfer ownership to a new consumer.
-        if self._merged_trace_users:
+        if self.has_source_owner:
             return
         self._planes.clear()
         self._refresh_controller().forget_worker()

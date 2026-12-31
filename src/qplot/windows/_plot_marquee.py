@@ -325,7 +325,7 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
         Open the marquee context menu when a right-click lands inside it.
 
         """
-        if self.__dict__.get("_closed", False) or not self.marquee_contains_scene_pos(scene_pos):
+        if self.is_closed or not self.marquee_contains_scene_pos(scene_pos):
             return False
 
         menu = self._new_marquee_context_menu()
@@ -411,7 +411,7 @@ class PlotMarqueeMixin(_PlotMarqueeBase):
         return action
 
     def _execute_marquee_action(self, callback: _MarqueeAction) -> None:
-        if self.__dict__.get("_closed", False):
+        if self.is_closed:
             return
         if callback():
             self.clear_marquee()

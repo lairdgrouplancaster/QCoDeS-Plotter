@@ -400,8 +400,6 @@ class plotWidget(
         self.last_ds_len = self.ds.number_of_results
         self.config = config
         self.visible = show
-        self._closed = False
-        self._merged_trace_users = 0
         self.operations: dict[str, Callable[..., object] | None] = {}
         self._last_error_text = None
         
@@ -413,11 +411,11 @@ class plotWidget(
         register_database_source_owner(self)
 
     def require_open_for_launch(self) -> None:
-        if self._closed:
+        if self.is_closed:
             raise PlotClosedDuringSetup("The plot was closed during initialisation.")
 
     def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
-        if self._closed and self._merged_trace_users <= 0:
+        if not self.has_source_owner:
             return ()
         return (
             *database_observations(self._dataset_key, self._refresh_controller().worker),
@@ -583,7 +581,7 @@ class plotWidget(
                     confirmed = confirm_action(self, "Close plot?", warning, affirmative="Close plot")
                 finally:
                     self._pending_export_close = None
-                if self._closed:
+                if self.is_closed:
                     return True
                 if not confirmed:
                     event.ignore()
@@ -1853,22 +1851,17 @@ class plotWidget(
             dispose_export_dialog()
         self.visible = False
         self._closed = True
-        if self.__dict__.get("_merged_trace_users", 0) <= 0:
+        if not self.has_source_owner:
             self.cancel_plot_refresh()
         overlay = self.__dict__.get("plot_state_overlay")
         if overlay is not None:
             overlay.hide()
         self.closed.emit(self)
 
-        from ._plot_lifetime import retire_closed_plot
-        retire_closed_plot(self)
+        self.source_lifetime.retire_after_close(self, lambda: self.refresh_blocks_retirement)
 
-        if (
-                self.__dict__.get("_merged_trace_users", 0) > 0
-                and self._refresh_monitor_required(self.ds)
-                and not self.monitor.isActive()
-                ):
-            self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
+        # Recheck ownership and the lease after close listeners have run.
+        self._ensure_refresh_monitor()
 
 
     def heatmap_scene_sample(

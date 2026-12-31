@@ -23,6 +23,7 @@ from qplot.tools.plot_result import PlotLoadResult
 from ._complex_plots import configured_complex_mode, sync_complex_axes
 from ._dataset_handle import DatasetKey, dataset_key_change_notice
 from ._plot_host import PlotHost
+from ._plot_lifetime import PlotLifetime
 from ._plot_publication import (
     DisplaySamples,
     DisplaySync,
@@ -38,10 +39,13 @@ from ._source_consumer import attached_plot_sources
 if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
 
+    from ._dataset_registry import DatasetView
     from ._plot_refresh_ui import PlotWorkerRegistry
     from ._widgets.operations import OperationsState
 
     class _PlotRefreshBase(PlotHost, qtw.QMainWindow):
+        _dataset_holder: Mapping[DatasetKey, DatasetView]
+        _dataset_key: DatasetKey
         _last_error_text: str | None
         _requested_complex_mode: Any
         _live: bool
@@ -60,6 +64,7 @@ if TYPE_CHECKING:
         param_dict: dict[str, Any]
         spinBox: qtw.QDoubleSpinBox
         threadPool: QtCore.QThreadPool
+        visible: bool
 
         @property
         def axis_options(self) -> dict[str, str]: ...
@@ -119,6 +124,19 @@ class PlotRefreshMixin(_PlotRefreshBase):
     preview_sink: Callable[[PlotLoadResult], None] | None = None
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
+
+    _source_lifetime: PlotLifetime | None = None
+
+    @property
+    def source_lifetime(self) -> PlotLifetime:
+        if self._source_lifetime is None:
+            self._source_lifetime = PlotLifetime()
+        return self._source_lifetime
+
+    @property
+    def has_source_owner(self) -> bool:
+        """Closure releases the window's interest, but may leave dependent plots."""
+        return not self.is_closed or self.source_lifetime.consumer_count > 0
 
     def _publication_owner(self) -> PlotPublicationOwner:
         if self._plot_publication_owner is None:
@@ -213,22 +231,13 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _can_process_refresh(self) -> bool:
         """Return whether this window still has an active dataset owner."""
 
-        if not self.__dict__.get("_plot_setup_complete", True):
+        if not self.__dict__.get("_plot_setup_complete", True) or not self.has_source_owner:
             return False
-
-        if not self.__dict__.get("_closed", False):
+        if not self.is_closed:
             return True
-
-        if self.__dict__.get("_merged_trace_users", 0) <= 0:
-            return False
-
-        dataset_holder = self.__dict__.get("_dataset_holder")
-        dataset_key = self.__dict__.get("_dataset_key")
-        if not isinstance(dataset_holder, Mapping) or dataset_key is None:
-            return False
-
-        handle = dataset_holder.get(dataset_key)
-        return handle is not None and getattr(handle, "users", 0) > 0
+        # A retained plot also needs a matching, still-owned dataset lease.
+        handle = self._dataset_holder.get(self._dataset_key)
+        return handle is not None and handle.users > 0
 
 
     def can_refresh_source(self) -> bool:

@@ -2240,7 +2240,7 @@ def test_replaced_background_plot_does_not_switch_current_database(
         wait_for(lambda: source_trace_key in target_plot.lines)
         assert source_plot._closed
         assert source_plot not in window.windows
-        assert source_plot._merged_trace_users == 1
+        assert source_plot.source_lifetime.consumer_count == 1
         assert source_key in window.dataset_holder
 
         replacement_view.symlink_to(replacement_a)
@@ -2261,7 +2261,7 @@ def test_replaced_background_plot_does_not_switch_current_database(
 
         assert source_plot not in window.windows
         assert source_handle.closed
-        assert source_plot._merged_trace_users == 0
+        assert source_plot.source_lifetime.consumer_count == 0
         wait_for(lambda: sip.isdeleted(source_plot))
         assert sip.isdeleted(source_plot.monitor)
         assert target_plot in window.windows
@@ -3826,7 +3826,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         merged_b = plot_a.lines[hidden_plot_b._trace_key]
         assert hidden_plot_b._closed
         assert hidden_plot_b not in window.windows
-        assert hidden_plot_b._merged_trace_users == 1
+        assert hidden_plot_b.source_lifetime.consumer_count == 1
         np.testing.assert_array_equal(np.asarray(merged_b.getData()[1]), [20.0])
 
         # Keep two plots open during the transition while the original B is a

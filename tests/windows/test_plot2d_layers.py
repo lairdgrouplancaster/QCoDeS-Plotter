@@ -82,11 +82,13 @@ class _SourceWindow(PlotRefreshMixin, QtCore.QObject):
         seed_cache_display(self)
         self.ds = SimpleNamespace(running=False)
         self.visible = visible
-        self._closed = not visible
-        self._merged_trace_users = 0
         self.monitor = _Monitor()
         self.spinBox = qtw.QDoubleSpinBox()
         set_refresh_interval(self.spinBox, 0.5)
+
+    @property
+    def is_closed(self):
+        return not self.visible
 
 
 class _LayerHost(Plot2DLayerMixin, Plot2DColorbarMixin, PlotAxisScalingMixin, QtCore.QObject):
@@ -265,14 +267,14 @@ def test_layer_host_paints_and_releases_its_owned_layer(tmp_path, monkeypatch, q
             qapplication.processEvents()
         assert errors == []
         assert layer.geometry is not None
-        assert source._merged_trace_users == 1
+        assert source.source_lifetime.consumer_count == 1
     finally:
         host.close()
         source.spinBox.deleteLater()
         qapplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         qapplication.processEvents()
     assert errors == []
-    assert source._merged_trace_users == 0
+    assert source.source_lifetime.consumer_count == 0
     assert sip.isdeleted(host.widget)
     assert sip.isdeleted(host.spinBox)
 
@@ -371,13 +373,13 @@ def test_source_consumer_is_released_exactly_once(tmp_path):
     ))
 
     try:
-        assert source._merged_trace_users == 1
+        assert source.source_lifetime.consumer_count == 1
         stops_before_disconnect = source.monitor.stop_count
 
         layer.retire()
         layer.retire()
 
-        assert source._merged_trace_users == 0
+        assert source.source_lifetime.consumer_count == 0
         assert source.monitor.stop_count == stops_before_disconnect + 1
         assert cancellations == [True]
     finally:
@@ -417,7 +419,7 @@ def test_add_rejects_incompatible_units_before_retaining_source(
 
         assert not host.add_heatmap(source)
         assert set(host.heatmaps) == {host._trace_key}
-        assert source._merged_trace_users == 0
+        assert source.source_lifetime.consumer_count == 0
         _axis_order, error = _heatmap_layer_compatibility(host, source)
         assert error is not None
         assert expected_error in error
@@ -431,7 +433,7 @@ def test_display_unit_change_suspends_and_restores_existing_layer(tmp_path):
     original_grid = np.asarray(layer.data_grid).copy()
 
     try:
-        assert source._merged_trace_users == 1
+        assert source.source_lifetime.consumer_count == 1
 
         source.display_param.unit = "A/V"
         source.trace_updated.emit()
@@ -441,7 +443,7 @@ def test_display_unit_change_suspends_and_restores_existing_layer(tmp_path):
         assert layer.data_grid.size == 0
         assert not layer.image.isVisible()
         assert not layer.heatmap_mesh.isVisible()
-        assert source._merged_trace_users == 1
+        assert source.source_lifetime.consumer_count == 1
 
         source.display_param.unit = "A"
         source.trace_updated.emit()

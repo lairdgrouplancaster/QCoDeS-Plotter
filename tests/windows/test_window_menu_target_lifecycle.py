@@ -209,15 +209,15 @@ def test_closed_retained_source_stays_hidden_while_its_overlay_remains(
 ):
     main, (host, source, _other), x, y = merged_plots
     _key, line = merge(main, host, source, x_axis="Bottom", y_axis="Left")
-    assert source._merged_trace_users > 0
+    assert source.source_lifetime.consumer_count > 0
 
     def close_source(menu, _state):
         action = _target_action(menu, source, "focus")
         source.close()
-        assert source._merged_trace_users > 0 and not source.isVisible()
+        assert source.source_lifetime.consumer_count > 0 and not source.isVisible()
         _choose(menu, action, keyboard)
 
     _popup(main, close_source)
-    assert source._closed and source not in main.windows and not source.isVisible()
+    assert source.is_closed and source not in main.windows and not source.isVisible()
     assert host in main.windows and host.isVisible()
     np.testing.assert_array_equal(line.getOriginalDataset(), [x, y])

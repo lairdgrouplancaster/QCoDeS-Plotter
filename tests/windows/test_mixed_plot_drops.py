@@ -647,11 +647,11 @@ def test_cross_dimension_drops_share_matching_axes_and_keep_samples(mixed_plot, 
     assert len(target.lines) + len(target.heatmaps) == count
     source = layer.from_win
     assert not source.visible
-    assert source._merged_trace_users == 1
+    assert source.source_lifetime.consumer_count == 1
     source.refreshWindow(force=True)
     _wait_for(lambda: not source.worker.running)
     layer.refresh(source_ready=True)
-    assert source._merged_trace_users == 1
+    assert source.source_lifetime.consumer_count == 1
     target.set_plot_axes_swapped(True)
     _wait_for(lambda: not target.worker.running)
     layer.refresh(source_ready=True)
@@ -662,7 +662,7 @@ def test_cross_dimension_drops_share_matching_axes_and_keep_samples(mixed_plot, 
     else:
         np.testing.assert_array_equal(layer.getData(), [[0, 1, 2], [0, 1, 2]])
         target.remove_line(layer.label, source._trace_key)
-    assert source._merged_trace_users == 0
+    assert source.source_lifetime.consumer_count == 0
     assert all(source._trace_key != key for key in target.lines)
     assert all(source._trace_key != key for key in target.heatmaps)
     assert window.dataset_holder[target._dataset_key].users >= 1
@@ -1017,7 +1017,7 @@ def test_approved_colour_units_survive_only_the_original_mismatch(mixed_plot, mo
     assert colour_source.display_param.unit == "A/V"
     assert not layer.image.isVisible() and not layer.heatmap_mesh.isVisible()
     assert host._heatmap_axis_sides(layer) == ("Top", "Right")
-    assert layer.from_win._merged_trace_users == 1
+    assert layer.from_win.source_lifetime.consumer_count == 1
 
     differentiate.click()
     assert apply_operations(colour_source)[1:] == ([True], [])
@@ -1042,7 +1042,7 @@ def test_shared_appearance_list_adds_removes_and_reorders_both_types(mixed_plot,
         dialog.add_item_button.click()
         renderer = _added(target, run)
         sources.append((kind, renderer.from_win._trace_key, renderer.from_win))
-        assert renderer.from_win._merged_trace_users == 1
+        assert renderer.from_win.source_lifetime.consumer_count == 1
         assert dialog._selected_entries() == [(kind, renderer.from_win._trace_key)]
     assert dialog.table.rowCount() == 3
     assert all(dialog.table.item(row, dialog._COL_PREVIEW).icon().isNull() is False
@@ -1077,7 +1077,7 @@ def test_shared_appearance_list_adds_removes_and_reorders_both_types(mixed_plot,
     _commit_removal(dialog)
     assert dialog.table.rowCount() == 1
     assert not dialog.remove_item_button.isEnabled()
-    assert all(source._merged_trace_users == 0 for _kind, _key, source in sources)
+    assert all(source.source_lifetime.consumer_count == 0 for _kind, _key, source in sources)
     assert dialog.table.item(0, dialog._COL_ID).data(QtCore.Qt.ItemDataRole.UserRole) not in {
         key for _kind, key, _source in sources
     }

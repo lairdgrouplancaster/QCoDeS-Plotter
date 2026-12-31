@@ -124,7 +124,7 @@ def _live_mixed_plot(tmp_path, monkeypatch, host_heatmap, source_heatmap, *, vis
             _wait_for(lambda: _idle(source))
             assert source.visible == visible
             assert source._closed == (not visible)
-            assert source._merged_trace_users == 1
+            assert source.source_lifetime.consumer_count == 1
             for plot in (host, source):
                 assert plot.spinBox.value() == 0
                 assert not plot.monitor.isActive()
@@ -388,7 +388,7 @@ def test_manual_refresh_coalesces_busy_sources_and_close_cancels(tmp_path, monke
         host.close()
         _wait_for(lambda: _idle(host) and _idle(source))
         assert not window.windows
-        assert source._merged_trace_users == 0
+        assert source.source_lifetime.consumer_count == 0
         assert not source._can_process_refresh()
         assert all(sip.isdeleted(plot.monitor) or not plot.monitor.isActive()
                    for plot in (host, source))
@@ -437,7 +437,7 @@ def test_manual_refresh_updates_paused_sources(
             )
             assert source.worker is not previous_source_worker
             assert source.visible == visible
-            assert source._merged_trace_users == 1
+            assert source.source_lifetime.consumer_count == 1
             assert window.dataset_holder[source._dataset_key].users == users
             assert not window.monitor.isActive()
             for plot in (host, source):

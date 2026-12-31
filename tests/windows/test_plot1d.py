@@ -19,6 +19,7 @@ from qplot.windows._plot1d_traces import (
     _TraceAppearanceDialog,
 )
 from qplot.windows._plot_axis_scaling import PlotAxisScalingMixin
+from qplot.windows._plot_lifetime import PlotLifetime
 from qplot.windows._plot_refresh import PlotRefreshMixin
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._refresh_interval import set_refresh_interval
@@ -2598,6 +2599,9 @@ class SnapToTraceTestCase(unittest.TestCase):
             "CutSource",
             (),
             {
+                "source_lifetime": PlotLifetime(),
+                "is_closed": False,
+                "visible": False,
                 "label": "ID:1 signal [cut 1]",
                 "param_dict": {},
                 "sweep_id": 0,
@@ -2670,6 +2674,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             "LineSource",
             (),
             {
+                "source_lifetime": PlotLifetime(),
+                "is_closed": False,
                 "label": "ID:2 signal",
                 "param_dict": {},
                 "visible": True,
@@ -2789,7 +2795,7 @@ class SnapToTraceTestCase(unittest.TestCase):
         first = subplot1d(first_parent, source)
         second = subplot1d(second_parent, source)
 
-        self.assertEqual(source._merged_trace_users, 2)
+        self.assertEqual(source.source_lifetime.consumer_count, 2)
         self.assertEqual(source.spinBox.value(), 0.4)
         first_parent.spinBox.setValue(0.3)
         self.assertEqual(source.spinBox.value(), 0.3)
@@ -2797,13 +2803,13 @@ class SnapToTraceTestCase(unittest.TestCase):
 
         first.disconnect_source_updates()
         first.disconnect_source_updates()
-        self.assertEqual(source._merged_trace_users, 1)
+        self.assertEqual(source.source_lifetime.consumer_count, 1)
         self.assertEqual(source.monitor.stop_count, stops_before_disconnect)
         first_parent.spinBox.setValue(0.1)
         self.assertEqual(source.spinBox.value(), 0.3)
 
         second.disconnect_source_updates()
-        self.assertEqual(source._merged_trace_users, 0)
+        self.assertEqual(source.source_lifetime.consumer_count, 0)
         self.assertEqual(source.monitor.stop_count, stops_before_disconnect + 1)
 
     def test_register_main_line_replaces_initial_empty_trace(self):
@@ -2836,6 +2842,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             running = False
 
         class SourceWindow:
+            source_lifetime = PlotLifetime()
+            is_closed = False
             label = "ID:1 voltage"
             _guid = "shared-guid"
             _dataset_key = DatasetKey("database-b.db", "shared-guid")

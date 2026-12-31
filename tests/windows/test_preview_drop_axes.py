@@ -189,7 +189,7 @@ def test_incompatible_drop_can_be_cancelled_then_approved(drop_plots, monkeypatc
     before = dict(_layers(target, dimensions))
     _drop(target, plots["d"])
     assert _layers(target, dimensions) == before
-    assert getattr(plots["d"], "_merged_trace_users", 0) == 0
+    assert plots["d"].source_lifetime.consumer_count == 0
     assert len(dialogs) == 1
     assert "The axes are incompatible" in dialogs[0][2]
     assert f"Dataset to add: {plots['d'].label}\n" in dialogs[0][2]
