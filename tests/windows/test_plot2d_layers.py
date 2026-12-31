@@ -144,8 +144,7 @@ class _LayerHost(Plot2DLayerMixin, Plot2DColorbarMixin, PlotAxisScalingMixin, Qt
         heatmaps = getattr(self, "heatmaps", {})
         for layer in list(heatmaps.values()):
             if isinstance(layer, HeatmapLayer):
-                layer.disconnect_source_updates()
-                layer.remove_renderers()
+                layer.retire()
         heatmaps.clear()
         self.widget.close()
         self.spinBox.deleteLater()
@@ -375,8 +374,8 @@ def test_source_consumer_is_released_exactly_once(tmp_path):
         assert source._merged_trace_users == 1
         stops_before_disconnect = source.monitor.stop_count
 
-        layer.disconnect_source_updates()
-        layer.disconnect_source_updates()
+        layer.retire()
+        layer.retire()
 
         assert source._merged_trace_users == 0
         assert source.monitor.stop_count == stops_before_disconnect + 1

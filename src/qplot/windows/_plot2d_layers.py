@@ -11,6 +11,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, cast
 
 import numpy as np
@@ -240,8 +241,7 @@ class HeatmapLayer:
             self.refresh()
             self._register_source_consumer()
         except Exception:
-            self.disconnect_source_updates()
-            self.remove_renderers()
+            self.retire()
             raise
 
     @property
@@ -385,7 +385,7 @@ class HeatmapLayer:
             self._sync_parent_colorbar()
         return True
 
-    def disconnect_source_updates(self) -> None:
+    def _disconnect_source_updates(self) -> None:
         """Disconnect source signals and relinquish the hidden source window."""
 
         if self._source_update_signal is not None:
@@ -399,28 +399,21 @@ class HeatmapLayer:
         self._disconnect_pending_end_wait()
         self._release_source_consumer()
 
-    def remove_renderers(self) -> None:
-        """Remove this layer's graphics items from the host plot."""
-
+    def retire(self) -> None:
+        """Release the source and both renderers independently, including on rollback."""
+        quietly(self._disconnect_source_updates, "Heatmap source disconnection failed", __name__)
         for item in self.render_items():
-            item.hide()
-            if not self._renderers_added:
-                continue
-            remove_item = getattr(
-                self.parent,
-                "_remove_heatmap_render_item",
-                None,
-            )
-            if callable(remove_item):
-                remove_item(item)
-                continue
-            try:
-                self.parent.plot.removeItem(item)
-            except (AttributeError, RuntimeError, ValueError):
-                # An already removed or deleted renderer must not prevent cleanup of the
-                # remaining renderers.
-                pass
+            quietly(item.hide, "Hiding heatmap renderer failed", __name__)
+            if self._renderers_added:
+                quietly(partial(self._remove_renderer, item), "Removing heatmap renderer failed", __name__)
         self._renderers_added = False
+
+    def _remove_renderer(self, item: Any) -> None:
+        remove_item = getattr(self.parent, "_remove_heatmap_render_item", None)
+        if callable(remove_item):
+            remove_item(item)
+        else:
+            self.parent.plot.removeItem(item)
 
     def _add_renderers(self) -> None:
         plot = getattr(self.parent, "plot", None)
@@ -983,8 +976,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             self._sync_secondary_heatmap_view_ranges(layer=layer)
         except Exception:
             if layer is not None:
-                layer.disconnect_source_updates()
-                layer.remove_renderers()
+                layer.retire()
             self.heatmaps.pop(trace_key, None)
             self.__dict__.get("_heatmap_axis_assignments", {}).pop(
                 trace_key,
@@ -1032,8 +1024,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             selected_key,
             None,
         )
-        layer.disconnect_source_updates()
-        layer.remove_renderers()
+        layer.retire()
         dataset_key = getattr(getattr(layer, "from_win", None), "_dataset_key", None)
         if dataset_key is not None:
             self._emit_remove_dataset(dataset_key)

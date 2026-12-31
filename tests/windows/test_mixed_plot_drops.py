@@ -150,6 +150,35 @@ def test_final_heatmap_detaches_even_if_empty_binding_fails(mixed_plot, monkeypa
 
 
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_closing_plot_releases_heatmap_even_when_renderer_removal_fails(mixed_plot, monkeypatch):
+    main, plot, runs = mixed_plot
+    _drop(plot, runs["heatmap"])
+    layer = _added(plot, runs["heatmap"])
+    dataset = main.dataset_holder[layer.trace_key.dataset_key]
+    assert dataset.users == 1
+    image, mesh = layer.render_items()
+    owner = coordinate_viewbox(image.getViewBox())
+    remove = owner.removeItem
+    failed = []
+
+    def interrupt(item):
+        if item is image and not failed:
+            failed.append(item)
+            raise RuntimeError("Cannot remove image")
+        remove(item)
+
+    monkeypatch.setattr(owner, "removeItem", interrupt)
+    assert plot.close()
+    assert failed == [image]
+    assert plot not in main.windows
+    assert dataset.users == 0
+    assert not image.isVisible()
+    assert mesh.receivers(mesh.sigLevelsChanged) == 0
+    assert mesh not in owner.addedItems
+    _wait_for(lambda: sip.isdeleted(plot))
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
 def test_close_releases_other_layers_if_rebinding_a_survivor_fails(mixed_plot, monkeypatch):
     main, plot, runs = mixed_plot
     # The second measurement uses a different colour unit.

@@ -120,8 +120,7 @@ def test_mixed_numeric_zero_does_not_blank_a_reduced_map_or_repeated_slice(main,
         assert layer.compatibility_error is None
         assert layer.image.isVisible()
     finally:
-        layer.disconnect_source_updates()
-        layer.remove_renderers()
+        layer.retire()
     assert_database_artifacts_unchanged_except_trusted_shm(path, before)
 
 
