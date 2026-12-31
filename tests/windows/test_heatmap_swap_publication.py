@@ -28,6 +28,49 @@ from tests.support.windows.refresh_interval_precision import (
 from tests.support.windows.svg_export_integration import select_exporter
 
 
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_one_swap_control_tracks_the_request_before_and_after_publication(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (_, open_plot):
+        plot = open_plot("signal_a")
+        editor = plot.open_plot_appearance_dialog()
+        swap = editor.swap_axes
+        assert editor.heatmap_controls.swap_axes is swap
+        assert swap.isEnabled() and not swap.isChecked()
+        # A mixed editor has one control. Each synchronisation should ask its
+        # current owner for the capability once, regardless of the selected row.
+        checks = []
+        can_swap = plot.can_swap_plot_axes
+
+        def observe():
+            checks.append(can_swap())
+            return checks[-1]
+
+        with monkeypatch.context() as watching:
+            watching.setattr(plot, "can_swap_plot_axes", observe)
+            editor.sync_swap_axes_control()
+        assert checks == [True]
+
+        with held_load(plot, monkeypatch, False):
+            swap.click()
+            assert plot.plot_axes_swapped() and swap.isChecked()
+            assert plot.axis_options == {"x": "y" if heatmap else "signal_a", "y": "x"}
+            if heatmap:
+                np.testing.assert_array_equal(plot.dataGrid, [[1, 2], [3, 4]])
+                assert plot.axis_param["x"].name == "x"
+            else:
+                np.testing.assert_array_equal(plot.line.getOriginalDataset(), [[1, 2, 3, 4], [0, 1, 0, 1]])
+        if heatmap:
+            np.testing.assert_array_equal(plot.dataGrid, [[1, 3], [2, 4]])
+            assert plot.axis_param["x"].name == "y"
+        else:
+            np.testing.assert_array_equal(plot.line.getOriginalDataset(), [[1, 2, 3, 4], [0, 1, 0, 1]])
+        assert swap.isChecked()
+        previous = plot.worker
+        assert plot.set_plot_axes_swapped(True)
+        assert plot.worker is previous
+        editor.accept()
+
+
 def _apply_derivative_limit(plot):
     operation_option(plot, "dz/dx").input.click()
     maximum = operation_option(plot, "Limit Maximum")

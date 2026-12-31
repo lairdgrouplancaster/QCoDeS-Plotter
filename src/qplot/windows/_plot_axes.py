@@ -1,7 +1,13 @@
 """Display axis identities shared by the renderers, cursor and range editor."""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from ._signal_blocking import blocked_signals
+
+if TYPE_CHECKING:
+    from PyQt6.QtWidgets import QComboBox
 
 AxisName = Literal["x", "y", "x2", "y2"]
 TRANSPOSED_AXIS: dict[AxisName, AxisName] = {"x": "y", "y": "x", "x2": "y2", "y2": "x2"}
@@ -18,6 +24,58 @@ def displayed_axis_names(window: Any, initial: dict[str, str] | None = None) -> 
         if all(getattr(parameters.get(axis), "name", None) for axis in ("x", "y")):
             return {axis: parameters[axis].name for axis in ("x", "y")}
     return dict(window.axis_options if initial is None else initial)
+
+
+@dataclass(frozen=True, slots=True)
+class AxisSwap:
+    """Current primary axes and the renderer's way of requesting a change."""
+
+    names: tuple[str, str]
+    request: Callable[[dict[str, str]], None]
+    enabled: bool
+
+    def target(self, swapped: bool) -> dict[str, str]:
+        x, y = self.names[::-1] if swapped else self.names
+        return {"x": x, "y": y}
+
+
+class PlotAxisSelection:
+    """Orient the primary dataset independently of the available overlays."""
+
+    if TYPE_CHECKING:
+        axis_dropdown: dict[str, QComboBox]
+        axis_options: dict[str, str]
+
+        def _axis_swap(self) -> AxisSwap | None: ...
+
+    def can_swap_plot_axes(self) -> bool:
+        swap = self._axis_swap()
+        return swap is not None and swap.enabled
+
+    def plot_axes_swapped(self) -> bool:
+        swap = self._axis_swap()
+        return swap is not None and self.axis_options == swap.target(True)
+
+    def set_plot_axes_swapped(self, swapped: bool) -> bool:
+        swap = self._axis_swap()
+        if swap is None or not swap.enabled:
+            return False
+        swap.request(swap.target(swapped))
+        return True
+
+    def restore_axis_selection(self, x: str, y: str) -> None:
+        """Set both physical parameters without submitting an intermediate load."""
+        horizontal, vertical = self.axis_dropdown["x"], self.axis_dropdown["y"]
+        with blocked_signals(horizontal, vertical):
+            horizontal.setCurrentText(x)
+            vertical.setCurrentText(y)
+        self._axis_selection = self.axis_options
+
+
+def reversible_axes(dropdowns: Mapping[str, "QComboBox"], names: tuple[str, str]) -> bool:
+    return set(dropdowns) == {"x", "y"} and all(
+        dropdown.findText(name) >= 0 for dropdown in dropdowns.values() for name in names
+    )
 
 
 @dataclass(frozen=True)

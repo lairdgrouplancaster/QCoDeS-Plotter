@@ -1297,7 +1297,7 @@ class plotWidget(
         y_layout.addWidget(y_dropdown)
         
         # Store for later use
-        self.axis_dropdown = {"x": x_dropdown, "y": y_dropdown}
+        self.axis_dropdown: dict[str, qtw.QComboBox] = {"x": x_dropdown, "y": y_dropdown}
         x_dropdown.setToolTip("Choose the measurement coordinate plotted horizontally.")
         y_dropdown.setToolTip("Choose the measurement coordinate plotted vertically.")
         
@@ -1635,7 +1635,7 @@ class plotWidget(
         
         self.setStyleSheet(self.config.theme.main)
         self.config.theme.style_plotItem(self)
-        plotWidget.apply_cursor_label_widths(self)
+        self.apply_cursor_label_widths()
         reformat_cursor_values(self)
 
 

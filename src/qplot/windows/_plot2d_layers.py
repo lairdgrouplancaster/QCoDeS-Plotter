@@ -37,6 +37,7 @@ from ._display_precision import (
 from ._heatmap_image import HeatmapImage, HeatmapMesh
 from ._plot_appearance import (
     ReorderAppearanceTable,
+    SwapAxesControl,
     _OpacitySpinBox,
     configure_appearance_table,
     configure_opacity_spinbox,
@@ -50,9 +51,12 @@ from ._plot_axes import (
     X_SIDES,
     Y_SIDES,
     AxisName,
+    AxisSwap,
+    PlotAxisSelection,
     axis_pair,
     displayed_axis_names,
     normalised_sides,
+    reversible_axes,
     transposed_sides,
 )
 from ._plot_drop_axes import (
@@ -587,7 +591,7 @@ class HeatmapStyle:
     visible: bool
 
 
-class Plot2DLayerMixin(ColourLimits):
+class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
     """Registry, controls, colour-bar sync, and cleanup for heatmap layers."""
 
     heatmaps: dict[Any, Any]
@@ -818,55 +822,26 @@ class Plot2DLayerMixin(ColourLimits):
             return None
         return str(names[1]), str(names[0])
 
-    def can_swap_plot_axes(self) -> bool:
-        names = self._default_heatmap_axis_names()
-        dropdowns = self.__dict__.get("axis_dropdown", {})
-        return bool(
-            names is not None
-            and set(dropdowns) == {"x", "y"}
-            and all(
-                dropdown.findText(name) >= 0
-                for dropdown in dropdowns.values()
-                for name in names
-            )
-        )
+    def _axis_swap(self) -> AxisSwap | None:
+        return self._heatmap_axis_swap()
 
-    def plot_axes_swapped(self) -> bool:
+    def _heatmap_axis_swap(self) -> AxisSwap | None:
         names = self._default_heatmap_axis_names()
         if names is None:
-            return False
-        default_x, default_y = names
-        options = self.axis_options
-        return (
-            options.get("x") == default_y
-            and options.get("y") == default_x
-        )
+            return None
+        enabled = reversible_axes(self.__dict__.get("axis_dropdown", {}), names)
+        return AxisSwap(names, self._request_heatmap_swap, enabled)
 
-    def set_plot_axes_swapped(self, swapped: bool) -> bool:
-        if not self.can_swap_plot_axes():
-            return False
-        names = self._default_heatmap_axis_names()
-        assert names is not None
-        default_x, default_y = names
-        target = (
-            {"x": default_y, "y": default_x}
-            if swapped
-            else {"x": default_x, "y": default_y}
-        )
+    def _request_heatmap_swap(self, target: dict[str, str]) -> None:
         if self.axis_options == target:
-            return True
-        for axis, name in target.items():
-            dropdown = self.axis_dropdown[axis]
-            with blocked_signals(dropdown):
-                dropdown.setCurrentIndex(dropdown.findText(name))
-        self._axis_selection = dict(target)
+            return
+        self.restore_axis_selection(target["x"], target["y"])
         # This is a draft. Only the heatmap publication can exchange the
         # displayed sides and view ranges together with the rendered grid.
         self.refreshWindow(force=True)
         dialog = self.__dict__.get("_heatmap_appearance_dialog")
         if dialog is not None:
             dialog.sync_swap_axes_control()
-        return True
 
     def _transpose_heatmap_axis_assignments(self) -> None:
         """Keep heatmaps on equivalent physical sides after swapping X/Y."""
@@ -1631,7 +1606,10 @@ class _HeatmapAppearanceControls(qtw.QWidget):
     _COL_PREVIEW = 1
     _COL_MEASUREMENT = 2
 
-    def __init__(self, owner: Plot2DLayerMixin, *, table: qtw.QTableWidget | None = None) -> None:
+    def __init__(
+        self, owner: Plot2DLayerMixin, *, table: qtw.QTableWidget | None = None,
+        swap_axes: SwapAxesControl | None = None,
+    ) -> None:
         super().__init__(cast(qtw.QWidget, owner))
         self.owner = owner
         self._building = False
@@ -1725,14 +1703,13 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         self.y_axis.setToolTip("Choose the vertical axis for this heatmap.")
         panel_layout.addWidget(dataset_axes_group("Heatmap axes", self.x_axis, self.y_axis))
 
-        self.swap_axes = qtw.QCheckBox("Swap X/Y")
-        self.swap_axes.setToolTip("Exchange the two plotted heatmap axes.")
-        plot_axes = qtw.QGroupBox("Plot axes", panel)
-        self.plot_axes_group = plot_axes
-        plot_axes_layout = qtw.QVBoxLayout(plot_axes)
-        plot_axes_layout.setContentsMargins(8, 10, 8, 8)
-        plot_axes_layout.addWidget(self.swap_axes)
-        panel_layout.addWidget(plot_axes)
+        self.swap_axes = swap_axes if swap_axes is not None else SwapAxesControl(lambda: self.owner)
+        if swap_axes is None:
+            plot_axes = qtw.QGroupBox("Plot axes", panel)
+            plot_axes_layout = qtw.QVBoxLayout(plot_axes)
+            plot_axes_layout.setContentsMargins(8, 10, 8, 8)
+            plot_axes_layout.addWidget(self.swap_axes)
+            panel_layout.addWidget(plot_axes)
         panel_layout.addStretch()
         body.addWidget(panel, 4)
 
@@ -1747,7 +1724,6 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         self.visible.checkStateChanged.connect(lambda _checked: self._apply_selection("visible"))
         self.x_axis.currentTextChanged.connect(lambda _text: self._apply_axis_selection("x"))
         self.y_axis.currentTextChanged.connect(lambda _text: self._apply_axis_selection("y"))
-        self.swap_axes.toggled.connect(self._swap_axes_toggled)
         self.color_scale_button.clicked.connect(self._open_color_scale)
         self.add_heatmap_combo.currentIndexChanged.connect(
             self._add_heatmap_selection_changed
@@ -1757,7 +1733,6 @@ class _HeatmapAppearanceControls(qtw.QWidget):
             self._remove_selected_heatmaps
         )
         self._update_control_enabled_states(False)
-        self.sync_swap_axes_control()
         self.refresh_color_scale(refresh_rows=False)
 
     def refresh_color_scale(self, *, refresh_rows: bool = True) -> None:
@@ -1780,18 +1755,7 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         self.colour_map_dialog.open()
 
     def sync_swap_axes_control(self) -> None:
-        can_swap = getattr(self.owner, "can_swap_plot_axes", None)
-        is_swapped = getattr(self.owner, "plot_axes_swapped", None)
-        enabled = bool(callable(can_swap) and can_swap())
-        checked = bool(enabled and callable(is_swapped) and is_swapped())
-        with blocked_signals(self.swap_axes):
-            self.swap_axes.setEnabled(enabled)
-            self.swap_axes.setChecked(checked)
-
-    def _swap_axes_toggled(self, checked: bool) -> None:
-        setter = getattr(self.owner, "set_plot_axes_swapped", None)
-        if not callable(setter) or not setter(checked):
-            self.sync_swap_axes_control()
+        self.swap_axes.sync()
 
     def refresh_available_heatmaps(self) -> None:
         previous_key = self.add_heatmap_combo.currentData()

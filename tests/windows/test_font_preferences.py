@@ -51,7 +51,10 @@ def test_font_size_rejects_invalid_settings(cfg, value):
 
 class PlotFontWindow(qtw.QMainWindow):
     update_theme = plotWidget.update_theme
-    _update_cursor_index_width = plotWidget._update_cursor_index_width
+    width_updates = 0
+
+    def apply_cursor_label_widths(self):
+        self.width_updates += 1
 
     def __init__(self, cfg):
         super().__init__()
@@ -73,6 +76,7 @@ def test_font_size_updates_only_plot_axes(cfg, theme, qapplication):
     plot = PlotFontWindow(cfg)
     try:
         plot.update_theme(cfg)
+        assert plot.width_updates == 1
         plot.show()
         plot.plot_state_overlay.show("Loading", "Reading plot data")
         qapplication.processEvents()

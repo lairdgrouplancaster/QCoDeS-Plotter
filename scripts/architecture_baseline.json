@@ -161,8 +161,8 @@
     "self-hasattr": 1
   },
   "src/qplot/windows/_mixed_appearance.py": {
-    "foreign-private-access": 14,
-    "self-dict-get": 3
+    "foreign-private-access": 13,
+    "self-dict-get": 2
   },
   "src/qplot/windows/_mixed_plots.py": {
     "self-dict-get": 21,
@@ -267,7 +267,7 @@
     "foreign-private-access": 11
   },
   "src/qplot/windows/_plot_source_promotion.py": {
-    "foreign-private-access": 8
+    "foreign-private-access": 7
   },
   "src/qplot/windows/_plot_tiling.py": {
     "foreign-private-access": 6
@@ -675,7 +675,7 @@
   },
   "tests/windows/test_plot1d.py": {
     "test-private-monkeypatch": 2,
-    "test-private-write": 39
+    "test-private-write": 35
   },
   "tests/windows/test_plot2d.py": {
     "test-private-write": 55

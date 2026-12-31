@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
+
+from ._plot_axes import PlotAxisSelection
+from ._signal_blocking import blocked_signals
 
 if TYPE_CHECKING:
     from ._plot1d_traces import TraceStyle
@@ -64,6 +67,29 @@ def compact_spinbox_size_hint(spin, size):
     # QLineEdit adds two pixels on each side of its text.
     size.setWidth(size.width() - contents.width() + text_width + margins.left() + margins.right() + 4)
     return size
+
+
+class SwapAxesControl(qtw.QCheckBox):
+    """Follow the current editor owner, including after a volume preview takes over."""
+
+    def __init__(self, owner: Callable[[], PlotAxisSelection]) -> None:
+        super().__init__("Swap X/Y")
+        self.setToolTip("Exchange the horizontal and vertical axes for the whole plot.")
+        self._owner = owner
+        self.toggled.connect(self._request)
+        self.sync()
+
+    def sync(self) -> None:
+        owner = self._owner()
+        can_swap = getattr(owner, "can_swap_plot_axes", None)
+        enabled = bool(callable(can_swap) and can_swap())
+        with blocked_signals(self):
+            self.setEnabled(enabled)
+            self.setChecked(enabled and owner.plot_axes_swapped())
+
+    def _request(self, checked: bool) -> None:
+        if not self.isEnabled() or not self._owner().set_plot_axes_swapped(checked):
+            self.sync()
 
 
 class _OpacitySpinBox(qtw.QSpinBox):

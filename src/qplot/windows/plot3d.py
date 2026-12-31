@@ -101,10 +101,7 @@ class plot3d(plot2d):
 
     def initAxes(self):
         super().initAxes()
-        for axis, name in zip(("x", "y"), self.param.depends_on_[-1:-3:-1], strict=True):
-            with QtCore.QSignalBlocker(self.axis_dropdown[axis]):
-                self.axis_dropdown[axis].setCurrentText(name)
-        self._axis_selection = self.axis_options
+        self.restore_axis_selection(*self.param.depends_on_[-1:-3:-1])
 
     def initOperations(self):
         super().initOperations()
@@ -404,7 +401,7 @@ class plot3d(plot2d):
         if not values.size:
             return
         index = min(max(0, int(index)), len(values) - 1)
-        with QtCore.QSignalBlocker(self.follow_latest):
+        with blocked_signals(self.follow_latest):
             self.follow_latest.setChecked(False)
         self._requested_depth = index, float(values[index])
         self._navigate()
@@ -445,7 +442,7 @@ class plot3d(plot2d):
         old_pair = (previous["x"], previous["y"])
         other = "y" if key == "x" else "x"
         if self.axis_dropdown[key].currentText() == self.axis_dropdown[other].currentText():
-            with QtCore.QSignalBlocker(self.axis_dropdown[other]):
+            with blocked_signals(self.axis_dropdown[other]):
                 self.axis_dropdown[other].setCurrentText(previous[key])
         current = self.axis_options
         pair = (current["x"], current["y"])
@@ -639,7 +636,7 @@ class plot3d(plot2d):
         depth = plane.depth_parameter
         depths = plane.volume.axes[depth.name]
         for widget in (self.slice_slider, self.slice_index):
-            with QtCore.QSignalBlocker(widget):
+            with blocked_signals(widget):
                 widget.setRange(0, max(0, len(depths) - 1))
                 widget.setValue(frame.index)
         index_range = f"Slice index: 0-{len(depths) - 1}" if depths.size else "No recorded slices"

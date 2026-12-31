@@ -14,7 +14,6 @@ from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import DropAxisPlan, approved_drop_axes, heatmap_colour_source
 from ._plot_title import inherit_plot_title
 from ._refresh_interval import refresh_interval_value
-from ._signal_blocking import blocked_signals
 
 if TYPE_CHECKING:
     from ._axis_edit_session import AxisEditSession
@@ -115,11 +114,7 @@ def _restore_source_controls(replacement: Any, primary: _DatasetAppearance) -> N
     ))
     order = primary.plan.axis_order
     axis_options = displayed_axis_names(source)
-    for dimension, source_axis in zip(("x", "y"), order, strict=True):
-        combo = replacement.axis_dropdown[dimension]
-        with blocked_signals(combo):
-            combo.setCurrentText(axis_options[source_axis])
-    replacement._axis_selection = replacement.axis_options
+    replacement.restore_axis_selection(axis_options[order[0]], axis_options[order[1]])
 
 
 def _restore_datasets(

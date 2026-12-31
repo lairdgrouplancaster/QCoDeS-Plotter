@@ -1081,7 +1081,6 @@ class SnapToTraceTestCase(unittest.TestCase):
                 dropdown.addItems(["gate", "conductance"])
                 dropdown.setCurrentText(current)
                 host.axis_dropdown[axis] = dropdown
-            host._axis_selection = {"x": "gate", "y": "conductance"}
             host.axis_data = {
                 "x": np.array([1.0, 2.0]),
                 "y": np.array([10.0, 20.0]),
@@ -1112,16 +1111,12 @@ class SnapToTraceTestCase(unittest.TestCase):
             secondary.refresh()
             host.label = "main"
             host.lines = {host.label: host.line, "secondary": secondary}
-            host._trace_styles = {
-                host.label: host._initial_trace_style(),
-                "secondary": host._initial_trace_style(order=1),
-            }
-            host._trace_styles["secondary"].y_axis = "Right"
             host.right_vb = None
             host.top_vb = None
             host.top_right_vb = None
             host.marquee = None
-            host._trace_appearance_dialog = None
+            host.set_trace_style(host.label, TraceStyle())
+            host.set_trace_style("secondary", TraceStyle(order=1, y_axis="Right"))
             refreshes = []
             host.refreshWindow = lambda force=False: refreshes.append(force)
 
@@ -1138,8 +1133,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             np.testing.assert_array_equal(secondary.getData()[0], [100.0, 200.0])
             np.testing.assert_array_equal(secondary.getData()[1], [1.0, 2.0])
             self.assertEqual(secondary.choose_from, ("y", "x"))
-            self.assertEqual(host._trace_styles["secondary"].x_axis, "Top")
-            self.assertEqual(host._trace_styles["secondary"].y_axis, "Left")
+            self.assertEqual(host.trace_style("secondary").x_axis, "Top")
+            self.assertEqual(host.trace_style("secondary").y_axis, "Left")
             self.assertEqual(host.plot.getAxis("bottom").labelText, "Conductance")
             self.assertEqual(host.plot.getAxis("left").labelText, "Gate voltage")
             self.assertEqual(host.plot.getAxis("top").labelText, "Current")
@@ -1155,8 +1150,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             np.testing.assert_array_equal(secondary.getData()[0], [1.0, 2.0])
             np.testing.assert_array_equal(secondary.getData()[1], [100.0, 200.0])
             self.assertEqual(secondary.choose_from, ("x", "y"))
-            self.assertEqual(host._trace_styles["secondary"].x_axis, "Bottom")
-            self.assertEqual(host._trace_styles["secondary"].y_axis, "Right")
+            self.assertEqual(host.trace_style("secondary").x_axis, "Bottom")
+            self.assertEqual(host.trace_style("secondary").y_axis, "Right")
             self.assertFalse(host.plot.getAxis("top").style["showValues"])
             self.assertTrue(host.plot.getAxis("right").style["showValues"])
             self.assertEqual(host.plot.getAxis("right").labelText, "Current")

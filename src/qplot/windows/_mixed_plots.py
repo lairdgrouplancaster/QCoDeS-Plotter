@@ -15,7 +15,7 @@ from ._plot1d_traces import Plot1DTraceMixin, TraceStyle
 from ._plot2d_colorbar import Plot2DColorbarMixin
 from ._plot2d_layers import HeatmapStyle, Plot2DLayerMixin
 from ._plot_appearance import PlotAppearance, PlotEntry, install_registry_order
-from ._plot_axes import AXIS_SPECS, axis_pair
+from ._plot_axes import AXIS_SPECS, AxisSwap, axis_pair
 from ._plot_data_viewbox import PlotDataViewBox, coordinate_viewbox
 from ._plot_drop_axes import (
     heatmap_colour_source,
@@ -421,24 +421,17 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self._sync_colorbar_axis_scaling()
         self._sync_mixed_axis_labels()
 
-    def can_swap_plot_axes(self):
-        mixin = Plot1DTraceMixin if self.operation_kind == "plot1d" else Plot2DLayerMixin
-        return mixin.can_swap_plot_axes(self)
+    def _axis_swap(self) -> AxisSwap | None:
+        if self.operation_kind == "plot1d":
+            return super()._axis_swap()
+        return self._heatmap_axis_swap()
 
-    def plot_axes_swapped(self):
-        mixin = Plot1DTraceMixin if self.operation_kind == "plot1d" else Plot2DLayerMixin
-        return mixin.plot_axes_swapped(self)
-
-    def set_plot_axes_swapped(self, swapped):
-        mixin = Plot1DTraceMixin if self.operation_kind == "plot1d" else Plot2DLayerMixin
-        if self.operation_kind != "plot1d" or not self.can_swap_plot_axes() or self.plot_axes_swapped() == swapped:
-            return mixin.set_plot_axes_swapped(self, swapped)
+    def _apply_line_swap(self, target: dict[str, str]) -> None:
         with self._transposing_axis_scales():
-            result = mixin.set_plot_axes_swapped(self, swapped)
+            super()._apply_line_swap(target)
             self._transpose_heatmap_axis_assignments()
             self.refresh_secondary_lines()
             self.refresh_secondary_heatmaps()
-        return result
 
     def _sync_mixed_axis_labels(self):
         self._update_plot_annotation()

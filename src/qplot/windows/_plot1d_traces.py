@@ -26,6 +26,7 @@ from ._plot_appearance import (
     CenteredPreviewDelegate,
     PlotAppearance,
     ReorderAppearanceTable,
+    SwapAxesControl,
     _OpacitySpinBox,
     configure_appearance_table,
     configure_opacity_spinbox,
@@ -34,7 +35,14 @@ from ._plot_appearance import (
     reordered_rows,
     visibility_opacity_row,
 )
-from ._plot_axes import X_SIDES, Y_SIDES, transposed_sides
+from ._plot_axes import (
+    X_SIDES,
+    Y_SIDES,
+    AxisSwap,
+    PlotAxisSelection,
+    reversible_axes,
+    transposed_sides,
+)
 from ._plot_host import PlotHost
 from ._plot_refresh import plot_refresh_required
 from ._plot_transform_labels import (
@@ -103,7 +111,7 @@ class TraceStyle:
     order: int = 0
 
 
-class Plot1DTraceMixin(_Plot1DTraceBase):
+class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     """Trace controls and secondary-axis handling for 1D plot windows."""
 
     _trace_styles: dict[Any, TraceStyle]
@@ -1000,29 +1008,18 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
 
         self._update_native_precision_status()
 
-    def _default_plot_axis_names(self) -> tuple[str, str] | None:
-        """Return the independent/dependent axis pair for a 1D plot."""
-
+    def _axis_swap(self) -> AxisSwap | None:
         independent = tuple(getattr(self.param, "depends_on_", ()))
         dependent = getattr(self.param, "name", "")
         if len(independent) != 1 or not dependent or independent[0] == dependent:
             return None
-        return str(independent[0]), str(dependent)
+        names = str(independent[0]), str(dependent)
+        enabled = reversible_axes(self.__dict__.get("axis_dropdown", {}), names) and self._line_data_reversible()
+        return AxisSwap(names, self._request_line_swap, enabled)
 
-    def can_swap_plot_axes(self) -> bool:
-        """Return whether this window has a valid, reversible 1D axis pair."""
-
+    def _line_data_reversible(self) -> bool:
         if getattr(self.__dict__.get("complex_samples"), "mode", None) == "imag_vs_real":
             return False
-        names = self._default_plot_axis_names()
-        dropdowns = self.__dict__.get("axis_dropdown", {})
-        if names is None or set(dropdowns) != {"x", "y"}:
-            return False
-
-        for dropdown in dropdowns.values():
-            if any(dropdown.findText(name) < 0 for name in names):
-                return False
-
         axis_data = self.__dict__.get("axis_data")
         if isinstance(axis_data, dict) and {"x", "y"}.issubset(axis_data):
             try:
@@ -1032,41 +1029,15 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
                 return False
         return True
 
-    def plot_axes_swapped(self) -> bool:
-        """Return whether the dependent variable is currently horizontal."""
-
-        names = self._default_plot_axis_names()
-        if names is None:
-            return False
-        independent, dependent = names
-        options = self.axis_options
-        return options.get("x") == dependent and options.get("y") == independent
-
-    def set_plot_axes_swapped(self, swapped: bool) -> bool:
-        """Apply the requested 1D axis orientation and refresh the plot."""
-
-        if not self.can_swap_plot_axes():
-            return False
-
-        names = self._default_plot_axis_names()
-        assert names is not None
-        independent, dependent = names
-        target = (
-            {"x": dependent, "y": independent}
-            if swapped
-            else {"x": independent, "y": dependent}
-            )
-        previous = dict(self.axis_options)
-        if previous == target:
+    def _request_line_swap(self, target: dict[str, str]) -> None:
+        if self.axis_options == target:
             self._update_axis_context_message()
-            return True
+            return
+        self._apply_line_swap(target)
 
-        for axis, name in target.items():
-            dropdown = self.axis_dropdown[axis]
-            with blocked_signals(dropdown):
-                dropdown.setCurrentIndex(dropdown.findText(name))
-        self._axis_selection = dict(target)
-
+    def _apply_line_swap(self, target: dict[str, str]) -> None:
+        previous = self.axis_options
+        self.restore_axis_selection(target["x"], target["y"])
         if previous == {"x": target["y"], "y": target["x"]}:
             self._transpose_trace_axis_assignments()
             self._swap_loaded_plot_axes()
@@ -1076,7 +1047,6 @@ class Plot1DTraceMixin(_Plot1DTraceBase):
         if dialog is not None:
             dialog.sync_swap_axes_control()
         self.refreshWindow(force=True)
-        return True
 
     @staticmethod
     def _transpose_trace_axis_style(style: TraceStyle) -> None:
@@ -1356,11 +1326,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
         self.x_axis.setToolTip("Choose the horizontal axis for the selected traces.")
         self.y_axis = qtw.QComboBox(); self.y_axis.addItems(Y_SIDES)
         self.y_axis.setToolTip("Choose the vertical axis for the selected traces.")
-        self.swap_axes = qtw.QCheckBox("Swap X/Y")
-        self.swap_axes.setToolTip(
-            "Plot the dependent variable horizontally and the independent "
-            "variable vertically."
-            )
+        self.swap_axes = SwapAxesControl(lambda: self.owner)
         self.visible = qtw.QCheckBox("Visible")
         self.visible.setToolTip("Show or hide the selected traces without removing them from the plot.")
         self.visible.setChecked(True)
@@ -1451,7 +1417,6 @@ class _TraceAppearanceDialog(qtw.QDialog):
         )
         self.add_trace_button.clicked.connect(self._add_selected_trace)
         self.remove_trace_button.clicked.connect(self._remove_selected_traces)
-        self.swap_axes.toggled.connect(self._swap_axes_toggled)
         for property_name, signal in [
             ("line_enabled", self.line_enable.checkStateChanged),
             ("line_color", self.line_color.currentIndexChanged),
@@ -1470,26 +1435,9 @@ class _TraceAppearanceDialog(qtw.QDialog):
                 lambda _value, name=property_name: self._apply_selection(name)
             )
         self._update_control_enabled_states(False)
-        # Subclass controls do not exist until their own constructor runs.
-        _TraceAppearanceDialog.sync_swap_axes_control(self)
 
     def sync_swap_axes_control(self) -> None:
-        """Synchronise the global Swap X/Y checkbox with the plot window."""
-
-        can_swap = getattr(self.owner, "can_swap_plot_axes", None)
-        is_swapped = getattr(self.owner, "plot_axes_swapped", None)
-        enabled = bool(callable(can_swap) and can_swap())
-        checked = bool(enabled and callable(is_swapped) and is_swapped())
-        with blocked_signals(self.swap_axes):
-            self.swap_axes.setEnabled(enabled)
-            self.swap_axes.setChecked(checked)
-
-    def _swap_axes_toggled(self, checked: bool) -> None:
-        """Apply a requested plot-axis orientation immediately."""
-
-        setter = getattr(self.owner, "set_plot_axes_swapped", None)
-        if not callable(setter) or not setter(checked):
-            self.sync_swap_axes_control()
+        self.swap_axes.sync()
 
     def refresh_available_traces(self) -> None:
         """Refresh measurements available to the Add Trace control."""
