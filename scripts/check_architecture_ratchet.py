@@ -253,6 +253,17 @@ def _is_foreign_receiver(node: ast.AST, imported: set[str]) -> bool:
     return not (isinstance(node, ast.Name) and node.id in imported)
 
 
+def _parameter_defaults(args: ast.arguments) -> dict[str, ast.expr | None]:
+    """Associate each shadowing parameter with its default in the outer scope."""
+    values = {arg.arg: None for arg in ast.iter_child_nodes(args) if isinstance(arg, ast.arg)}
+    positional = [*args.posonlyargs, *args.args]
+    for arg, default in zip(reversed(positional), reversed(args.defaults), strict=False):
+        values[arg.arg] = default
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        values[arg.arg] = default
+    return values
+
+
 def _class_dispatches(
     tree: ast.Module, bindings: ImportBindings, project_classes: frozenset[str],
 ) -> set[int]:
@@ -265,52 +276,51 @@ def _class_dispatches(
     declared = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
     found: set[int] = set()
 
-    def is_class(expr, aliases, shadowed):
+    def capitalised(parts):
+        return bool(parts) and parts[-1][:1].isupper() and parts[0] not in bindings.third_party
+
+    def binding(expr, local):
         if isinstance(expr, ast.IfExp):
-            return is_class(expr.body, aliases, shadowed) or is_class(expr.orelse, aliases, shadowed)
+            return binding(expr.body, local) or binding(expr.orelse, local)
         parts = _dotted_name(expr)
         if not parts:
-            return False
+            return None
         root = parts[0]
-        if len(parts) == 1 and root[:1].isupper() and root not in bindings.third_party:
-            return True
-        if len(parts) == 1 and root in aliases:
-            return True
-        if root in shadowed:
-            return False
-        target = bindings.targets.get(root, root)
-        return (len(parts) == 1 and root in declared
-                or ".".join([target, *parts[1:]]) in project_classes)
+        if isinstance(expr, ast.Name) and root in local:
+            return local[root]
+        if root not in local:
+            target = bindings.targets.get(root, root)
+            if (".".join([target, *parts[1:]]) in project_classes
+                    or len(parts) == 1 and (root in declared or capitalised(parts))):
+                return "class"
+        if isinstance(expr, ast.Attribute) and not expr.attr[:1].isupper() and binding(expr.value, local) == "class":
+            return "method"
+        return None
 
-    def walk(node, aliases, shadowed):
-        if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-            aliases, shadowed = aliases.copy(), shadowed.copy()
-            if not isinstance(node, ast.ClassDef):
-                for arg in ast.iter_child_nodes(node.args):
-                    if isinstance(arg, ast.arg):
-                        aliases.discard(arg.arg)
-                        shadowed.add(arg.arg)
-        elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            selected = is_class(node.value, aliases, shadowed)
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    shadowed.add(target.id)
-                    if selected:
-                        aliases.add(target.id)
-                    else:
-                        aliases.discard(target.id)
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-              and node.args and _is_name(node.args[0], "self")
-              and not node.func.attr[:1].isupper()):
-            parts = _dotted_name(node.func.value)
-            if ((parts and parts[-1][:1].isupper() and parts[0] not in bindings.third_party)
-                    or is_class(node.func.value, aliases, shadowed)):
-                found.add(id(node.func))
+    def walk(node, local):
+        if isinstance(node, ast.ClassDef):
+            local = local.copy()
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            local = local | {
+                name: binding(default, local) if default is not None else None
+                for name, default in _parameter_defaults(node.args).items()
+            }
+        elif isinstance(node, ast.Call) and node.args and _is_name(node.args[0], "self"):
+            func = node.func
+            # Preserve direct capitalised dispatches even for unresolved dotted names.
+            parts = _dotted_name(func.value) if isinstance(func, ast.Attribute) else []
+            if (capitalised(parts) and not func.attr[:1].isupper()) or binding(func, local) == "method":
+                found.add(id(func))
         for child in ast.iter_child_nodes(node):
-            walk(child, aliases, shadowed)
+            walk(child, local)
+        # The right-hand side uses the previous binding, including x = x.method(self).
+        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            selected = binding(node.value, local)
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    local[target.id] = selected
 
-    walk(tree, set(), set())
+    walk(tree, {})
     return found
 
 
@@ -382,10 +392,10 @@ def analyse_source(
             report.layering.append(
                 f"{relative_path}:{node.lineno}: {name} belongs to {owner}"
             )
-        if isinstance(node, ast.Attribute):
-            if id(node) in dispatched:
-                report.record_access("explicit-class-dispatch", node, ast.unparse(node))
-            elif _is_private_member(node.attr) and _is_foreign_receiver(node.value, imported):
+        if id(node) in dispatched:
+            report.record_access("explicit-class-dispatch", node, ast.unparse(node))
+        elif isinstance(node, ast.Attribute):
+            if _is_private_member(node.attr) and _is_foreign_receiver(node.value, imported):
                 report.record_access("foreign-private-access", node, ast.unparse(node))
         elif isinstance(node, ast.Call):
             _count_call(node, report, imported, relative_path)
@@ -1144,6 +1154,16 @@ def _resolve_alias(node: ast.AST | None, bindings: SuiteBindings) -> ast.expr | 
     """Substitute a known private root, keeping attribute and index paths intact."""
     if isinstance(node, ast.Name):
         return bindings.aliases.get(node.id)
+    if isinstance(node, ast.Subscript):
+        receiver = _dict_owner(node.value)
+        name = _constant_string(node.slice)
+    elif isinstance(node, ast.Call) and _is_name(node.func, "getattr"):
+        receiver = node.args[0] if node.args else None
+        name = _string_argument(node, 1)
+    else:
+        receiver = name = None
+    if receiver is not None and not _is_own(receiver) and _is_private_member(name):
+        return ast.Attribute(value=receiver, attr=name, ctx=ast.Load())
     if isinstance(node, ast.Attribute | ast.Subscript):
         owner = _resolve_alias(node.value, bindings)
         if owner is not None:
@@ -1155,16 +1175,6 @@ def _resolve_alias(node: ast.AST | None, bindings: SuiteBindings) -> ast.expr | 
 
 def _private_alias(value: ast.expr, bindings: SuiteBindings) -> ast.expr | None:
     """Follow literal member lookups and aliases, never arbitrary call results."""
-    if isinstance(value, ast.Subscript):
-        receiver = _dict_owner(value.value)
-        name = _constant_string(value.slice)
-    elif isinstance(value, ast.Call) and _is_name(value.func, "getattr"):
-        receiver = value.args[0] if value.args else None
-        name = _string_argument(value, 1)
-    else:
-        receiver = name = None
-    if receiver is not None and name is not None and _is_private_member(name):
-        value = ast.Attribute(value=receiver, attr=name, ctx=ast.Load())
     value = _resolve_alias(value, bindings) or value
     if isinstance(value, ast.Attribute | ast.Subscript) and _has_private_segment(value, bindings):
         return value
@@ -1186,20 +1196,14 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
             if not isinstance(node, ast.Lambda):
                 scope = f"{scope}.{node.name}" if scope else node.name
-            local = {arg.arg for arg in ast.iter_child_nodes(node.args) if isinstance(arg, ast.arg)}
-            parameters = parameters.union(local)
+            defaults = _parameter_defaults(node.args)
+            parameters = parameters.union(defaults)
+            captured = {name: alias for name, default in defaults.items()
+                        if default is not None and (alias := _private_alias(default, bindings)) is not None}
             bindings = replace(bindings, aliases={
-                key: value for key, value in bindings.aliases.items() if key not in local
+                **{key: value for key, value in bindings.aliases.items() if key not in defaults},
+                **captured,
             })
-        elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            value = _private_alias(node.value, bindings)
-            for target in targets:
-                if not isinstance(target, ast.Name):
-                    continue
-                bindings.aliases.pop(target.id, None)
-                if value is not None:
-                    bindings.aliases[target.id] = value
 
         for kind, name in _test_node_findings(node, bindings):
             if kind not in (PRIVATE_WRITE, PRIVATE_MONKEYPATCH):
@@ -1224,11 +1228,26 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
             if (isinstance(func, ast.Attribute) and func.attr in MUTATORS
                     and (owner := _resolve_alias(func.value, bindings))):
                 yield (scope, "alias-mutation", func.attr, ast.unparse(owner)), node.lineno
+            if (_builtin_name(func) in {"setattr", "delattr"} and node.args
+                    and (owner := _resolve_alias(node.args[0], bindings))
+                    and not _is_private_member(_string_argument(node, 1))):
+                member = _string_argument(node, 1) or "?"
+                yield (scope, "alias-write", ast.unparse(func), f"{ast.unparse(owner)}.{member}"), node.lineno
             if not test and (target := _review_call(node, bindings)):
                 yield (scope, "review", "file or database operation", target), node.lineno
 
         for child in ast.iter_child_nodes(node):
             yield from walk(child, scope, bindings, parameters)
+
+        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = _private_alias(node.value, bindings)
+            for target in targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                bindings.aliases.pop(target.id, None)
+                if value is not None:
+                    bindings.aliases[target.id] = value
 
     yield from walk(tree, "", bindings, frozenset())
 

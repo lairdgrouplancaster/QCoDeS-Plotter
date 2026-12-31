@@ -226,6 +226,36 @@ def test_dispatch_uses_declared_imports_not_capitalisation_or_module_names(tmp_p
     assert read_baseline(tmp_path) == {}
 
 
+@pytest.mark.parametrize("source", [
+    "alias = plotWidget\nalias = alias.render(self)",
+    "alias = plotWidget.render\nalias(self)",
+    "alias = plotWidget\nmethod = alias.render\nlater = method\nlater(self)",
+    "method = plotWidget.render\ncallback = lambda method=method: method(self)",
+])
+def test_dispatch_uses_the_class_binding_at_call_time(source):
+    assert metric("class plotWidget: pass\n" + source, "explicit-class-dispatch") == 1
+
+
+def test_instance_and_qt_method_aliases_are_not_mixin_dispatch():
+    source = """
+        from PyQt6 import QtWidgets
+        PANEL = make_panel()
+        alias = PANEL
+        alias.addWidget(self)
+        add = alias.addWidget
+        add(self)
+        dialog = QtWidgets.QMessageBox.warning
+        dialog(self, 'Title', 'Message')
+        class plotWidget: pass
+        method = plotWidget.render
+        def nested(method):
+            method(self)
+        method = panel.render
+        method(self)
+    """
+    assert metric(source, "explicit-class-dispatch") == 0
+
+
 @pytest.mark.parametrize("alias,mutation", [
     ("rows = w._rows\nrow = rows[0]", "row.values.clear()"),
     ("rows = w._rows\nrow = rows", "row[0] = 5"),
@@ -235,6 +265,12 @@ def test_dispatch_uses_declared_imports_not_capitalisation_or_module_names(tmp_p
     ("rows = getattr(w, '_rows')", "rows.clear()"),
     ("rows = vars(w)['_rows']", "rows.clear()"),
     ("rows = w.__dict__['_rows']", "rows.clear()"),
+    ("row = getattr(w, '_rows')[0]", "row.data = value"),
+    ("row = vars(w)['_rows'][0]", "row.values.clear()"),
+    ("row = w._rows[0]", "setattr(row, 'data', value)"),
+    ("row = w._rows[0]", "delattr(row, 'data')"),
+    ("rows = w._rows", "rows = rows.pop()"),
+    ("rows = w._rows", "callback = lambda rows=rows: rows.clear()"),
 ])
 def test_private_alias_chains_preserve_original_owner(alias, mutation):
     source = f"{alias}\n{mutation}"
