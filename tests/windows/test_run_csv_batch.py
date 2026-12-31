@@ -363,6 +363,54 @@ def test_review_resolves_only_filename_conflicts(tmp_path, qapplication):
         dialog.close()
 
 
+def test_review_actions_survive_relabelling_and_duplicate_resolution(tmp_path):
+    existing = tmp_path / "signal.csv"
+    existing.write_text("original")
+    names = ["signal.csv", "signal.csv", "omitted.csv", "new.csv"]
+    dialog = batch.CsvFilenameReview(None, tmp_path, [(str(i), name) for i, name in enumerate(names)])
+    try:
+        duplicate, replacement, omitted, new = dialog.rows
+        duplicate.action.setItemText(duplicate.action.findText("Review"), "Inspect")
+        replacement.action.setCurrentText("Replace")
+        replacement.action.setItemText(replacement.action.currentIndex(), "Overwrite")
+        omitted.action.setCurrentText("Skip")
+        omitted.action.setItemText(omitted.action.currentIndex(), "Omit")
+        new.action.setItemText(new.action.currentIndex(), "Save")
+
+        dialog.unique_names.click()
+        assert duplicate.filename.text() == "signal (2).csv"
+        assert replacement.filename.text() == "signal.csv"
+        assert dialog.summary.text() == "3 ready · 0 need attention · 1 skipped"
+        dialog.accept()
+        assert [(row, Path(target.filename).name, target.replacement_confirmed)
+                for row, target in dialog.approved] == [
+            (0, "signal (2).csv", False), (1, "signal.csv", True), (3, "new.csv", False),
+        ]
+        assert existing.read_text() == "original"
+    finally:
+        dialog.close()
+
+
+def test_review_cannot_approve_a_renamed_prompt_or_missing_choice(tmp_path):
+    (tmp_path / "existing.csv").touch()
+    dialog = batch.CsvFilenameReview(None, tmp_path, [("Run 1", "existing.csv"), ("Run 2", "new.csv")])
+    try:
+        pending, new = dialog.rows
+        pending.action.setItemText(pending.action.currentIndex(), "Replace")
+        new.action.setCurrentText("Skip")
+        assert not dialog.export_button.isEnabled()
+        dialog.accept()
+        assert not dialog.approved
+
+        pending.action.setCurrentText("Skip")
+        new.action.setCurrentIndex(-1)
+        assert not dialog.export_button.isEnabled()
+        dialog.accept()
+        assert not dialog.approved
+    finally:
+        dialog.close()
+
+
 def test_changing_folder_keeps_edits_and_requires_fresh_replacement_approval(tmp_path, monkeypatch):
     other = tmp_path / "other"
     other.mkdir()
@@ -374,6 +422,7 @@ def test_changing_folder_keeps_edits_and_requires_fresh_replacement_approval(tmp
         first.filename.setText("edited.csv")
         first.action.setCurrentText("Replace")
         second.action.setCurrentText("Skip")
+        second.action.setItemText(second.action.currentIndex(), "Omit")
         monkeypatch.setattr(qtw.QFileDialog, "getExistingDirectory", lambda *_args: str(other))
         next(b for b in dialog.findChildren(qtw.QPushButton) if b.text() == "Change folder…").click()
         assert first.filename.text() == "edited.csv" and second.action.currentText() == "Skip"
