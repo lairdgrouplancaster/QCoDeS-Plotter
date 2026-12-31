@@ -1,5 +1,7 @@
 """Compact trace drawing controls with wrapping and colour descriptions."""
 
+from types import MappingProxyType
+
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
@@ -9,12 +11,18 @@ TRACE_COLOR_PALETTE = (
     "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b",
     "#e377c2", "#7f7f7f", "#bcbd22", "#17becf", "#000000", "#ffffff",
 )
-LINE_STYLES = (
-    ("Solid", QtCore.Qt.PenStyle.SolidLine),
-    ("Dash", QtCore.Qt.PenStyle.DashLine),
-    ("Dot", QtCore.Qt.PenStyle.DotLine),
-    ("Dash Dot", QtCore.Qt.PenStyle.DashDotLine),
-)
+CUSTOM_COLOUR = "custom"
+LINE_STYLES = MappingProxyType({
+    "Solid": QtCore.Qt.PenStyle.SolidLine,
+    "Dash": QtCore.Qt.PenStyle.DashLine,
+    "Dot": QtCore.Qt.PenStyle.DotLine,
+    "Dash Dot": QtCore.Qt.PenStyle.DashDotLine,
+})
+
+
+def line_pen_style(key: str) -> QtCore.Qt.PenStyle:
+    """Resolve the saved style for the trace and both kinds of preview."""
+    return LINE_STYLES.get(key, QtCore.Qt.PenStyle.SolidLine)
 
 
 def colour_swatch_icon(colour, width=38):
@@ -39,7 +47,7 @@ def _line_style_pixmap(style, colour, width):
     pen = QtGui.QPen(colour)
     pen.setWidthF(2.0)
     pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-    pen.setStyle(dict(LINE_STYLES).get(style, QtCore.Qt.PenStyle.SolidLine))
+    pen.setStyle(line_pen_style(style))
     painter.setPen(pen)
     painter.drawLine(4, pixmap.height() // 2, pixmap.width() - 4, pixmap.height() // 2)
     painter.end()
@@ -148,7 +156,7 @@ class LineStyleCombo(IconPreviewCombo):
 
     def __init__(self, name):
         super().__init__(name, preview_renderer=self._preview)
-        for style, _pen_style in LINE_STYLES:
+        for style in LINE_STYLES:
             self.addItem(self._preview(style, 54), style, style)
 
     def _preview(self, name, width):

@@ -543,9 +543,6 @@
   "tests/widgets/test_run_list.py": {
     "test-private-write": 62
   },
-  "tests/windows/test_appearance_bulk_properties.py": {
-    "test-private-write": 1
-  },
   "tests/windows/test_appearance_selection.py": {
     "test-private-write": 1
   },

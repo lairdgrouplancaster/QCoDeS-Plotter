@@ -48,8 +48,6 @@ from ._plot_appearance import (
 )
 from ._plot_axes import (
     AXIS_SPECS,
-    X_SIDES,
-    Y_SIDES,
     AxisName,
     AxisSwap,
     PlotAxisSelection,
@@ -1696,10 +1694,8 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         panel_layout.addWidget(visibility_opacity_row(self.visible, self.opacity_slider, self.opacity))
 
         self.x_axis = qtw.QComboBox()
-        self.x_axis.addItems(X_SIDES)
         self.x_axis.setToolTip("Choose the horizontal axis for this heatmap.")
         self.y_axis = qtw.QComboBox()
-        self.y_axis.addItems(Y_SIDES)
         self.y_axis.setToolTip("Choose the vertical axis for this heatmap.")
         panel_layout.addWidget(dataset_axes_group("Heatmap axes", self.x_axis, self.y_axis))
 
@@ -1722,8 +1718,8 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         self.opacity.valueChanged.connect(self.opacity_slider.setValue)
         self.opacity.valueChanged.connect(lambda _value: self._apply_selection("opacity"))
         self.visible.checkStateChanged.connect(lambda _checked: self._apply_selection("visible"))
-        self.x_axis.currentTextChanged.connect(lambda _text: self._apply_axis_selection("x"))
-        self.y_axis.currentTextChanged.connect(lambda _text: self._apply_axis_selection("y"))
+        self.x_axis.currentIndexChanged.connect(lambda _index: self._apply_axis_selection("x"))
+        self.y_axis.currentIndexChanged.connect(lambda _index: self._apply_axis_selection("y"))
         self.color_scale_button.clicked.connect(self._open_color_scale)
         self.add_heatmap_combo.currentIndexChanged.connect(
             self._add_heatmap_selection_changed
@@ -2011,8 +2007,8 @@ class _HeatmapAppearanceControls(qtw.QWidget):
         try:
             self.visible.setChecked(style.visible)
             self.opacity.setValue(round(style.opacity * 100))
-            self.x_axis.setCurrentText(style.x_axis)
-            self.y_axis.setCurrentText(style.y_axis)
+            self.x_axis.setCurrentIndex(self.x_axis.findData(style.x_axis))
+            self.y_axis.setCurrentIndex(self.y_axis.findData(style.y_axis))
         finally:
             self._building = False
         mixed = mixed_values([
@@ -2052,7 +2048,7 @@ class _HeatmapAppearanceControls(qtw.QWidget):
             return
         keys = self._selected_keys()
         self._update_control_enabled_states(bool(keys))
-        selected_side = self.x_axis.currentText() if axis == "x" else self.y_axis.currentText()
+        selected_side = self.x_axis.currentData() if axis == "x" else self.y_axis.currentData()
         for key in keys:
             current = self.owner.heatmap_style(key)
             style = (replace(current, x_axis=selected_side) if axis == "x"

@@ -36,6 +36,7 @@ from ._csv_filenames import CSV_FILENAME_FORMAT_KEY, CSV_FILENAME_FORMAT_OPTIONS
 from ._database_actions import DEFAULT_LOAD_PATH_KEY
 from ._dataset_registry import DEL_GRACE_PERIOD_KEY
 from ._drawing_controls import (
+    CUSTOM_COLOUR,
     TRACE_COLOR_PALETTE,
     ColourSwatchCombo,
     DrawingSizeSpinBox,
@@ -156,7 +157,7 @@ class _PreferenceTraceColourCombo(ColourSwatchCombo):
         self._colour = TRACE_COLOR_PALETTE[0]
         for colour in TRACE_COLOR_PALETTE:
             self.addItem(colour_swatch_icon(colour), colour, colour)
-        self.addItem("Custom", "custom")
+        self.addItem("Custom", CUSTOM_COLOUR)
         self.currentIndexChanged.connect(self._colour_changed)
 
     def set_colour(self, colour):
@@ -171,7 +172,7 @@ class _PreferenceTraceColourCombo(ColourSwatchCombo):
 
     def _colour_changed(self):
         colour = self.currentData()
-        if colour == "custom":
+        if colour == CUSTOM_COLOUR:
             selected = qtw.QColorDialog.getColor(QtGui.QColor(self._colour), self, "Select default trace colour")
             self.set_colour(selected.name() if selected.isValid() else self._colour)
         elif colour is not None:

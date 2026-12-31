@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from PyQt6 import QtCore, QtGui
 from PyQt6 import QtWidgets as qtw
 
-from ._plot_axes import PlotAxisSelection
+from ._plot_axes import X_SIDES, Y_SIDES, PlotAxisSelection
 from ._signal_blocking import blocked_signals
 
 if TYPE_CHECKING:
@@ -81,8 +81,7 @@ class SwapAxesControl(qtw.QCheckBox):
 
     def sync(self) -> None:
         owner = self._owner()
-        can_swap = getattr(owner, "can_swap_plot_axes", None)
-        enabled = bool(callable(can_swap) and can_swap())
+        enabled = owner.can_swap_plot_axes()
         with blocked_signals(self):
             self.setEnabled(enabled)
             self.setChecked(enabled and owner.plot_axes_swapped())
@@ -117,6 +116,12 @@ def configure_opacity_spinbox(spin: qtw.QSpinBox) -> None:
     )
 
 
+def populate_axis_sides(combo: qtw.QComboBox, sides: Sequence[str]) -> None:
+    """Preserve the assignment key independently of the displayed side label."""
+    for side in sides:
+        combo.addItem(side, side)
+
+
 def dataset_axes_group(title, x_axis, y_axis):
     group = qtw.QGroupBox(title)
     form = qtw.QFormLayout(group)
@@ -126,10 +131,11 @@ def dataset_axes_group(title, x_axis, y_axis):
     form.setRowWrapPolicy(qtw.QFormLayout.RowWrapPolicy.WrapLongRows)
     form.setFieldGrowthPolicy(qtw.QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
     form.setFormAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
-    for role, text, combo in (
-        (qtw.QFormLayout.ItemRole.LabelRole, "Horizontal", x_axis),
-        (qtw.QFormLayout.ItemRole.FieldRole, "Vertical", y_axis),
+    for role, text, combo, sides in (
+        (qtw.QFormLayout.ItemRole.LabelRole, "Horizontal", x_axis, X_SIDES),
+        (qtw.QFormLayout.ItemRole.FieldRole, "Vertical", y_axis, Y_SIDES),
     ):
+        populate_axis_sides(combo, sides)
         pair = qtw.QHBoxLayout()
         pair.setSpacing(6)
         label = qtw.QLabel(text)

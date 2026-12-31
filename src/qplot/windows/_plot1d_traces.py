@@ -11,7 +11,7 @@ from qplot.diagnostics import log_exception
 
 from ._appearance_feedback import mixed_values
 from ._drawing_controls import (
-    LINE_STYLES,
+    CUSTOM_COLOUR,
     TRACE_COLOR_PALETTE,
     ColourSwatchCombo,
     DrawingCheckBox,
@@ -20,6 +20,7 @@ from ._drawing_controls import (
     LineStyleCombo,
     colour_swatch_icon,
     drawing_controls_row,
+    line_pen_style,
 )
 from ._native_averaging import NativePlotItem, visible_trace
 from ._plot_appearance import (
@@ -36,8 +37,6 @@ from ._plot_appearance import (
     visibility_opacity_row,
 )
 from ._plot_axes import (
-    X_SIDES,
-    Y_SIDES,
     AxisSwap,
     PlotAxisSelection,
     reversible_axes,
@@ -504,7 +503,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             label,
             self._initial_trace_style(),
             )
-        style.y_axis = "Right" if side.lower() == "right" else "Left"
+        style.y_axis = side
         self._apply_trace_style(label, self.__dict__.get("lines", {}).get(label))
 
     def _sync_trace_control(self, label: Any) -> None:
@@ -518,9 +517,9 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             color_box.setColor(QtGui.QColor(style.line_color))
 
         axis_side = getattr(control, "axis_side", None)
-        if axis_side is not None and axis_side.currentText() != style.y_axis:
+        if axis_side is not None and axis_side.currentData() != style.y_axis:
             with blocked_signals(axis_side):
-                axis_side.setCurrentText(style.y_axis)
+                axis_side.setCurrentIndex(axis_side.findData(style.y_axis))
 
 
     def initAxes(self) -> None:
@@ -867,12 +866,11 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                         )
                     )
                 
-                box.axis_side.currentTextChanged.connect(
-                    lambda side, selected_key=trace_key: self._set_trace_y_axis(
-                        selected_key,
-                        side,
-                        )
+                box.axis_side.currentIndexChanged.connect(
+                    lambda index, selected_key=trace_key, combo=box.axis_side: self._set_trace_y_axis(
+                        selected_key, combo.itemData(index),
                     )
+                )
                 box._trace_key = trace_key
                 selected_box = box
                 break
@@ -882,7 +880,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         
         styles = self._ensure_trace_styles()
         style = styles.setdefault(trace_key, self._initial_trace_style(order=len(styles)))
-        style.y_axis = "Right" if selected_box.axis_side.currentText().lower() == "right" else "Left"
+        style.y_axis = selected_box.axis_side.currentData()
         if self.plot_axes_swapped():
             self._transpose_trace_axis_style(style)
         if axis_plan is not None:
@@ -957,7 +955,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             if selected_key is None and option.option_box.currentText() != label:
                 continue
             selected_key = option_key if option_key is not None else label
-            side = option.axis_side.currentText()
+            side = option.axis_side.currentData()
             self.option_boxes.remove(option)
             if option.parent() is not None:
                 option.setParent(None)
@@ -1145,17 +1143,11 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         self._sync_trace_control(label)
         if line is None:
             return
-        pen_style_map = {
-            "Solid": QtCore.Qt.PenStyle.SolidLine,
-            "Dash": QtCore.Qt.PenStyle.DashLine,
-            "Dot": QtCore.Qt.PenStyle.DotLine,
-            "Dash Dot": QtCore.Qt.PenStyle.DashDotLine,
-        }
         if style.line_enabled:
             pen = pg.mkPen(
                 color=QtGui.QColor(style.line_color),
                 width=style.line_width,
-                style=pen_style_map.get(style.line_style, QtCore.Qt.PenStyle.SolidLine),
+                style=line_pen_style(style.line_style),
             )
         else:
             pen = None
@@ -1228,9 +1220,6 @@ class _TraceAppearanceDialog(qtw.QDialog):
     _COL_ID = 0
     _COL_PREVIEW = 1
     _COL_MEASUREMENT = 2
-    _CUSTOM_COLOR_DATA = "__custom_color__"
-    _LINE_STYLES = LINE_STYLES
-    _MARKER_SYMBOLS = ("o", "s", "t", "d", "+", "x")
 
     def __init__(self, owner: Plot1DTraceMixin):
         super().__init__(owner)
@@ -1322,9 +1311,9 @@ class _TraceAppearanceDialog(qtw.QDialog):
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(100)
         self.opacity_slider.setToolTip("Set opacity for selected traces.")
-        self.x_axis = qtw.QComboBox(); self.x_axis.addItems(X_SIDES)
+        self.x_axis = qtw.QComboBox()
         self.x_axis.setToolTip("Choose the horizontal axis for the selected traces.")
-        self.y_axis = qtw.QComboBox(); self.y_axis.addItems(Y_SIDES)
+        self.y_axis = qtw.QComboBox()
         self.y_axis.setToolTip("Choose the vertical axis for the selected traces.")
         self.swap_axes = SwapAxesControl(lambda: self.owner)
         self.visible = qtw.QCheckBox("Visible")
@@ -1426,8 +1415,8 @@ class _TraceAppearanceDialog(qtw.QDialog):
             ("markers_color", self.marker_color.currentIndexChanged),
             ("markers_symbol", self.marker_symbol.currentIndexChanged),
             ("markers_size", self.marker_size.valueChanged),
-            ("x_axis", self.x_axis.currentTextChanged),
-            ("y_axis", self.y_axis.currentTextChanged),
+            ("x_axis", self.x_axis.currentIndexChanged),
+            ("y_axis", self.y_axis.currentIndexChanged),
             ("visible", self.visible.checkStateChanged),
             ("opacity", self.opacity.valueChanged),
         ]:
@@ -1511,19 +1500,17 @@ class _TraceAppearanceDialog(qtw.QDialog):
         for color in colors:
             combo.addItem(self._color_icon(color), color, color)
             combo.setItemData(combo.count() - 1, color, QtCore.Qt.ItemDataRole.ToolTipRole)
-        combo.addItem("Custom", self._CUSTOM_COLOR_DATA)
+        combo.addItem("Custom", CUSTOM_COLOUR)
 
     def _add_marker_symbol_items(self, combo: qtw.QComboBox) -> None:
         names = {"o": "Circle", "s": "Square", "t": "Triangle", "d": "Diamond", "+": "Plus", "x": "Cross"}
-        for symbol in self._MARKER_SYMBOLS:
-            combo.addItem(self._marker_symbol_icon(symbol), names[symbol], symbol)
+        for symbol, label in names.items():
+            combo.addItem(self._marker_symbol_icon(symbol), label, symbol)
 
     def refresh_theme(self) -> None:
-        for index, symbol in enumerate(self._MARKER_SYMBOLS):
-            self.marker_symbol.setItemIcon(
-                index,
-                self._marker_symbol_icon(symbol),
-                )
+        for index in range(self.marker_symbol.count()):
+            symbol = self.marker_symbol.itemData(index)
+            self.marker_symbol.setItemIcon(index, self._marker_symbol_icon(symbol))
         self.refresh_rows()
 
     def _color_icon(self, color: str) -> QtGui.QIcon:
@@ -1548,57 +1535,23 @@ class _TraceAppearanceDialog(qtw.QDialog):
         painter.end()
         return QtGui.QIcon(pixmap)
 
-    def _line_pen_style(self, style: str) -> QtCore.Qt.PenStyle:
-        return dict(self._LINE_STYLES).get(style, QtCore.Qt.PenStyle.SolidLine)
-
     def _combo_value(self, combo: qtw.QComboBox) -> str:
-        data = combo.itemData(combo.currentIndex(), QtCore.Qt.ItemDataRole.UserRole)
-        if data == self._CUSTOM_COLOR_DATA:
+        data = combo.currentData()
+        if data == CUSTOM_COLOUR:
             return self._selected_style_color(combo)
-        if data is None:
-            return combo.currentText()
-        return str(data)
+        return str(data or "")
 
-    def _set_combo_value(self, combo: qtw.QComboBox, value: str) -> None:
-        try:
-            with blocked_signals(combo):
-                normalized_value = (
-                    QtGui.QColor(value).name()
-                    if isinstance(value, str) and (value.startswith("#")
-                       or isinstance(combo, ColourSwatchCombo) and QtGui.QColor(value).isValid())
-                    else value
-                    )
-                for index in range(combo.count()):
-                    data = combo.itemData(index, QtCore.Qt.ItemDataRole.UserRole)
-                    if isinstance(data, str) and data.startswith("#"):
-                        data = QtGui.QColor(data).name()
-                    if combo.itemText(index) == value or data == normalized_value:
-                        combo.setCurrentIndex(index)
-                        return
-
-                if isinstance(normalized_value, str) and normalized_value.startswith("#"):
-                    custom_index = self._custom_color_index(combo)
-                    insert_index = custom_index if custom_index >= 0 else combo.count()
-                    combo.insertItem(
-                        insert_index,
-                        self._color_icon(normalized_value),
-                        normalized_value,
-                        normalized_value,
-                        )
-                    combo.setCurrentIndex(insert_index)
-                    combo.setItemData(insert_index, normalized_value, QtCore.Qt.ItemDataRole.ToolTipRole)
-                    return
-
-                combo.setCurrentText(value)
-        finally:
-            if isinstance(combo, IconPreviewCombo):
-                combo.refresh_tooltip()
-
-    def _custom_color_index(self, combo: qtw.QComboBox) -> int:
-        for index in range(combo.count()):
-            if combo.itemData(index, QtCore.Qt.ItemDataRole.UserRole) == self._CUSTOM_COLOR_DATA:
-                return index
-        return -1
+    def _set_combo_value(self, combo: IconPreviewCombo, value: str) -> None:
+        with blocked_signals(combo):
+            if isinstance(combo, ColourSwatchCombo):
+                value = QtGui.QColor(value).name()
+            index = combo.findData(value)
+            if index < 0 and isinstance(combo, ColourSwatchCombo):
+                index = combo.findData(CUSTOM_COLOUR)
+                combo.insertItem(index, self._color_icon(value), value, value)
+                combo.setItemData(index, value, QtCore.Qt.ItemDataRole.ToolTipRole)
+            combo.setCurrentIndex(index)
+        combo.refresh_tooltip()
 
     def _selected_style_color(self, combo: qtw.QComboBox) -> str:
         attributes: dict[qtw.QComboBox, str] = {
@@ -1613,7 +1566,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
 
     def _resolve_custom_color_selection(self) -> bool:
         for combo in (self.line_color, self.marker_color):
-            if combo.itemData(combo.currentIndex(), QtCore.Qt.ItemDataRole.UserRole) != self._CUSTOM_COLOR_DATA:
+            if combo.currentData() != CUSTOM_COLOUR:
                 continue
 
             previous_color = self._selected_style_color(combo)
@@ -1652,7 +1605,7 @@ class _TraceAppearanceDialog(qtw.QDialog):
             pen = QtGui.QPen(QtGui.QColor(style.line_color))
             pen.setWidthF(max(1.0, min(style.line_width, 4.0)))
             pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-            pen.setStyle(self._line_pen_style(style.line_style))
+            pen.setStyle(line_pen_style(style.line_style))
             painter.setPen(pen)
             painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
             painter.drawPolyline(QtGui.QPolygonF(points))
@@ -1869,7 +1822,10 @@ class _TraceAppearanceDialog(qtw.QDialog):
         try:
             self.line_enable.setChecked(style.line_enabled); self._set_combo_value(self.line_color, style.line_color); self.line_width.setValue(style.line_width); self._set_combo_value(self.line_style, style.line_style)
             self.marker_enable.setChecked(style.markers_enabled); self._set_combo_value(self.marker_color, style.markers_color); self._set_combo_value(self.marker_symbol, style.markers_symbol); self.marker_size.setValue(style.markers_size)
-            self.x_axis.setCurrentText(style.x_axis); self.y_axis.setCurrentText(style.y_axis); self.visible.setChecked(style.visible); self.opacity.setValue(round(style.opacity * 100))
+            self.x_axis.setCurrentIndex(self.x_axis.findData(style.x_axis))
+            self.y_axis.setCurrentIndex(self.y_axis.findData(style.y_axis))
+            self.visible.setChecked(style.visible)
+            self.opacity.setValue(round(style.opacity * 100))
         finally:
             self._building = False
 
@@ -1934,8 +1890,8 @@ class _TraceAppearanceDialog(qtw.QDialog):
             "markers_color": self._combo_value(self.marker_color),
             "markers_symbol": self._combo_value(self.marker_symbol),
             "markers_size": self.marker_size.value(),
-            "x_axis": self.x_axis.currentText(),
-            "y_axis": self.y_axis.currentText(),
+            "x_axis": self.x_axis.currentData(),
+            "y_axis": self.y_axis.currentData(),
             "visible": self.visible.isChecked(),
             "opacity": self.opacity.value() / 100,
         }

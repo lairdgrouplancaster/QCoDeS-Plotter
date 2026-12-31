@@ -1172,7 +1172,11 @@ class SnapToTraceTestCase(unittest.TestCase):
                     raise AssertionError("Subclass controls have not been built")
                 super().sync_swap_axes_control()
 
-        host = qtw.QMainWindow()
+        class Host(qtw.QMainWindow):
+            def can_swap_plot_axes(self):
+                return False
+
+        host = Host()
         host.lines = {}
         try:
             dialog = Dialog(host)
@@ -1962,8 +1966,9 @@ class SnapToTraceTestCase(unittest.TestCase):
             dialog.table.selectRow(0)
             dialog._sync_controls_from_selection()
             self.assertTrue(dialog.y_axis.isEnabled())
-            dialog.x_axis.setCurrentText("Top")
-            self.assertEqual(host._trace_styles[host.label].x_axis, "Top")
+            dialog.x_axis.setItemText(dialog.x_axis.findText("Top"), "Upper")
+            dialog.x_axis.setCurrentText("Upper")
+            self.assertEqual(host.trace_style(host.label).x_axis, "Top")
 
             dialog.marker_enable.setChecked(True)
             self.assertTrue(dialog.marker_enable.isChecked())
@@ -2196,7 +2201,7 @@ class SnapToTraceTestCase(unittest.TestCase):
                     len(TRACE_COLOR_PALETTE),
                     QtCore.Qt.ItemDataRole.UserRole,
                     ),
-                dialog._CUSTOM_COLOR_DATA,
+                "custom",
                 )
             self.assertEqual(dialog.line_color.itemText(len(TRACE_COLOR_PALETTE)), "Custom")
         finally:
@@ -2238,7 +2243,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             dialog = _TraceAppearanceDialog(host)
             dialog.refresh_rows()
 
-            custom_index = dialog.line_color.findData(dialog._CUSTOM_COLOR_DATA)
+            custom_index = dialog.line_color.findData("custom")
             with patch.object(
                     qtw.QColorDialog,
                     "getColor",

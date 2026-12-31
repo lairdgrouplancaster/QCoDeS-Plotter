@@ -354,7 +354,7 @@ class PlotAppearanceDialog(_TraceAppearanceDialog):
 
     def apply_common_property(self, controls, name):
         value = {"visible": controls.visible.isChecked(), "opacity": controls.opacity.value() / 100,
-                 "x_axis": controls.x_axis.currentText(), "y_axis": controls.y_axis.currentText()}[name]
+                 "x_axis": controls.x_axis.currentData(), "y_axis": controls.y_axis.currentData()}[name]
         for kind, key in self._selected_entries():
             self.owner.set_dataset_property(kind, key, name, value)
         self.refresh_rows()
