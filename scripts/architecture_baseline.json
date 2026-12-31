@@ -655,7 +655,6 @@
   },
   "tests/windows/test_pending_close_all_publication.py": {
     "test-private-default-lookup": 1,
-    "test-private-monkeypatch": 1,
     "test-private-write": 1
   },
   "tests/windows/test_planned_integer_array_extent.py": {
