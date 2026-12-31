@@ -18,6 +18,7 @@ import json
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -69,11 +70,15 @@ STATE_OWNERS = {
     "_axis_range_revisions": "qplot.windows._plot_axis_scaling",
     "_axis_scale_custom_auto_axes": "qplot.windows._plot_axis_scaling",
     "_paused_axis_links": "qplot.windows._plot_axis_scaling",
+    "_cuts": "qplot.windows.plot3d",
+    "_active_volume_cut": "qplot.windows.plot3d",
     "_plot_item_order": "qplot.windows._mixed_plots",
     "_trace_controls": "qplot.windows._plot1d_traces",
     "_colorbar_colormap_name": "qplot.windows._plot2d_colorbar",
     "_colorbar_manual_levels": "qplot.windows._colour_limits",
     "_heatmap_renderer_viewboxes": "qplot.windows._plot2d_layers",
+    "_initial_refresh_rate": "qplot.windows._plotWin",
+    "_qplot_refresh_state": "qplot.windows._refresh_interval",
     "_plot_refresh_controller": "qplot.windows._plot_refresh",
     "_plot_publication_owner": "qplot.windows._plot_refresh",
 }
@@ -248,27 +253,65 @@ def _is_foreign_receiver(node: ast.AST, imported: set[str]) -> bool:
     return not (isinstance(node, ast.Name) and node.id in imported)
 
 
-def _is_class_dispatch(call: ast.Call, bindings: ImportBindings) -> bool:
-    """Match ``Class.method(self, ...)`` on a project class.
+def _class_dispatches(
+    tree: ast.Module, bindings: ImportBindings, project_classes: frozenset[str],
+) -> set[int]:
+    """Recognise project classes even when selected through a local alias.
 
-    Constructors (``QtCore.QTimer(self)``) and calls on third-party classes,
-    such as ``QFileDialog.getOpenFileName(self, ...)``, pass ``self`` as a
-    parent rather than dispatching to an inherited implementation.
+    Keep the existing capitalised-receiver check for unresolved names. For
+    lower-case and private classes use declarations, not the spelling of a
+    method that might equally belong to a module, instance or Qt parent.
     """
-    func = call.func
-    if not (
-        isinstance(func, ast.Attribute)
-        and call.args
-        and _is_name(call.args[0], "self")
-        and not func.attr[:1].isupper()
-    ):
-        return False
-    parts = _dotted_name(func.value)
-    return (
-        bool(parts)
-        and parts[-1][:1].isupper()
-        and parts[0] not in bindings.third_party
-    )
+    declared = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+    found: set[int] = set()
+
+    def is_class(expr, aliases, shadowed):
+        if isinstance(expr, ast.IfExp):
+            return is_class(expr.body, aliases, shadowed) or is_class(expr.orelse, aliases, shadowed)
+        parts = _dotted_name(expr)
+        if not parts:
+            return False
+        root = parts[0]
+        if len(parts) == 1 and root[:1].isupper() and root not in bindings.third_party:
+            return True
+        if len(parts) == 1 and root in aliases:
+            return True
+        if root in shadowed:
+            return False
+        target = bindings.targets.get(root, root)
+        return (len(parts) == 1 and root in declared
+                or ".".join([target, *parts[1:]]) in project_classes)
+
+    def walk(node, aliases, shadowed):
+        if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            aliases, shadowed = aliases.copy(), shadowed.copy()
+            if not isinstance(node, ast.ClassDef):
+                for arg in ast.iter_child_nodes(node.args):
+                    if isinstance(arg, ast.arg):
+                        aliases.discard(arg.arg)
+                        shadowed.add(arg.arg)
+        elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            selected = is_class(node.value, aliases, shadowed)
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    shadowed.add(target.id)
+                    if selected:
+                        aliases.add(target.id)
+                    else:
+                        aliases.discard(target.id)
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.args and _is_name(node.args[0], "self")
+              and not node.func.attr[:1].isupper()):
+            parts = _dotted_name(node.func.value)
+            if ((parts and parts[-1][:1].isupper() and parts[0] not in bindings.third_party)
+                    or is_class(node.func.value, aliases, shadowed)):
+                found.add(id(node.func))
+        for child in ast.iter_child_nodes(node):
+            walk(child, aliases, shadowed)
+
+    walk(tree, set(), set())
+    return found
 
 
 def _call_target(call: ast.Call, imports: dict[str, str]) -> str:
@@ -307,7 +350,9 @@ def _literal_imports(call: ast.Call, bindings: ImportBindings, current: str, is_
     yield name
 
 
-def analyse_source(source: str, relative_path: str) -> FileReport:
+def analyse_source(
+    source: str, relative_path: str, project_classes: frozenset[str] = frozenset(),
+) -> FileReport:
     """Count every ratchet metric in one source file."""
     tree = ast.parse(source, filename=relative_path)
     report = FileReport()
@@ -317,13 +362,11 @@ def analyse_source(source: str, relative_path: str) -> FileReport:
     is_package = relative_path.endswith("/__init__.py")
     source_package = package_of(current)
     bindings = _import_bindings(tree, current, is_package)
-    imported = bindings.module_like
+    imported = bindings.module_like.difference(
+        name for name, target in bindings.targets.items() if target in project_classes
+    )
     # A dispatched callee is counted once, as explicit-class-dispatch.
-    dispatched = {
-        id(node.func)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and _is_class_dispatch(node, bindings)
-    }
+    dispatched = _class_dispatches(tree, bindings, project_classes)
 
     for node in ast.walk(tree):
         name = None
@@ -442,8 +485,8 @@ class SuiteBindings:
     imported: dict[str, str] = field(default_factory=dict)
     # Modules named by import statements, including unaliased dotted imports.
     module_imports: set[str] = field(default_factory=set)
-    # Only the base comparison tracks direct local aliases of private attributes.
-    aliases: dict[str, ast.Attribute] = field(default_factory=dict)
+    # Only the base comparison tracks local aliases of private attributes.
+    aliases: dict[str, ast.expr] = field(default_factory=dict)
     # Every qplot module and package, as dotted names.
     modules: frozenset[str] = frozenset()
     # Targets of annotations without a value, which write nothing.
@@ -736,9 +779,7 @@ def _patch_receiver(call: ast.Call, bindings: SuiteBindings) -> ast.AST | None:
     elif method == "dict":
         keyword = "in_dict"
     receiver = _argument(call, 0, keyword)
-    if isinstance(receiver, ast.Name):
-        return bindings.aliases.get(receiver.id, receiver)
-    return receiver
+    return _resolve_alias(receiver, bindings) or receiver
 
 
 def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings):
@@ -887,11 +928,12 @@ class Survey:
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     layering: list[str] = field(default_factory=list)
     reads: Counter = field(default_factory=Counter)
+    project_classes: frozenset[str] = frozenset()
     # Frozen findings per test file, to locate a rise.
     findings: dict[str, list[Finding]] = field(default_factory=dict)
 
 
-def _analyse_file(path: Path, relative: str, analyse) -> FileReport:
+def _analyse_file[T](path: Path, relative: str, analyse: Callable[[str, str], T]) -> T:
     try:
         return analyse(path.read_text(encoding="utf-8"), relative)
     except SyntaxError as error:
@@ -916,10 +958,25 @@ def collect(root: Path) -> Survey:
     tests = sorted((root / TEST_ROOT).rglob("*.py"))
     modules = qplot_modules(root, sources)
 
+    def declarations(source: str, relative: str) -> list[str]:
+        module = module_name(relative)
+        return [
+            f"{module}.{node.name}" for node in ast.parse(source, filename=relative).body
+            if isinstance(node, ast.ClassDef)
+        ]
+
+    survey.project_classes = frozenset(
+        name for path in sources
+        for name in _analyse_file(path, path.relative_to(root).as_posix(), declarations)
+    )
+
+    def analyse_module(source: str, relative: str) -> FileReport:
+        return analyse_source(source, relative, survey.project_classes)
+
     def analyse_test(source: str, relative: str) -> FileReport:
         return analyse_test_source(source, relative, modules)
 
-    for paths, analyse in ((sources, analyse_source), (tests, analyse_test)):
+    for paths, analyse in ((sources, analyse_module), (tests, analyse_test)):
         for path in paths:
             relative = path.relative_to(root).as_posix()
             report = _analyse_file(path, relative, analyse)
@@ -1083,13 +1140,34 @@ def _module_receiver(receiver: ast.AST, bindings: SuiteBindings, parameters: fro
     return root is not None and ".".join([root, *parts[1:]]) in bindings.modules
 
 
-def _alias_owner(node: ast.AST, bindings: SuiteBindings) -> str | None:
-    """Resolve a direct private alias through indexing and member access."""
-    root = node
-    while isinstance(root, ast.Attribute | ast.Subscript):
-        root = root.value
-    if isinstance(root, ast.Name) and root.id in bindings.aliases:
-        return ast.unparse(bindings.aliases[root.id]) + ast.unparse(node)[len(root.id):]
+def _resolve_alias(node: ast.AST | None, bindings: SuiteBindings) -> ast.expr | None:
+    """Substitute a known private root, keeping attribute and index paths intact."""
+    if isinstance(node, ast.Name):
+        return bindings.aliases.get(node.id)
+    if isinstance(node, ast.Attribute | ast.Subscript):
+        owner = _resolve_alias(node.value, bindings)
+        if owner is not None:
+            if isinstance(node, ast.Attribute):
+                return ast.Attribute(value=owner, attr=node.attr, ctx=node.ctx)
+            return ast.Subscript(value=owner, slice=node.slice, ctx=node.ctx)
+    return None
+
+
+def _private_alias(value: ast.expr, bindings: SuiteBindings) -> ast.expr | None:
+    """Follow literal member lookups and aliases, never arbitrary call results."""
+    if isinstance(value, ast.Subscript):
+        receiver = _dict_owner(value.value)
+        name = _constant_string(value.slice)
+    elif isinstance(value, ast.Call) and _is_name(value.func, "getattr"):
+        receiver = value.args[0] if value.args else None
+        name = _string_argument(value, 1)
+    else:
+        receiver = name = None
+    if receiver is not None and name is not None and _is_private_member(name):
+        value = ast.Attribute(value=receiver, attr=name, ctx=ast.Load())
+    value = _resolve_alias(value, bindings) or value
+    if isinstance(value, ast.Attribute | ast.Subscript) and _has_private_segment(value, bindings):
+        return value
     return None
 
 
@@ -1113,14 +1191,15 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
             bindings = replace(bindings, aliases={
                 key: value for key, value in bindings.aliases.items() if key not in local
             })
-        elif isinstance(node, ast.Assign | ast.AnnAssign):
+        elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = _private_alias(node.value, bindings)
             for target in targets:
                 if not isinstance(target, ast.Name):
                     continue
                 bindings.aliases.pop(target.id, None)
-                if isinstance(node.value, ast.Attribute) and _has_private_segment(node.value, bindings):
-                    bindings.aliases[target.id] = node.value
+                if value is not None:
+                    bindings.aliases[target.id] = value
 
         for kind, name in _test_node_findings(node, bindings):
             if kind not in (PRIVATE_WRITE, PRIVATE_MONKEYPATCH):
@@ -1135,16 +1214,16 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
 
         if isinstance(node, ast.Attribute | ast.Subscript) and _is_write(node, bindings):
             receiver = node.value
-            if owner := _alias_owner(node, bindings):
-                yield (scope, "alias-write", type(node.ctx).__name__, owner), node.lineno
+            if owner := _resolve_alias(node, bindings):
+                yield (scope, "alias-write", type(node.ctx).__name__, ast.unparse(owner)), node.lineno
             elif (test and isinstance(node, ast.Attribute) and _module_receiver(receiver, bindings, parameters)
                   and not _has_private_segment(node, bindings)):
                 yield (scope, "module-replacement", "assign", ast.unparse(node)), node.lineno
         elif isinstance(node, ast.Call):
             func = node.func
             if (isinstance(func, ast.Attribute) and func.attr in MUTATORS
-                    and (owner := _alias_owner(func.value, bindings))):
-                yield (scope, "alias-mutation", func.attr, owner), node.lineno
+                    and (owner := _resolve_alias(func.value, bindings))):
+                yield (scope, "alias-mutation", func.attr, ast.unparse(owner)), node.lineno
             if not test and (target := _review_call(node, bindings)):
                 yield (scope, "review", "file or database operation", target), node.lineno
 
@@ -1168,11 +1247,13 @@ def new_ownership_sites(path: str, before: str, after: str, modules: frozenset[s
     return errors, review
 
 
-def new_private_accesses(path: str, before: str, after: str) -> list[str]:
+def new_private_accesses(
+    path: str, before: str, after: str, project_classes: frozenset[str] = frozenset(),
+) -> list[str]:
     """Permit moves within a file, but no substitution of one counted access for another."""
-    previous = Counter((item.kind, item.name) for item in analyse_source(before, path).findings)
+    previous = Counter((item.kind, item.name) for item in analyse_source(before, path, project_classes).findings)
     errors = []
-    for item in analyse_source(after, path).findings:
+    for item in analyse_source(after, path, project_classes).findings:
         key = item.kind, item.name
         if previous[key]:
             previous[key] -= 1
@@ -1181,7 +1262,7 @@ def new_private_accesses(path: str, before: str, after: str) -> list[str]:
     return errors
 
 
-def compare_ownership(root: Path, base: str) -> list[str]:
+def compare_ownership(root: Path, base: str, project_classes: frozenset[str]) -> list[str]:
     """Read the base blobs directly from Git, without executing base code."""
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root).decode("utf-8")
@@ -1202,7 +1283,7 @@ def compare_ownership(root: Path, base: str) -> list[str]:
         errors, review = new_ownership_sites(path, before, after, modules)
         violations.extend(errors)
         if path.startswith(f"{SOURCE_ROOT}/"):
-            violations.extend(new_private_accesses(path, before, after))
+            violations.extend(new_private_accesses(path, before, after, project_classes))
         for item in review:
             print(f"Review access and lifetime: {item}")
     return violations
@@ -1240,7 +1321,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         survey = collect(args.root)
         if args.base_commit:
-            violations = compare_ownership(args.root, args.base_commit)
+            violations = compare_ownership(args.root, args.base_commit, survey.project_classes)
             if violations:
                 print("New ownership violations relative to the base commit:", file=sys.stderr)
                 for violation in violations:

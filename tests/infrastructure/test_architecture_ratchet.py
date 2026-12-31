@@ -11,6 +11,7 @@ import pytest
 from scripts.check_architecture_ratchet import (
     analyse_source,
     analyse_test_source,
+    collect,
     main,
     new_ownership_sites,
     new_private_accesses,
@@ -63,6 +64,10 @@ def run(root, *args):
         ("self._axis_range_revisions[axis] = 0", "_plot_axis_scaling"),
         ("self._axis_scale_custom_auto_axes.add(axis)", "_plot_axis_scaling"),
         ("self._paused_axis_links", "_plot_axis_scaling"),
+        ("self._initial_refresh_rate = 10", "_plotWin"),
+        ("self._cuts.clear()", "plot3d"),
+        ("self._active_volume_cut = cut", "plot3d"),
+        ("state.get('_qplot_refresh_state')", "_refresh_interval"),
         ("self._plot_item_order = ()", "_mixed_plots"),
         ("class OtherMixin: _plot_item_order = ()", "_mixed_plots"),
         ("class Host: _plot_refresh_controller: object = None", "_plot_refresh"),
@@ -171,6 +176,87 @@ def test_class_dispatch_excludes_super_constructors_and_third_party_classes():
     assert found.get("explicit-class-dispatch") == 1
     # The dispatched private callee is not counted a second time.
     assert "foreign-private-access" not in found
+
+
+@pytest.mark.parametrize("choice", [
+    "local = _Dialog",
+    "local = _Dialog if enabled else plotWidget",
+    "base = plotWidget\nlocal = base",
+    "local: type = _Dialog",
+])
+def test_dispatch_follows_local_classes_and_conditional_aliases(choice):
+    source = (
+        "class _Dialog: pass\nclass plotWidget: pass\n"
+        f"{choice}\nlocal.render(self, 1)\n"
+        "def nested(): local.render(self)\n"
+        "def shadow(local): local.render(self)\n"
+        "local = instance\nlocal.render(self)\n"
+    )
+    assert metric(source, "explicit-class-dispatch") == 2
+
+
+def test_dispatch_uses_declared_imports_not_capitalisation_or_module_names(tmp_path):
+    write_module(tmp_path, "src/qplot/windows/base.py", """
+        class plotWidget: pass
+        class _Dialog: pass
+    """)
+    write_module(tmp_path, WINDOW, """
+        from .base import plotWidget as view, _Dialog
+        from . import base as shared
+        from PyQt6 import QtWidgets as qtw
+        from elsewhere import plotWidget
+        def run(self):
+            view.apply(self)
+            _Dialog.sync(self)
+            shared.plotWidget.apply(self)
+            owner = view if condition else shared._Dialog
+            owner.sync(self)
+            self.normal(self)
+            run_list = window.RunList
+            run_list.installEventFilter(self)
+            shared.create(self)
+            shared.plotWidget(self)
+            qtw.QMessageBox.warning(self, 'title', 'message')
+            plotWidget.apply(self)
+    """)
+    write_baseline(tmp_path, {})
+    report = collect(tmp_path)
+    assert report.counts[WINDOW]["explicit-class-dispatch"] == 4
+    assert run(tmp_path, "--update") == 1
+    assert read_baseline(tmp_path) == {}
+
+
+@pytest.mark.parametrize("alias,mutation", [
+    ("rows = w._rows\nrow = rows[0]", "row.values.clear()"),
+    ("rows = w._rows\nrow = rows", "row[0] = 5"),
+    ("row = w._rows[0]", "monkeypatch.setattr(row, 'data', value)"),
+    ("rows = w._rows", "monkeypatch.setitem(rows[0], 'key', value)"),
+    ("row = w._rows[0].values", "row[0] = 5"),
+    ("rows = getattr(w, '_rows')", "rows.clear()"),
+    ("rows = vars(w)['_rows']", "rows.clear()"),
+    ("rows = w.__dict__['_rows']", "rows.clear()"),
+])
+def test_private_alias_chains_preserve_original_owner(alias, mutation):
+    source = f"{alias}\n{mutation}"
+    changed = re.sub(r"\bw\b", "another", source)
+    errors, review = new_ownership_sites("tests/test_plot.py", source, changed, frozenset())
+    assert len(errors) == 1 and "another._rows" in errors[0]
+    assert not review
+
+
+def test_private_aliases_do_not_follow_independent_values():
+    source = """
+        private = w._values
+        copied = list(private)
+        copied.append(1)
+        public = w.public[0]
+        public.clear()
+        def use(private):
+            child = private[0]
+            child.clear()
+    """
+    assert new_ownership_sites(WINDOW, "", textwrap.dedent(source), frozenset()) == ([], [])
+
 
 
 def test_signal_blocking_helper_body_is_exempt():
