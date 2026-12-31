@@ -280,11 +280,9 @@ def capture_screenshots(database_path, line_guid, heatmap_guid):
         trusted_service = main_window._trusted_read_service
         main_window.monitor.stop()
         select_run(app, main_window, heatmap_guid)
-        from qplot.windows._database_detail_state import detail_channel
 
         def main_ready():
-            return (not detail_channel(main_window).active
-                    and not detail_channel(main_window, True).active
+            return (not main_window.database_details.active
                     and all(cell._has_rendered_previews
                             for cell in main_window.RunList.preview_cells.values())
                     and len(main_window.RunList.preview_cells) == 2)
@@ -293,8 +291,8 @@ def capture_screenshots(database_path, line_guid, heatmap_guid):
             wait_for(app, main_ready)
         except TimeoutError as error:
             raise RuntimeError(
-                f"Main window incomplete: details={detail_channel(main_window).active}, "
-                f"expensive={detail_channel(main_window, True).active}, "
+                f"Main window incomplete: details={main_window.database_details.channel().active}, "
+                f"expensive={main_window.database_details.channel(True).active}, "
                 f"previews={[(key, cell._has_rendered_previews) for key, cell in main_window.RunList.preview_cells.items()]}"
             ) from error
         main_window.show_status("Synthetic demonstration data")

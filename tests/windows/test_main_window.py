@@ -31,7 +31,6 @@ from qplot.datahandling.trusted_live_supervisor import (
 from qplot.windows import _database_actions as database_actions
 from qplot.windows import main as main_window
 from qplot.windows._commands import command_spec
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import (
     DatasetHandle,
@@ -56,7 +55,7 @@ from qplot.windows.plot3d import plot3d
 from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, start_refresh
 from tests._shutdown_harness import attach_shutdown
-from tests.support.fences import advance_to
+from tests.support.windows.database_details import ControlledDetailUi, NoPriorityRows
 from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.run_actions import RunActionHost
@@ -2969,16 +2968,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
 
         def __init__(self):
             super().__init__()
-            seed_load(self, generation=2)
-            seed_load(self, active=False)
-            seed_load(self, state=None)
-            seed_load(self, worker=None)
-            advance_to(detail_channel(self).fence, 4)
-            detail_channel(self).active = False
-            detail_channel(self).worker = None
-            advance_to(detail_channel(self, True).fence, 6)
-            detail_channel(self, True).active = False
-            detail_channel(self, True).worker = None
+            self.detail_ui = ControlledDetailUi(self)
+            seed_load(self, generation=2, detail_ui=self.detail_ui)
             self.fileTextbox = DatabaseLoadUiTestCase.Field()
             self.run_idBox = DatabaseLoadUiTestCase.Field()
             self.measurementBox = DatabaseLoadUiTestCase.Field()
@@ -3054,10 +3045,9 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             "previews": harness.infoBox.preview.database_runs,
             "info_cleared": harness.infoBox.cleared,
             "monitor_stopped": harness.monitor.stopped,
-            "detail_worker": detail_channel(harness).worker,
-            "detail_active": detail_channel(harness).active,
-            "expensive_detail_worker": detail_channel(harness, True).worker,
-            "expensive_detail_active": detail_channel(harness, True).active,
+            "detail_jobs": tuple((worker, worker.cancelled) for worker in harness.detail_ui.submitted),
+            "details": harness.database_details.channel(),
+            "expensive_details": harness.database_details.channel(True),
         }
 
     def _active_database_harness(self):
@@ -3070,10 +3060,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         harness.RunList.runs = old_runs
         harness.RunList.selected_ids = [5]
         harness.infoBox.preview.set_database_runs("database-a.db", old_runs)
-        detail_channel(harness).active = True
-        detail_channel(harness).worker = self.Worker()
-        detail_channel(harness, True).active = True
-        detail_channel(harness, True).worker = self.Worker()
+        self.assertTrue(harness.database_details.start_all("database-a.db", [5], None))
+        self.assertEqual(len(harness.detail_ui.submitted), 2)
         return harness
 
     def test_current_view_remains_unchanged_while_another_database_is_pending(self):
@@ -3766,7 +3754,7 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         )
 
     def test_database_detail_batch_updates_rows_and_previews(self):
-        class RunList:
+        class RunList(NoPriorityRows):
             def __init__(self):
                 self.updated_runs = []
 
@@ -3788,9 +3776,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self):
-                seed_load(self)
-                advance_to(detail_channel(self).fence, 4)
-                detail_channel(self).active = True
+                self.detail_ui = ControlledDetailUi(self)
+                seed_load(self, detail_ui=self.detail_ui)
                 self.fileTextbox = DatabaseLoadUiTestCase.Field("loaded.db")
                 self.RunList = RunList()
                 self.infoBox = InfoBox()
@@ -3802,14 +3789,15 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         harness = Harness()
         runs = {1: {"guid": "guid-1", "result_count": 10}}
 
-        harness.database_detail_batch_ready(4, "loaded.db", runs)
+        self.assertTrue(harness.database_details.start("loaded.db", [1], None, expensive=False))
+        harness.detail_ui.submitted[0].publish(runs)
 
         self.assertEqual(harness.RunList.updated_runs, [runs])
         self.assertEqual(harness.infoBox.preview.added_runs, [(runs, False)])
         self.assertEqual(harness.refreshed_runs, [runs])
 
     def test_database_detail_batch_drops_results_from_a_replaced_instance(self):
-        class RunList:
+        class RunList(NoPriorityRows):
             def __init__(self):
                 self.updated_runs = []
 
@@ -3820,9 +3808,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self):
-                seed_load(self)
-                advance_to(detail_channel(self).fence, 4)
-                detail_channel(self).active = True
+                self.detail_ui = ControlledDetailUi(self)
+                seed_load(self, detail_ui=self.detail_ui)
                 self._loaded_database_instance = DatabaseInstance(
                     "loaded.db", "loaded.db", (1, 1),
                 )
@@ -3836,18 +3823,19 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         harness = Harness()
         runs = {1: {"guid": "guid-1", "result_count": 10}}
 
+        self.assertTrue(harness.database_details.start("loaded.db", [1], None, expensive=False))
         with patch.object(
             database_actions,
             "database_instance",
             return_value=DatabaseInstance("loaded.db", "loaded.db", (1, 2)),
         ):
-            harness.database_detail_batch_ready(4, "loaded.db", runs)
+            harness.detail_ui.submitted[0].publish(runs)
 
         self.assertEqual(harness.reloads, ["loaded.db"])
         self.assertEqual(harness.RunList.updated_runs, [])
 
     def test_database_detail_batch_rejects_a_retargeted_symlink(self):
-        class RunList:
+        class RunList(NoPriorityRows):
             def __init__(self):
                 self.updated_runs = []
 
@@ -3858,9 +3846,8 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
         class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
 
             def __init__(self, view_path):
-                seed_load(self)
-                advance_to(detail_channel(self).fence, 4)
-                detail_channel(self).active = True
+                self.detail_ui = ControlledDetailUi(self)
+                seed_load(self, detail_ui=self.detail_ui)
                 self._loaded_database_instance = database_actions.database_instance(
                     view_path
                 )
@@ -3885,22 +3872,21 @@ class DatabaseLoadUiTestCase(unittest.TestCase):
             except OSError as error:
                 self.skipTest(f"This platform cannot create symlinks: {error}")
             harness = Harness(view_path)
+            self.assertTrue(harness.database_details.start(str(view_path), [1], None, expensive=False))
             os.replace(next_link, view_path)
 
-            harness.database_detail_batch_ready(
-                4,
-                str(view_path),
-                {1: {"guid": "stale-guid", "result_count": 3}},
-            )
+            harness.detail_ui.submitted[0].publish({1: {"guid": "stale-guid", "result_count": 3}})
 
             self.assertEqual(harness.reloads, [str(view_path)])
             self.assertEqual(harness.RunList.updated_runs, [])
 
     def test_database_detail_priority_uses_explicit_selected_and_visible_runs(self):
         harness = self.Harness()
-        priority = harness._database_detail_priority_run_ids(run_ids=[7, 8])
-
-        self.assertEqual(priority, [7, 8, 9, 6])
+        self.assertTrue(harness.database_details.start_all("loaded.db", [6, 7, 8, 9], None))
+        harness.database_details.prioritize([7, 8])
+        self.assertEqual(len(harness.detail_ui.submitted), 2)
+        for worker in harness.detail_ui.submitted:
+            self.assertEqual(worker.priority, [7, 8, 9, 6])
 
     def test_cancel_database_load_cancels_worker_and_preserves_current_view(self):
         previous_runs = {5: {"guid": "guid-5", "run_timestamp": 123.0}}

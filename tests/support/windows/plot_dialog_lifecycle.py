@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from qplot.diagnostics import configure_logging
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.heatmap_layer_integration import (
@@ -65,7 +64,7 @@ def dialog_plot(tmp_path, monkeypatch, request, qapplication):
             window.config.config["runtime_settings"]["max_heatmap_grid_cells"] = 4
         window.close_database(status=False)
         assert window.load_file(str(database))
-        wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
+        wait_for(lambda: not window._database_load_active and not window.database_details.channel().active)
         if mode == "line":
             window.openPlot(guid=guids[0])
         else:

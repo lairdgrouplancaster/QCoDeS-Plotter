@@ -122,9 +122,6 @@
     "self-getattr-default": 24,
     "self-hasattr": 5
   },
-  "src/qplot/windows/_database_detail_state.py": {
-    "foreign-private-access": 1
-  },
   "src/qplot/windows/_database_detail_ui.py": {
     "foreign-private-access": 1
   },
@@ -132,7 +129,7 @@
     "foreign-private-access": 3
   },
   "src/qplot/windows/_database_load_publication.py": {
-    "foreign-private-access": 12
+    "foreign-private-access": 11
   },
   "src/qplot/windows/_database_load_ui.py": {
     "foreign-private-access": 14
@@ -576,8 +573,7 @@
     "test-private-monkeypatch": 2
   },
   "tests/windows/test_database_worker_errors.py": {
-    "test-private-monkeypatch": 3,
-    "test-private-write": 1
+    "test-private-monkeypatch": 3
   },
   "tests/windows/test_desktop_prompt.py": {
     "test-private-monkeypatch": 5

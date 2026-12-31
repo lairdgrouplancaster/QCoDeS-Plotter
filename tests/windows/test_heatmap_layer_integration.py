@@ -6,7 +6,6 @@ import qcodes
 from PyQt6 import QtWidgets as qtw
 
 from qplot.windows import main as main_window
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._dataset_handle import TraceKey
 from qplot.windows._plot_refresh_ui import PlotRefreshUi
 from tests._window_lifecycle import close_main_window
@@ -157,8 +156,7 @@ def test_preview_drop_adds_and_removes_real_secondary_heatmap(
         _wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()

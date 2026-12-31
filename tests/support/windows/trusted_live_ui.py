@@ -269,7 +269,6 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
         self.detail_loads = []
         self.default_selections = 0
         self.empty_state_syncs = 0
-        self.cancelled_detail_loads = 0
 
     def pause_automatic_refresh(self):
         self.monitor.stop()
@@ -298,9 +297,6 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
 
     def _start_database_detail_load(self, database_path: str, runs) -> None:
         self.detail_loads.append((database_path, dict(runs or {})))
-
-    def _cancel_database_detail_load(self) -> None:
-        self.cancelled_detail_loads += 1
 
     def _sync_empty_state(self) -> None:
         self.empty_state_syncs += 1

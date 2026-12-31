@@ -30,11 +30,10 @@ from qplot.testdata import (
     generate_database,
 )
 from qplot.windows import _database_actions as database_actions
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
 from tests._database_refresh_fakes import RefreshObservations, start_refresh
-from tests.support.fences import advance_to
+from tests.support.windows.database_details import ControlledDetailUi, NoPriorityRows
 
 _SQLITE_ARTIFACT_SUFFIXES = ("", "-wal", "-shm", "-journal")
 
@@ -998,32 +997,31 @@ def test_stale_detail_callbacks_cannot_publish_partial_batches():
         def text():
             return "current.db"
 
-    class RunList:
-        @staticmethod
-        def updateRuns(_runs):
-            raise AssertionError("A stale detail callback reached the run-list cache")
-
-    class Harness:
-        database_detail_batch_ready = (
-            database_actions.DatabaseActionsMixin.database_detail_batch_ready
-        )
-        database_expensive_detail_batch_ready = (
-            database_actions.DatabaseActionsMixin.database_expensive_detail_batch_ready
-        )
-
+    class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self):
-            advance_to(detail_channel(self).fence, 5)
-            detail_channel(self).active = True
-            advance_to(detail_channel(self, True).fence, 7)
-            detail_channel(self, True).active = True
+            self.RunList = NoPriorityRows()
+            self.detail_ui = ControlledDetailUi(self)
+            seed_load(self, detail_ui=self.detail_ui)
             self.fileTextbox = Field()
-            self.RunList = RunList()
+            self.published = []
+
+        def apply_database_detail_batch(self, runs):
+            self.published.append(runs)
 
     harness = Harness()
-    stale_b = {1: {"guid": "b-guid", "result_count": 999}}
-
-    harness.database_detail_batch_ready(4, "current.db", stale_b)
-    harness.database_expensive_detail_batch_ready(6, "current.db", stale_b)
+    details = harness.database_details
+    assert details.start_all("current.db", [1], None)
+    basic, expensive = harness.detail_ui.submitted
+    assert details.start_all("current.db", [1], None)
+    assert basic.cancelled and expensive.cancelled
+    for retired in (basic, expensive):
+        retired.publish({1: {"guid": "b-guid", "result_count": 999}})
+    assert details.channel().active and details.channel(True).active
+    assert not harness.published
+    fresh = {1: {"guid": "current", "result_count": 5}}
+    for current in harness.detail_ui.submitted[2:]:
+        current.publish(fresh)
+    assert harness.published == [fresh, fresh]
 
 
 def test_load_instance_error_invalidates_generation_and_uses_replacement_reload(
@@ -1149,48 +1147,19 @@ def test_refresh_instance_error_discards_results_invalidates_and_reloads(tmp_pat
     assert harness.reloads == [str(database_path)]
 
 
-@pytest.mark.parametrize(
-    ("callback_name", "generation_attribute", "generation"),
-    [
-        ("database_detail_finished", "_database_detail_generation", 110),
-        (
-            "database_expensive_detail_finished",
-            "_database_expensive_detail_generation",
-            120,
-        ),
-    ],
-)
-def test_detail_instance_error_invalidates_both_workers_and_reloads(
-    callback_name,
-    generation_attribute,
-    generation,
-):
+@pytest.mark.parametrize("expensive", [False, True], ids=["basic", "expensive"])
+def test_detail_instance_error_invalidates_both_workers_and_reloads(expensive):
     class Field:
         @staticmethod
         def text():
             return "details.db"
 
-    class Worker:
-        def __init__(self):
-            self.cancelled = False
-
-        def cancel(self):
-            self.cancelled = True
-
     class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self):
-            seed_load(self)
+            self.RunList = NoPriorityRows()
+            self.detail_ui = ControlledDetailUi(self)
+            seed_load(self, detail_ui=self.detail_ui)
             self.fileTextbox = Field()
-            advance_to(detail_channel(self).fence, 110)
-            detail_channel(self).active = True
-            detail_channel(self).worker = Worker()
-            detail_channel(self).instance = None
-            advance_to(detail_channel(self, True).fence, 120)
-            detail_channel(self, True).active = True
-            detail_channel(self, True).worker = Worker()
-            detail_channel(self, True).instance = None
-            self.detail_worker = detail_channel(self).worker
-            self.expensive_worker = detail_channel(self, True).worker
             self.reloads = []
 
         def _reload_replaced_database(self, path):
@@ -1201,22 +1170,16 @@ def test_detail_instance_error_invalidates_both_workers_and_reloads(
             raise AssertionError("Instance mismatch was reported as an ordinary error")
 
     harness = Harness()
-    callback = getattr(harness, callback_name)
+    details = harness.database_details
+    assert details.start_all("details.db", [1], None)
+    basic, costly = harness.detail_ui.submitted
+    worker, sibling = (costly, basic) if expensive else (basic, costly)
 
-    callback(
-        generation,
-        "details.db",
-        DatabaseInstanceChangedError("injected detail ABA mismatch"),
-    )
+    worker.finish(DatabaseInstanceChangedError("injected detail ABA mismatch"))
 
-    assert detail_channel(harness).generation > 110
-    assert detail_channel(harness, True).generation > 120
-    assert not detail_channel(harness).active
-    assert not detail_channel(harness, True).active
-    assert detail_channel(harness).worker is None
-    assert detail_channel(harness, True).worker is None
+    assert details.channel().generation > basic.generation
+    assert details.channel(True).generation > costly.generation
+    assert not details.active
+    assert details.protected_database_instances() == ()
     assert harness.reloads == ["details.db"]
-    if generation_attribute == "_database_detail_generation":
-        assert harness.expensive_worker.cancelled
-    else:
-        assert harness.detail_worker.cancelled
+    assert sibling.cancelled

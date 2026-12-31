@@ -26,7 +26,6 @@ from qplot.datahandling.database import (
 )
 from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.diagnostics import log_user_error
-from qplot.windows._database_detail_state import detail_controller
 
 from . import _help
 from ._commands import create_action
@@ -37,6 +36,8 @@ from ._config_persistence import (
     set_widget_value_without_signals,
 )
 from ._database_actions import DatabaseActionsMixin
+from ._database_detail_controller import DatabaseDetailController
+from ._database_detail_ui import DatabaseDetailUi
 from ._dataset_registry import DatasetRegistry
 from ._error_dialog import ErrorDialog
 from ._export_paths import register_database_source_owner
@@ -190,7 +191,7 @@ class MainWindow(
             *self.protected_generation_instances(),
             *self._database_loader.protected_database_instances(),
             *self._database_refresher.protected_database_instances(),
-            *self._database_detail_loader.protected_database_instances(),
+            *self.database_details.protected_database_instances(),
             *self._trusted_derived_bridge.protected_database_instances(),
             *self.infoBox.preview.protected_database_instances(),
             *self.run_selection.protected_database_instances(),
@@ -213,7 +214,7 @@ class MainWindow(
         self.monitor = QtCore.QTimer(self)
         self._init_database_loader()
         self._init_database_refresher()
-        self._database_detail_loader = detail_controller(self)
+        self.database_details = DatabaseDetailController(DatabaseDetailUi(self))
         # The process entry point installs and owns the fail-safe. Embedded
         # windows remain inert at the process boundary.
         self._update_check_timer: QtCore.QTimer | None = None
@@ -241,7 +242,7 @@ class MainWindow(
         self.databaseExpensiveDetailThreadPool = resources.create_pool(
             "databaseExpensiveDetailThreadPool", parent=self,
         )
-        resources.watch_worker("database details", cancel=self._database_detail_loader.cancel)
+        resources.watch_worker("database details", cancel=self.database_details.cancel)
         self.databaseRefreshThreadPool = resources.create_pool(
             "databaseRefreshThreadPool", parent=self,
         )

@@ -48,10 +48,12 @@ class LoadObservations(AvailabilityRecorder):
     _pending_trusted_read_services = _Actions._pending_trusted_read_services
 
 
-def seed_load(owner, **values):
+def seed_load(owner, *, detail_ui=None, **values):
     """Arrange controller state without making production observations writable."""
     from qplot.datahandling.file_identity import database_instance
     from qplot.windows._database_actions import DatabaseActionsMixin
+    from qplot.windows._database_detail_controller import DatabaseDetailController
+    from qplot.windows._database_detail_ui import DatabaseDetailUi
     from qplot.windows._database_load_state import DatabaseLoadSession
     from tests._database_refresh_fakes import seed_refresh
     from tests.support.fences import advance_to
@@ -60,6 +62,9 @@ def seed_load(owner, **values):
     seed_refresh(owner)
     if "_database_loader" not in owner.__dict__:
         DatabaseActionsMixin._init_database_loader(owner)
+        if detail_ui is None:
+            detail_ui = DatabaseDetailUi(owner)
+        owner.database_details = DatabaseDetailController(detail_ui)
     loader = owner._database_loader
     for name, value in values.items():
         if name == "generation":

@@ -12,7 +12,6 @@ from PyQt6 import QtWidgets
 
 from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.trusted_plot import TrustedPlotDataset
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._heatmap_viewport import AxisRanges
 from tests._window_lifecycle import wait_for_exports
 from tests.support.windows.differentiation_integration import operation_option
@@ -74,7 +73,7 @@ def test_measurement_and_plot_exports(tmp_path, main, monkeypatch, encoding, liv
     run_id, _ = write_scan(path, points, encoding, live=live, shaped=not live)
     protected = trusted_database_artifact_state(path)
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
+    wait_for(lambda: not window._database_load_active and not window.database_details.channel().active)
     window.monitor.stop()
     assert not errors
     assert window.run_selection.run_id == run_id

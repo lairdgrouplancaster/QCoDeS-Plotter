@@ -18,7 +18,6 @@ from qcodes.dataset import (
     load_or_create_experiment,
 )
 
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_ui import DatabaseLoadUi
 from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows._plot_refresh_ui import PlotRefreshUi
@@ -59,7 +58,7 @@ def _plot_named(window, guid, parameter):
 
 
 def _loaded(window):
-    return not window._database_load_active and not detail_channel(window).active
+    return not window._database_load_active and not window.database_details.channel().active
 
 
 def _settled(window, count):

@@ -25,10 +25,10 @@ class DatabaseDetailUi:
 
     def create_worker(
         self, expensive: bool, generation: int, path: str, run_ids: list[Any],
-        worker_kwargs: dict[str, Any],
+        instance: DatabaseInstance | None,
     ) -> DetailWorker:
         worker_type = DatabaseExpensiveDetailWorker if expensive else DatabaseDetailWorker
-        return worker_type(generation, path, run_ids, batch_size=100, **worker_kwargs)
+        return worker_type(generation, path, run_ids, batch_size=100, expected_database_instance=instance)
 
     def connect_worker(self, worker: DetailWorker, expensive: bool) -> None:
         signals = cast(SnapshotWorker, worker).signals
@@ -45,9 +45,7 @@ class DatabaseDetailUi:
 
     def submit_worker(self, worker: DetailWorker, expensive: bool) -> None:
         window = self.window
-        pool = getattr(window, "databaseDetailThreadPool", window.databaseLoadThreadPool)
-        if expensive:
-            pool = getattr(window, "databaseExpensiveDetailThreadPool", pool)
+        pool = window.databaseExpensiveDetailThreadPool if expensive else window.databaseDetailThreadPool
         pool.start(cast(SnapshotWorker, worker))
 
     def priority_run_ids(self, run_ids: Any = None) -> list[Any]:
@@ -72,19 +70,12 @@ class DatabaseDetailUi:
         else:
             add(run_ids)
 
-        run_list = getattr(self.window, "RunList", None)
-        selected_run_ids = getattr(run_list, "selected_run_ids", None)
-        if callable(selected_run_ids):
-            for run_id in selected_run_ids():
-                add(run_id)
-
-        visible_run_ids = getattr(run_list, "visible_run_ids", None)
-        if callable(visible_run_ids):
-            for run_id in visible_run_ids():
-                add(run_id)
-
+        run_list = self.window.RunList
+        for run_id in run_list.selected_run_ids():
+            add(run_id)
+        for run_id in run_list.visible_run_ids():
+            add(run_id)
         return priority_ids
-
 
     def set_loading(
         self, columns: tuple[str, ...], *, loading: bool,

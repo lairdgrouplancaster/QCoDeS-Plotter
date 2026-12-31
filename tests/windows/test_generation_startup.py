@@ -7,7 +7,6 @@ from qplot.datahandling.file_identity import database_instance
 from qplot.datahandling.readonly import replacement_wal_is_quarantined
 from qplot.testdata import example_csv_contents
 from qplot.windows import _test_database as generation
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.generation_review import choose_custom_generation
@@ -33,8 +32,7 @@ def test_generation_start_failure_restores_loaded_view(tmp_path, monkeypatch, fa
     def idle():
         return (
             not window._database_load_active
-            and not detail_channel(window).active
-            and not detail_channel(window, True).active
+            and not window.database_details.active
         )
 
     try:

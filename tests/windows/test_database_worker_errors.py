@@ -39,7 +39,6 @@ from qplot.windows import _database_actions as database_actions
 from qplot.windows import _database_detail_ui as detail_ui
 from qplot.windows import _database_refresh_ui as refresh_ui
 from qplot.windows import main as main_window
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._error_dialog import ErrorDialog
 from qplot.windows._export_tasks import start_export_task
 from tests._window_lifecycle import close_main_window
@@ -171,8 +170,7 @@ def _wait_published_metadata(window):
 def _wait_idle(window):
     _process_until(lambda: (
         not window._database_load_active
-        and not detail_channel(window).active
-        and not detail_channel(window, True).active
+        and not window.database_details.active
         and not window._database_refresh_active
         and window.databaseLoadThreadPool.activeThreadCount() == 0
         and window.databaseDetailThreadPool.activeThreadCount() == 0
@@ -642,6 +640,7 @@ def test_refresh_and_detail_workers_present_sanitized_errors(
         database_actions.SNAPSHOT_FALLBACK_MODE if snapshot else database_actions.TRUSTED_LIVE_MODE
     )
     worker_types = {}
+    finished = {}
     for name in (
         "DatabaseRefreshWorker", "DatabaseDetailWorker", "DatabaseExpensiveDetailWorker",
     ):
@@ -655,7 +654,7 @@ def test_refresh_and_detail_workers_present_sanitized_errors(
             worker = worker_type(*args, **kwargs)
             # Observe before submission: an expired deadline can finish before
             # the controller's start method returns on a fast CI runner.
-            worker._test_finished_spy = QtTest.QSignalSpy(worker.signals.finished)
+            finished[worker_type] = QtTest.QSignalSpy(worker.signals.finished)
             return worker
 
         monkeypatch.setattr(owner, name, observed_worker)
@@ -665,7 +664,7 @@ def test_refresh_and_detail_workers_present_sanitized_errors(
     try:
         writer.execute("BEGIN EXCLUSIVE")
         window.refreshMain()
-        refresh = window._database_refresh_worker._test_finished_spy
+        refresh = finished[worker_types["DatabaseRefreshWorker"]]
         _process_until(lambda: bool(errors) or bool(uncaught))
         _wait_idle(window)
         assert not uncaught
@@ -683,16 +682,16 @@ def test_refresh_and_detail_workers_present_sanitized_errors(
                 original_show_status(message, timeout)
             monkeypatch.setattr(window, "show_status", record_status)
             window._start_database_detail_load(str(path), runs)
-            cheap = detail_channel(window).worker._test_finished_spy
-            expensive = detail_channel(window, True).worker._test_finished_spy
+            cheap = finished[worker_types["DatabaseDetailWorker"]]
+            expensive = finished[worker_types["DatabaseExpensiveDetailWorker"]]
             _wait_idle(window)
             assert not uncaught
             assert isinstance(cheap[0][-1], str)
             assert isinstance(expensive[0][-1], str)
             assert any("Run detail loading failed:" in message for message in statuses)
             assert any("Setpoint and size loading failed:" in message for message in statuses)
-            assert detail_channel(window).worker is None
-            assert detail_channel(window, True).worker is None
+            assert not window.database_details.active
+            assert window.database_details.protected_database_instances() == ()
         assert window.RunList.all_run_metadata() == runs
         assert _artifacts(path) == before
     finally:
@@ -752,7 +751,7 @@ def test_snapshot_refresh_keeps_completed_grid_after_initial_details(
                     _wait_idle(window)
                 else:
                     _process_until(lambda: captured.is_set() and
-                                   not detail_channel(window, delay == "basic").active)
+                                   not window.database_details.channel(delay == "basic").active)
                 preview = window.infoBox.preview
                 _process_until(lambda: not preview.active and not preview.queue)
                 item = window.RunList._item_for_guid(saver.dataset.guid)

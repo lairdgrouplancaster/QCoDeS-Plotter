@@ -115,7 +115,7 @@ class DatabaseLoadPublication:
             restore.callback(window.RunList.set_preview_publication_suspended, previous)
             restore.enter_context(blocked_signals(window.run_idBox, window.RunList))
             # Old metadata jobs must not merge into a staged model during Qt yields.
-            window._cancel_database_detail_load()
+            window.database_details.cancel()
             window.run_selection.invalidate_publication()
             window._cancel_database_info()
             if self.derived_bridge is not None:
