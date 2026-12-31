@@ -322,7 +322,7 @@
     "foreign-private-access": 2
   },
   "src/qplot/windows/_volume_cut.py": {
-    "foreign-private-access": 18,
+    "foreign-private-access": 10,
     "self-dict-get": 3
   },
   "src/qplot/windows/_widgets/_preview_selection.py": {
@@ -360,8 +360,7 @@
     "self-hasattr": 3
   },
   "src/qplot/windows/plot3d.py": {
-    "foreign-private-access": 4,
-    "self-dict-get": 12
+    "self-dict-get": 9
   },
   "tests/_database_load_fakes.py": {
     "test-private-default-lookup": 1,
@@ -686,7 +685,7 @@
   },
   "tests/windows/test_plot3d.py": {
     "test-private-monkeypatch": 2,
-    "test-private-write": 6
+    "test-private-write": 3
   },
   "tests/windows/test_plot_actions.py": {
     "test-private-write": 8

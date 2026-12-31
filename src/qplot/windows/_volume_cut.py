@@ -27,7 +27,6 @@ from ._plot_host import PlotHost
 from ._plot_publication import Absent, PlotSnapshot, StagedDisplay
 from ._signal_blocking import blocked_signals
 from ._small_dialogs import close_default, dialog_layout, resize_dialog
-from ._source_consumer import SourceConsumerRegistration
 from ._volume_publication import (
     PlaneProcessing,
     component_metadata,
@@ -157,7 +156,6 @@ class VolumeCut(plot1d):
         self.slice_operations = plane.operations
         self.slice_operation_state = plane.operation_state
         self.source_complex_mode = plane.complex_mode
-        self._registration = SourceConsumerRegistration(source)
         self._cut = StagedDisplay[DisplayedCut]()
         self.marker = None
         self.depth_marker = None
@@ -176,7 +174,7 @@ class VolumeCut(plot1d):
 
     def change_axis(self, key):
         # A cut's named varying coordinate is fixed by its definition.
-        with QtCore.QSignalBlocker(self.axis_dropdown[key]):
+        with blocked_signals(self.axis_dropdown[key]):
             self.axis_dropdown[key].setCurrentText(self._axis_selection[key])
 
     def initFrame(self):
@@ -220,12 +218,9 @@ class VolumeCut(plot1d):
         self.coverage_action.triggered.connect(self.show_coverage)
         self.cut_toolbar.addAction(self.coverage_action)
         self.coverage_action.setVisible(self.selection.kind == "mean")
-        self._registration.register(self)
-        self.source._cuts.append(self)
-        self.source.plane_changed.connect(self._plane_changed)
         self._create_marker()
-        if self.marker is not None:
-            self.source.activate_volume_cut(self)
+        self.source.plane_changed.connect(self._plane_changed)
+        self.source.attach_volume_cut(self)
 
     def _create_marker(self):
         s = self.selection
@@ -241,7 +236,6 @@ class VolumeCut(plot1d):
             self.marker.sigPositionChangeFinished.connect(self._marker_moved)
         if self.marker is not None:
             self.marker.hide()
-            self.source._add_plot_overlay(self.marker)
             self.marker.sigClicked.connect(lambda *_: self.source.activate_volume_cut(self))
         if s.kind in ("d", "mean"):
             self.depth_marker = pg.InfiniteLine(pos=s.depth_value or 0, movable=True,
@@ -394,6 +388,11 @@ class VolumeCut(plot1d):
     def _plane_changed(self):
         if self.selection.kind in ("h", "v"):
             self.pin_slice.setChecked(True)
+
+    def source_cleared(self) -> None:
+        """Reconcile both markers when the source loses its displayed plane."""
+        self._sync_marker()
+        self._sync_depth_marker()
 
     def source_updated(self, *, automatic=False):
         plane = self.source._planes.accepted
@@ -605,21 +604,12 @@ class VolumeCut(plot1d):
         self._sync_depth_marker()
 
     def closeEvent(self, event):
-        if self in self.source._cuts:
-            self.source._cuts.remove(self)
-        if self.source.__dict__.get("_active_volume_cut") is self:
-            self.source._active_volume_cut = None
-        if self.marker is not None:
-            self.source._remove_plot_overlay(self.marker)
-            self.marker = None
-        remaining = self._registration.release()
         try:
             self.source.plane_changed.disconnect(self._plane_changed)
         except (TypeError, RuntimeError):
             pass
-        if remaining == 0 and self.source._closed:
-            self.source.cancel_plot_refresh()
-            self.source._release_volume()
+        self.source.detach_volume_cut(self)
+        self.marker = None
         super().closeEvent(event)
         self.volume = None
         self._refresh_controller().forget_worker()

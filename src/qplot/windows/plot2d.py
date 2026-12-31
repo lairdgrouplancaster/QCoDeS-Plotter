@@ -77,7 +77,7 @@ class plot2d(
         
     """
     operation_kind = "plot2d"
-    _cut_commands: tuple[tuple[str, str], ...] = (
+    cut_commands: tuple[tuple[str, str], ...] = (
         ("heatmap.horizontal_cut", "h"),
         ("heatmap.vertical_cut", "v"),
     )
@@ -400,7 +400,7 @@ class plot2d(
         self.vbMenu.insertAction(self.autoscaleSep, autoColor)
 
         after_cuts = self.vbMenu.insertSeparator(self.savePlotPdfAction)
-        for command, side in self._cut_commands:
+        for command, side in self.cut_commands:
             cut = create_action(command, self)
             self.register_shortcut(cut, command_spec(command))
             cut.triggered.connect(lambda _checked, side=side: self.openSweep(side))
