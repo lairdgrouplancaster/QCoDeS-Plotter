@@ -14,7 +14,6 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 
-from ._axis_edit_session import AxisEditSession
 from ._plot_axes import (
     AXIS_ALIASES,
     AXIS_BY_NAME,
@@ -365,7 +364,6 @@ class _PowerScaledAxisItem(pg.AxisItem):
 class PlotAxisScalingMixin(_PlotAxisScalingBase):
     """Edit the range and behaviour of individual ViewBox axes in plot windows."""
 
-    _closed = False
     vbMenu: Any = None
     right_vb: pg.ViewBox | None = None
     top_vb: pg.ViewBox | None = None
@@ -829,11 +827,6 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         ui.logCheck.toggled.connect(lambda checked: self._axis_scale_log_toggled(axis, checked, from_editor=True))
         return ui
 
-    @property
-    def appearance_session(self) -> AxisEditSession | None:
-        """Standalone editors apply changes directly, without a preview."""
-        return None
-
     def _remember_axis_edit(self, axis: AxisName) -> None:
         session = self.appearance_session
         if session is not None:
@@ -944,7 +937,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         return self._axis_range_revisions.get(quantity, 0)
 
     def link_endpoint(self, quantity: AxisName) -> tuple[pg.ViewBox, AxisName] | None:
-        if self._closed:
+        if self.is_closed:
             return None
         side = self._axis_in_original_orientation(quantity)
         return self._axis_scale_viewbox(side), side
@@ -994,7 +987,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     @property
     def axis_links_available(self) -> bool:
-        return not sip.isdeleted(self) and not self._closed
+        return not sip.isdeleted(self) and not self.is_closed
 
     def range_link_views(self) -> Iterator[tuple[AxisSpec, pg.ViewBox]]:
         """Visit every independent range once, including temporarily unused sides."""
@@ -1044,7 +1037,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             yield
         finally:
             destinations: dict[RangeLink, RangeLink | None] = {}
-            if replacement is not None and self._closed:
+            if replacement is not None and self.is_closed:
                 # Match displayed sides across windows with different original
                 # orientations. Do not restore links to a removed axis.
                 for side in TRANSPOSED_AXIS:

@@ -124,7 +124,7 @@ def _live_mixed_plot(tmp_path, monkeypatch, host_heatmap, source_heatmap, *, vis
             _wait_for(lambda: _idle(source))
             assert source.visible == visible
             assert source._closed == (not visible)
-            assert source._merged_trace_users == 1
+            assert source.source_lifetime.consumer_count == 1
             for plot in (host, source):
                 assert plot.spinBox.value() == 0
                 assert not plot.monitor.isActive()
@@ -181,7 +181,7 @@ def test_trusted_submission_failure_waits_for_database_refresh(tmp_path, monkeyp
             _wait_for(lambda: attempts)
             assert not plot.monitor.isActive()
             assert not plot.worker.running
-            assert plot.worker not in window._plot_workers
+            assert plot.worker not in window.active_plot_workers
             assert plot.plot_state_overlay.title_label.text() == "Plot could not start"
             assert plot.plot_state_overlay.detail_label.text().endswith("Refresh the plot to retry.")
             assert not dialogs
@@ -388,7 +388,7 @@ def test_manual_refresh_coalesces_busy_sources_and_close_cancels(tmp_path, monke
         host.close()
         _wait_for(lambda: _idle(host) and _idle(source))
         assert not window.windows
-        assert source._merged_trace_users == 0
+        assert source.source_lifetime.consumer_count == 0
         assert not source._can_process_refresh()
         assert all(sip.isdeleted(plot.monitor) or not plot.monitor.isActive()
                    for plot in (host, source))
@@ -437,7 +437,7 @@ def test_manual_refresh_updates_paused_sources(
             )
             assert source.worker is not previous_source_worker
             assert source.visible == visible
-            assert source._merged_trace_users == 1
+            assert source.source_lifetime.consumer_count == 1
             assert window.dataset_holder[source._dataset_key].users == users
             assert not window.monitor.isActive()
             for plot in (host, source):

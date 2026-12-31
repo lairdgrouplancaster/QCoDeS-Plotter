@@ -226,7 +226,7 @@ def test_hidden_live_sources_follow_and_rearm_the_exact_shared_rate(
             target, source._dataset_key, source.param.name, param=source.param,
         )
         assert source._closed
-        assert source._merged_trace_users == 1
+        assert source.source_lifetime.consumer_count == 1
         assert_interval(source, .049)
         QtTest.QTest.keyClick(window.spinBox.lineEdit(), QtCore.Qt.Key.Key_Return)
         assert_interval(target, .049)

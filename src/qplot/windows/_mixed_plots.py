@@ -3,6 +3,7 @@
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
+from weakref import ref
 
 import pyqtgraph as pg
 from PyQt6 import QtGui, sip
@@ -48,8 +49,8 @@ def _restored_order[Key](saved: Sequence[Key], current: Collection[Key]) -> tupl
 
 
 class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _MixedPlotBase):
+    _drop_successor: "ref[MixedPlotMixin] | None" = None
     _appearance_preview_hidden: bool = False
-    _appearance_closing: bool = False
     _plot_item_order: tuple[PlotEntry, ...] = ()
     _plot_appearance_dialog: PlotAppearanceDialog | None = None
 
@@ -74,7 +75,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     @property
     def appearance_available(self) -> bool:
         """A preview can outlive both its source and the source's native widgets."""
-        return not sip.isdeleted(self) and not self._appearance_closing
+        return not sip.isdeleted(self) and self.accepts_plot_edits()
 
     def bind_appearance_dialog(self, dialog: PlotAppearanceDialog | None) -> None:
         if dialog is None:
@@ -86,6 +87,14 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self._trace_appearance_dialog = dialog
         self._heatmap_appearance_dialog = dialog
 
+    def hand_over_drops(self, replacement: "MixedPlotMixin") -> None:
+        """Direct the remaining measurements of a grouped drop to its new owner."""
+        self._drop_successor = ref(replacement)
+
+    def drop_target(self) -> "MixedPlotMixin | None":
+        """Resolve one promotion, distinguishing a lost replacement from no handoff."""
+        return self if self._drop_successor is None else self._drop_successor()
+
     def suspend_appearance(self) -> None:
         """Move the editor to a temporary volume without releasing its source."""
         self._appearance_preview_hidden = True
@@ -96,7 +105,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             return
         self._appearance_preview_hidden = False
         if restore:
-            self.__dict__.pop("_preview_drop_replacement", None)
+            self._drop_successor = None
             self.show()
 
     def open_plot_appearance_dialog(self, key=None, *, kind=None, page="Datasets"):
@@ -124,13 +133,6 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def open_heatmap_appearance_dialog(self, heatmap_key=None):
         self.open_plot_appearance_dialog(heatmap_key, kind="heatmap")
-
-    def add_line(self, label, trace_key=None, *, axis_plan=None):
-        super().add_line(label, trace_key, axis_plan=axis_plan)
-        self.sync_plot_item_order()
-        dialog = self._plot_appearance_dialog
-        if dialog is not None:
-            dialog.refresh_rows()
 
     @property
     def plot_item_order(self) -> tuple[PlotEntry, ...]:
@@ -168,15 +170,10 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def remove_line(self, label, trace_key=None):
         key = trace_key if trace_key is not None else label
-        line = self.__dict__.get("lines", {}).get(key)
         if self.is_primary("trace", key):
             self.remove_plot_items([("trace", key)])
             return
-        if line is not None:
-            self._restore_data_coordinate_parent(line)
         super().remove_line(label, trace_key)
-        self.sync_plot_item_order()
-        self._sync_mixed_axis_labels()
 
     def remove_heatmap(self, label="", trace_key=None):
         key = trace_key
@@ -193,7 +190,8 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             self.show_status(plan.error, 5000)
             return self
         if plan.replacement is not None:
-            return self.__dict__["_plot_source_replacement_request"](selected)
+            assert self.source_actions is not None  # checked by plan_removal
+            return self.source_actions.promote(selected)
         for kind, key in dict.fromkeys(selected):
             if kind == "trace":
                 self.remove_line(self._trace_display_label(key, self.lines[key]), key)
@@ -379,6 +377,10 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             return
         self._restore_data_coordinate_parent(line)
         super()._move_trace_to_axis_viewbox(line, target)
+
+    def _remove_trace_render_item(self, line, style):
+        self._restore_data_coordinate_parent(line)
+        super()._remove_trace_render_item(line, style)
 
     def _move_heatmap_item_to_viewbox(self, item, target):
         get_viewbox = getattr(item, "getViewBox", None)
@@ -618,6 +620,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         pass
 
     def closeEvent(self, event: Any):
+        self._closing = True
         self.close_secondary_heatmaps()
         super().closeEvent(event)
         for layer in self.__dict__.get("_plot_data_viewboxes", {}).values():

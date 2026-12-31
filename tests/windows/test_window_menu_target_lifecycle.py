@@ -110,7 +110,7 @@ def test_automatic_replacement_retires_window_menu_commands(
             replacement.rename(source)
             protected[source] = replacement_state
         elif main.run_selection.guid == new_guid and not main._database_load_active:
-            assert target._closed and target not in main.windows
+            assert target.is_closed and target not in main.windows
             assert sip.isdeleted(target) or not target.isVisible()
             _choose(menu, state["action"], keyboard)
 
@@ -122,7 +122,7 @@ def test_automatic_replacement_retires_window_menu_commands(
         # alive between close and disposal must also reject the stale target.
         if not sip.isdeleted(state["action"]):
             state["action"].trigger()
-    assert target._closed and target not in main.windows
+    assert target.is_closed and target not in main.windows
     assert sip.isdeleted(target) or not target.isVisible()
     assert sip.isdeleted(target.monitor) or not target.monitor.isActive()
 
@@ -145,7 +145,7 @@ def test_public_close_database_invalidates_window_commands(color_cut, route):
     assert all(sip.isdeleted(plot) or not plot.isVisible() for plot in (cut, heatmap))
     if owner is cut:
         assert not state["owner_popup_visible"]
-    assert cut._closed
+    assert cut.is_closed
 
 
 @pytest.mark.parametrize("route", ["focus", "minimize", "maximize", "fullscreen"])
@@ -161,7 +161,7 @@ def test_active_window_commands_keep_measurements_and_allow_later_plots(color_cu
         _choose(menu, _target_action(menu, cut, route), keyboard=True)
 
     _popup(owner, choose)
-    assert cut in main.windows and not cut._closed
+    assert cut in main.windows and not cut.is_closed
     assert cut.isVisible()
     if route == "focus":
         assert not cut.isMinimized()
@@ -182,7 +182,7 @@ def test_active_window_commands_keep_measurements_and_allow_later_plots(color_cu
     wait_for(lambda: hasattr(later, "axis_data") and not later.worker.running)
     later.showMinimized()
     _popup(main, lambda menu, state: _choose(menu, _target_action(menu, later, "focus"), False))
-    assert later.isVisible() and not later.isMinimized() and not later._closed
+    assert later.isVisible() and not later.isMinimized() and not later.is_closed
 
 
 @pytest.mark.parametrize("route", ["focus", "minimize", "maximize", "fullscreen"])
@@ -209,15 +209,15 @@ def test_closed_retained_source_stays_hidden_while_its_overlay_remains(
 ):
     main, (host, source, _other), x, y = merged_plots
     _key, line = merge(main, host, source, x_axis="Bottom", y_axis="Left")
-    assert source._merged_trace_users > 0
+    assert source.source_lifetime.consumer_count > 0
 
     def close_source(menu, _state):
         action = _target_action(menu, source, "focus")
         source.close()
-        assert source._merged_trace_users > 0 and not source.isVisible()
+        assert source.source_lifetime.consumer_count > 0 and not source.isVisible()
         _choose(menu, action, keyboard)
 
     _popup(main, close_source)
-    assert source._closed and source not in main.windows and not source.isVisible()
+    assert source.is_closed and source not in main.windows and not source.isVisible()
     assert host in main.windows and host.isVisible()
     np.testing.assert_array_equal(line.getOriginalDataset(), [x, y])

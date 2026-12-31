@@ -858,7 +858,6 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         window = self._window()
         stale_worker = self.Worker()
         window._closed = True
-        window._merged_trace_users = 0
 
         result = plotWidget.refreshPlot(window, True, worker=stale_worker)
 
@@ -905,7 +904,6 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         worker.is_cancelled = lambda: True
         window.axis_data = {"x": ["old x"], "y": ["old y"]}
         window._closed = True
-        window._merged_trace_users = 0
 
         result = plotWidget.refreshPlot(window, True, worker=worker)
 
@@ -930,7 +928,6 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         qtw.QMainWindow.__init__(window)
         window.monitor = Monitor()
         set_plot_worker(window, Worker())
-        window._merged_trace_users = 0
         window._queue_pending_refresh()
         window.plot_state_overlay = Mock()
 
@@ -938,32 +935,7 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
 
         self.assertTrue(window.worker.cancelled)
         self.assertFalse(window._refresh_pending)
-        self.assertTrue(window._closed)
-
-
-    def test_closed_hidden_source_can_refresh_while_a_trace_retains_it(self):
-        window = self._window()
-        dataset_key = DatasetKey("database.db", "guid")
-        window._closed = True
-        window._merged_trace_users = 1
-        window._dataset_key = dataset_key
-        window._dataset_holder = {
-            dataset_key: DatasetHandle(object(), users=1),
-            }
-
-        self.assertTrue(plotWidget._can_process_refresh(window))
-
-    def test_closed_source_rejects_callbacks_from_unrelated_dataset_user(self):
-        window = self._window()
-        dataset_key = DatasetKey("database.db", "guid")
-        window._closed = True
-        window._merged_trace_users = 0
-        window._dataset_key = dataset_key
-        window._dataset_holder = {
-            dataset_key: DatasetHandle(object(), users=2),
-            }
-
-        self.assertFalse(plotWidget._can_process_refresh(window))
+        self.assertTrue(window.is_closed)
 
     def test_line_refresh_releases_worker_when_secondary_refresh_raises(self):
         class Line:
@@ -995,51 +967,6 @@ class PlotWorkerCallbackTestCase(unittest.TestCase):
         self.assertFalse(worker.running)
         # The failing renderer never published a replacement for overlays.
         self.assertEqual(trace_updates, [])
-
-    def test_closing_retained_live_source_keeps_its_monitor_running(self):
-        class Dataset:
-            running = True
-
-        class Monitor:
-            def __init__(self):
-                self.active = False
-                self.stop_count = 0
-
-            def isActive(self):
-                return self.active
-
-            def stop(self):
-                self.active = False
-                self.stop_count += 1
-
-        class SpinBox:
-            def value(self):
-                return 0.2
-
-        dataset_key = DatasetKey("database.db", "guid")
-        dataset = Dataset()
-        window = plotWidget.__new__(plotWidget)
-        qtw.QMainWindow.__init__(window)
-        window.monitor = Monitor()
-        window.spinBox = SpinBox()
-        window._dataset_key = dataset_key
-        window._dataset_holder = {
-            dataset_key: DatasetHandle(dataset, users=1),
-            }
-        window._merged_trace_users = 1
-        window._closed = False
-        window.visible = True
-        restart_intervals = []
-        window.monitorIntervalChanged = restart_intervals.append
-        window.plot_state_overlay = Mock()
-
-        plotWidget.closeEvent(window, QtGui.QCloseEvent())
-
-        self.assertTrue(window._closed)
-        self.assertFalse(window.visible)
-        self.assertEqual(window.monitor.stop_count, 0)
-        self.assertEqual(restart_intervals, [0.2])
-        self.assertTrue(plotWidget._can_process_refresh(window))
 
     def test_current_worker_failure_reports_error_and_releases_wait(self):
         window = self._window()

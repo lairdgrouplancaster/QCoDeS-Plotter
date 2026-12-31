@@ -17,7 +17,8 @@ if TYPE_CHECKING:
     from ._plot2d_layers import HeatmapStyle
 
 
-type PlotEntry = tuple[Literal["trace", "heatmap"], Any]
+type PlotKind = Literal["trace", "heatmap"]
+type PlotEntry = tuple[PlotKind, Any]
 
 
 @dataclass(frozen=True, slots=True)

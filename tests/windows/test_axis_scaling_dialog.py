@@ -562,7 +562,7 @@ def test_closed_target_leaves_axis_independent_and_updates_open_chooser(
     assert receiver.vb.linkedView(dimension) is None
     assert controls.minText.text() == "-20.25"
     if retain:
-        assert not sip.isdeleted(target) and target._merged_trace_users == 1
+        assert not sip.isdeleted(target) and target.source_lifetime.consumer_count == 1
     else:
         def retired():
             app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)

@@ -53,6 +53,7 @@ from ._plot_chrome import install_plot_chrome
 from ._plot_cursor_hover import PlotCursorHoverMixin
 from ._plot_export import PlotExportMixin
 from ._plot_feedback import PlotWindowFeedbackMixin
+from ._plot_host import PlotSourceActions
 from ._plot_marquee import PlotMarqueeMixin
 from ._plot_refresh import PlotRefreshMixin
 from ._plot_state import PlotStateOverlay
@@ -84,11 +85,11 @@ from ._widgets import (
     operations_widget,
 )
 from ._window_controls import (
-    _window_is_retired,
     add_application_quit_action,
     add_standard_window_controls,
     main_window_for,
     pending_export_message,
+    window_is_retired,
 )
 
 if TYPE_CHECKING:
@@ -96,6 +97,9 @@ if TYPE_CHECKING:
 
     import qplot
     from qplot.tools.operation_registry import OperationKind
+    from qplot.tools.plot_result import PlotLoadResult
+
+    from ._plot_refresh_ui import PlotWorkerRegistry
 
 
 _A4_LANDSCAPE_PLOT_AREA_SIZE = QtCore.QSize(1123, 794)
@@ -294,10 +298,6 @@ class _CursorReadout(qtw.QWidget):
         return super().eventFilter(source, event)
 
 
-class PlotClosedDuringSetup(InterruptedError):
-    """A synchronous callback closed a provisional plot before registration."""
-
-
 class plotWidget(
     PlotCursorHoverMixin,
     PlotAnnotationMixin,
@@ -396,8 +396,6 @@ class plotWidget(
         self.last_ds_len = self.ds.number_of_results
         self.config = config
         self.visible = show
-        self._closed = False
-        self._merged_trace_users = 0
         self.operations: dict[str, Callable[..., object] | None] = {}
         self._last_error_text = None
         
@@ -408,12 +406,8 @@ class plotWidget(
         self._publication_owner()
         register_database_source_owner(self)
 
-    def require_open_for_launch(self) -> None:
-        if self._closed:
-            raise PlotClosedDuringSetup("The plot was closed during initialisation.")
-
     def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
-        if self._closed and self._merged_trace_users <= 0:
+        if not self.has_source_owner:
             return ()
         return (
             *database_observations(self._dataset_key, self._refresh_controller().worker),
@@ -436,6 +430,9 @@ class plotWidget(
 
     def initialize_plot_window(
         self, *, defer_initial_load: bool = False, refresh_rate: float | None = None,
+        workers: "PlotWorkerRegistry | None" = None,
+        source_actions: PlotSourceActions | None = None,
+        preview_sink: "Callable[[PlotLoadResult], None] | None" = None,
     ) -> None:
         """Build controls and start reading after every constructor has returned.
 
@@ -446,6 +443,7 @@ class plotWidget(
         if self._plot_setup_started:
             raise RuntimeError("Plot window setup has already started.")
         self._plot_setup_started = True
+        self.plot_workers = workers
         # The main window may have changed the interval during construction.
         refrate = self._initial_refresh_rate if refresh_rate is None else refresh_rate
 
@@ -499,7 +497,7 @@ class plotWidget(
         self.plot_state_overlay = PlotStateOverlay(self.widget, self.plot_status)
         self.show_status("Working, please wait", 0)
         self.initFrame() # See plot1d, plot2d
-        self.require_open_for_launch()
+        self.require_open_for_setup()
         self._init_plot_annotation()
         self._init_native_transform_labels()
         
@@ -532,16 +530,20 @@ class plotWidget(
         
         # Read only after the full control tree and its callbacks are ready.
         self._plot_setup_complete = True
-        if defer_initial_load:
-            # A processed overlay must never first publish an unprocessed read.
-            return
-        if self.load_data():
-            self.show_status(self._initial_load_message, 5000)
+        # A promoted, processed source must never show an unprocessed read.
+        if not defer_initial_load:
+            if self.load_data():
+                self.show_status(self._initial_load_message, 5000)
 
-        # Keep the timer alive through this plot's own terminal display commit,
-        # even if another parameter publishes shared dataset completion first.
-        if self._refresh_monitor_required(self.ds):
-            self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
+            # Keep the timer alive through this plot's own terminal display commit,
+            # even if another parameter publishes shared dataset completion first.
+            if self._refresh_monitor_required(self.ds):
+                self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
+
+        # A synchronous read during construction must not publish to the run
+        # table or make a provisional source available for editing.
+        self.source_actions = source_actions
+        self.preview_sink = preview_sink
 
 
     def close(self) -> bool:
@@ -571,7 +573,7 @@ class plotWidget(
                     confirmed = confirm_action(self, "Close plot?", warning, affirmative="Close plot")
                 finally:
                     self._pending_export_close = None
-                if self._closed:
+                if self.is_closed:
                     return True
                 if not confirmed:
                     event.ignore()
@@ -1134,7 +1136,7 @@ class plotWidget(
         Opens the plot context menu from the keyboard.
 
         """
-        if not _window_is_retired(self):
+        if not window_is_retired(self):
             options = self.plot.getContextMenus(None)
             if options is not None and options.menuAction() not in self.vbMenu.actions():
                 self.vbMenu.addSeparator()
@@ -1822,7 +1824,6 @@ class plotWidget(
         Unused but required by slot.
 
         """
-        self._appearance_closing = True
         self._clear_cursor_hover()
         # Qt leaves child windows visible when their parent is merely closed.
         # Hide detached panels and reject editors before releasing the dataset
@@ -1841,22 +1842,17 @@ class plotWidget(
             dispose_export_dialog()
         self.visible = False
         self._closed = True
-        if self.__dict__.get("_merged_trace_users", 0) <= 0:
+        if not self.has_source_owner:
             self.cancel_plot_refresh()
         overlay = self.__dict__.get("plot_state_overlay")
         if overlay is not None:
             overlay.hide()
         self.closed.emit(self)
 
-        from ._plot_lifetime import retire_closed_plot
-        retire_closed_plot(self)
+        self.source_lifetime.retire_after_close(self, lambda: self.refresh_blocks_retirement)
 
-        if (
-                self.__dict__.get("_merged_trace_users", 0) > 0
-                and self._refresh_monitor_required(self.ds)
-                and not self.monitor.isActive()
-                ):
-            self.monitorIntervalChanged(refresh_interval_value(self.spinBox))
+        # Recheck ownership and the lease after close listeners have run.
+        self._ensure_refresh_monitor()
 
 
     def heatmap_scene_sample(

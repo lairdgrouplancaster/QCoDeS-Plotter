@@ -19,6 +19,7 @@ from qplot.windows._plot1d_traces import (
     _TraceAppearanceDialog,
 )
 from qplot.windows._plot_axis_scaling import PlotAxisScalingMixin
+from qplot.windows._plot_lifetime import PlotLifetime
 from qplot.windows._plot_refresh import PlotRefreshMixin
 from qplot.windows._plotWin import plotWidget
 from qplot.windows._refresh_interval import set_refresh_interval
@@ -1642,7 +1643,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             "Source",
             (),
             {
-                "_dataset_key": dataset_key,
+                "dataset_key": dataset_key,
                 "_trace_key": trace_key,
                 "label": "ID:2 signal",
             },
@@ -2118,6 +2119,9 @@ class SnapToTraceTestCase(unittest.TestCase):
         trace_key = TraceKey(source_key, "current")
 
         class Host(Plot1DTraceMixin, qtw.QMainWindow):
+            def available_trace_candidates(self):
+                return [("ID:2 current", trace_key)]
+
             def add_trace_from_dialog(self, label, selected_trace_key):
                 self.added.append((label, selected_trace_key))
                 self.lines[selected_trace_key] = type("Line", (), {})()
@@ -2133,7 +2137,6 @@ class SnapToTraceTestCase(unittest.TestCase):
             host._trace_styles = {host.label: host._initial_trace_style()}
             host.mergable = []
             host.added = []
-            host._trace_candidate_provider = lambda: [("ID:2 current", trace_key)]
 
             dialog = _TraceAppearanceDialog(host)
             dialog.refresh_rows()
@@ -2452,7 +2455,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             "Source",
             (),
             {
-                "_dataset_key": dataset_key,
+                "dataset_key": dataset_key,
                 "visible": False,
                 "monitor": Monitor(),
             },
@@ -2596,6 +2599,9 @@ class SnapToTraceTestCase(unittest.TestCase):
             "CutSource",
             (),
             {
+                "source_lifetime": PlotLifetime(),
+                "is_closed": False,
+                "visible": False,
                 "label": "ID:1 signal [cut 1]",
                 "param_dict": {},
                 "sweep_id": 0,
@@ -2668,6 +2674,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             "LineSource",
             (),
             {
+                "source_lifetime": PlotLifetime(),
+                "is_closed": False,
                 "label": "ID:2 signal",
                 "param_dict": {},
                 "visible": True,
@@ -2787,7 +2795,7 @@ class SnapToTraceTestCase(unittest.TestCase):
         first = subplot1d(first_parent, source)
         second = subplot1d(second_parent, source)
 
-        self.assertEqual(source._merged_trace_users, 2)
+        self.assertEqual(source.source_lifetime.consumer_count, 2)
         self.assertEqual(source.spinBox.value(), 0.4)
         first_parent.spinBox.setValue(0.3)
         self.assertEqual(source.spinBox.value(), 0.3)
@@ -2795,13 +2803,13 @@ class SnapToTraceTestCase(unittest.TestCase):
 
         first.disconnect_source_updates()
         first.disconnect_source_updates()
-        self.assertEqual(source._merged_trace_users, 1)
+        self.assertEqual(source.source_lifetime.consumer_count, 1)
         self.assertEqual(source.monitor.stop_count, stops_before_disconnect)
         first_parent.spinBox.setValue(0.1)
         self.assertEqual(source.spinBox.value(), 0.3)
 
         second.disconnect_source_updates()
-        self.assertEqual(source._merged_trace_users, 0)
+        self.assertEqual(source.source_lifetime.consumer_count, 0)
         self.assertEqual(source.monitor.stop_count, stops_before_disconnect + 1)
 
     def test_register_main_line_replaces_initial_empty_trace(self):
@@ -2834,10 +2842,12 @@ class SnapToTraceTestCase(unittest.TestCase):
             running = False
 
         class SourceWindow:
+            source_lifetime = PlotLifetime()
+            is_closed = False
             label = "ID:1 voltage"
             _guid = "shared-guid"
-            _dataset_key = DatasetKey("database-b.db", "shared-guid")
-            _trace_key = TraceKey(_dataset_key, "voltage")
+            dataset_key = DatasetKey("database-b.db", "shared-guid")
+            _trace_key = TraceKey(dataset_key, "voltage")
             visible = False
             ds = Dataset()
             worker = Worker()
@@ -2916,7 +2926,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             host.add_line(source.label, source._trace_key)
             secondary = host.lines[source._trace_key]
 
-            self.assertEqual(made_datasets, [source._dataset_key])
+            self.assertEqual(made_datasets, [source.dataset_key])
             self.assertEqual(host.mergable, [])
             self.assertIs(host.lines[host.label], host.line)
             self.assertIsNotNone(host.right_vb)
@@ -2952,7 +2962,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             self.assertIs(host.lines[host.label], host.line)
             self.assertNotIn(secondary, host.right_vb.addedItems)
             self.assertFalse(host.plot.getAxis("right").style["showValues"])
-            self.assertEqual(removed_datasets, [source._dataset_key])
+            self.assertEqual(removed_datasets, [source.dataset_key])
             self.assertEqual(picker_updates, [True])
             self.assertEqual(trace_dialog.table.rowCount(), 1)
             trace_dialog.table.selectRow(0)

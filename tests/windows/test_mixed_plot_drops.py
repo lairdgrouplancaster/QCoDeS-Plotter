@@ -40,9 +40,8 @@ def _commit_removal(dialog):
     owner = dialog.owner
     dialog.remove_item_button.click()
     dialog.accept()
-    replacement_ref = owner.__dict__.get('_preview_drop_replacement')
-    replacement = replacement_ref() if replacement_ref is not None else None
-    if replacement is not None:
+    replacement = owner.drop_target()
+    if replacement is not None and replacement is not owner:
         replacement.open_plot_appearance_dialog()
 
 
@@ -648,11 +647,11 @@ def test_cross_dimension_drops_share_matching_axes_and_keep_samples(mixed_plot, 
     assert len(target.lines) + len(target.heatmaps) == count
     source = layer.from_win
     assert not source.visible
-    assert source._merged_trace_users == 1
+    assert source.source_lifetime.consumer_count == 1
     source.refreshWindow(force=True)
     _wait_for(lambda: not source.worker.running)
     layer.refresh(source_ready=True)
-    assert source._merged_trace_users == 1
+    assert source.source_lifetime.consumer_count == 1
     target.set_plot_axes_swapped(True)
     _wait_for(lambda: not target.worker.running)
     layer.refresh(source_ready=True)
@@ -663,7 +662,7 @@ def test_cross_dimension_drops_share_matching_axes_and_keep_samples(mixed_plot, 
     else:
         np.testing.assert_array_equal(layer.getData(), [[0, 1, 2], [0, 1, 2]])
         target.remove_line(layer.label, source._trace_key)
-    assert source._merged_trace_users == 0
+    assert source.source_lifetime.consumer_count == 0
     assert all(source._trace_key != key for key in target.lines)
     assert all(source._trace_key != key for key in target.heatmaps)
     assert window.dataset_holder[target._dataset_key].users >= 1
@@ -870,11 +869,11 @@ def test_source_removal_mirrors_unused_bottom_and_left_axes(mixed_plot, monkeypa
     row = next(row for row in range(dialog.table.rowCount()) if dialog.owner.is_primary(*dialog._row_entry(row)))
     dialog.table.clearSelection()
     dialog.table.selectRow(row)
-    next_position = window._plot_tile_grid, window._next_plot_tile
+    next_position = window.plot_tiling.next_position
     _commit_removal(dialog)
     replacement = next(plot for plot in window.windows if plot is not target and plot.isVisible())
     _wait_for(lambda: not replacement.worker.running)
-    assert (window._plot_tile_grid, window._next_plot_tile) == next_position
+    assert window.plot_tiling.next_position == next_position
     _assert_axis_mirrors(replacement, "bottom", "top", (100, 200))
     _assert_axis_mirrors(replacement, "left", "right", (300, 400))
     assert replacement.plot.getAxis("top").style["showValues"]
@@ -1018,7 +1017,7 @@ def test_approved_colour_units_survive_only_the_original_mismatch(mixed_plot, mo
     assert colour_source.display_param.unit == "A/V"
     assert not layer.image.isVisible() and not layer.heatmap_mesh.isVisible()
     assert host._heatmap_axis_sides(layer) == ("Top", "Right")
-    assert layer.from_win._merged_trace_users == 1
+    assert layer.from_win.source_lifetime.consumer_count == 1
 
     differentiate.click()
     assert apply_operations(colour_source)[1:] == ([True], [])
@@ -1043,7 +1042,7 @@ def test_shared_appearance_list_adds_removes_and_reorders_both_types(mixed_plot,
         dialog.add_item_button.click()
         renderer = _added(target, run)
         sources.append((kind, renderer.from_win._trace_key, renderer.from_win))
-        assert renderer.from_win._merged_trace_users == 1
+        assert renderer.from_win.source_lifetime.consumer_count == 1
         assert dialog._selected_entries() == [(kind, renderer.from_win._trace_key)]
     assert dialog.table.rowCount() == 3
     assert all(dialog.table.item(row, dialog._COL_PREVIEW).icon().isNull() is False
@@ -1078,7 +1077,7 @@ def test_shared_appearance_list_adds_removes_and_reorders_both_types(mixed_plot,
     _commit_removal(dialog)
     assert dialog.table.rowCount() == 1
     assert not dialog.remove_item_button.isEnabled()
-    assert all(source._merged_trace_users == 0 for _kind, _key, source in sources)
+    assert all(source.source_lifetime.consumer_count == 0 for _kind, _key, source in sources)
     assert dialog.table.item(0, dialog._COL_ID).data(QtCore.Qt.ItemDataRole.UserRole) not in {
         key for _kind, key, _source in sources
     }
@@ -1243,7 +1242,7 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
     original_windows = list(window.windows)
-    original_position = window._plot_tile_grid, window._next_plot_tile
+    original_position = window.plot_tiling.next_position
     original_order = _data_identities(target)
     users = {key: handle.users for key, handle in window.dataset_holder.items()}
     open_window = window.openWin
@@ -1273,7 +1272,7 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
     _commit_removal(dialog)
     assert len(errors) == (0 if failure_stage == "closed" else 1)
     assert window.windows == original_windows
-    assert (window._plot_tile_grid, window._next_plot_tile) == original_position
+    assert window.plot_tiling.next_position == original_position
     assert _data_identities(target) == original_order
     assert {key: handle.users for key, handle in window.dataset_holder.items()} == users
     assert not target._closed

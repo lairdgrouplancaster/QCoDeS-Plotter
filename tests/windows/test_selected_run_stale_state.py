@@ -17,7 +17,6 @@ from qcodes.dataset import (
     load_or_create_experiment,
 )
 
-from qplot.windows._database_detail_state import detail_channel
 from tests.support.windows.plot3d import main as main
 from tests.support.windows.plot_integration import (
     database_artifact_state,
@@ -63,7 +62,7 @@ def stale_handle_window(tmp_path, main, monkeypatch):
     first, second = _build(path)
     window.config.config["runtime_settings"]["del_grace_period"] = 300
     assert window.load_file(str(path))
-    wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
+    wait_for(lambda: not window._database_load_active and not window.database_details.channel().active)
     window.monitor.stop()
     selection = window.run_selection
     assert (selection.run_id, selection.guid) == (2, second)

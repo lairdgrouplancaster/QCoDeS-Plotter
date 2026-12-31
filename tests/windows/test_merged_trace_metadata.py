@@ -270,13 +270,13 @@ def test_unpublished_operations_retain_last_merged_publication(
 def test_merged_source_connections_are_released(merged_plots, close_target):
     window, (host, source, _other), x, y = merged_plots
     key, line = merge(window, host, source)
-    assert source._merged_trace_users == 1
+    assert source.source_lifetime.consumer_count == 1
     if close_target:
         host.close()
     else:
         host.remove_line(source.label, trace_key=key)
     line.disconnect_source_updates()  # cleanup remains idempotent
-    assert source._merged_trace_users == 0
+    assert source.source_lifetime.consumer_count == 0
     operation_option(source, "dy/dx").input.setChecked(True)
     assert apply_operations(source)[1:] == ([True], [])
     assert_samples(source.line, x, np.gradient(y, x))
@@ -292,13 +292,13 @@ def test_closed_source_retains_publication_connection_until_trace_removal(merged
     window, (host, source, _other), x, y = merged_plots
     key, line = merge(window, host, source)
     source.close()
-    assert source._closed and source._merged_trace_users == 1
+    assert source.is_closed and source.source_lifetime.consumer_count == 1
     operation_option(source, "dy/dx").input.setChecked(True)
     assert apply_operations(source)[1:] == ([True], [])
     assert_samples(line, x, np.gradient(y, x))
     assert_axis(host, "right", "d(Signal)/d(Gate voltage)", "nA/V")
     host.remove_line(source.label, trace_key=key)
-    assert source._merged_trace_users == 0
+    assert source.source_lifetime.consumer_count == 0
     assert line._source_update_signal is None
     assert_axis(host, "right", "", "")
 

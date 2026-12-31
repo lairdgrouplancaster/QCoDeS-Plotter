@@ -36,7 +36,6 @@ from qplot.windows import _database_load_ui as load_ui
 from qplot.windows import _dataset_registry as dataset_registry_module
 from qplot.windows import _plot_actions as plot_actions
 from qplot.windows import _run_controls as run_controls
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import DatasetKey
 from qplot.windows._reader_retirement import ReaderRetirement
@@ -45,7 +44,7 @@ from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import AvailabilityRecorder, IdleShutdown, seed_load
 from tests._database_refresh_fakes import start_refresh
-from tests.support.fences import advance_to
+from tests.support.windows.database_details import ControlledDetailUi, NoPriorityRows
 from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.run_actions import RunActionHost
 from tests.support.windows.run_selection import run_selection, seed_run_selection
@@ -602,7 +601,7 @@ class _RecordingInfoBox:
         self.visible = None
 
 
-class _DiscardableRunList(_LifecycleRunList):
+class _DiscardableRunList(_LifecycleRunList, NoPriorityRows):
     def __init__(self) -> None:
         super().__init__()
         self.visible = {1: {"guid": "committed-guid"}}
@@ -847,14 +846,6 @@ class _TrustedPreviewBoundaryHarness(
             lambda _value: self._run_table_view_changed()
         )
         self.databaseDetailThreadPool = _ThreadPool()
-        advance_to(detail_channel(self).fence, 0)
-        detail_channel(self).active = False
-        detail_channel(self).worker = None
-        detail_channel(self).instance = None
-        advance_to(detail_channel(self, True).fence, 0)
-        detail_channel(self, True).active = False
-        detail_channel(self, True).worker = None
-        detail_channel(self, True).instance = None
         seed_run_selection(self, run_id=None, guid=None, dataset=None, dataset_key=None)
 
     def select_default_run(self) -> None:
@@ -1381,7 +1372,8 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
     class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self):
             run_selection(self)
-            seed_load(self)
+            self.detail_ui = ControlledDetailUi(self)
+            seed_load(self, detail_ui=self.detail_ui)
             self.fileTextbox = _Field(str(database_path))
             self._loaded_database_instance = accepted
             self._snapshot_setpoint_summary_cache = {"old": object()}
@@ -1391,10 +1383,6 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
             self.infoBox = _LifecycleInfoBox(str(database_path), {})
             self.applied = []
             self.reloads = []
-            channel = detail_channel(self, expensive)
-            advance_to(channel.fence, 19)
-            channel.active = True
-            channel.instance = accepted if worker_instance_bound else None
 
         def apply_database_detail_batch(self, runs) -> None:
             self.applied.append(dict(runs))
@@ -1407,7 +1395,9 @@ def test_trusted_detail_callback_rechecks_after_row_publication(
     harness = Harness()
     runs = {7: {"guid": "guid-7", "result_count": 12}}
 
-    getattr(harness, callback_name)(19, str(database_path), runs)
+    instance = accepted if worker_instance_bound else None
+    assert harness.database_details.start(str(database_path), [7], instance, expensive=expensive)
+    harness.detail_ui.submitted[0].publish(runs)
 
     assert harness.applied == [runs]
     assert harness.RunList.visible == {}
@@ -1498,14 +1488,6 @@ def test_lost_trusted_service_cannot_start_snapshot_detail_workers(unusable_stat
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
             self._loaded_database_instance = instance
             self._trusted_read_service = service
-            advance_to(detail_channel(self).fence, 4)
-            detail_channel(self).active = False
-            detail_channel(self).worker = None
-            detail_channel(self).instance = None
-            advance_to(detail_channel(self, True).fence, 5)
-            detail_channel(self, True).active = False
-            detail_channel(self, True).worker = None
-            detail_channel(self, True).instance = None
             self.error_messages = []
 
         def show_error(self, title: str, message: str, details=None) -> None:
@@ -1526,8 +1508,7 @@ def test_lost_trusted_service_cannot_start_snapshot_detail_workers(unusable_stat
 
     cheap_worker.assert_not_called()
     expensive_worker.assert_not_called()
-    assert not detail_channel(harness).active
-    assert not detail_channel(harness, True).active
+    assert not harness.database_details.active
     # Trusted enrichment belongs to the bridge; the snapshot worker entry
     # point stays inert even when the accepted service is unavailable.
     assert harness.error_messages == []
@@ -3121,6 +3102,86 @@ def test_explicit_plot_and_export_bind_guid_to_exact_instance(
     assert writer.keywords["service"] is expected_service
     assert harness.run_selection.dataset is None
     assert harness.error_messages == []
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("cancel_at", [1, 2])
+def test_close_all_during_initial_source_check_retires_manual_plot(tmp_path, monkeypatch, cached, cancel_at):
+    path = tmp_path / "source.marker"
+    path.write_bytes(b"identity only")
+    instance = database_instance(path)
+    guid = "plot-source"
+    submitted = []
+
+    class Service(_FakeService):
+        def submit_plot_dataset(self, guid):
+            submitted.append(guid)
+            pytest.fail("Submitted after Close All")
+
+    host = _TrustedActionHarness(instance, Service(instance), guid)
+    key = DatasetKey(str(path), guid)
+    if cached:
+        host.dataset_holder.retain(key, _ActionDataset(guid, 7))
+    check = host.plot_source_current
+    checked = []
+
+    def cancel_once(source):
+        checked.append(source)
+        if len(checked) == cancel_at:
+            host.plot_launches.cancel()
+        return check(source)
+
+    monkeypatch.setattr(host, "plot_source_current", cancel_once)
+    host.openPlot(key, show=False)
+    assert len(checked) == cancel_at
+    assert not submitted
+    assert not host.opened
+    assert not host.plot_launches.pending
+    assert not host.error_messages
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_reselection_in_final_source_check_only_retires_implicit_launch(tmp_path, monkeypatch, explicit):
+    path = tmp_path / "source.marker"
+    path.write_bytes(b"identity only")
+    instance = database_instance(path)
+    guid = "first"
+    delivered, switched = [], []
+
+    class Request:
+        done = True
+
+        def wait(self, timeout):
+            delivered.append(guid)
+            return _ActionDataset(guid, 7)
+
+        def cancel(self):
+            pass
+
+    class Service(_FakeService):
+        def submit_plot_dataset(self, requested):
+            assert requested == guid
+            return Request()
+
+    host = _TrustedActionHarness(instance, Service(instance), guid)
+    parent = QtCore.QObject()
+    host.plot_launches = plot_actions.PlotLaunches(parent, lambda: None)
+    check = host.plot_source_current
+
+    def reselect(source):
+        if delivered and not switched and not host.plot_launches.pending:
+            switched.append(source.guid)
+            host.run_selection.select_run(8, "second")
+        return check(source)
+
+    monkeypatch.setattr(host, "plot_source_current", reselect)
+    host.openPlot(guid if explicit else None, show=False)
+    timer, = parent.findChildren(QtCore.QTimer)
+    timer.timeout.emit()
+    assert delivered == switched == [guid]
+    assert not host.plot_launches.pending
+    assert not host.error_messages
+    assert [call[3].guid for call in host.opened] == ([guid] if explicit else [])
 
 
 def test_trusted_plot_replacement_starts_recovery_before_requesting_metadata(tmp_path):

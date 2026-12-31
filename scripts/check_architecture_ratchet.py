@@ -73,6 +73,11 @@ STATE_OWNERS = {
     "_cuts": "qplot.windows.plot3d",
     "_active_volume_cut": "qplot.windows.plot3d",
     "_plot_item_order": "qplot.windows._mixed_plots",
+    "_drop_successor": "qplot.windows._mixed_plots",
+    "_source_lifetime": "qplot.windows._plot_host",
+    "_pending_overlays": "qplot.windows._plot_lifetime",
+    "_source_consumers": "qplot.windows._plot_lifetime",
+    "_plot_retirement_timer": "qplot.windows._plot_lifetime",
     "_trace_controls": "qplot.windows._plot1d_traces",
     "_colorbar_colormap_name": "qplot.windows._plot2d_colorbar",
     "_colorbar_manual_levels": "qplot.windows._colour_limits",
@@ -108,7 +113,7 @@ def _is_private(name: str) -> bool:
     return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
 
 
-def _is_name(node: ast.AST, *names: str) -> bool:
+def _is_name(node: ast.AST | None, *names: str) -> bool:
     return isinstance(node, ast.Name) and node.id in names
 
 
@@ -412,15 +417,23 @@ def analyse_source(
     return report
 
 
+def _self_dict_key(call: ast.Call, mapping: ast.AST | None) -> str | None:
+    if (isinstance(call.func, ast.Attribute) and call.func.attr == "get"
+            and _is_name(_dict_owner(mapping), "self")):
+        return ast.unparse(call.args[0]) if call.args else ""
+    return None
+
+
 def _count_call(node: ast.Call, report: FileReport, imported, relative_path) -> None:
     func = node.func
-    if isinstance(func, ast.Name) and func.id in ATTRIBUTE_BUILTINS and node.args:
+    builtin = _builtin_name(func)
+    if builtin in ATTRIBUTE_BUILTINS and node.args:
         receiver = node.args[0]
         name = _string_argument(node, 1)
         if _is_name(receiver, "self"):
-            if func.id == "getattr" and name is not None and len(node.args) == 3:
+            if builtin == "getattr" and name is not None and len(node.args) == 3:
                 report.record_access("self-getattr-default", node, name)
-            elif func.id == "hasattr" and name is not None:
+            elif builtin == "hasattr" and name is not None:
                 report.record_access("self-hasattr", node, name)
         if (
             name is not None
@@ -428,17 +441,12 @@ def _count_call(node: ast.Call, report: FileReport, imported, relative_path) -> 
             and name not in NAMEDTUPLE_API
             and _is_foreign_receiver(receiver, imported)
         ):
-            report.record_access("foreign-private-access", node, f"{func.id} {ast.unparse(receiver)}.{name}")
+            report.record_access("foreign-private-access", node, f"{builtin} {ast.unparse(receiver)}.{name}")
         return
     if not isinstance(func, ast.Attribute):
         return
-    if (
-        func.attr == "get"
-        and isinstance(func.value, ast.Attribute)
-        and func.value.attr == "__dict__"
-        and _is_name(func.value.value, "self")
-    ):
-        report.record_access("self-dict-get", node, ast.unparse(node.args[0]) if node.args else "")
+    if (key := _self_dict_key(node, func.value)) is not None:
+        report.record_access("self-dict-get", node, key)
     if (
         func.attr == "blockSignals"
         and relative_path != SIGNAL_BLOCKING_HELPER
@@ -471,11 +479,12 @@ DUNDER_ATTRIBUTE_SETTERS = frozenset({"__setattr__", "__delattr__"})
 MONKEYPATCH_ATTRIBUTE_METHODS = frozenset({"setattr", "delattr"})
 MONKEYPATCH_ITEM_METHODS = frozenset({"setitem", "delitem"})
 # Methods of ``obj.__dict__`` or ``vars(obj)`` that set or remove keys.
-DICT_WRITERS = frozenset({"update", "setdefault", "pop"})
+DICT_WRITERS = frozenset({"update", "setdefault", "pop", "__setitem__", "__delitem__"})
 # Container methods that mutate their receiver.
-MUTATORS = frozenset({
-    "append", "extend", "insert", "remove", "pop", "clear",
-    "update", "setdefault", "add", "discard",
+MUTATORS = DICT_WRITERS | frozenset({
+    "append", "extend", "insert", "remove", "clear",
+    "add", "discard", "sort", "reverse", "popitem",
+    "difference_update", "intersection_update", "symmetric_difference_update",
 })
 # Interpreter-provided private names that tests may probe defensively.
 LOOKUP_EXEMPT_RECEIVERS = ("sys",)
@@ -495,7 +504,7 @@ class SuiteBindings:
     imported: dict[str, str] = field(default_factory=dict)
     # Modules named by import statements, including unaliased dotted imports.
     module_imports: set[str] = field(default_factory=set)
-    # Only the base comparison tracks local aliases of private attributes.
+    # Only the base comparison tracks aliases of private paths and instance dictionaries.
     aliases: dict[str, ast.expr] = field(default_factory=dict)
     # Every qplot module and package, as dotted names.
     modules: frozenset[str] = frozenset()
@@ -664,13 +673,19 @@ def _reaches_private_attribute(node: ast.AST | None, bindings: SuiteBindings) ->
     )
 
 
+def _binding(node: ast.AST | None, bindings: SuiteBindings) -> ast.AST | None:
+    if isinstance(node, ast.Name):
+        return bindings.aliases.get(node.id, node)
+    return node
+
+
 def _dict_owner(node: ast.AST | None) -> ast.AST | None:
     """Return ``obj`` for ``obj.__dict__`` or ``vars(obj)``."""
     if isinstance(node, ast.Attribute) and node.attr == "__dict__":
         return node.value
     if (
         isinstance(node, ast.Call)
-        and _is_name(node.func, "vars")
+        and _builtin_name(node.func) == "vars"
         and len(node.args) == 1
         and not node.keywords
     ):
@@ -678,12 +693,26 @@ def _dict_owner(node: ast.AST | None) -> ast.AST | None:
     return None
 
 
+def _dict_constructor(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Call) and _builtin_name(node.func) == "dict"
+
+
 def _private_keys(mapping: ast.AST | None, keywords=()) -> list[str]:
     """Private string keys of a dict literal and of keyword arguments."""
     keys = []
     if isinstance(mapping, ast.Dict):
-        keys = [_constant_string(key) for key in mapping.keys]
-    keys.extend(keyword.arg for keyword in keywords)
+        for key, value in zip(mapping.keys, mapping.values, strict=True):
+            if key is None:  # **mapping in a dictionary literal
+                keys.extend(_private_keys(value))
+            else:
+                keys.append(_constant_string(key))
+    elif _dict_constructor(mapping):
+        keys.extend(_private_keys(mapping.args[0] if mapping.args else None, mapping.keywords))
+    for keyword in keywords:
+        if keyword.arg is None:
+            keys.extend(_private_keys(keyword.value))
+        else:
+            keys.append(keyword.arg)
     return [key for key in keys if _is_private_member(key)]
 
 
@@ -745,14 +774,6 @@ def _attribute_builtin_findings(builtin: str, call: ast.Call):
         yield PRIVATE_WRITE, name
 
 
-def _namespace_findings(call: ast.Call):
-    for keyword in call.keywords:
-        if keyword.arg is None:
-            yield from ((PRIVATE_WRITE, key) for key in _private_keys(keyword.value))
-        elif _is_private_member(keyword.arg):
-            yield PRIVATE_WRITE, keyword.arg
-
-
 def _dunder_setter_findings(call: ast.Call):
     func = call.func
     if _is_name(func.value, *UNBOUND_ATTRIBUTE_OWNERS):
@@ -777,7 +798,7 @@ def _dict_method_findings(call: ast.Call, owner: ast.AST):
         else:
             key = _string_argument(call, 0)
             keys = [key] if _is_private_member(key) else []
-        yield from ((PRIVATE_WRITE, key) for key in keys)
+        yield from ((PRIVATE_WRITE, f"{ast.unparse(owner)}.{key}") for key in keys)
 
 
 def _patch_receiver(call: ast.Call, bindings: SuiteBindings) -> ast.AST | None:
@@ -789,7 +810,7 @@ def _patch_receiver(call: ast.Call, bindings: SuiteBindings) -> ast.AST | None:
     elif method == "dict":
         keyword = "in_dict"
     receiver = _argument(call, 0, keyword)
-    return _resolve_alias(receiver, bindings) or receiver
+    return _resolve_alias(receiver, bindings) or _binding(receiver, bindings)
 
 
 def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings):
@@ -808,9 +829,10 @@ def _patch_findings(call: ast.Call, helper: str | None, bindings: SuiteBindings)
         owner = _dict_owner(target)
         if owner is not None and not _is_own(owner):
             values = _argument(call, 1, "values")
-            for key in _private_keys(values, call.keywords):
-                yield PRIVATE_MONKEYPATCH, key
-        elif _reaches_private_attribute(target, bindings):
+            if keys := _private_keys(values, call.keywords):
+                yield from ((PRIVATE_MONKEYPATCH, key) for key in keys)
+                return
+        if _reaches_private_attribute(target, bindings):
             yield PRIVATE_MONKEYPATCH, _label(None, target)
 
 
@@ -842,7 +864,7 @@ def _test_call_findings(call: ast.Call, bindings: SuiteBindings):
     if builtin in ATTRIBUTE_BUILTINS:
         yield from _attribute_builtin_findings(builtin, call)
     elif _is_namespace(func, bindings):
-        yield from _namespace_findings(call)
+        yield from ((PRIVATE_WRITE, key) for key in _private_keys(None, call.keywords))
     elif _is_patch(func, bindings):
         yield from _patch_findings(call, None, bindings)
     elif not isinstance(func, ast.Attribute):
@@ -851,7 +873,7 @@ def _test_call_findings(call: ast.Call, bindings: SuiteBindings):
         yield from _dunder_setter_findings(call)
     elif func.attr in ("object", "dict") and _is_patch(func.value, bindings):
         yield from _patch_findings(call, func.attr, bindings)
-    elif (owner := _dict_owner(func.value)) is not None:
+    elif (owner := _dict_owner(_binding(func.value, bindings))) is not None:
         yield from _dict_method_findings(call, owner)
     elif (
         func.attr in MONKEYPATCH_ATTRIBUTE_METHODS | MONKEYPATCH_ITEM_METHODS
@@ -911,6 +933,20 @@ def _test_node_findings(node: ast.AST, bindings: SuiteBindings):
         yield from _test_call_findings(node, bindings)
     elif isinstance(node, ast.Compare):
         yield from _membership_findings(node)
+    elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr):
+        target = _binding(node.target, bindings)
+        owner = _dict_owner(target)
+        if owner is not None and not _is_own(owner):
+            if keys := _private_keys(node.value):
+                for key in keys:
+                    yield PRIVATE_WRITE, f"{ast.unparse(owner)}.{key}"
+            elif isinstance(node.target, ast.Name) and _resolve_alias(target, bindings) is not None:
+                yield PRIVATE_WRITE, ast.unparse(target)
+        elif (owner is None and isinstance(node.target, ast.Name)
+              and (isinstance(node.value, ast.Dict) or _dict_constructor(node.value))
+              and (alias := _resolve_alias(node.target, bindings)) is not None):
+            # Mapping union can mutate the original row. Scalar |= only rebinds a name.
+            yield PRIVATE_WRITE, ast.unparse(alias)
 
 
 def analyse_test_source(
@@ -1150,20 +1186,38 @@ def _module_receiver(receiver: ast.AST, bindings: SuiteBindings, parameters: fro
     return root is not None and ".".join([root, *parts[1:]]) in bindings.modules
 
 
+def _mapping_lookup(node: ast.AST | None) -> ast.Subscript | None:
+    """A mapping's get can return the same nested value as indexing."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get" and 1 <= len(node.args) <= 2 and not node.keywords):
+        return ast.Subscript(value=node.func.value, slice=node.args[0], ctx=ast.Load())
+    return None
+
+
 def _resolve_alias(node: ast.AST | None, bindings: SuiteBindings) -> ast.expr | None:
     """Substitute a known private root, keeping attribute and index paths intact."""
     if isinstance(node, ast.Name):
-        return bindings.aliases.get(node.id)
+        # An instance dictionary alone is not private. Only its private keys are.
+        alias = bindings.aliases.get(node.id)
+        return alias if _has_private_segment(alias, bindings) else None
+    if (receiver := _dict_owner(node)) is not None:
+        # vars(row) grants the same access as row.__dict__, even for public
+        # keys when the row itself belongs to another object's private state.
+        root = _tracked_alias(receiver, bindings)
+        if root is not None and _has_private_segment(root, bindings):
+            return ast.Attribute(value=root, attr="__dict__", ctx=ast.Load())
+        return None
+    node = _mapping_lookup(node) or node
     if isinstance(node, ast.Subscript):
-        receiver = _dict_owner(node.value)
+        receiver = _dict_owner(_binding(node.value, bindings))
         name = _constant_string(node.slice)
-    elif isinstance(node, ast.Call) and _is_name(node.func, "getattr"):
+    elif isinstance(node, ast.Call) and _builtin_name(node.func) == "getattr":
         receiver = node.args[0] if node.args else None
         name = _string_argument(node, 1)
     else:
         receiver = name = None
     if receiver is not None and not _is_own(receiver) and _is_private_member(name):
-        return ast.Attribute(value=receiver, attr=name, ctx=ast.Load())
+        return ast.Attribute(value=_resolve_alias(receiver, bindings) or receiver, attr=name, ctx=ast.Load())
     if isinstance(node, ast.Attribute | ast.Subscript):
         owner = _resolve_alias(node.value, bindings)
         if owner is not None:
@@ -1173,9 +1227,19 @@ def _resolve_alias(node: ast.AST | None, bindings: SuiteBindings) -> ast.expr | 
     return None
 
 
-def _private_alias(value: ast.expr, bindings: SuiteBindings) -> ast.expr | None:
-    """Follow literal member lookups and aliases, never arbitrary call results."""
-    value = _resolve_alias(value, bindings) or value
+def _tracked_alias(value: ast.expr, bindings: SuiteBindings) -> ast.expr | None:
+    """Follow private paths and instance dictionaries, never arbitrary call results."""
+    if isinstance(value, ast.Name):
+        return bindings.aliases.get(value.id)
+    if (resolved := _resolve_alias(value, bindings)) is not None:
+        return resolved
+    if (lookup := _mapping_lookup(value)) is not None:
+        # Do not follow independent results such as snapshot().get(key).
+        if _tracked_alias(lookup.value, bindings) is None:
+            return None
+        value = lookup
+    if _dict_owner(value) is not None:
+        return value
     if isinstance(value, ast.Attribute | ast.Subscript) and _has_private_segment(value, bindings):
         return value
     return None
@@ -1199,18 +1263,25 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
             defaults = _parameter_defaults(node.args)
             parameters = parameters.union(defaults)
             captured = {name: alias for name, default in defaults.items()
-                        if default is not None and (alias := _private_alias(default, bindings)) is not None}
+                        if default is not None and (alias := _tracked_alias(default, bindings)) is not None}
             bindings = replace(bindings, aliases={
                 **{key: value for key, value in bindings.aliases.items() if key not in defaults},
                 **captured,
             })
 
         for kind, name in _test_node_findings(node, bindings):
+            if (test and kind == PRIVATE_DEFAULT_LOOKUP and isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
+                    and (owner := _dict_owner(bindings.aliases.get(node.func.value.id))) is not None):
+                # The per-file counts see direct lookups. Aliases need lexical bindings.
+                yield (scope, "private-default-lookup", node.func.attr, f"{ast.unparse(owner)}.{name}"), node.lineno
             if kind not in (PRIVATE_WRITE, PRIVATE_MONKEYPATCH):
                 continue
             if isinstance(node, ast.Call):
                 operation = ast.unparse(node.func)
                 target = _mutation_target(node, name, bindings)
+            elif isinstance(node, ast.AugAssign):
+                operation, target = type(node.op).__name__, name
             else:
                 operation = type(node.ctx).__name__
                 target = ast.unparse(node)
@@ -1225,6 +1296,10 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
                 yield (scope, "module-replacement", "assign", ast.unparse(node)), node.lineno
         elif isinstance(node, ast.Call):
             func = node.func
+            if not test and isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                key = _self_dict_key(node, bindings.aliases.get(func.value.id))
+                if key is not None:
+                    yield (scope, "self-dict-get", "get", key), node.lineno
             if (isinstance(func, ast.Attribute) and func.attr in MUTATORS
                     and (owner := _resolve_alias(func.value, bindings))):
                 yield (scope, "alias-mutation", func.attr, ast.unparse(owner)), node.lineno
@@ -1241,7 +1316,7 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
 
         if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            value = _private_alias(node.value, bindings)
+            value = _tracked_alias(node.value, bindings)
             for target in targets:
                 if not isinstance(target, ast.Name):
                     continue

@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Protocol
 from PyQt6 import QtGui
 from PyQt6 import QtWidgets as qtw
 
-from ._database_detail_state import detail_controller
 from ._shutdown_resources import ShutdownResources, shutdown_error, shutdown_step
 
 if TYPE_CHECKING:
@@ -168,7 +167,7 @@ class ShutdownCoordinator:
         with shutdown_step(diagnostics, "load invalidation"):
             window._database_loader.invalidate(cancel=False)
         with shutdown_step(diagnostics, "detail invalidation"):
-            detail_controller(window).invalidate(cancel=False)
+            window.database_details.invalidate(cancel=False)
         with shutdown_step(diagnostics, "refresh invalidation"):
             window._database_refresher.invalidate(cancel=False)
         with shutdown_step(diagnostics, "selection invalidation"):

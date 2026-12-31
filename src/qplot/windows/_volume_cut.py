@@ -285,7 +285,7 @@ class VolumeCut(plot1d):
         if self.marker is None:
             return
         cut = self._cut.accepted
-        if self._closed or self.plot_retry_required or cut is None or not self.source.displays_cut_plane(cut.selection):
+        if self.is_closed or self.plot_retry_required or cut is None or not self.source.displays_cut_plane(cut.selection):
             self.marker.hide()
             return
         s = cut.selection
@@ -300,7 +300,7 @@ class VolumeCut(plot1d):
     def move_marker(self, key):
         # A following cut can still edit its new position while its previous
         # samples belong to another depth. Pinned cuts there cannot move.
-        if self.marker is None or self._closed or not self.source.displays_cut_plane(self.selection):
+        if self.marker is None or self.is_closed or not self.source.displays_cut_plane(self.selection):
             return False
         s = self.selection
         movement = CUT_MOVEMENTS.get(key)
@@ -338,7 +338,7 @@ class VolumeCut(plot1d):
                 and not mapped_vertical_depth)
 
     def _select_depth_at(self, position):
-        if (self._closed or self.source._closed or not self._depth_navigation_available()
+        if (self.is_closed or self.source.is_closed or not self._depth_navigation_available()
                 or self.source._depth_name() != self.selection.depth):
             return
         axis = self._axis_scale_axis_for_line(self.line, self._depth_dimension())
@@ -354,7 +354,7 @@ class VolumeCut(plot1d):
 
     def _sync_depth_marker(self):
         marker = self.depth_marker
-        if marker is None or self._closed:
+        if marker is None or self.is_closed:
             return
         target = self._marquee_viewbox()
         current = marker.getViewBox()
@@ -399,7 +399,7 @@ class VolumeCut(plot1d):
 
     def source_updated(self, *, automatic=False):
         plane = self.source._planes.accepted
-        if self._closed or plane is None:
+        if self.is_closed or plane is None:
             return
         self.volume = plane.volume
         self.source_complex_mode = plane.complex_mode
@@ -439,7 +439,7 @@ class VolumeCut(plot1d):
 
     def _cut_settled(self):
         controller = self._refresh_controller()
-        if self._closed or controller.busy:
+        if self.is_closed or controller.busy:
             return
         cut = self._cut.accepted
         self.coverage_label.setText(
@@ -448,7 +448,7 @@ class VolumeCut(plot1d):
         self._sync_marker()
 
     def _reload_cut(self, *, automatic=False):
-        if not self._plot_setup_complete or self._closed:
+        if not self._plot_setup_complete or self.is_closed:
             return
         s = self.selection
         for name, entry in self.position_controls.items():
@@ -497,7 +497,7 @@ class VolumeCut(plot1d):
         ))
 
     def refreshWindow(self, force=False):
-        if not self._plot_setup_complete or self._closed:
+        if not self._plot_setup_complete or self.is_closed:
             return
         if force:
             self._reload_cut()

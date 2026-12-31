@@ -41,10 +41,10 @@ def test_select_heatmap_replaces_selection_and_edits_only_that_layer(selection_m
         _retire_appearance_widgets(host, dialog)
 
 
-def test_added_heatmap_is_selected_and_removable(selection_modifier):
+def test_added_heatmap_is_selected_and_removable(selection_modifier, monkeypatch):
     host = _Host()
     key = _key("candidate-guid", "candidate")
-    host._heatmap_candidate_provider = lambda: [("ID:3 candidate", key)]
+    monkeypatch.setattr(host, "available_heatmap_candidates", lambda: [("ID:3 candidate", key)])
 
     def add_heatmap(label, key):
         host.heatmaps[key] = _Layer(key, label)

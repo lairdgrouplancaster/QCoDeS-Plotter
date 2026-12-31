@@ -3,7 +3,6 @@
 import pytest
 from PyQt6 import QtWidgets as qtw
 
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
 from tests.support.datahandling.trusted_live import (
@@ -36,7 +35,7 @@ def test_failed_selected_thumbnail_retries_once_per_user_action(tmp_path, monkey
     def idle():
         return not (tab.active or tab.queue or tab._workers or tab._start_scheduled
                     or window._database_refresh_active or window._database_load_active
-                    or detail_channel(window).active or detail_channel(window, True).active)
+                    or window.database_details.active)
 
     def messages():
         return [label for label in tab.content.findChildren(qtw.QLabel)

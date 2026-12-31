@@ -18,7 +18,6 @@ from qplot.datahandling.parameter_data import get_parameter_data_for_one_paramtr
 from qplot.datahandling.readonly import load_by_id_read_only
 from qplot.tools.worker import loader
 from qplot.windows import main as main_window
-from qplot.windows._database_detail_state import detail_channel
 from tests._window_lifecycle import close_main_window, wait_for_exports
 from tests.support.windows.complex_line_data import database_state
 from tests.support.windows.plot_integration import configure_temp_qplot, wait_for
@@ -101,7 +100,7 @@ def test_actual_normal_plot_and_export_run_csv(tmp_path, monkeypatch, kind, shap
         monkeypatch.setattr(window, "show_error", lambda *args: errors.append(args))
         window.close_database(status=False)
         assert window.load_file(str(path))
-        wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
+        wait_for(lambda: not window._database_load_active and not window.database_details.channel().active)
         window.monitor.stop()
         assert window.run_selection.run_id == run_id
         prior_plot_count = len(window.windows)

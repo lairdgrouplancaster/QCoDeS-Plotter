@@ -24,6 +24,7 @@ class Worker:
         self.on_cancel()
 
     def prioritize_run_ids(self, run_ids):
+        self.priority = list(run_ids)
         self.host.call("prioritize", self)
 
 
@@ -33,6 +34,7 @@ class Host:
         self.workers = []
         self.submitted = []
         self.loading = set()
+        self.cleared_rows = []
         self.statuses = []
         self.published = []
         self.reloads = []
@@ -46,7 +48,7 @@ class Host:
         if callback:
             callback(*args)
 
-    def create_worker(self, expensive, generation, path, run_ids, worker_kwargs):
+    def create_worker(self, expensive, generation, path, run_ids, instance):
         self.call("create")
         worker = Worker(self, expensive, generation)
         worker.database_instance = database_instance(path)
@@ -62,13 +64,15 @@ class Host:
 
     def priority_run_ids(self, run_ids=None):
         self.call("priority")
-        return [1]
+        return [1] if run_ids is None else run_ids
 
     def set_loading(self, columns, *, loading, **kwargs):
         if loading:
             self.loading.update(columns)
         else:
             self.loading.difference_update(columns)
+            if kwargs.get("guids") is not None:
+                self.cleared_rows.append((columns, kwargs["guids"]))
         self.call("loading" if loading else "clear")
 
     def can_publish(self, path):
@@ -90,7 +94,7 @@ class Host:
         self.reloads.append(path)
 
     def start(self, expensive=False):
-        return self.controller.start(self.selected_path, [1], None, {}, expensive=expensive)
+        return self.controller.start(self.selected_path, [1], None, expensive=expensive)
 
     def finish(self, expensive=False, error=None):
         self.controller.finish(
@@ -121,7 +125,7 @@ def fail(*_args):
 def test_startup_failure_retires_only_failed_stage_and_allows_retry(expensive, stage):
     host = Host()
     assert host.start(not expensive)
-    other = host.controller.channel(not expensive).worker
+    other = host.submitted[-1]
 
     def fail_once(*args):
         del host.hooks[stage]
@@ -131,7 +135,8 @@ def test_startup_failure_retires_only_failed_stage_and_allows_retry(expensive, s
     assert not host.start(expensive)
     channel = host.controller.channel(expensive)
     generation = channel.generation
-    assert not channel.active and channel.worker is None and channel.instance is None
+    assert not channel.active
+    assert host.controller.protected_database_instances() == (other.database_instance,)
     assert not set(host.controller.columns(expensive)) & host.loading
     assert set(host.controller.columns(not expensive)) <= host.loading
     assert not other.cancelled
@@ -184,10 +189,27 @@ def test_reentrant_replacement_survives_old_startup_cleanup(stage, raises):
     host.start()
     channel = host.controller.channel()
     assert channel.active and channel.generation == 2
-    assert not channel.worker.cancelled
+    replacement, = (worker for worker in host.submitted if worker.generation == channel.generation)
+    assert not replacement.cancelled
     assert host.loading == set(host.controller.columns(False))
     assert not host.statuses
     assert all(worker.cancelled for worker in host.workers if worker.generation == 1)
+
+
+@pytest.mark.parametrize("stage", ["priority", "prioritize"])
+def test_reentrant_priority_change_cannot_promote_rows_in_replacement_workers(stage):
+    host = Host()
+    assert host.controller.start_all(host.selected_path, [1, 2], None)
+    retired = list(host.submitted)
+
+    def replace(*_args):
+        del host.hooks[stage]
+        assert host.controller.start_all(host.selected_path, [1, 2], None)
+
+    host.hooks[stage] = replace
+    host.controller.prioritize([2])
+    assert all(worker.cancelled for worker in retired)
+    assert [worker.priority for worker in host.submitted[2:]] == [[1], [1]]
 
 
 def test_reentrant_cancellation_does_not_clear_replacement_loading():
@@ -222,7 +244,9 @@ def test_replacement_during_publication_keeps_new_loading_indicators():
     host.controller.publish(1, host.selected_path, {1: {"guid": "run", "storage_bytes": 12}}, expensive=True)
     assert host.controller.channel(True).generation == 2
     assert host.loading == set(host.controller.columns(True))
-    assert not host.controller.channel(True).publishing
+    del host.hooks["publish"]
+    host.controller.publish(2, host.selected_path, {2: {"guid": "replacement"}}, expensive=True)
+    assert host.published[-1] == {2: {"guid": "replacement"}}
 
 
 def test_nested_completion_waits_for_publication_and_duplicate_is_ignored():
@@ -261,7 +285,7 @@ def test_completion_retires_worker_after_view_changes_without_publishing_to_new_
     before = set(host.loading)
     host.controller.finish(1, path, RuntimeError("obsolete error"), expensive=False)
     assert not host.controller.channel().active
-    assert host.controller.channel().worker is None
+    assert host.controller.protected_database_instances() == ()
     assert host.loading == before
     assert not host.statuses and not host.source_checks
 
@@ -343,7 +367,9 @@ def test_nested_batches_are_published_in_order_before_deferred_completion():
     assert host.published == [first, second]
     assert host.source_checks == [False, True, False, True, False]
     assert host.statuses == ["Run details loaded."]
-    assert not host.controller.channel().pending_batches
+    assert host.start()
+    host.controller.publish(2, host.selected_path, first, expensive=False)
+    assert host.published == [first, second, first]
 
 
 def test_publication_failure_overrides_nested_success_and_cancels_worker():
@@ -360,3 +386,96 @@ def test_publication_failure_overrides_nested_success_and_cancels_worker():
     assert not host.controller.channel().active
     assert not host.loading
     assert len(host.statuses) == 1 and "Injected failure" in host.statuses[0]
+
+
+@pytest.mark.parametrize("expensive", [False, True])
+def test_loading_indicators_follow_the_admitted_rows_even_if_the_host_changes_them(expensive):
+    host = Host()
+    assert host.start(expensive)
+    batch = {
+        1: {"guid": "size", "storage_bytes": 123},
+        2: {"guid": "shape", "point_shape": (3, 4)},
+    }
+
+    def edit_rows():
+        batch[1]["guid"] = "another"
+        batch[2].clear()
+
+    host.hooks["publish"] = edit_rows
+    host.controller.publish(1, host.selected_path, batch, expensive=expensive)
+    if expensive:
+        assert host.cleared_rows == [(("Setpoints",), ["shape"]), (("Size",), ["size"])]
+    else:
+        assert host.cleared_rows == [(host.controller.columns(False), ["size", "shape"])]
+
+
+@pytest.mark.parametrize("expensive", [False, True])
+@pytest.mark.parametrize("termination", ["success", "changed", "replacement"])
+def test_failed_nested_copy_stops_publication_before_cancelling_the_worker(expensive, termination):
+    host = Host()
+    assert host.start(expensive)
+    worker = host.workers[0]
+    delivered = []
+    first = {1: {"guid": "first"}}
+
+    class Uncopyable:
+        def __deepcopy__(self, memo):
+            fail()
+
+    def publish(batch):
+        host.controller.publish(1, host.selected_path, batch, expensive=expensive)
+
+    def late_callbacks():
+        worker.on_cancel = lambda: None
+        publish({4: {"guid": "during cancellation"}})
+        if termination == "replacement":
+            host.start(expensive)
+        elif termination == "changed":
+            host.finish(expensive, DatabaseInstanceChangedError("replaced"))
+
+    def enqueue():
+        del host.hooks["publish"]
+        publish({2: {"guid": "pending"}})
+        publish({3: {"value": Uncopyable()}})
+        delivered.append(host.controller.active)
+        publish({5: {"guid": "late"}})
+        host.controller.finish(1, host.selected_path, None, expensive=expensive)
+
+    worker.on_cancel = late_callbacks
+    host.hooks["publish"] = enqueue
+    publish(first)
+    assert delivered == [True]
+    assert worker.cancelled
+    assert host.published == [first]
+    if termination == "replacement":
+        assert host.controller.channel(expensive).active
+        assert not host.workers[-1].cancelled and host.loading
+        assert not host.statuses
+    else:
+        assert not host.controller.active
+        assert not host.loading
+        if termination == "changed":
+            assert host.reloads == [host.selected_path]
+            assert not host.statuses
+        else:
+            assert len(host.statuses) == 1 and "Injected failure" in host.statuses[0]
+
+
+def test_nested_batch_owns_metadata_while_the_caller_is_free_to_edit_it():
+    host = Host()
+    assert host.start()
+
+    def enqueue():
+        del host.hooks["publish"]
+        row = {"guid": "next", "measure_parameters": ["voltage"]}
+        batch = {2: row}
+        host.controller.publish(1, host.selected_path, batch, expensive=False)
+        row["measure_parameters"].clear()
+        batch.clear()
+
+    host.hooks["publish"] = enqueue
+    host.controller.publish(1, host.selected_path, {1: {"guid": "first"}}, expensive=False)
+    assert host.published == [
+        {1: {"guid": "first"}},
+        {2: {"guid": "next", "measure_parameters": ["voltage"]}},
+    ]

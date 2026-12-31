@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         PlotAxisScalingMixin,
         RangeLink,
     )
+    from ._plot_host import PlotHost
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,9 +47,14 @@ class AxisEditSession:
     def cancelled(self) -> bool:
         return self._keep is False
 
-    def accepts_addition(self, owner: MixedPlotMixin) -> bool:
+    def accepts_addition(self, owner: PlotHost) -> bool:
         """A nested dialogue may cancel the edit or move it to a new plot."""
-        return not self.cancelled and self._owners[-1]() is owner
+        current = self._owners[-1]()
+        if self.cancelled or current is None:
+            return False
+        # OK can close the editor while the first volume in a group is
+        # awaiting metadata. Only its explicit successor inherits the group.
+        return current is owner or (self.finishing and current.drop_target() is owner)
 
     @staticmethod
     def _live_owner(pointer: ReferenceType[MixedPlotMixin]) -> MixedPlotMixin | None:

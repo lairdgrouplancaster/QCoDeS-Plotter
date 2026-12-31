@@ -43,7 +43,7 @@ def test_cancel_queued_refresh_releases_callbacks_and_plot(tmp_path, monkeypatch
         finally:
             release.set()
         assert pool.waitForDone(4000)
-        wait_for(lambda: worker not in window._plot_workers, timeout=3)
+        wait_for(lambda: worker not in window.active_plot_workers, timeout=3)
 
         def retired():
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
@@ -130,7 +130,7 @@ def test_shutdown_invalidates_queued_refreshes_for_retained_sources(qapplication
             set_plot_worker(window, None)
             window._queue_pending_refresh(force=True)
             window._schedule_pending_refresh()
-        ShutdownResources(SimpleNamespace(windows=[visible])).cancel_plot_work()
+        ShutdownResources(SimpleNamespace(windows=[visible], active_plot_workers=())).cancel_plot_work()
         QtCore.QCoreApplication.processEvents()
         for window in windows:
             assert not window._refresh_pending

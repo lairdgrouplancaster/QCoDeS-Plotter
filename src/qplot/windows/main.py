@@ -26,7 +26,6 @@ from qplot.datahandling.database import (
 )
 from qplot.datahandling.file_identity import DatabaseInstance
 from qplot.diagnostics import log_user_error
-from qplot.windows._database_detail_state import detail_controller
 
 from . import _help
 from ._commands import create_action
@@ -37,6 +36,8 @@ from ._config_persistence import (
     set_widget_value_without_signals,
 )
 from ._database_actions import DatabaseActionsMixin
+from ._database_detail_controller import DatabaseDetailController
+from ._database_detail_ui import DatabaseDetailUi
 from ._dataset_registry import DatasetRegistry
 from ._error_dialog import ErrorDialog
 from ._export_paths import register_database_source_owner
@@ -44,6 +45,7 @@ from ._export_tasks import cancel_owner_exports
 from ._plot_actions import PlotActionsMixin
 from ._plot_launches import PlotLaunches
 from ._plot_refresh_ui import PlotWorkerRegistry
+from ._plot_tiling import PlotTiling
 from ._preferences import (
     MAX_THREADS_KEY,
     PreferencesDialog,
@@ -189,12 +191,12 @@ class MainWindow(
             *self.protected_generation_instances(),
             *self._database_loader.protected_database_instances(),
             *self._database_refresher.protected_database_instances(),
-            *self._database_detail_loader.protected_database_instances(),
+            *self.database_details.protected_database_instances(),
             *self._trusted_derived_bridge.protected_database_instances(),
             *self.infoBox.preview.protected_database_instances(),
             *self.run_selection.protected_database_instances(),
             *self.dataset_holder.protected_database_instances(),
-            *(source for worker in self._plot_workers for source in worker.protected_database_instances()),
+            *(source for worker in self.active_plot_workers for source in worker.protected_database_instances()),
         )
 
     def __init__(self, startup_database_path=None):
@@ -212,7 +214,7 @@ class MainWindow(
         self.monitor = QtCore.QTimer(self)
         self._init_database_loader()
         self._init_database_refresher()
-        self._database_detail_loader = detail_controller(self)
+        self.database_details = DatabaseDetailController(DatabaseDetailUi(self))
         # The process entry point installs and owns the fail-safe. Embedded
         # windows remain inert at the process boundary.
         self._update_check_timer: QtCore.QTimer | None = None
@@ -229,8 +231,7 @@ class MainWindow(
             "threadPool",
             max_threads=self.config.get(MAX_THREADS_KEY),
         )
-        self._plot_workers = PlotWorkerRegistry()
-        self.threadPool.plot_workers = self._plot_workers  # type: ignore[attr-defined]
+        self.plot_workers = PlotWorkerRegistry()
         self.databaseLoadThreadPool = resources.create_pool(
             "databaseLoadThreadPool", parent=self,
         )
@@ -241,7 +242,7 @@ class MainWindow(
         self.databaseExpensiveDetailThreadPool = resources.create_pool(
             "databaseExpensiveDetailThreadPool", parent=self,
         )
-        resources.watch_worker("database details", cancel=self._database_detail_loader.cancel)
+        resources.watch_worker("database details", cancel=self.database_details.cancel)
         self.databaseRefreshThreadPool = resources.create_pool(
             "databaseRefreshThreadPool", parent=self,
         )
@@ -315,7 +316,7 @@ class MainWindow(
         
         # Get user's window dimensions to control new window position
         primary_screen = cast(QtGui.QScreen, qtw.QApplication.primaryScreen())
-        self.screenrect = primary_screen.availableGeometry()
+        self.plot_tiling = PlotTiling(self.config, primary_screen.availableGeometry())
         
         register_database_source_owner(self)
         # Try to bring window to top 
@@ -971,10 +972,9 @@ class MainWindow(
         # can cover the main window and its status bar.  Mirror feedback to
         # that plot for the duration of the action so rejected drops have an
         # immediately visible explanation.
-        target = getattr(self, "_preview_drop_feedback_window", None)
-        target_show_status = getattr(target, "show_status", None)
-        if callable(target_show_status):
-            target_show_status(message, timeout)
+        target = self._preview_drop_feedback_window
+        if target is not None and not target.is_closed:
+            target.show_status(message, timeout)
 
 
     def show_error(self, title : str, message : str, details : str | None = None):

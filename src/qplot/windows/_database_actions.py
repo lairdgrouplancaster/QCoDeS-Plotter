@@ -41,7 +41,6 @@ from qplot.datahandling.trusted_live_service import (
     trusted_reader_unavailable,
 )
 from qplot.diagnostics import log_event, log_exception
-from qplot.windows._database_detail_state import detail_controller
 
 from ._auto_plot import cancel_auto_plot, enqueue_auto_plot, update_auto_plot
 from ._config_persistence import persist_config_value
@@ -79,6 +78,8 @@ from ._widgets.details_tables import (
 if TYPE_CHECKING:
     from qplot.datahandling.database import DatabaseLoadWorker
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
+
+    from ._database_detail_controller import DatabaseDetailController
 
 DEFAULT_LOAD_PATH_KEY = "file.default_load_path"
 RECENT_FILE_PATHS_KEY = "file.recent_file_paths"
@@ -282,6 +283,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
     """
 
     localLastFile: str | None = None
+    database_details: DatabaseDetailController
     _database_loader: DatabaseLoadController
     _restoring_selected_run_publication = False
     database_generation: DatabaseGeneration
@@ -639,7 +641,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         derived_bridge = getattr(self, "_trusted_derived_bridge", None)
         if derived_bridge is not None:
             derived_bridge.clear_database()
-        self._cancel_database_detail_load()
+        self.database_details.cancel()
         self._cancel_database_refresh()
         self.run_selection.invalidate_publication()
         self._cancel_database_info()
@@ -1186,7 +1188,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         if not database_path:
             return
         runs = self.RunList.all_run_metadata()
-        self._cancel_database_detail_load()
+        self.database_details.cancel()
         if is_current():
             self._start_database_detail_load(database_path, runs)
 
@@ -1675,7 +1677,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         # loading is in progress.
         self._loaded_database_instance = None
         self._cancel_database_refresh()
-        self._cancel_database_detail_load()
+        self.database_details.cancel()
         self.run_selection.invalidate_publication()
         self._cancel_database_info()
         self.retire_database_reader(self._detach_database_reader(), force=True)
@@ -2117,10 +2119,6 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
                 set_current_index(state.details_tab_index)
 
 
-    def _cancel_database_detail_load(self):
-        detail_controller(self).cancel()
-
-
     def _start_database_detail_load(self, abspath, runs):
         if self._database_generation_transaction_blocks_path(abspath):
             return
@@ -2139,7 +2137,7 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
         if not isinstance(detail_instance, DatabaseInstance):
             detail_instance = database_instance(abspath)
 
-        if detail_controller(self).start_all(abspath, run_ids, detail_instance):
+        if self.database_details.start_all(abspath, run_ids, detail_instance):
             QtCore.QTimer.singleShot(0, self._prioritize_database_detail_runs)
 
 
@@ -2159,31 +2157,27 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
             if bridge is not None:
                 bridge.request_priority_update()
                 return
-        detail_controller(self).prioritize(run_ids)
-
-
-    def _database_detail_priority_run_ids(self, run_ids=None):
-        return detail_controller(self).host.priority_run_ids(run_ids)
+        self.database_details.prioritize(run_ids)
 
 
     @QtCore.pyqtSlot(int, str)
     def database_detail_status(self, generation, message):
-        detail_controller(self).status(generation, message, expensive=False)
+        self.database_details.status(generation, message, expensive=False)
 
 
     @QtCore.pyqtSlot(int, str)
     def database_expensive_detail_status(self, generation, message):
-        detail_controller(self).status(generation, message, expensive=True)
+        self.database_details.status(generation, message, expensive=True)
 
 
     @QtCore.pyqtSlot(int, str, object)
     def database_detail_batch_ready(self, generation, abspath, runs):
-        detail_controller(self).publish(generation, abspath, runs, expensive=False)
+        self.database_details.publish(generation, abspath, runs, expensive=False)
 
 
     @QtCore.pyqtSlot(int, str, object)
     def database_expensive_detail_batch_ready(self, generation, abspath, runs):
-        detail_controller(self).publish(generation, abspath, runs, expensive=True)
+        self.database_details.publish(generation, abspath, runs, expensive=True)
 
 
     def apply_database_detail_batch(self, runs: RunMetadata) -> None:
@@ -2203,12 +2197,12 @@ class DatabaseActionsMixin(_DatabaseActionsBase):
 
     @QtCore.pyqtSlot(int, str, object)
     def database_detail_finished(self, generation, abspath, error):
-        detail_controller(self).finish(generation, abspath, error, expensive=False)
+        self.database_details.finish(generation, abspath, error, expensive=False)
 
 
     @QtCore.pyqtSlot(int, str, object)
     def database_expensive_detail_finished(self, generation, abspath, error):
-        detail_controller(self).finish(generation, abspath, error, expensive=True)
+        self.database_details.finish(generation, abspath, error, expensive=True)
 
 
     def _refresh_selected_run_details(self, runs, *, live_only=False):

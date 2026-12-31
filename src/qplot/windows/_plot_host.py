@@ -1,21 +1,74 @@
 """Shared host requirements for the plot-window feature mixins.
 
 A mixin requires these methods; it does not supply a second implementation of
-another feature's methods. Keep the declarations in one place so both typing
-and method ownership follow that distinction. At runtime this is an empty,
-cooperative base; the feature mixins and plotWidget provide the implementations.
+another feature's methods. The cooperative base shares the closed state
+and the optional commands for database-backed compositions.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+from ._plot_lifetime import PlotLifetime
 
 if TYPE_CHECKING:
     import pyqtgraph as pg
     from PyQt6 import QtGui
 
+    from ._axis_edit_session import AxisEditSession
     from ._commands import CommandSpec
+    from ._dataset_handle import TraceKey
+    from ._mixed_plots import MixedPlotMixin
+    from ._plot_appearance import PlotEntry, PlotKind
+
+
+@dataclass(frozen=True, slots=True)
+class PlotSourceActions:
+    """Database operations bound to the plot receiving an edit."""
+
+    candidates: Callable[[PlotKind], list[tuple[str, TraceKey]]]
+    add_trace: Callable[[TraceKey], bool | None]
+    add_heatmap: Callable[[TraceKey], bool | None]
+    promote: Callable[[Sequence[PlotEntry]], MixedPlotMixin | None]
+
+
+class PlotSetupCancelled(InterruptedError):
+    """A callback closed the plot or cancelled its initiating edit."""
 
 
 class PlotHost:
+    source_actions: PlotSourceActions | None = None
+    _closing = False
+    _closed = False
+    _source_lifetime: PlotLifetime | None = None
+
+    @property
+    def source_lifetime(self) -> PlotLifetime:
+        if self._source_lifetime is None:
+            self._source_lifetime = PlotLifetime()
+        return self._source_lifetime
+
+    @property
+    def is_closed(self) -> bool:
+        """A closed plot may still supply samples to an overlay or cut."""
+        return self._closed
+
+    @property
+    def appearance_session(self) -> AxisEditSession | None:
+        """Standalone editors apply changes directly, without a preview."""
+        return None
+
+    def accepts_plot_edits(self, session: AxisEditSession | None = None) -> bool:
+        """Cancel belongs to the initiating editor, even after the dialog clears it."""
+        return (not self._closing and not self.is_closed
+                and (session is None or session.accepts_addition(self)))
+
+    def require_open_for_setup(self, session: AxisEditSession | None = None) -> None:
+        if not self.accepts_plot_edits(session):
+            raise PlotSetupCancelled("Plot setup was cancelled.")
+
     if TYPE_CHECKING:
         def show_status(self, message: str, timeout: int = 5000) -> None: ...
         def show_plot_state(

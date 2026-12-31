@@ -157,6 +157,7 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
 @pytest.mark.parametrize("failure", ["register", "start"])
 def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, monkeypatch, failure):
     from qplot.tools.volume_worker import VolumeTask
+    from qplot.windows._plot_refresh_ui import PlotWorkerRegistry
 
     window, errors = main
     path = tmp_path / "volume_start_failure.db"
@@ -164,17 +165,18 @@ def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, mon
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active)
     pool = window.threadPool
-    actor, method = (pool, "start") if failure == "start" else (pool.plot_workers, "retain")
+    actor, method = (pool, "start") if failure == "start" else (PlotWorkerRegistry, "retain")
     original = getattr(actor, method)
     rejected = []
 
-    def fail_optional(task, *args):
+    def fail_optional(*args):
+        task = args[1] if failure == "register" else args[0]
         if isinstance(task, VolumeTask):
             if failure == "register":
-                original(task, *args)
+                original(*args)
             rejected.append(task)
             raise RuntimeError("optional submission failure")
-        return original(task, *args)
+        return original(*args)
 
     with monkeypatch.context() as setup:
         setup.setattr(actor, method, fail_optional)
@@ -184,7 +186,7 @@ def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, mon
         wait_for(lambda: not plot.worker.running and bool(rejected))
     assert loaded(plot) and not errors
     assert len(rejected) == 2
-    assert not set(rejected).intersection(window._plot_workers)
+    assert not set(rejected).intersection(window.active_plot_workers)
     assert not any(task.running for task in rejected)
     assert not plot.stop_range.isVisible()
     plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))
@@ -1471,9 +1473,9 @@ def test_mixed_dimensions_any_order(tmp_path, main, monkeypatch, order):
             "measure_parameters": ["line", "map", "volume", "unsupported"],
             "preview_dimensions": [1, 2, 3, 4],
         }})
-        assert [key.parameter_name for _, key in window._trace_candidates_for_plot(target)] == ["line"]
+        assert [key.parameter_name for _, key in target.available_trace_candidates()] == ["line"]
         expected = ["map"] if isinstance(target, plot3d) else ["map", "volume"]
-        assert [key.parameter_name for _, key in window._heatmap_candidates_for_plot(target)] == expected
+        assert [key.parameter_name for _, key in target.available_heatmap_candidates()] == expected
     for count, dimension in enumerate(order[1:], start=2):
         guid, name = runs[dimension]
         axes = {1: ["gate"], 2: ["bias", "gate"], 3: ["field", "bias", "gate"]}[dimension]
@@ -1571,7 +1573,7 @@ def test_adding_volume_rolls_back_without_losing_existing_plot(tmp_path, main, m
     assert window.windows == [target]
     assert target.isVisible()
     assert target.plot_item_order == original_items
-    assert target._merged_trace_users == 0
+    assert target.source_lifetime.consumer_count == 0
     assert errors == []
 
 
@@ -1602,7 +1604,7 @@ def test_group_drop_follows_volume_promotion_for_remaining_measurements(tmp_path
              and len(window.windows[0].plot_item_order) == 3 and loaded(window.windows[0]))
     replacement = window.windows[0]
     assert replacement is not original
-    assert original._preview_drop_replacement() is replacement
+    assert original.drop_target() is replacement
     assert len(replacement.lines) == 1
     assert len(replacement.heatmaps) == 2
     wait_for(lambda: all(layer is replacement or layer.geometry is not None

@@ -266,6 +266,11 @@ class TrustedDerivedQtBridge(QtCore.QObject):
     def accepting_publications(self) -> bool:
         return self._accepting_publications
 
+    @property
+    def publication_source(self) -> DatabaseInstance | None:
+        """The accepted source while derived results can still reach this view."""
+        return self._database_instance if self.accepting_publications else None
+
     def derived_metadata(self, guid: str) -> DerivedRunMetadata | None:
         """Observe the accepted result without exposing or populating the cache."""
         return self._metadata_by_guid.get(guid)

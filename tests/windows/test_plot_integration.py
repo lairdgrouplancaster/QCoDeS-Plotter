@@ -53,7 +53,6 @@ from qplot.windows import _database_actions as database_actions_module
 from qplot.windows import _plot_actions as plot_actions_module
 from qplot.windows import _test_database as test_database_module
 from qplot.windows import main as main_window
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._database_load_state import DatabaseLoadSession
 from qplot.windows._dataset_handle import database_file_identity
 from qplot.windows._export_tasks import owner_export_tasks
@@ -142,8 +141,7 @@ def test_mixed_run_csv_is_identical_before_and_after_opening_plot(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -605,10 +603,10 @@ def assert_same_path_generation_consumers_released(window):
     assert window.databaseRefreshThreadPool.activeThreadCount() == 0
     assert window.threadPool.activeThreadCount() == 0
     assert window._database_load_worker is None
-    assert detail_channel(window).worker is None
-    assert detail_channel(window, True).worker is None
+    assert not window.database_details.active
+    assert window.database_details.protected_database_instances() == ()
     assert window._database_refresh_worker is None
-    assert not window._plot_workers
+    assert not window.active_plot_workers
     assert window.dataset_holder == {}
     assert window.run_selection.dataset is None
     assert window.run_selection.dataset_key is None
@@ -1461,8 +1459,7 @@ def test_main_window_close_releases_private_wal_snapshot_before_qt_cleanup(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -1662,8 +1659,7 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -1742,8 +1738,7 @@ def test_atomic_replacement_reloads_every_real_qcodes_runtime_object(
             lambda: (
                 not window._database_load_active
                 and not window._database_refresh_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
                 and window._loaded_database_instance.identity
                 == database_file_identity(database_path)
             )
@@ -1857,8 +1852,7 @@ def test_symlinked_database_replacement_retires_the_accepted_instance(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -1898,8 +1892,7 @@ def test_symlinked_database_replacement_retires_the_accepted_instance(
             lambda: (
                 not window._database_load_active
                 and not window._database_refresh_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -1968,8 +1961,7 @@ def test_atomic_replacement_of_live_wal_uses_new_main_without_source_writes(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2041,8 +2033,7 @@ def test_atomic_replacement_of_live_wal_uses_new_main_without_source_writes(
             lambda: (
                 not window._database_load_active
                 and not window._database_refresh_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
                 and any(
                     run.get("result_count") == 4 and run.get("guid") != old_guid
                     for run in window.RunList.all_run_metadata().values()
@@ -2096,8 +2087,7 @@ def test_existing_live_plot_refresh_quarantines_replaced_wal_before_worker_read(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2154,8 +2144,7 @@ def test_existing_live_plot_refresh_quarantines_replaced_wal_before_worker_read(
             lambda: (
                 not window._database_load_active
                 and not window._database_refresh_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2209,8 +2198,7 @@ def test_replaced_background_plot_does_not_switch_current_database(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2226,8 +2214,7 @@ def test_replaced_background_plot_does_not_switch_current_database(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2253,7 +2240,7 @@ def test_replaced_background_plot_does_not_switch_current_database(
         wait_for(lambda: source_trace_key in target_plot.lines)
         assert source_plot._closed
         assert source_plot not in window.windows
-        assert source_plot._merged_trace_users == 1
+        assert source_plot.source_lifetime.consumer_count == 1
         assert source_key in window.dataset_holder
 
         replacement_view.symlink_to(replacement_a)
@@ -2274,7 +2261,7 @@ def test_replaced_background_plot_does_not_switch_current_database(
 
         assert source_plot not in window.windows
         assert source_handle.closed
-        assert source_plot._merged_trace_users == 0
+        assert source_plot.source_lifetime.consumer_count == 0
         wait_for(lambda: sip.isdeleted(source_plot))
         assert sip.isdeleted(source_plot.monitor)
         assert target_plot in window.windows
@@ -2337,8 +2324,7 @@ def test_live_wal_update_keeps_real_qcodes_instance_and_cached_handle(
             wait_for(
                 lambda: (
                     not window._database_load_active
-                    and not detail_channel(window).active
-                    and not detail_channel(window, True).active
+                    and not window.database_details.active
                 )
             )
             window.monitor.stop()
@@ -2449,8 +2435,7 @@ def test_live_wal_preview_exports_use_fresh_per_run_captures(
             wait_for(
                 lambda: (
                     not window._database_load_active
-                    and not detail_channel(window).active
-                    and not detail_channel(window, True).active
+                    and not window.database_details.active
                 )
             )
             window.monitor.stop()
@@ -2571,8 +2556,7 @@ def test_preview_export_dialog_replacement_precedes_fresh_run_capture(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2633,8 +2617,7 @@ def test_preview_export_dialog_replacement_precedes_fresh_run_capture(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
                 and window._loaded_database_instance.identity
                 == database_file_identity(database_path)
             )
@@ -2704,8 +2687,7 @@ def test_preview_export_capture_replacement_preserves_existing_csv(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2761,8 +2743,7 @@ def test_preview_export_capture_replacement_preserves_existing_csv(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
                 and window._loaded_database_instance.identity
                 == database_file_identity(database_path)
             )
@@ -2828,8 +2809,7 @@ def test_preview_export_rejects_database_replacement_during_fresh_capture(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -2959,10 +2939,9 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
                 and not window.infoBox.preview._workers
-                and not window._plot_workers
+                and not window.active_plot_workers
             )
         )
         assert window.run_selection.dataset is None
@@ -2973,7 +2952,7 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         wait_for(
             lambda: (
                 not getattr(old_plot.worker, "running", False)
-                and not window._plot_workers
+                and not window.active_plot_workers
             )
         )
         original_instance = database_instance(database_path)
@@ -3026,12 +3005,12 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
             None,
         )
         window.database_detail_batch_ready(
-            detail_channel(window).generation,
+            window.database_details.channel().generation,
             str(database_path),
             {99: {"guid": "stale-detail-guid"}},
         )
         window.database_expensive_detail_batch_ready(
-            detail_channel(window, True).generation,
+            window.database_details.channel(True).generation,
             str(database_path),
             {99: {"guid": "stale-expensive-detail-guid"}},
         )
@@ -3067,8 +3046,7 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
 
@@ -3166,8 +3144,7 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
 
@@ -3195,8 +3172,7 @@ def test_unrelated_database_load_is_not_overwritten_by_generation_callback(
             lambda: (
                 window.fileTextbox.text() == str(unrelated_path)
                 and not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         unrelated_instance = database_instance(unrelated_path)
@@ -3272,8 +3248,7 @@ def test_same_path_generation_prepublication_failure_restores_static_view(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.spinBox.setValue(2.4)
@@ -3312,8 +3287,7 @@ def test_same_path_generation_prepublication_failure_restores_static_view(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         wait_for_trusted_derived_work(window)
@@ -3410,8 +3384,7 @@ def test_same_path_generation_prepublication_failure_restores_live_wal_view(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.spinBox.setValue(2.4)
@@ -3451,8 +3424,7 @@ def test_same_path_generation_prepublication_failure_restores_live_wal_view(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         wait_for_trusted_derived_work(window)
@@ -3513,8 +3485,7 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.spinBox.setValue(2.4)
@@ -3537,8 +3508,7 @@ def test_loaded_path_test_database_generation_uses_full_gui_worker_lifecycle(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
 
@@ -3634,8 +3604,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -3677,8 +3646,7 @@ def test_loaded_path_test_database_generation_uses_replacement_reload(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -3798,8 +3766,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()
@@ -3859,7 +3826,7 @@ def test_threaded_multi_parameter_completion_retries_each_real_plot(
         merged_b = plot_a.lines[hidden_plot_b._trace_key]
         assert hidden_plot_b._closed
         assert hidden_plot_b not in window.windows
-        assert hidden_plot_b._merged_trace_users == 1
+        assert hidden_plot_b.source_lifetime.consumer_count == 1
         np.testing.assert_array_equal(np.asarray(merged_b.getData()[1]), [20.0])
 
         # Keep two plots open during the transition while the original B is a
@@ -4217,8 +4184,7 @@ def test_threaded_wal_direct_sql_heatmap_completes_without_source_writes(
         wait_for(
             lambda: (
                 not window._database_load_active
-                and not detail_channel(window).active
-                and not detail_channel(window, True).active
+                and not window.database_details.active
             )
         )
         window.monitor.stop()

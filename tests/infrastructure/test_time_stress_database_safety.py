@@ -171,7 +171,7 @@ def test_retained_heatmap_source_keeps_its_log_without_using_run_name(timed_plot
     assert source_path.parent == target_path.parent == home
     assert "unsafe-name" not in source_path.name
     assert target.add_heatmap(source)
-    assert source._merged_trace_users == 1
+    assert source.source_lifetime.consumer_count == 1
     source.close()
     assert not source._timing_log_file.closed
     source.timer.emit(source, 0.375, 8)

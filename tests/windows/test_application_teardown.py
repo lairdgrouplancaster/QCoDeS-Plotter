@@ -25,7 +25,6 @@ _OWNERSHIP_PROBE = textwrap.dedent(
     from qplot.__main__ import _finalize_confirmed_process_shutdown
     from qplot.configuration.config import config
     from qplot.diagnostics import configure_logging
-    from qplot.windows._database_detail_state import detail_channel
     from qplot.windows._plotWin import plotWidget
     from qplot.windows.main import MainWindow
     from tests.support.windows.plot_integration import wait_for
@@ -67,7 +66,7 @@ _OWNERSHIP_PROBE = textwrap.dedent(
     window.config.config["user_preference"]["confirm_close_all"] = False
     window.config.config["runtime_settings"]["del_grace_period"] = 0
     assert window.load_file(str(database))
-    wait_for(lambda: not window._database_load_active and not detail_channel(window).active)
+    wait_for(lambda: not window._database_load_active and not window.database_details.channel().active)
 
     # Hold every plot and its child wrappers deliberately, including a hidden
     # overlay source. Closing a window must not leave native ownership for

@@ -295,7 +295,7 @@ def main():
                 })
                 plot_refs.extend(weakref.ref(plot) for plot in plots)
                 window.close_plot_windows(confirm=False, status=False)
-                wait_for(lambda: not window._plot_workers)
+                wait_for(lambda: not window.active_plot_workers)
                 # Do not keep closed windows alive through benchmark locals.
                 plots.clear()
                 painted.clear()
@@ -308,7 +308,7 @@ def main():
                 results[-1].update({
                     "memory_after_close": memory_sample(),
                     "retained_plot_objects": sum(reference() is not None for reference in plot_refs),
-                    "active_plot_workers": len(window._plot_workers),
+                    "active_plot_workers": len(window.active_plot_workers),
                     "active_preview_workers": len(window.infoBox.preview._workers),
                     "event_loop_delay": timing_summary(heartbeat_delays[heartbeat_start:]),
                 })

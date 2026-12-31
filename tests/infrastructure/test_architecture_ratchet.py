@@ -77,6 +77,11 @@ def run(root, *args):
         ("self._trace_controls.clear()", "_plot1d_traces"),
         ("state.get('_heatmap_renderer_viewboxes')", "_plot2d_layers"),
         ("self.__dict__['_plot_publication_owner']", "_plot_refresh"),
+        ("self._drop_successor = None", "_mixed_plots"),
+        ("self._source_lifetime = replacement", "_plot_host"),
+        ("self._pending_overlays.clear()", "_plot_lifetime"),
+        ("self._source_consumers.clear()", "_plot_lifetime"),
+        ("vars(self)['_plot_retirement_timer']", "_plot_lifetime"),
         ("self._plot_refresh_controller", "_plot_refresh"),
     ],
 )
@@ -129,6 +134,31 @@ def test_repository_matches_its_baseline():
 )
 def test_each_metric_is_detected(name, source, expected):
     assert metric(source, name) == expected
+
+
+@pytest.mark.parametrize("source,kind", [
+    ("vars(self).get('_mode')", "self-dict-get"),
+    ("builtins.vars(self).get('_mode', None)", "self-dict-get"),
+    ("builtins.getattr(self, '_mode', None)", "self-getattr-default"),
+    ("builtins.hasattr(self, '_mode')", "self-hasattr"),
+    ("builtins.getattr(other, '_mode')", "foreign-private-access"),
+])
+def test_equivalent_builtin_access_cannot_bypass_the_guard(source, kind):
+    assert counts(source) == {kind: 1}
+    assert len(new_private_accesses(WINDOW, source, source.replace("_mode", "_other"))) == 1
+
+
+def test_builtin_checks_leave_unrelated_apis_and_required_public_attributes_alone():
+    source = """
+        settings.vars(self).get('mode')
+        vars(other).get('mode')
+        vars().get('mode')
+        settings.getattr(self, 'mode', None)
+        settings.hasattr(self, 'mode')
+        builtins.getattr(self, 'mode')
+        builtins.hasattr(other, 'mode')
+    """
+    assert not counts(source)
 
 
 def test_private_access_excludes_imported_modules_and_namedtuple_api():
@@ -258,6 +288,23 @@ def test_instance_and_qt_method_aliases_are_not_mixin_dispatch():
 
 @pytest.mark.parametrize("alias,mutation", [
     ("rows = w._rows\nrow = rows[0]", "row.values.clear()"),
+    ("rows = w._rows.get(key)", "rows.values.reverse()"),
+    ("row = w._rows.get(key)", "row |= {'sample': 3}"),
+    ("row = w._rows[0]", "row |= dict(sample=3)"),
+    ("row = w._rows.get(index)", "vars(row)['test'] = value"),
+    ("row = w._rows.get(index)", "row.__dict__['test'] = value"),
+    ("state = vars(w._rows)", "state['data'] = 3"),
+    ("row = w._rows[0]\nstate = builtins.vars(row)", "state.get('data').clear()"),
+    ("row = w._rows[0]", "vars(row).update(data=3)"),
+    ("row = w._rows[0]", "vars(row)['_data'] = value"),
+    ("state = vars(w._rows[0])", "state |= {'data': 3}"),
+    ("row = w._rows[0]", "monkeypatch.setitem(vars(row), 'data', value)"),
+    ("from unittest.mock import patch\nrow = w._rows[0]", "patch.dict(vars(row), {'data': value})"),
+    ("rows = w._rows", "rows.get(key).items.sort()"),
+    ("rows = w._rows\nrow = rows.get(key, {})", "row['data'].popitem()"),
+    ("rows = builtins.getattr(w, '_rows')", "rows.clear()"),
+    ("rows = vars(w).get('_rows')", "rows.clear()"),
+    ("state = vars(w)\nrows = state['_rows'][0]", "monkeypatch.setattr(rows, 'data', value)"),
     ("rows = w._rows\nrow = rows", "row[0] = 5"),
     ("row = w._rows[0]", "monkeypatch.setattr(row, 'data', value)"),
     ("rows = w._rows", "monkeypatch.setitem(rows[0], 'key', value)"),
@@ -280,11 +327,104 @@ def test_private_alias_chains_preserve_original_owner(alias, mutation):
     assert not review
 
 
+@pytest.mark.parametrize("source", [
+    "state = vars(w)\nstate['_flag'] = True",
+    "state = vars(w)\nstate.__setitem__('_flag', True)",
+    "state = w.__dict__\nstate.__delitem__('_flag')",
+    "state = w.__dict__\ndel state['_flag']",
+    "state = vars(w)\nother = state\nother.update(_flag=True)",
+    "state = vars(w)\nstate.update(**{'_flag': None})",
+    "state = vars(w)\nstate.update(dict(_flag=True))",
+    "state = vars(w)\nstate |= builtins.dict(_flag=True)",
+    "state = vars(w)\nstate.get('_flag')",
+    "state = vars(w)\nstate |= {'_flag': None}",
+    "state = w.__dict__\nstate |= {**{'_flag': None}}",
+    "state = w.__dict__\ncallback = lambda state=state: state.pop('_flag')",
+    "state = w.__dict__\nmonkeypatch.setitem(state, '_flag', True)",
+    "from unittest.mock import patch\nstate = vars(w)\npatch.dict(state, {'_flag': True})",
+])
+def test_instance_dictionary_aliases_preserve_private_key_ownership(source):
+    changed = re.sub(r"\bw\b", "another", source)
+    errors, review = new_ownership_sites("tests/test_plot.py", source, changed, frozenset())
+    assert len(errors) == 1 and "another" in errors[0] and "_flag" in errors[0]
+    assert not review
+
+
+@pytest.mark.parametrize("dictionary", ["vars(self)", "self.__dict__", "builtins.vars(self)"])
+def test_instance_dictionary_alias_cannot_hide_new_defensive_lookups(dictionary):
+    before = f"state = {dictionary}\nstate.get('old')"
+    after = f"state = {dictionary}\nstate.get('other')"
+    errors, review = new_ownership_sites(WINDOW, before, after, frozenset())
+    assert len(errors) == 1 and "self-dict-get" in errors[0] and "other" in errors[0]
+    assert not review
+
+
+def test_instance_dictionary_alias_exposes_both_the_default_lookup_and_the_write():
+    source = "state = w.__dict__\nrows = state.get('_rows')\nrows[0].value = 1"
+    changed = source.replace("w.__dict__", "another.__dict__")
+    errors, review = new_ownership_sites("tests/test_plot.py", source, changed, frozenset())
+    assert len(errors) == 2
+    assert "private-default-lookup get another._rows" in errors[0]
+    assert "alias-write Store another._rows[0].value" in errors[1]
+    assert not review
+
+
+def test_private_dictionary_union_tracks_changed_key_on_a_private_row():
+    before = "state = vars(w._rows[0])\nstate |= {'_old': True}"
+    after = before.replace("_old", "_new")
+    errors, review = new_ownership_sites("tests/test_plot.py", before, after, frozenset())
+    assert len(errors) == 1 and "_new" in errors[0]
+    assert not review
+
+
 def test_private_aliases_do_not_follow_independent_values():
     source = """
         private = w._values
         copied = list(private)
         copied.append(1)
+        copied = w._helper.snapshot().get(key)
+        copied.sort()
+        copied = private.copy()
+        copied.reverse()
+        state = vars(w)
+        state['public'] = True
+        state.update(public=True)
+        state.update(**{'public': {'_flag': False}})
+        state |= {'public': True}
+        state.update(dict(public=True))
+        state.get('public')
+        flags = w._flags
+        flags |= 4
+        values = w._values.copy()
+        values |= {'public': 3}
+        public = w.values[0]
+        public |= dict(data=True)
+        vars(w.public)['data'] = 3
+        vars(self._record)['data'] = 3
+        result = vars(w._helper.snapshot())
+        result['data'] = 3
+        result |= {'public': 3}
+        monkeypatch.setitem(state, 'public', True)
+        state_copy = state.copy()
+        state_copy['_flag'] = True
+        def shadow(state):
+            state['_flag'] = True
+        state = {}
+        state['_flag'] = True
+        received = w.public.get(key)
+        received.sort()
+        snapshot = w._builder.snapshot()
+        snapshot.clear()
+        own = vars(self)
+        own['_flag'] = True
+        own.update(**{'_flag': 1})
+        own |= {'_flag': 2}
+        def inspect(own):
+            own.get('mode')
+        own_copy = own.copy()
+        own_copy.get('mode')
+        own = {}
+        own.get('mode')
         public = w.public[0]
         public.clear()
         def use(private):
@@ -393,6 +533,10 @@ def test_new_file_with_violations_fails(tmp_path, capsys):
     ("tests/test_ui.py", "", "jobs = w._jobs\ndef finish(): jobs.clear()", "w._jobs"),
     ("tests/test_ui.py", "", "jobs = w._jobs\njobs[0].state = 'done'", "w._jobs[0].state"),
     (WINDOW, "", "jobs = w._jobs\njobs[0].pending.clear()", "w._jobs[0].pending"),
+    (WINDOW, "", "state = w.__dict__\njobs = state.get('_jobs')\njobs.get(key).pending.sort()", "w._jobs[key].pending"),
+    (WINDOW, "", "state = vars(w)\nstate['_current'] = None", "w._current"),
+    (WINDOW, "", "vars(w._record).update(data=3)", "w._record"),
+    (WINDOW, "", "w._record.__dict__.update(data=3)", "w._record"),
     ("tests/test_ui.py", "jobs = w._jobs\njobs.old = 1", "jobs = w._jobs\njobs.new = 1", "w._jobs.new"),
     (WINDOW, "jobs = w._jobs\njobs['old'] = 1", "jobs = w._jobs\njobs['new'] = 1", "w._jobs['new']"),
     ("tests/test_ui.py", "", "jobs = w._jobs\nmonkeypatch.setattr(jobs, 'submit', fake)", "w._jobs.submit"),
@@ -651,7 +795,7 @@ MODULES = frozenset({
     "qplot.datahandling",
     "qplot.datahandling._database_probe",
     "qplot.windows",
-    "qplot.windows._details",
+    "qplot.windows._plot_axes",
     "qplot.windows._plot3d",
     "qplot.windows._plot_actions",
     "qplot.windows._plot_state",
@@ -707,6 +851,10 @@ def suite_counts(source, path=TEST_FILE):
         # Key writes through the instance dictionary.
         "window.__dict__.update(_state=1)",
         "vars(window).update({'_state': 1})",
+        "vars(window).update(**{'_state': 1})",
+        "window.__dict__ |= {'_state': 1}",
+        "vars(window).__setitem__('_state', True)",
+        "window.__dict__.__delitem__('_state')",
         "window.__dict__.setdefault('_state', 1)",
         "window.__dict__.pop('_state', None)",
         # Mutator calls on another object's private container.
@@ -720,6 +868,14 @@ def suite_counts(source, path=TEST_FILE):
         "window._cache.clear()",
         "window._seen.add(1)",
         "window._seen.discard(1)",
+        "window._items.sort()",
+        "window._items[0].data.reverse()",
+        "window._cache.popitem()",
+        "window._seen.difference_update(values)",
+        "window._seen.intersection_update(values)",
+        "window._seen.symmetric_difference_update(values)",
+        "window._items.__setitem__(0, value)",
+        "window._items.__delitem__(0)",
         "self._fake._items.append(1)",
         "window._loader().items.clear()",
         "from tests.support.windows.axis_scaling import dialog_plot\n"
@@ -762,6 +918,10 @@ def test_private_writes_are_counted(source):
         "window._loader.start()",
         # Mutators on own state, public containers or private modules.
         "self._items.append(1)",
+        "self._items.sort()",
+        "window.items.reverse()",
+        "window.seen.difference_update(values)",
+        "window.cache.popitem()",
         "cls._cache.clear()",
         "window.items.append(1)",
         "from qplot import _registry\n_registry.ITEMS.append(1)",
@@ -770,13 +930,17 @@ def test_private_writes_are_counted(source):
         "self._fake['key'] = 1",
         "window.public.value = 1",
         "window.items['key'] = 1",
-        "from qplot.windows._details import detail_channel\n"
-        "detail_channel(window).active = False",
+        "from qplot.windows._plot_axes import displayed_axis_names\n"
+        "displayed_axis_names(window)['x'] = 'time'",
         "from qplot.windows.main import MainWindow\nMainWindow.refresh = fake",
         "from tests.support import _helpers\n_helpers.LIMIT = 1",
         "_Double.refresh = fake",
         "self.__dict__.update(_state=1)",
         "window.__dict__.update(state=1)",
+        "window.__dict__ |= {'state': 1}",
+        "self.__dict__ |= {'_state': 1}",
+        "vars(window).__setitem__('state', True)",
+        "window.__dict__.__delitem__('state')",
         "window.__dict__.update(other)",
         "registry.__dict__.update(vars(winreg))",
         "window.__dict__.pop(name, None)",
@@ -900,8 +1064,8 @@ def test_private_monkeypatching_is_counted(source):
         "from qplot.windows.main import MainWindow\n"
         "monkeypatch.setattr(MainWindow, 'refresh', fake)",
         "from tests.support import _helpers\nmonkeypatch.setattr(_helpers, 'x', 1)",
-        "from qplot.windows._details import detail_channel\n"
-        "monkeypatch.setattr(detail_channel(window), 'active', False)",
+        "from qplot.windows._plot_axes import displayed_axis_names\n"
+        "monkeypatch.setitem(displayed_axis_names(window), 'x', 'time')",
         "from unittest.mock import patch\npatch.dict(window.__dict__, {'refresh': f})",
         "from unittest.mock import patch\npatch.dict(self.__dict__, {'_refresh': f})",
     ],

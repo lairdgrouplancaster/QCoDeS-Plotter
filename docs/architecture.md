@@ -146,8 +146,14 @@ SQLite closes, so closing it cannot release live SQLite locks on POSIX.
 A change to WAL can restore automatic polling. All measurement queries still
 go through the pinned reader.
 
+`MainWindow` constructs `database_details` once. The controller in
 `_database_detail_controller.py` owns the independent basic and expensive
-snapshot metadata channels. Its typed `DatabaseDetailHost` interface is
+snapshot metadata channels. Ask it to start, prioritise or cancel work. Read
+`database_details.active` for either stage or `database_details.channel()`
+for an immutable observation of the basic stage. Pass `expensive=True` for
+the other stage. A job is active from path admission, including the interval
+before the worker exists. Keep workers, fences and deferred deliveries inside
+the controller. Its typed `DatabaseDetailHost` interface is
 implemented by `_database_detail_ui.py`, which constructs and connects Qt
 workers, selects their pools and updates the run-list loading indicators.
 The existing protected snapshot readers and source-identity checks remain in
@@ -160,7 +166,13 @@ checks the generation, selected path and source identity before applying a
 batch and checks ownership and identity again afterwards. A completion received
 during publication waits for the batch to finish; stale callbacks and cleanup
 cannot clear a replacement job's indicators. Export protection and shutdown
-observe the same controller-owned channel state.
+observe the same controller-owned channel state. Nested batches wait in
+private copies. A publication failure discards pending batches before
+cancellation. A late success cannot hide the error. A change of database
+instance still invalidates both stages. The controller captures the columns
+and GUIDs to clear before the run list can edit the batch. Capture the active
+generations before collecting priorities and recheck each one before passing
+priorities to its worker.
 
 `windows/_test_database.py` owns explicit synthetic-data commands, CSV
 templates, overwrite confirmation and the generation worker. It validates
@@ -246,10 +258,6 @@ the key. It never reopens or resolves the path. Equality and hashing of both
 keys and instances exclude sidecars. Use the explicit checks above for every
 decision that depends on them.
 
-`_database_detail_state.py` groups generation, worker, source instance, and
-activity for the basic and expensive snapshot-detail channels. Their callbacks
-share lifecycle operations while retaining source checks around publication.
-
 `_fenced_work.py` holds the mechanism shared by the controllers that own
 background work: database load, refresh and detail, plot refresh and preview.
 `WorkFence` is a forward-only generation and the single currency check:
@@ -320,6 +328,11 @@ for the same key. The original source observation remains authoritative even
 though key equality excludes sidecars. Closing all plots retires that metadata
 and detaches requests before invoking cancellation callbacks. The read-only
 `plot_launches.pending` count drives Close All and lets tests wait for completion.
+A source lookup can return a cached dataset without creating a request.
+Check the Close All generation across that lookup and before submission.
+A request leaves the pending count before the final source check. Check the
+generation on both sides of that check, including when reporting a failure.
+A callback may have cancelled all requests and started a new one.
 
 `_auto_plot.py` owns one automatic queue per trusted session. It retries delayed
 descriptors independently of manual launches and row selection. Automatic
@@ -327,8 +340,35 @@ launches use the same temporary broker metadata scope. Close All discards
 pending work while retaining the history of handled GUIDs. Disabling Auto-plot,
 retiring the source or shutting down ends the session.
 
-The `openPlot` path selects the 1D/2D widget class before the shared duplicate
-check and launch sequence, keeping dataset ownership and status handling common.
+`openPlot` selects the widget class before checking for duplicates.
+`openWin` supplies each plot's collaborators to `initialize_plot_window`.
+The worker registry is available before the first read. Editing commands and
+the preview callback become available after setup, so a synchronous initial
+read cannot publish a provisional window's thumbnail.
+
+* To offer another database measurement in Plot settings, change the shared
+  candidate search in `_plot_actions.py`. It uses each measurement's dimension
+  and excludes occupied keys. Only one volume can own the slice controls.
+  Linked cuts come from compatible open windows and keep their cut identity.
+* `PlotSourceActions` binds those choices, additions and primary replacement
+  to one mixed plot. Resolve the appearance session when adding the layer.
+  A standalone plot can still use local sources. A grouped drop follows the
+  mixed plot's weak handoff through `drop_target()`. Cancelling the preview
+  restores its owner. Recheck closure, shutdown and the launch generation
+  after each metadata lookup and modal axis choice, including the single
+  addition inside a group. Keep the initiating session even after the
+  dialog clears it. Cancel invalidates pending additions, whereas OK permits
+  them to complete. A pending group can follow a volume handover after
+  OK. A single deferred drop stays with its original target.
+  Use `window_is_retired` before attaching or closing a hidden source after
+  an axis dialog. Store the resolved trace key in the picker's Qt item data.
+* Only original line and heatmap measurements supply missing run previews.
+  Cuts and frozen plots reuse parameter names for subsets. After display
+  commit, check the accepted source and preview generation across rendering.
+  The trusted bridge only offers a publication source while accepting results.
+* `PlotTiling` owns the main window's row-major cursor. It reserves a cell
+  before moving a widget because the move can open another plot. Source
+  replacement supplies its own placement and leaves this cursor alone.
 
 `src/qplot/windows/_run_controls.py` contains the run-selection and refresh
 controls owned by the main window. It handles:
@@ -455,7 +495,7 @@ quantity with the CSV metadata captured at publication.
 common plotting behaviour such as refresh timers, axis selection controls,
 context menus, plot-area resizing, and operation panels. The plot owns its
 canvas before frame setup can run callbacks. If a callback closes the plot,
-`PlotClosedDuringSetup` aborts the provisional dataset registration. The
+`PlotSetupCancelled` aborts the provisional dataset registration. The
 launch path checks again before connecting the window to the main list.
 
 `windows/_colorbar.py` resolves bundled colour maps without discovering the
@@ -598,8 +638,12 @@ display. Concrete renderers share a publication scope with separate successful
 and exceptional exits. Lines and heatmaps notify overlay consumers only after
 the current publication commits, including empty or unsupported-data results.
 Heatmaps rotate cut markers before installing geometry and restoring interactions.
-The plot pool's `PlotWorkerRegistry` retains jobs through completion even if
-their windows close. The volume window rolls back rejected prefetch and colour
+The main window's `PlotWorkerRegistry` retains jobs through completion even
+if their windows close. Pass the registry alongside the Qt pool. Standalone
+plots can use a pool without a registry. Shutdown and export protection read
+`active_plot_workers`, a snapshot that includes queued work. New plot tasks
+must release their registration if submission fails. The volume window rolls
+back rejected prefetch and colour
 scan submissions so that linked cuts still receive the committed plane.
 Volume annotations, navigation feedback and cut coverage metadata finish
 inside that scope. `StagedDisplay` in `windows/_plot_publication.py` makes
@@ -651,17 +695,39 @@ Source and worker checks surround callbacks that can replace or cancel a job,
 including preparation, labels and final dependent-view updates. Worker result
 data and completion signals remain separate from publication ownership.
 
-`_plot_lifetime.py` retires the native Qt window after close, once its last
-overlay/cut consumer and refresh callbacks have finished. The window's
+`PlotHost` supplies one `PlotLifetime` per plot. Before adding a line or
+heatmap, reserve the source key with `reserve_overlay` until the receiving
+plot adopts the renderer or rolls it back. A nested request for the same
+source cannot claim that slot. Recheck `require_open_for_setup` after
+callbacks with the initiating session and balance any dataset lease on
+failure. Inserting a trace or heatmap transfers its lease to the registry.
+Recheck identity after ordering and colour callbacks before continuing or
+rolling back. Remove the entry before disconnecting its source, so nested
+cleanup cannot release the same lease twice. On a failed trace removal
+`NativePlotItem.retire_trace` also removes any remaining curve registration.
+Hiding alone would allow Max Traces to restore a retired contributor.
+The host stops accepting edits before draining layers or rejecting child
+dialogs, while the dataset is still available for cleanup. Native deletion
+waits for pending attachments to unwind.
+
+`PlotLifetime` also owns the plot's consumers and native retirement timer.
+Use `SourceConsumerRegistration` for an overlay or
+cut. Each attachment can release only its own retention. Detach its interval
+connection and warning independently, then use the surviving consumer count.
+Recheck registration after initial synchronisation because a callback can
+remove or replace the attachment. Once native deletion is posted the plot
+cannot be retained again.
+
+`is_closed` describes the window. `has_source_owner` also includes retained
+consumers. To refresh after close the plot needs both a consumer and a live
+dataset lease. Another plot using the same dataset cannot keep this source
+alive by itself. The window's
 `refresh_blocks_retirement` property combines session and Qt callback lifetimes
 through the refresh controller. Disposal waits for startup and publication to
 unwind, including nested Qt event loops. The controller tracks active startup
 and Qt callback frames independently of the current session, since a callback
-can synchronously replace or retire its own job. Promotion supplies a placement
-callback to `openWin` so rollback closes only the replacement and leaves the
-tiling cursor alone. All closed replacements use the same retirement guard.
-Closed retained sources stay usable; final consumer release requests retirement
-again. Refresh timers are children of their plot windows. This releases native
+can synchronously replace or retire its own job. Final consumer release
+resumes retirement. Refresh timers are children of their plot windows. This releases native
 widgets and their signal closures during repeated opening and closing, rather
 than retaining every closed plot until the application exits.
 

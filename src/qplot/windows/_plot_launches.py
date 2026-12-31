@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-from PyQt6 import QtCore
+from PyQt6 import QtCore, sip
 
 from qplot.diagnostics import log_exception
 
@@ -22,6 +22,13 @@ if TYPE_CHECKING:
 
 
 MAX_PENDING_LAUNCHES = 16
+
+
+def _retire_timer(timer: QtCore.QTimer) -> None:
+    # A nested cancellation can run deferred deletion before submission returns.
+    if not sip.isdeleted(timer):
+        quietly(timer.stop, "Stopping plot launch timer", __name__)
+        quietly(timer.deleteLater, "Retiring plot launch timer", __name__)
 
 
 class PlotLaunches:
@@ -78,8 +85,7 @@ class PlotLaunches:
         self._prepared.clear()
         retired, self._pending = self._pending, {}
         for timer, request in retired.items():
-            quietly(timer.stop, "Stopping plot launch timer", __name__)
-            quietly(timer.deleteLater, "Retiring plot launch timer", __name__)
+            _retire_timer(timer)
             quietly(request.cancel, "Cancelling plot metadata", __name__)
         self._changed()
 
@@ -98,7 +104,9 @@ class PlotLaunches:
         generation = self.generation
 
         def live() -> bool:
-            return self._fence.current(generation) and current()
+            # Checking the source can itself run callbacks, even after the
+            # request has left the queue and before prepared() takes ownership.
+            return self._fence.current(generation) and current() and self._fence.current(generation)
 
         def report_failure(error: Exception) -> None:
             # Submission and collection can retire the target without a
@@ -107,6 +115,8 @@ class PlotLaunches:
                 if not live():
                     return
             except Exception as check_error:
+                if not self._fence.current(generation):
+                    return
                 error = check_error
             log_exception("Trusted plot launch failed", error, __name__)
             failed(error)
@@ -115,10 +125,12 @@ class PlotLaunches:
 
         def retire() -> None:
             self._pending.pop(timer, None)
-            timer.stop()
-            timer.deleteLater()
+            _retire_timer(timer)
 
         def discard() -> None:
+            if timer not in self._pending:
+                # A nested cancellation has already retired this request.
+                return
             retire()
             quietly(request.cancel, "Cancelling superseded plot metadata", __name__)
             if self._fence.current(generation) and superseded is not None:
@@ -133,11 +145,15 @@ class PlotLaunches:
                 if not live():
                     discard()
                     return
+                if timer not in self._pending:
+                    return
                 dataset = request.wait(0)
                 if timer not in self._pending or paused():
                     return
                 if not live():
                     discard()
+                    return
+                if timer not in self._pending:
                     return
                 retire()
                 if live():
@@ -159,7 +175,8 @@ class PlotLaunches:
             if not live():
                 discard()
                 return
-            timer.start(10)
+            if timer in self._pending:
+                timer.start(10)
         except Exception as error:
             submitted = self._pending.get(timer)
             retire()

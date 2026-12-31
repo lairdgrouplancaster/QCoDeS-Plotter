@@ -9,7 +9,7 @@ from PyQt6 import QtWidgets as qtw
 class RecentDatabaseNotice(qtw.QWidget):
     """Show a history-save failure alongside the database until it is resolved or dismissed."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: qtw.QWidget | None = None) -> None:
         super().__init__(parent)
         layout = qtw.QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -53,7 +53,7 @@ class RecentDatabaseNotice(qtw.QWidget):
 
 
 class StatusLabel(qtw.QLabel):
-    def __init__(self, parent=None):
+    def __init__(self, parent: qtw.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.setAlignment(
@@ -62,7 +62,7 @@ class StatusLabel(qtw.QLabel):
         self.setSizePolicy(
             qtw.QSizePolicy.Policy.Ignored, qtw.QSizePolicy.Policy.Preferred
         )
-        self._tooltip_position = None
+        self._tooltip_position: QtCore.QPoint | None = None
 
     def show_message(self, message: str) -> None:
         self.setText(message)
@@ -72,8 +72,10 @@ class StatusLabel(qtw.QLabel):
         else:
             self.setToolTip("")
 
-    def event(self, event):
-        if event.type() == QtCore.QEvent.Type.ToolTip:
+    def event(self, event: QtCore.QEvent | None) -> bool:
+        if event is None:
+            return False
+        if event.type() == QtCore.QEvent.Type.ToolTip and isinstance(event, QtGui.QHelpEvent):
             self._tooltip_position = event.globalPos()
             qtw.QToolTip.showText(
                 self._tooltip_position, self.toolTip(), self, self.rect()
@@ -91,12 +93,14 @@ class StatusLabel(qtw.QLabel):
             self._tooltip_position = None
         return super().event(event)
 
-    def minimumSizeHint(self):
+    def minimumSizeHint(self) -> QtCore.QSize:
         return QtCore.QSize(0, super().minimumSizeHint().height())
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QtGui.QPaintEvent | None) -> None:
+        style = self.style()
+        assert style is not None  # A live widget inherits its application's style.
         painter = QtGui.QPainter(self)
-        self.style().drawItemText(
+        style.drawItemText(
             painter, self.contentsRect(),
             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter,
             self.palette(), self.isEnabled(),

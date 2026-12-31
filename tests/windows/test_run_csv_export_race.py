@@ -21,7 +21,6 @@ from qplot.datahandling.file_identity import (
     logical_database_path,
 )
 from qplot.datahandling.trusted_live_service import TRUSTED_LIVE_MODE
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows._dataset_handle import close_dataset_connection
 from qplot.windows._export_paths import StagedExport, prepare_export_destination
 from qplot.windows.main import MainWindow
@@ -55,8 +54,7 @@ class _RunCsvWindow(MainWindow):
         assert self.load_file(str(database_path))
         wait_for(lambda: (
             not self._database_load_active
-            and not detail_channel(self).active
-            and not detail_channel(self, True).active
+            and not self.database_details.active
         ))
         self.monitor.stop()
         assert self.run_selection.run_id == run_id

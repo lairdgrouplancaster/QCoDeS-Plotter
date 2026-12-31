@@ -58,7 +58,7 @@ class testMain(MainWindow):
 
 @QtCore.pyqtSlot(object, float, int)
 def save_time_log(win, run_time, data_length):
-    if getattr(win, "_closed", False) and getattr(win, "_merged_trace_users", 0) <= 0:
+    if not win.has_source_owner:
         return
     file = getattr(win, "_timing_log_file", None)
     if file is None:
@@ -83,7 +83,7 @@ def save_time_log(win, run_time, data_length):
 
 @QtCore.pyqtSlot(object)
 def close_time_log(win):
-    if getattr(win, "_merged_trace_users", 0) <= 0:
+    if not win.has_source_owner:
         file = getattr(win, "_timing_log_file", None)
         if file is not None:
             file.close()

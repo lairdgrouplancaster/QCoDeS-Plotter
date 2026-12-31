@@ -3,13 +3,13 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pyqtgraph as pg
-from PyQt6 import QtCore, QtGui
+from PyQt6 import QtCore, QtGui, sip
 from PyQt6 import QtWidgets as qtw
 
 from qplot.configuration.trace import TRACE_COLOUR_KEY, TRACE_STYLE_KEY, TRACE_WIDTH_KEY
-from qplot.diagnostics import log_exception
 
 from ._appearance_feedback import mixed_values
+from ._dataset_handle import TraceKey
 from ._drawing_controls import (
     CUSTOM_COLOUR,
     TRACE_COLOR_PALETTE,
@@ -22,6 +22,7 @@ from ._drawing_controls import (
     drawing_controls_row,
     line_pen_style,
 )
+from ._fenced_work import quietly
 from ._native_averaging import NativePlotItem, visible_trace
 from ._plot_appearance import (
     CenteredPreviewDelegate,
@@ -43,7 +44,7 @@ from ._plot_axes import (
     reversible_axes,
     transposed_sides,
 )
-from ._plot_host import PlotHost
+from ._plot_host import PlotHost, PlotSetupCancelled
 from ._plot_refresh import plot_refresh_required
 from ._plot_transform_labels import (
     AxisQuantity,
@@ -209,20 +210,23 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         """Return whether ``window`` is already represented on this plot."""
 
         trace_key = self.window_trace_key(window)
-        return any(
+        return self.source_lifetime.attaching(trace_key) or any(
             self._stored_trace_key(stored_key, line) == trace_key
             for stored_key, line in self.__dict__.get("lines", {}).items()
             )
 
-    def _secondary_lines(self) -> list[Any]:
+    def _secondary_line_items(self) -> list[tuple[Any, Any]]:
         """Return secondary traces without relying on their display order."""
 
         main_line = self.__dict__.get("line")
         return [
-            line
-            for line in self.__dict__.get("lines", {}).values()
+            (key, line)
+            for key, line in self.__dict__.get("lines", {}).items()
             if line is not None and line is not main_line
             ]
+
+    def _secondary_lines(self) -> list[Any]:
+        return [line for _, line in self._secondary_line_items()]
 
     def _trace_axis_viewbox(self, style: TraceStyle) -> pg.ViewBox:
         return self.axis_pair_viewbox(style.x_axis, style.y_axis)
@@ -643,7 +647,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         new_option.closed.connect(
             lambda label, option=new_option: self.remove_line(
                 label,
-                getattr(option, "_trace_key", option.option_box.currentData()),
+                option.option_box.currentData(),
                 )
             )
         
@@ -675,7 +679,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         # Only add options which are not already being plotted
         if self.option_boxes:
             selected_keys = {
-                getattr(box, "_trace_key", box.option_box.currentData())
+                box.option_box.currentData()
                 for box in self.option_boxes
                 if box.option_box.currentIndex() >= 0
                 }
@@ -696,17 +700,15 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     def add_trace_from_dialog(self, label: str, trace_key: Any) -> None:
         """Add a trace selected in Trace appearance."""
 
-        request = self.__dict__.get("_trace_add_request")
-        dataset_key = getattr(trace_key, "dataset_key", None)
-        parameter_name = getattr(trace_key, "parameter_name", None)
+        actions = self.source_actions
         if getattr(trace_key, "sweep_id", None) is not None:
             # A cut is an open, linked source, not its parent measurement.
             # Recheck compatibility after changes in the modeless dialogue.
             self.get_mergables.emit()
             if not any(self.window_trace_key(item) == trace_key for item in self.mergable):
                 raise ValueError("This cut is no longer available on the selected axis.")
-        elif callable(request) and dataset_key is not None and parameter_name:
-            request(dataset_key, parameter_name)
+        elif actions is not None and isinstance(trace_key, TraceKey) and trace_key.parameter_name:
+            actions.add_trace(trace_key)
             return
 
         self._select_trace_picker(label, trace_key)
@@ -737,9 +739,8 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     def available_trace_candidates(self) -> list[tuple[str, Any]]:
         """Offer database traces and compatible open cuts on line plots."""
 
-        provider = self.__dict__.get("_trace_candidate_provider")
-        if callable(provider):
-            candidates = list(provider())
+        if self.source_actions is not None:
+            candidates = self.source_actions.candidates("trace")
             if getattr(self, "operation_kind", "plot1d") == "plot1d":
                 candidates.extend(
                     (source.label, self.window_trace_key(source))
@@ -808,38 +809,49 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 self.mergable.remove(item)
                 break
         
-        # Dedug line
         assert win is not None
-        
+        trace_key = self.window_trace_key(win)
+        with self.source_lifetime.reserve_overlay(trace_key) as admitted:
+            if admitted and self.accepts_plot_edits():
+                self._attach_trace(win, trace_key, label, axis_plan)
+
+    def _attach_trace(self, win: Any, trace_key: Any, label: str, axis_plan: Any) -> None:
+        session = self.appearance_session
         # Secondary traces may be assigned to the right axis immediately.
         self.ensure_axis_views(right=True)
             
         # Create and track new line
-        self.make_ds.emit(win._dataset_key)
-        trace_key = self.window_trace_key(win)
+        self.make_ds.emit(win.dataset_key)
         subplot = None
         previous_pickers = tuple(self.option_boxes)
         try:
+            self.require_open_for_setup(session)
             subplot = subplot1d(
                 self, win,
                 axis_order=None if axis_plan is None else axis_plan.axis_order,
             )
+            self.require_open_for_setup(session)
             self.add_option_box()
-        except BaseException:
+            self.require_open_for_setup(session)
+            selected_box = next((
+                box for box in self.option_boxes
+                if self._picker_matches_trace(box, trace_key, label)
+            ), None)
+            if selected_box is None:
+                raise ValueError(f"Could not find the trace controls for {label}.")
+        except BaseException as error:
             if subplot is not None:
-                try:
-                    subplot.discard_unregistered_line()
-                except Exception as error:
-                    log_exception("Secondary line cleanup failed", error, __name__)
+                quietly(subplot.discard_unregistered_line, "Secondary line cleanup failed", __name__)
+            self.remove_dataset.emit(win.dataset_key)
+            if isinstance(error, PlotSetupCancelled) and not self.accepts_plot_edits():
+                return
             # A nested successful addition may have claimed the new picker.
             # Restore our own selection and remove only unused new controls.
             for added in tuple(self.option_boxes):
                 if added in previous_pickers or added.option_box.currentIndex() >= 0:
                     continue
                 self.option_boxes.remove(added)
-                added.setParent(None)
-                added.deleteLater()
-            self.remove_dataset.emit(win._dataset_key)
+                self._discard_trace_picker(added)
             self.mergable.append(win)
             for box in self.option_boxes:
                 if not self._picker_matches_trace(box, trace_key, label):
@@ -851,34 +863,40 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                     item_data=[self.window_trace_key(item) for item in self.mergable],
                     )
                 break
+            if isinstance(error, PlotSetupCancelled):
+                return
             raise
 
+        # From here the registry owns both the picker and the lease. Ordering
+        # and editor callbacks can remove the line before setup returns.
         self.lines[trace_key] = subplot
-        
-        # Connect box options to line
-        selected_box = None
-        for box in self.option_boxes:
-            if self._picker_matches_trace(box, trace_key, label):
-                
-                box.color_box.selectedColor.connect(
-                    lambda color, selected_key=trace_key: self._set_trace_line_color(
-                        selected_key,
-                        color,
-                        )
-                    )
-                
-                box.axis_side.currentIndexChanged.connect(
-                    lambda index, selected_key=trace_key, combo=box.axis_side: self.set_trace_y_axis(
-                        selected_key, combo.itemData(index),
-                    )
-                )
-                box._trace_key = trace_key
-                selected_box = box
-                break
-        
-        # debug line
-        assert selected_box is not None
-        
+        self._ensure_trace_controls()[trace_key] = selected_box
+        try:
+            self._configure_trace(trace_key, subplot, selected_box, axis_plan)
+            self.require_open_for_setup(session)
+        except BaseException as error:
+            if self.lines.get(trace_key) is subplot:
+                quietly(lambda: self.remove_line(label, trace_key), "Secondary line rollback failed", __name__)
+            if isinstance(error, PlotSetupCancelled):
+                return
+            raise
+
+    def _configure_trace(self, trace_key: Any, subplot: subplot1d, selected_box: Any, axis_plan: Any) -> None:
+        selected_box.color_box.selectedColor.connect(
+            lambda color: self._set_trace_line_color(trace_key, color)
+        )
+        combo = selected_box.axis_side
+        combo.currentIndexChanged.connect(
+            lambda index: self.set_trace_y_axis(trace_key, combo.itemData(index))
+        )
+        # A label-only picker now has an exact identity. Keep it in
+        # the same Qt item data used for selection and removal.
+        picker = selected_box.option_box
+        if picker.currentData() != trace_key:
+            picker.setItemData(picker.currentIndex(), trace_key)
+            if self.lines.get(trace_key) is not subplot:
+                return
+
         styles = self._ensure_trace_styles()
         style = styles.setdefault(trace_key, self._initial_trace_style(order=len(styles)))
         style.y_axis = selected_box.axis_side.currentData()
@@ -887,19 +905,24 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         if axis_plan is not None:
             style.x_axis = axis_plan.x_side
             style.y_axis = axis_plan.y_side
-        self._ensure_trace_controls()[trace_key] = selected_box
         sync_transforms = getattr(self, "_sync_native_trace_transforms", None)
         if callable(sync_transforms):
             sync_transforms(subplot)
+            if self.lines.get(trace_key) is not subplot:
+                return
         self._apply_trace_style(trace_key, subplot)
+        if self.lines.get(trace_key) is not subplot:
+            return
         self._install_trace_appearance_click_handler(trace_key, subplot)
         install_axis_handler = getattr(self, "_install_axis_scale_trace_handler", None)
         if callable(install_axis_handler):
             install_axis_handler(subplot)
+        if self.lines.get(trace_key) is subplot:
+            self._refresh_trace_dialog()
 
     def add_preview_trace(self, source: Any, axis_plan: Any) -> bool:
         """Add an approved drop using the selected physical axes."""
-        if self._has_trace_window(source):
+        if not self.accepts_plot_edits() or self._has_trace_window(source):
             return False
         key = self.window_trace_key(source)
         if source not in self.mergable:
@@ -911,101 +934,79 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     
     @QtCore.pyqtSlot(bool)
     def closeEvent(self, event: object) -> None:
-        # Stopped lines as needed
-        for line in self._secondary_lines():
-            disconnect_source_updates = getattr(
-                line,
-                "disconnect_source_updates",
-                None,
-                )
-            if callable(disconnect_source_updates):
-                disconnect_source_updates()
-            self.remove_dataset.emit(line.from_win._dataset_key)
-
-        main_line = self.__dict__.get("line")
-        self.lines = {
-            key: line
-            for key, line in self.__dict__.get("lines", {}).items()
-            if line is main_line
-            }
-                
-            
+        for key, line in self._secondary_line_items():
+            quietly(lambda key=key, line=line: self._detach_trace(key, line),
+                    "Closing secondary line failed", __name__)
         super().closeEvent(event)
-        
-    
+
     @QtCore.pyqtSlot(str)
     def remove_line(self, label: str, trace_key: Any = None) -> None:
-        """
-        Deletes line connect to box widget.
-
-        Parameters
-        ----------
-        label : str
-            The label of the chosen plot.
-        trace_key : object, optional
-            Database-aware identity of the trace to remove.
-            
-        """
-        # Find box and remove box
-        side = None
-        selected_key = trace_key
-        for option in self.option_boxes:
-            option_key = getattr(option, "_trace_key", option.option_box.currentData())
-            if selected_key is not None and option_key != selected_key:
-                continue
-            if selected_key is None and option.option_box.currentText() != label:
-                continue
-            selected_key = option_key if option_key is not None else label
-            side = option.axis_side.currentData()
-            self.option_boxes.remove(option)
-            if option.parent() is not None:
-                option.setParent(None)
-                option.deleteLater()
-            break
-        if side is None or selected_key is None:
-            raise ValueError(f"Could not find the trace controls for {label}.")
-        
-        # Remove line from viewbox
-        line = self.lines[selected_key]
-        highlight = self.__dict__.get("_hover_highlight")
-        if highlight is not None and highlight.active_item is line:
-            self._clear_cursor_hover()
-        self.lines.pop(selected_key)
-        self._trace_styles.pop(selected_key, None)
-        self._ensure_trace_controls().pop(selected_key, None)
-        disconnect_source_updates = getattr(
-            line,
-            "disconnect_source_updates",
-            None,
-            )
-        if callable(disconnect_source_updates):
-            disconnect_source_updates()
-        get_viewbox = getattr(line, "getViewBox", None)
-        viewbox = get_viewbox() if callable(get_viewbox) else None
-        if viewbox is self.vb:
-            self.plot.removeItem(line)
-        elif viewbox is not None:
-            viewbox.removeItem(line)
-            self.plot.removeItem(line)
-        else:
-            # Compatibility fallback for lightweight test and plugin traces.
-            owner = self.plot if side.lower() == "left" else self.right_vb
-            owner.removeItem(line)
-
+        """Remove a secondary line by stable key or selected picker label."""
+        if trace_key is None:
+            for option in self.option_boxes:
+                if option.option_box.currentText() == label:
+                    trace_key = option.option_box.currentData()
+                    break
+        line = self.lines.get(trace_key)
+        if line is None or line is self.line:
+            return
+        self._detach_trace(trace_key, line)
+        if not self.accepts_plot_edits():
+            return
+        self.sync_trace_order()
         self._sync_trace_axis_labels()
-        
-        # Remove track of window
-        self.remove_dataset.emit(line.from_win._dataset_key)
-        
-        # Update box options
         self.get_mergables.emit()
-        # Resize dock widget
         self._resize_scrollArea()
+        self._refresh_trace_dialog()
+        self._update_native_precision_status()
+
+    def _refresh_trace_dialog(self) -> None:
         dialog = self.__dict__.get("_trace_appearance_dialog")
         if dialog is not None:
             dialog.refresh_rows()
 
-        self._update_native_precision_status()
+    def _detach_trace(self, key: Any, line: Any) -> None:
+        """Claim the attachment before callbacks can remove or replace it."""
+        if self.lines.get(key) is not line:
+            return
+        self.lines.pop(key)
+        style = self._ensure_trace_styles().pop(key, None)
+        option = self._ensure_trace_controls().pop(key, None)
+        try:
+            if option is not None and option in self.option_boxes:
+                self.option_boxes.remove(option)
+            disconnect = getattr(line, "disconnect_source_updates", None)
+            if callable(disconnect):
+                quietly(disconnect, "Secondary line disconnection failed", __name__)
+            if option is not None:
+                highlight = self.__dict__.get("_hover_highlight")
+                if highlight is not None and highlight.active_item is line:
+                    quietly(self._clear_cursor_hover, "Clearing trace hover failed", __name__)
+                quietly(lambda: self._remove_trace_render_item(line, style),
+                        "Removing secondary line failed", __name__)
+                self._discard_trace_picker(option)
+        finally:
+            self.remove_dataset.emit(line.from_win.dataset_key)
+
+    @staticmethod
+    def _discard_trace_picker(option: picker_1d) -> None:
+        # Clicking the picker's own Remove button already scheduled deletion.
+        if not sip.isdeleted(option) and option.parent() is not None:
+            quietly(lambda: option.setParent(None), "Detaching trace picker failed", __name__)
+            quietly(option.deleteLater, "Deleting trace picker failed", __name__)
+
+    def _remove_trace_render_item(self, line: Any, style: TraceStyle | None) -> None:
+        get_viewbox = getattr(line, "getViewBox", None)
+        viewbox = get_viewbox() if callable(get_viewbox) else None
+        if viewbox is not None and viewbox is not self.vb:
+            quietly(lambda: viewbox.removeItem(line), "Removing trace from secondary axis failed", __name__)
+        if isinstance(self.plot, NativePlotItem):
+            self.plot.retire_trace(line)
+        elif viewbox is None and style is not None and style.y_axis.lower() != "left":
+            # Compatibility fallback for lightweight test and plugin traces.
+            self.right_vb.removeItem(line)
+        else:
+            self.plot.removeItem(line)
 
     def _axis_swap(self) -> AxisSwap | None:
         independent = tuple(getattr(self.param, "depends_on_", ()))

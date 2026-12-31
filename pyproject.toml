@@ -154,6 +154,8 @@ files = [
     "src/qplot/configuration/__init__.py",
     "src/qplot/configuration/axes.py",
     "src/qplot/configuration/config.py",
+    "src/qplot/configuration/fonts.py",
+    "src/qplot/configuration/trace.py",
     "src/qplot/configuration/scripts.py",
     "src/qplot/configuration/themes/__init__.py",
     "src/qplot/configuration/themes/_base.py",
@@ -178,6 +180,7 @@ files = [
     "src/qplot/datahandling/_sqlite_identifiers.py",
     "src/qplot/datahandling/_numeric_arrays.py",
     "src/qplot/datahandling/numeric_samples.py",
+    "src/qplot/datahandling/plot_progress.py",
     "src/qplot/datahandling/complex_data.py",
     "src/qplot/datahandling/export_data.py",
     "src/qplot/datahandling/csv_export.py",
@@ -230,6 +233,7 @@ files = [
     "src/qplot/windows/_export_tasks.py",
     "src/qplot/windows/_run_csv_export.py",
     "src/qplot/windows/_statistics_task.py",
+    "src/qplot/windows/_status.py",
     "src/qplot/windows/_csv_batch_review.py",
     "src/qplot/windows/_config_persistence.py",
     "src/qplot/windows/_signal_blocking.py",
@@ -298,6 +302,7 @@ files = [
     "src/qplot/windows/_plot_host.py",
     "src/qplot/windows/_plot_chrome.py",
     "src/qplot/windows/_plot_title.py",
+    "src/qplot/windows/_plot_tiling.py",
     "src/qplot/windows/_plot_transform_labels.py",
     "src/qplot/windows/_shared_refresh.py",
     "src/qplot/windows/_source_consumer.py",
@@ -315,6 +320,7 @@ files = [
     "src/qplot/windows/_plot_refresh_controller.py",
     "src/qplot/windows/_plot_refresh_ui.py",
     "src/qplot/windows/_plot_state.py",
+    "src/qplot/windows/_plot_status.py",
     "src/qplot/windows/_preferences.py",
     "src/qplot/windows/_complex_plots.py",
     "src/qplot/windows/_shortcuts.py",
@@ -397,11 +403,8 @@ disable_error_code = ["method-assign"]
 
 # Temporary module-level deferrals. New modules must be checked or explained here.
 [tool.qplot.typing.deferred]
-"src/qplot/configuration/fonts.py" = "Font discovery exposes dynamic Qt font-database values; define its public return types first."
-"src/qplot/configuration/trace.py" = "Trace settings combine JSON values and plot objects; establish the current settings value types."
 "src/qplot/datahandling/database_export.py" = "Export combines SQLite callbacks and worker signals; type the export job and publication boundary together."
 "src/qplot/datahandling/parameter_data.py" = "Parameter arrays need explicit scalar and array result types shared with plot acquisition."
-"src/qplot/datahandling/plot_progress.py" = "Progress helpers consume heterogeneous acquisition records; define the worker progress payload first."
 "src/qplot/datahandling/trusted_array_preview.py" = "Preview reshaping needs array and bounded-result annotations shared with trusted plot acquisition."
 "src/qplot/datahandling/trusted_heatmap.py" = "Heatmap accumulation needs typed array shapes and aggregation results shared with the plot worker."
 "src/qplot/datahandling/trusted_plot.py" = "Trusted acquisition combines multiple result variants; type the acquisition boundary during the plot-worker split."
@@ -417,7 +420,4 @@ disable_error_code = ["method-assign"]
 "src/qplot/windows/_plot_annotation.py" = "Annotation mixin needs explicit Qt item and plot host types."
 "src/qplot/windows/_plot_cursor_hover.py" = "Cursor handling needs typed pyqtgraph events and plot host attributes."
 "src/qplot/windows/_plot_hover.py" = "Hover handling needs typed pyqtgraph events and dimensional plot variants."
-"src/qplot/windows/_plot_status.py" = "Status mixin needs a typed host for current dataset and Qt status widgets."
-"src/qplot/windows/_plot_tiling.py" = "Tiling needs typed MDI window and geometry collections."
-"src/qplot/windows/_status.py" = "Main-window status mixin needs typed widget and lifecycle state attributes."
 "src/qplot/windows/_trace_snap_geometry.py" = "Trace snapping needs explicit numerical geometry and curve input types."

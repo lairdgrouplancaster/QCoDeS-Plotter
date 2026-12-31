@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections import deque
+from copy import deepcopy
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from qplot.datahandling.file_identity import DatabaseInstance, logical_database_path
@@ -11,12 +14,12 @@ from qplot.diagnostics import log_exception
 from ._database_detail_state import (
     BASIC_METADATA_COLUMNS,
     EXPENSIVE_METADATA_COLUMNS,
-    DatabaseDetailChannels,
-    DetailLoadChannel,
+    EXPENSIVE_METADATA_FIELDS,
+    DetailStatus,
     DetailWorker,
 )
 from ._export_sources import database_observations
-from ._fenced_work import cancel_quietly, quietly, run_startup
+from ._fenced_work import WorkFence, cancel_quietly, quietly, run_startup
 
 RunMetadata = dict[int, dict[str, Any]]
 
@@ -24,7 +27,7 @@ RunMetadata = dict[int, dict[str, Any]]
 class DatabaseDetailHost(Protocol):
     def create_worker(
         self, expensive: bool, generation: int, path: str, run_ids: list[Any],
-        worker_kwargs: dict[str, Any],
+        instance: DatabaseInstance | None,
     ) -> DetailWorker: ...
     def connect_worker(self, worker: DetailWorker, expensive: bool) -> None: ...
     def submit_worker(self, worker: DetailWorker, expensive: bool) -> None: ...
@@ -42,20 +45,82 @@ class DatabaseDetailHost(Protocol):
     def reload(self, path: str) -> None: ...
 
 
+@dataclass
+class _Channel:
+    # Private and set once, so the channel's generation can only move forward.
+    _fence: WorkFence = field(default_factory=WorkFence, init=False, repr=False)
+    worker: DetailWorker | None = None
+    instance: DatabaseInstance | None = None
+    path: str | None = None
+    failed: bool = False
+    publishing: bool = False
+    pending_batches: deque[RunMetadata] = field(default_factory=deque)
+    # An empty slot differs from a deferred successful completion (None,).
+    deferred_completion: tuple[object] | None = None
+
+    @property
+    def active(self) -> bool:
+        # Admission precedes worker construction, which can itself re-enter.
+        return self.path is not None
+
+    def current(self, generation: int) -> bool:
+        return self._fence.current(generation)
+
+    @property
+    def generation(self) -> int:
+        return self._fence.generation
+
+    def invalidate(self) -> None:
+        self._fence.advance()
+        self.clear()
+
+    def clear(self) -> None:
+        self.worker = None
+        self.instance = None
+        self.path = None
+        self.failed = False
+        self.publishing = False
+        self.pending_batches.clear()
+        self.deferred_completion = None
+
+    def accepts(self, generation: int) -> bool:
+        return self.active and self.current(generation)
+
+    def receiving(self, generation: int) -> bool:
+        """An admitted batch may finish after a terminal signal, but no new ones may enter."""
+        return self.accepts(generation) and self.deferred_completion is None
+
+    def defer_completion(self, error: object) -> None:
+        # Success cannot hide a publication failure. A changed source always
+        # takes priority because recovery must invalidate both stages.
+        if (self.deferred_completion is None or self.deferred_completion[0] is None
+                or isinstance(error, DatabaseInstanceChangedError)):
+            self.deferred_completion = (error,)
+
+
 class DatabaseDetailController:
     def __init__(self, host: DatabaseDetailHost) -> None:
-        self.host = host
-        self.channels = DatabaseDetailChannels()
+        self._host = host
+        self._basic = _Channel()
+        self._expensive = _Channel()
 
     def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
         return tuple(
             instance
-            for channel in (self.channels.basic, self.channels.expensive)
+            for channel in (self._basic, self._expensive)
             for instance in database_observations(channel.instance, channel.worker, path=channel.path)
         )
 
-    def channel(self, expensive: bool = False) -> DetailLoadChannel:
-        return self.channels.expensive if expensive else self.channels.basic
+    def _channel(self, expensive: bool) -> _Channel:
+        return self._expensive if expensive else self._basic
+
+    def channel(self, expensive: bool = False) -> DetailStatus:
+        channel = self._channel(expensive)
+        return DetailStatus(channel.generation, channel.active)
+
+    @property
+    def active(self) -> bool:
+        return self._basic.active or self._expensive.active
 
     @staticmethod
     def columns(expensive: bool) -> tuple[str, ...]:
@@ -68,7 +133,7 @@ class DatabaseDetailController:
     def invalidate(self, *, cancel: bool = True, clear_loading: bool = False) -> None:
         retired = []
         for expensive in (False, True):
-            channel = self.channel(expensive)
+            channel = self._channel(expensive)
             worker = channel.worker
             channel.invalidate()
             retired.append((expensive, channel.generation, worker))
@@ -81,9 +146,9 @@ class DatabaseDetailController:
                 self._clear_loading(expensive, generation)
 
     def _clear_loading(self, expensive: bool, generation: int) -> None:
-        if self.channel(expensive).fence.current(generation):
+        if self._channel(expensive).current(generation):
             quietly(
-                lambda: self.host.set_loading(self.columns(expensive), loading=False),
+                lambda: self._host.set_loading(self.columns(expensive), loading=False),
                 "Database detail loading indicator recovery failed", __name__,
             )
 
@@ -93,7 +158,7 @@ class DatabaseDetailController:
     def _both_current(self, tokens: list[int]) -> bool:
         """Whether no nested event has advanced either channel beyond ``tokens``."""
         return all(
-            self.channel(expensive).fence.current(token)
+            self._channel(expensive).current(token)
             for expensive, token in zip((False, True), tokens, strict=True)
         )
 
@@ -101,31 +166,27 @@ class DatabaseDetailController:
         diagnostic = "Expensive database detail load failed" if expensive else "Database detail load failed"
         message = "Setpoint and size loading failed" if expensive else "Run detail loading failed"
         log_exception(diagnostic, error, __name__)
-        self.host.show_status(f"{message}: {error}", 5000)
+        self._host.show_status(f"{message}: {error}", 5000)
 
     def start_all(
         self, path: str, run_ids: list[Any], instance: DatabaseInstance | None,
     ) -> bool:
-        expected = [self.channel(stage).generation for stage in (False, True)]
+        expected = [self._channel(stage).generation for stage in (False, True)]
         for expensive in (False, True):
             expected[int(expensive)] += 1
-            self.start(
-                path, run_ids, instance, {"expected_database_instance": instance}, expensive=expensive,
-            )
+            self.start(path, run_ids, instance, expensive=expensive)
             if not self._both_current(expected):
                 # A nested selection/cancellation owns both stages from here.
                 return False
         return True
 
     def start(
-        self, path: str, run_ids: list[Any], instance: DatabaseInstance | None,
-        worker_kwargs: dict[str, Any], *, expensive: bool,
+        self, path: str, run_ids: list[Any], instance: DatabaseInstance | None, *, expensive: bool,
     ) -> bool:
-        channel = self.channel(expensive)
+        channel = self._channel(expensive)
         previous = channel.worker
         channel.invalidate()
         generation = channel.generation
-        channel.active = True
         channel.instance = instance
         channel.path = path
         self._cancel(previous)
@@ -140,7 +201,7 @@ class DatabaseDetailController:
 
         def create() -> None:
             nonlocal worker
-            worker = self.host.create_worker(expensive, generation, path, run_ids, worker_kwargs)
+            worker = self._host.create_worker(expensive, generation, path, run_ids, instance)
 
         def created() -> DetailWorker:
             assert worker is not None  # create() always returns a worker.
@@ -149,7 +210,7 @@ class DatabaseDetailController:
         def install() -> None:
             nonlocal priority
             channel.worker = created()
-            priority = self.host.priority_run_ids()
+            priority = self._host.priority_run_ids()
 
         def abandon() -> None:
             if current():
@@ -159,7 +220,7 @@ class DatabaseDetailController:
 
         def failed(error: Exception) -> None:
             self._clear_loading(expensive, generation)
-            if channel.fence.current(generation):
+            if channel.current(generation):
                 self._failed(expensive, error)
 
         columns = self.columns(expensive)
@@ -168,60 +229,70 @@ class DatabaseDetailController:
                 create,
                 install,
                 lambda: created().prioritize_run_ids(priority),
-                lambda: self.host.connect_worker(created(), expensive),
-                lambda: self.host.set_loading(columns, loading=False),
-                lambda: self.host.set_loading(columns, run_ids=run_ids, loading=True),
-                lambda: self.host.submit_worker(created(), expensive),
+                lambda: self._host.connect_worker(created(), expensive),
+                lambda: self._host.set_loading(columns, loading=False),
+                lambda: self._host.set_loading(columns, run_ids=run_ids, loading=True),
+                lambda: self._host.submit_worker(created(), expensive),
             ),
             current=current, abandon=abandon, failed=failed,
         )
 
     def prioritize(self, run_ids: Any = None) -> None:
-        if not any(self.channel(expensive).active for expensive in (False, True)):
+        # The view lookup and the first update can both replace the jobs.
+        targets = [
+            (channel, channel.generation)
+            for channel in (self._basic, self._expensive) if channel.active
+        ]
+        if not targets:
             return
-        priority = self.host.priority_run_ids(run_ids)
-        for expensive in (False, True):
-            channel = self.channel(expensive)
-            if channel.active and channel.worker is not None:
+        priority = self._host.priority_run_ids(run_ids)
+        for channel, generation in targets:
+            if channel.receiving(generation) and channel.worker is not None:
                 channel.worker.prioritize_run_ids(priority)
 
     def status(self, generation: int, message: str, *, expensive: bool) -> None:
-        if self.channel(expensive).accepts(generation):
-            self.host.show_status(message, 0)
+        if self._channel(expensive).receiving(generation):
+            self._host.show_status(message, 0)
 
     @staticmethod
-    def _matches(channel: DetailLoadChannel, generation: int, path: str) -> bool:
+    def _matches(channel: _Channel, generation: int, path: str) -> bool:
         return (
             channel.accepts(generation)
-            and (channel.path is None or logical_database_path(path) == logical_database_path(channel.path))
+            and channel.path is not None
+            and logical_database_path(path) == logical_database_path(channel.path)
         )
 
-    def _accepts(self, channel: DetailLoadChannel, generation: int, path: str) -> bool:
+    def _accepts(self, channel: _Channel, generation: int, path: str) -> bool:
         return (
             self._matches(channel, generation, path)
-            and self.host.can_publish(path)
+            and self._host.can_publish(path)
             and channel.accepts(generation)
         )
 
     def publish(self, generation: int, path: str, runs: RunMetadata, *, expensive: bool) -> None:
-        channel = self.channel(expensive)
-        if not self._accepts(channel, generation, path):
+        channel = self._channel(expensive)
+        if not self._accepts(channel, generation, path) or not channel.receiving(generation):
             return
-        if channel.publishing:
-            channel.pending_batches.append(runs)
-            return
+        nested = channel.publishing
         channel.publishing = True
         try:
+            if nested:
+                # The sender can reuse its rows before this publication unwinds.
+                queued = deepcopy(runs)
+                if channel.receiving(generation):
+                    channel.pending_batches.append(queued)
+                return
             self._publish_batch(generation, path, runs, expensive=expensive)
             while channel.accepts(generation) and channel.pending_batches:
                 self._publish_batch(generation, path, channel.pending_batches.popleft(), expensive=expensive)
         except Exception as error:
             if channel.accepts(generation):
+                # A cancel callback can deliver another batch or retire this job.
+                channel.pending_batches.clear()
+                channel.defer_completion(error)
                 self._cancel(channel.worker)
-                if channel.accepts(generation):
-                    channel.deferred_completion = (error,)
         finally:
-            if channel.accepts(generation):
+            if not nested and channel.accepts(generation):
                 channel.publishing = False
                 deferred = channel.deferred_completion
                 channel.deferred_completion = None
@@ -229,60 +300,60 @@ class DatabaseDetailController:
                     self.finish(generation, path, deferred[0], expensive=expensive)
 
     def _publish_batch(self, generation: int, path: str, runs: RunMetadata, *, expensive: bool) -> None:
-        channel = self.channel(expensive)
+        channel = self._channel(expensive)
         instance = channel.instance
         if not self._accepts(channel, generation, path):
             return
-        if not self.host.source_current(path, instance) or not channel.accepts(generation):
+        if not self._host.source_current(path, instance) or not channel.accepts(generation):
             return
-        self.host.publish(runs)
+        # The host receives mutable rows. Decide which indicators to clear
+        # before handing them over, preserving independent shape and size updates.
+        completed: list[tuple[tuple[str, ...], list[object]]]
+        if expensive:
+            completed = [
+                ((name,), [row.get("guid") for row in runs.values() if fields.intersection(row)])
+                for name, fields in EXPENSIVE_METADATA_FIELDS
+            ]
+        else:
+            completed = [(BASIC_METADATA_COLUMNS, [row.get("guid") for row in runs.values()])]
+        self._host.publish(runs)
         if not channel.accepts(generation):
             return
-        if not self.host.source_current(path, instance, after_publication=True):
+        if not self._host.source_current(path, instance, after_publication=True):
             return
         if not self._accepts(channel, generation, path):
             return
-        if expensive:
-            # Shape and size arrive in separate batches.
-            for name, fields in (
-                ("Setpoints", {"setpoint_shape", "point_shape", "setpoint_count", "expected_results"}),
-                ("Size", {"storage_bytes"}),
-            ):
-                if not channel.accepts(generation):
-                    return
-                guids = [run.get("guid") for run in runs.values() if fields.intersection(run)]
-                self.host.set_loading((name,), guids=guids, loading=False)
-        else:
-            self.host.set_loading(
-                BASIC_METADATA_COLUMNS, guids=[run.get("guid") for run in runs.values()], loading=False,
-            )
+        for columns, guids in completed:
+            if not channel.accepts(generation):
+                return
+            self._host.set_loading(columns, guids=guids, loading=False)
 
     def finish(self, generation: int, path: str, error: object, *, expensive: bool) -> None:
-        channel = self.channel(expensive)
+        channel = self._channel(expensive)
         if not self._matches(channel, generation, path):
             return
         if channel.publishing:
-            channel.deferred_completion = (error,)
+            channel.defer_completion(error)
             return
         instance = channel.instance
         channel.clear()
         channel.failed = error is not None
         # Retire a finished job even if its view has gone away; do not touch the
         # newly selected view's indicators or report errors against that view.
-        if not self.host.can_publish(path) or not channel.fence.current(generation):
+        if not self._host.can_publish(path) or not channel.current(generation):
             return
         if isinstance(error, DatabaseInstanceChangedError):
-            expected = [self.channel(stage).generation + 1 for stage in (False, True)]
+            expected = [self._channel(stage).generation + 1 for stage in (False, True)]
             self.cancel()
             if self._both_current(expected):
-                self.host.reload(path)
+                self._host.reload(path)
             return
-        if not self.host.source_current(path, instance) or not channel.fence.current(generation):
+        if not self._host.source_current(path, instance) or not channel.current(generation):
             return
-        self.host.set_loading(self.columns(expensive), loading=False)
-        if not channel.fence.current(generation):
+        self._host.set_loading(self.columns(expensive), loading=False)
+        if not channel.current(generation):
             return
         if error is not None:
             self._failed(expensive, error)
-        elif not any(self.channel(stage).active or self.channel(stage).failed for stage in (False, True)):
-            self.host.show_status("Run details loaded.", 5000)
+        elif not any(self._channel(stage).active or self._channel(stage).failed for stage in (False, True)):
+            self._host.show_status("Run details loaded.", 5000)

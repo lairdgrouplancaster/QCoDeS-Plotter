@@ -195,7 +195,7 @@ def test_closing_retained_source_dismisses_menu_without_discarding_overlay(merge
         state.update(visible_after_close=menu.isVisible()),
         menu.close(),
     ))
-    assert source._closed and source._merged_trace_users == 1
+    assert source.is_closed and source.source_lifetime.consumer_count == 1
     assert not state["visible_after_close"]
     for line in host.lines.values():
         np.testing.assert_array_equal(line.getOriginalDataset(), [x, y])

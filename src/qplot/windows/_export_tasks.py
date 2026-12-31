@@ -25,7 +25,7 @@ from ._export_paths import (
 )
 from ._export_sources import database_observations
 from ._file_manager import reveal_file_in_file_manager
-from ._window_controls import _window_is_retired
+from ._window_controls import window_is_retired
 
 
 def csv_warning(result: object) -> str:
@@ -219,7 +219,7 @@ class ExportTaskManager(QtCore.QObject):
 
     def start(self, owner, *, title, destination, writer, before_publish=None,
               on_success=None, on_failure=None, source_keys=(), batch=None) -> ExportTask:
-        if _window_is_retired(owner) or getattr(self.main, "shutdown_started", False):
+        if window_is_retired(owner) or getattr(self.main, "shutdown_started", False):
             raise ExportCancelled("The window is closing.")
         if not isinstance(destination, ExportDestinationTransaction):
             from ._export_paths import prepare_export_destination
@@ -292,7 +292,7 @@ class ExportTaskManager(QtCore.QObject):
 
     def _check_registration(self, task: ExportTask) -> None:
         task.check_cancelled()
-        if _window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
+        if window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
             raise ExportCancelled("The window is closing.")
 
     def _remove_row(self, task: ExportTask) -> None:
@@ -445,7 +445,7 @@ class ExportTaskManager(QtCore.QObject):
         for task in tuple(self.history):
             if task not in self.tasks:
                 continue
-            if _window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
+            if window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
                 task.cancel()
             if task.cancelled and not task._started:
                 task._written.set()
@@ -511,7 +511,7 @@ class ExportTaskManager(QtCore.QObject):
                 task.check_cancelled()
                 if task.error is not None:
                     raise task.error
-                if _window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
+                if window_is_retired(task.owner) or getattr(self.main, "shutdown_started", False):
                     raise ExportCancelled("The window closed before export completed.")
                 def validate():
                     task.check_cancelled()
@@ -563,7 +563,7 @@ class ExportTaskManager(QtCore.QObject):
                 task.on_success(task.result)
             except Exception as error:
                 log_exception("Export completion notification failed", error, __name__)
-        elif failure is not None and not task.cancelled and not _window_is_retired(task.owner):
+        elif failure is not None and not task.cancelled and not window_is_retired(task.owner):
             handled = False
             if task.on_failure is not None:
                 try:

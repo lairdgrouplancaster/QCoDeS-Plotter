@@ -113,7 +113,7 @@ class ShutdownResources:
 
         with shutdown_step(diagnostics, "auto-plot cancellation"):
             cancel_auto_plot(self.window)
-        workers = set(getattr(self.window, "_plot_workers", ()))
+        workers = set(self.window.active_plot_workers)
         cancelled = set()
         with shutdown_step(diagnostics, "plot source traversal"):
             for window in iter_plot_sources(self.window):

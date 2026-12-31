@@ -38,9 +38,13 @@ from ._source_consumer import attached_plot_sources
 if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
 
+    from ._dataset_registry import DatasetView
+    from ._plot_refresh_ui import PlotWorkerRegistry
     from ._widgets.operations import OperationsState
 
     class _PlotRefreshBase(PlotHost, qtw.QMainWindow):
+        _dataset_holder: Mapping[DatasetKey, DatasetView]
+        _dataset_key: DatasetKey
         _last_error_text: str | None
         _requested_complex_mode: Any
         _live: bool
@@ -59,6 +63,7 @@ if TYPE_CHECKING:
         param_dict: dict[str, Any]
         spinBox: qtw.QDoubleSpinBox
         threadPool: QtCore.QThreadPool
+        visible: bool
 
         @property
         def axis_options(self) -> dict[str, str]: ...
@@ -113,8 +118,16 @@ class PlotRefreshMixin(_PlotRefreshBase):
     complex_samples: "ComplexSamples | None" = None
     is_frozen_plot = False
     _display_snapshot: type[PlotSnapshot] = PlotSnapshot
+    # Standalone plots have a Qt pool but no main-window lifetime to track.
+    plot_workers: "PlotWorkerRegistry | None" = None
+    preview_sink: Callable[[PlotLoadResult], None] | None = None
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
+
+    @property
+    def has_source_owner(self) -> bool:
+        """Closure releases the window's interest, but may leave dependent plots."""
+        return not self.is_closed or self.source_lifetime.consumer_count > 0
 
     def _publication_owner(self) -> PlotPublicationOwner:
         if self._plot_publication_owner is None:
@@ -209,22 +222,13 @@ class PlotRefreshMixin(_PlotRefreshBase):
     def _can_process_refresh(self) -> bool:
         """Return whether this window still has an active dataset owner."""
 
-        if not self.__dict__.get("_plot_setup_complete", True):
+        if not self.__dict__.get("_plot_setup_complete", True) or not self.has_source_owner:
             return False
-
-        if not self.__dict__.get("_closed", False):
+        if not self.is_closed:
             return True
-
-        if self.__dict__.get("_merged_trace_users", 0) <= 0:
-            return False
-
-        dataset_holder = self.__dict__.get("_dataset_holder")
-        dataset_key = self.__dict__.get("_dataset_key")
-        if not isinstance(dataset_holder, Mapping) or dataset_key is None:
-            return False
-
-        handle = dataset_holder.get(dataset_key)
-        return handle is not None and getattr(handle, "users", 0) > 0
+        # A retained plot also needs a matching, still-owned dataset lease.
+        handle = self._dataset_holder.get(self._dataset_key)
+        return handle is not None and handle.users > 0
 
 
     def can_refresh_source(self) -> bool:
@@ -387,19 +391,19 @@ class PlotRefreshMixin(_PlotRefreshBase):
             # The renderer can signal while the previous processing is still
             # authoritative. Publish the new description only after commit.
             self._update_plot_annotation()
-        publish_preview = self.__dict__.get("_plot_preview_sink")
+        publish_preview = self.preview_sink
         result = getattr(worker, "result", None)
         if (
             preview_ready
             and self._committed_display(publication)
             and result is not None
-            and callable(publish_preview)
+            and publish_preview is not None
             and not getattr(worker, "operations", None)
             and getattr(worker, "heatmap_axis_ranges", None) is None
             and self._source_database_change() is None
         ):
             try:
-                publish_preview(self, result)
+                publish_preview(result)
             except Exception as error:
                 # A supplementary image must never turn a successful plot
                 # publication into a plot load failure.

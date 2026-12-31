@@ -461,7 +461,11 @@ in the same file. The comparison includes direct replacements on imported
 modules, including dotted names. For simple local aliases of private
 attributes it checks stores, container mutations and patch targets. Stores
 and mutations include indexed members and aliases captured by callbacks.
-An argument with the same name shadows the enclosing alias.
+This includes instance dictionaries and values obtained with a private
+mapping's `get` method. Direct `vars(self).get` and `self.__dict__.get`
+share one allowance. Arguments shadow enclosing aliases. The analysis
+is lexical. Review computed keys, method results and names reused in loops
+or comprehensions by hand.
 Use the same command locally before review.
 
 For application code the same comparison also checks the receiver and member
@@ -517,9 +521,9 @@ test file imports from a private qplot module, or binds to one (for example
 `from qplot.windows._plot3d import DropAxisPlan`), is itself a private segment,
 so `probe.LIMIT = 1` counts. To replace a module-level name in a test, use
 monkeypatch; a direct assignment is counted because it is never undone.
-Calling such a name returns a new receiver, so
-`detail_channel(window).active = False` is not counted; nor are private helpers
-that a test defines itself.
+The checker cannot infer ownership from arbitrary return values.
+For example, `displayed_axis_names` returns a fresh dictionary that callers
+can edit. A helper returning someone else's container gives no such permission.
 
 Writes through `self`, `cls` or `super()` are not counted, so a test double
 may keep its own fields. That exemption is for a double's own state, not state
@@ -529,9 +533,9 @@ should be avoided.
 
 Private reads of other objects, as attribute loads, two-argument `getattr` or
 `__dict__` items, are reported with their total and the five busiest files on
-every run but are neither frozen nor failed. Container mutators (`append`,
-`extend`, `insert`, `remove`, `pop`, `clear`, `update`, `setdefault`, `add`
-and `discard`) called on a receiver reached through another object's private
+every run but are neither frozen nor failed. Container mutators in the
+checker's `MUTATORS` set, including in-place sorting and set updates,
+called on a receiver reached through another object's private
 attribute, such as `window._cache.update(key=1)` or
 `cut._label_updates.append(x)`, count as `test-private-write`; a private module
 or `self`/`cls` on the way does not make them count. Other method calls on a
@@ -701,6 +705,14 @@ assertions remain in the UI tests, including Qt receiver disconnection on
 window destruction.
 The coalesced-refresh regression also destroys the QObject before its queued
 timer fires and checks that no further worker is submitted.
+
+For snapshot detail tests, use `ControlledDetailUi` from
+`tests/support/windows/database_details.py` to admit workers with the real
+controller. Deliver batches and completions through those workers, including
+stale signals after cancellation. Observe the run list and take a fresh
+`channel()` snapshot after each transition. For plot lifetime tests, close
+a constructed plot with a real consumer, release the attachment and wait for
+Qt destruction. Check that another dataset user alone cannot keep it alive.
 
 Plot refresh follows the same boundary. `test_plot_refresh_controller.py` checks
 startup faults, cancellation, reentrant replacement, duplicate completion,

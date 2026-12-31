@@ -17,7 +17,6 @@ from qcodes.dataset import (
 from qcodes.dataset.sqlite.database import connect
 
 from qplot.diagnostics import configure_logging
-from qplot.windows._database_detail_state import detail_channel
 from qplot.windows.main import MainWindow
 from tests._window_lifecycle import close_main_window
 from tests.support.windows.plot_integration import configure_temp_qplot, wait_for
@@ -80,7 +79,7 @@ def test_close_confirmation_includes_live_auto_plot(
             window.config.config["runtime_settings"]["del_grace_period"] = 0
             assert window.load_file(str(database))
             wait_for(lambda: not window._database_load_active
-                     and not detail_channel(window).active, timeout=30)
+                     and not window.database_details.channel().active, timeout=30)
             service = window._trusted_read_service
             window.openPlot(guid=first_guid)
             wait_for(lambda: len(window.windows) == 1

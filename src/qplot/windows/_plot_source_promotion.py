@@ -3,7 +3,6 @@
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
-from weakref import ref
 
 from PyQt6 import QtWidgets as qtw
 
@@ -102,6 +101,8 @@ def plan_removal(owner: "MixedPlotMixin", selected: Collection[PlotEntry]) -> Re
         source = owner.plot_source(*entry)
         if can_promote_plot_source(source):
             error = source_promotion_operation_error(source, _source_order(owner, *entry))
+            if error is None and owner.source_actions is None:
+                error = "Open this plot from the database window to replace its primary dataset."
             return RemovalPlan(entry, error)
     return RemovalPlan(error="Keep a full line or heatmap dataset in this plot; cuts cannot be its primary source.")
 
@@ -223,7 +224,7 @@ def promote_plot_source(
             return False
         return True
 
-    def place_replacement(_main: Any, window: Any) -> None:
+    def place_replacement(window: Any) -> None:
         # A nested event loop can open other windows. Keep the exact window
         # being placed and leave the normal tiling cursor alone.
         nonlocal replacement
@@ -289,7 +290,7 @@ def promote_plot_source(
             replacement.close()
         raise
     if preview is not None and not preview.finishing:
-        owner._preview_drop_replacement = ref(replacement)
+        owner.hand_over_drops(replacement)
         dialog.adopt_preview(replacement)
         replacement.show()
         return replacement
@@ -299,7 +300,7 @@ def promote_plot_source(
             return None
     if replacement not in main.windows:
         return None
-    owner._preview_drop_replacement = ref(replacement)
+    owner.hand_over_drops(replacement)
     replacement.show()
     if show_dialog:
         replacement.open_plot_appearance_dialog().restoreGeometry(dialog_geometry)
