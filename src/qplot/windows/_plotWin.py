@@ -455,7 +455,8 @@ class plotWidget(
         # exposing the window background as an unintended surround around it.
         self._window_layout.setContentsMargins(0, 0, 0, 0)
         
-        self.widget = pg.GraphicsLayoutWidget()
+        # A close during frame setup can precede installation of the central widget.
+        self.widget = pg.GraphicsLayoutWidget(parent=self)
         self.widget.setToolTip(
             "Left-drag to select a region. Middle-drag or Space+left-drag to pan. "
             "Hold Shift while panning to constrain movement to one axis. "

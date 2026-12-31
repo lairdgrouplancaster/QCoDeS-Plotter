@@ -662,7 +662,8 @@ def test_close_during_attachment_cancels_cut_construction(tmp_path, main, monkey
     destroyed = []
 
     def interrupt(cut):
-        cut.destroyed.connect(lambda: destroyed.append(True))
+        cut.destroyed.connect(lambda: destroyed.append("cut"))
+        cut.widget.destroyed.connect(lambda: destroyed.append("canvas"))
         attach(cut)
         assert cut.close()
 
@@ -671,7 +672,8 @@ def test_close_during_attachment_cancels_cut_construction(tmp_path, main, monkey
         volume.openSweep("h")
     assert window.windows == [volume]
     assert handle.users == previous
-    wait_for(lambda: destroyed)
+    wait_for(lambda: "cut" in destroyed)
+    assert "canvas" in destroyed
     volume.openSweep("h")
     wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
     assert handle.users == previous + 1
