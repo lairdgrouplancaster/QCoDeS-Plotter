@@ -55,7 +55,7 @@ class _Channel:
     failed: bool = False
     publishing: bool = False
     pending_batches: deque[RunMetadata] = field(default_factory=deque)
-    # A later completion or publication failure replaces an earlier one.
+    # An empty slot differs from a deferred successful completion (None,).
     deferred_completion: tuple[object] | None = None
 
     @property
@@ -85,6 +85,17 @@ class _Channel:
 
     def accepts(self, generation: int) -> bool:
         return self.active and self.current(generation)
+
+    def receiving(self, generation: int) -> bool:
+        """An admitted batch may finish after a terminal signal, but no new ones may enter."""
+        return self.accepts(generation) and self.deferred_completion is None
+
+    def defer_completion(self, error: object) -> None:
+        # Success cannot hide a publication failure. A changed source always
+        # takes priority because recovery must invalidate both stages.
+        if (self.deferred_completion is None or self.deferred_completion[0] is None
+                or isinstance(error, DatabaseInstanceChangedError)):
+            self.deferred_completion = (error,)
 
 
 class DatabaseDetailController:
@@ -236,11 +247,11 @@ class DatabaseDetailController:
             return
         priority = self._host.priority_run_ids(run_ids)
         for channel, generation in targets:
-            if channel.accepts(generation) and channel.worker is not None:
+            if channel.receiving(generation) and channel.worker is not None:
                 channel.worker.prioritize_run_ids(priority)
 
     def status(self, generation: int, message: str, *, expensive: bool) -> None:
-        if self._channel(expensive).accepts(generation):
+        if self._channel(expensive).receiving(generation):
             self._host.show_status(message, 0)
 
     @staticmethod
@@ -260,7 +271,7 @@ class DatabaseDetailController:
 
     def publish(self, generation: int, path: str, runs: RunMetadata, *, expensive: bool) -> None:
         channel = self._channel(expensive)
-        if not self._accepts(channel, generation, path):
+        if not self._accepts(channel, generation, path) or not channel.receiving(generation):
             return
         nested = channel.publishing
         channel.publishing = True
@@ -268,7 +279,7 @@ class DatabaseDetailController:
             if nested:
                 # The sender can reuse its rows before this publication unwinds.
                 queued = deepcopy(runs)
-                if channel.accepts(generation):
+                if channel.receiving(generation):
                     channel.pending_batches.append(queued)
                 return
             self._publish_batch(generation, path, runs, expensive=expensive)
@@ -276,9 +287,10 @@ class DatabaseDetailController:
                 self._publish_batch(generation, path, channel.pending_batches.popleft(), expensive=expensive)
         except Exception as error:
             if channel.accepts(generation):
+                # A cancel callback can deliver another batch or retire this job.
+                channel.pending_batches.clear()
+                channel.defer_completion(error)
                 self._cancel(channel.worker)
-                if channel.accepts(generation):
-                    channel.deferred_completion = (error,)
         finally:
             if not nested and channel.accepts(generation):
                 channel.publishing = False
@@ -321,7 +333,7 @@ class DatabaseDetailController:
         if not self._matches(channel, generation, path):
             return
         if channel.publishing:
-            channel.deferred_completion = (error,)
+            channel.defer_completion(error)
             return
         instance = channel.instance
         channel.clear()

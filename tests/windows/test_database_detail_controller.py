@@ -409,27 +409,56 @@ def test_loading_indicators_follow_the_admitted_rows_even_if_the_host_changes_th
         assert host.cleared_rows == [(host.controller.columns(False), ["size", "shape"])]
 
 
-def test_failed_nested_copy_is_contained_before_returning_to_the_sender():
+@pytest.mark.parametrize("expensive", [False, True])
+@pytest.mark.parametrize("termination", ["success", "changed", "replacement"])
+def test_failed_nested_copy_stops_publication_before_cancelling_the_worker(expensive, termination):
     host = Host()
-    assert host.start()
+    assert host.start(expensive)
+    worker = host.workers[0]
     delivered = []
+    first = {1: {"guid": "first"}}
 
     class Uncopyable:
         def __deepcopy__(self, memo):
             fail()
 
+    def publish(batch):
+        host.controller.publish(1, host.selected_path, batch, expensive=expensive)
+
+    def late_callbacks():
+        worker.on_cancel = lambda: None
+        publish({4: {"guid": "during cancellation"}})
+        if termination == "replacement":
+            host.start(expensive)
+        elif termination == "changed":
+            host.finish(expensive, DatabaseInstanceChangedError("replaced"))
+
     def enqueue():
         del host.hooks["publish"]
-        host.controller.publish(1, host.selected_path, {2: {"value": Uncopyable()}}, expensive=False)
+        publish({2: {"guid": "pending"}})
+        publish({3: {"value": Uncopyable()}})
         delivered.append(host.controller.active)
+        publish({5: {"guid": "late"}})
+        host.controller.finish(1, host.selected_path, None, expensive=expensive)
 
+    worker.on_cancel = late_callbacks
     host.hooks["publish"] = enqueue
-    host.controller.publish(1, host.selected_path, {1: {"guid": "first"}}, expensive=False)
+    publish(first)
     assert delivered == [True]
-    assert host.workers[0].cancelled
-    assert not host.controller.active
-    assert not host.loading
-    assert len(host.statuses) == 1 and "Injected failure" in host.statuses[0]
+    assert worker.cancelled
+    assert host.published == [first]
+    if termination == "replacement":
+        assert host.controller.channel(expensive).active
+        assert not host.workers[-1].cancelled and host.loading
+        assert not host.statuses
+    else:
+        assert not host.controller.active
+        assert not host.loading
+        if termination == "changed":
+            assert host.reloads == [host.selected_path]
+            assert not host.statuses
+        else:
+            assert len(host.statuses) == 1 and "Injected failure" in host.statuses[0]
 
 
 def test_nested_batch_owns_metadata_while_the_caller_is_free_to_edit_it():
