@@ -134,13 +134,6 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     def open_heatmap_appearance_dialog(self, heatmap_key=None):
         self.open_plot_appearance_dialog(heatmap_key, kind="heatmap")
 
-    def add_line(self, label, trace_key=None, *, axis_plan=None):
-        super().add_line(label, trace_key, axis_plan=axis_plan)
-        self.sync_plot_item_order()
-        dialog = self._plot_appearance_dialog
-        if dialog is not None:
-            dialog.refresh_rows()
-
     @property
     def plot_item_order(self) -> tuple[PlotEntry, ...]:
         """Front to back, independent of the renderer type."""
@@ -177,15 +170,10 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
 
     def remove_line(self, label, trace_key=None):
         key = trace_key if trace_key is not None else label
-        line = self.__dict__.get("lines", {}).get(key)
         if self.is_primary("trace", key):
             self.remove_plot_items([("trace", key)])
             return
-        if line is not None:
-            self._restore_data_coordinate_parent(line)
         super().remove_line(label, trace_key)
-        self.sync_plot_item_order()
-        self._sync_mixed_axis_labels()
 
     def remove_heatmap(self, label="", trace_key=None):
         key = trace_key
@@ -389,6 +377,10 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
             return
         self._restore_data_coordinate_parent(line)
         super()._move_trace_to_axis_viewbox(line, target)
+
+    def _remove_trace_render_item(self, line, style):
+        self._restore_data_coordinate_parent(line)
+        super()._remove_trace_render_item(line, style)
 
     def _move_heatmap_item_to_viewbox(self, item, target):
         get_viewbox = getattr(item, "getViewBox", None)

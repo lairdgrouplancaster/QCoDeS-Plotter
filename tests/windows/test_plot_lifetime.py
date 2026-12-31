@@ -181,6 +181,140 @@ def test_removed_layer_cannot_commit_or_release_twice(tmp_path, monkeypatch, fai
         assert dataset.users == 0
 
 
+def test_nested_line_removal_during_close_releases_one_lease(tmp_path, monkeypatch):
+    with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        key = host.window_trace_key(source)
+        assert host.add_preview_trace(source, None)
+        source.close()
+        warning, = host.findChildren(QtWidgets.QLabel, "plotSourceStartFailure")
+        released, observed = [], []
+        host.remove_dataset.connect(released.append)
+
+        def remove_again():
+            observed.append(key in host.lines)
+            host.remove_line(source.label, key)
+
+        monkeypatch.setattr(warning, "hide", remove_again)
+        host.close()
+        assert released == [source.dataset_key]
+        assert observed == [False]
+        assert source.source_lifetime.consumer_count == 0
+        wait_for(lambda: deleted(source) and deleted(host))
+        assert dataset.users == 0
+
+
+def test_line_replaced_during_warning_cleanup_keeps_its_lease(tmp_path, monkeypatch):
+    with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        key = host.window_trace_key(source)
+        assert host.add_preview_trace(source, None)
+        original = host.lines[key]
+        source.close()
+        warning, = host.findChildren(QtWidgets.QLabel, "plotSourceStartFailure")
+        added = []
+        monkeypatch.setattr(warning, "hide", lambda: added.append(host.add_preview_trace(source, None)))
+        host.remove_line(source.label, key)
+        assert added == [True]
+        assert host.lines[key] is not original
+        assert original not in host.plot.listDataItems()
+        assert host.lines[key] in host.plot.listDataItems()
+        assert source.source_lifetime.consumer_count == 1
+        assert dataset.users == 2
+        host.remove_line(source.label, key)
+        wait_for(lambda: deleted(source))
+        host.close()
+        assert dataset.users == 0
+
+
+@pytest.mark.parametrize("failure", ["cancel", "picker", "picker-deleted"])
+def test_line_removal_releases_renderer_and_lease_if_cleanup_fails(tmp_path, monkeypatch, failure):
+    with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        key = host.window_trace_key(source)
+        curves = tuple(host.plot.listDataItems())
+        assert host.add_preview_trace(source, None)
+        source.close()
+        attempted = []
+
+        def fail_cleanup(*_args):
+            attempted.append(failure)
+            raise RuntimeError("line cleanup failed")
+
+        picker, = (box for box in host.option_boxes if box.option_box.currentData() == key)
+        if failure == "cancel":
+            monkeypatch.setattr(source, "cancel_plot_refresh", fail_cleanup)
+        elif failure == "picker":
+            monkeypatch.setattr(picker, "setParent", fail_cleanup)
+        else:
+            # The picker's Remove button posts deletion before signalling.
+            picker.deleteLater()
+            warning, = host.findChildren(QtWidgets.QLabel, "plotSourceStartFailure")
+
+            def flush_deletion():
+                if deleted(picker):
+                    attempted.append(failure)
+
+            monkeypatch.setattr(warning, "hide", flush_deletion)
+        host.remove_line(source.label)
+        assert attempted == [failure]
+        assert dataset.users == 1
+        assert key not in host.lines
+        assert ("trace", key) not in host.plot_item_order
+        assert tuple(host.plot.listDataItems()) == curves
+        assert source.source_lifetime.consumer_count == 0
+        wait_for(lambda: deleted(source))
+        host.close()
+        assert dataset.users == 0
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_failed_line_ordering_rolls_back_only_its_own_attachment(tmp_path, monkeypatch, remove):
+    with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        initial = dataset.users
+        key = host.window_trace_key(source)
+        curves = tuple(host.plot.listDataItems())
+        order = host.plot_item_order
+        picker_count = len(host.option_boxes)
+        released = []
+        host.remove_dataset.connect(released.append)
+        sync = host.sync_plot_item_order
+
+        def fail_ordering():
+            sync()
+            if key in host.lines:
+                if remove:
+                    host.remove_line(source.label, key)
+                raise RuntimeError("line ordering failed")
+
+        with monkeypatch.context() as setup:
+            setup.setattr(host, "sync_plot_item_order", fail_ordering)
+            with pytest.raises(RuntimeError, match="line ordering failed"):
+                host.add_preview_trace(source, None)
+        assert key not in host.lines
+        assert host.plot_item_order == order
+        assert len(host.option_boxes) == picker_count
+        assert tuple(host.plot.listDataItems()) == curves
+        assert released == [source.dataset_key]
+        assert source.source_lifetime.consumer_count == 0
+        assert dataset.users == initial
+        assert host.add_preview_trace(source, None)
+        assert source.source_lifetime.consumer_count == 1
+        host.close()
+        source.close()
+        wait_for(lambda: deleted(source) and deleted(host))
+        assert dataset.users == 0
+
+
 def test_label_only_picker_adopts_the_resolved_source_key(tmp_path, monkeypatch):
     with live_view(tmp_path, monkeypatch, 0.) as (_window, open_plot):
         host = open_plot("signal_a")

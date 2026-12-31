@@ -162,7 +162,7 @@
     "self-dict-get": 2
   },
   "src/qplot/windows/_mixed_plots.py": {
-    "self-dict-get": 20,
+    "self-dict-get": 19,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_native_transforms.py": {
@@ -176,8 +176,8 @@
     "self-getattr-default": 1
   },
   "src/qplot/windows/_plot1d_traces.py": {
-    "foreign-private-access": 13,
-    "self-dict-get": 40,
+    "foreign-private-access": 9,
+    "self-dict-get": 38,
     "self-getattr-default": 19
   },
   "src/qplot/windows/_plot2d_colorbar.py": {

@@ -1643,7 +1643,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             "Source",
             (),
             {
-                "_dataset_key": dataset_key,
+                "dataset_key": dataset_key,
                 "_trace_key": trace_key,
                 "label": "ID:2 signal",
             },
@@ -2455,7 +2455,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             "Source",
             (),
             {
-                "_dataset_key": dataset_key,
+                "dataset_key": dataset_key,
                 "visible": False,
                 "monitor": Monitor(),
             },
@@ -2846,8 +2846,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             is_closed = False
             label = "ID:1 voltage"
             _guid = "shared-guid"
-            _dataset_key = DatasetKey("database-b.db", "shared-guid")
-            _trace_key = TraceKey(_dataset_key, "voltage")
+            dataset_key = DatasetKey("database-b.db", "shared-guid")
+            _trace_key = TraceKey(dataset_key, "voltage")
             visible = False
             ds = Dataset()
             worker = Worker()
@@ -2926,7 +2926,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             host.add_line(source.label, source._trace_key)
             secondary = host.lines[source._trace_key]
 
-            self.assertEqual(made_datasets, [source._dataset_key])
+            self.assertEqual(made_datasets, [source.dataset_key])
             self.assertEqual(host.mergable, [])
             self.assertIs(host.lines[host.label], host.line)
             self.assertIsNotNone(host.right_vb)
@@ -2962,7 +2962,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             self.assertIs(host.lines[host.label], host.line)
             self.assertNotIn(secondary, host.right_vb.addedItems)
             self.assertFalse(host.plot.getAxis("right").style["showValues"])
-            self.assertEqual(removed_datasets, [source._dataset_key])
+            self.assertEqual(removed_datasets, [source.dataset_key])
             self.assertEqual(picker_updates, [True])
             self.assertEqual(trace_dialog.table.rowCount(), 1)
             trace_dialog.table.selectRow(0)
