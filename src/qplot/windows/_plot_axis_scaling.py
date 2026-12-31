@@ -14,7 +14,6 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.datahandling.numeric_samples import numeric_isfinite
 
-from ._axis_edit_session import AxisEditSession
 from ._plot_axes import (
     AXIS_ALIASES,
     AXIS_BY_NAME,
@@ -827,11 +826,6 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         ui.invertCheck.toggled.connect(lambda checked: self._axis_scale_invert_toggled(axis, checked))
         ui.logCheck.toggled.connect(lambda checked: self._axis_scale_log_toggled(axis, checked, from_editor=True))
         return ui
-
-    @property
-    def appearance_session(self) -> AxisEditSession | None:
-        """Standalone editors apply changes directly, without a preview."""
-        return None
 
     def _remember_axis_edit(self, axis: AxisName) -> None:
         session = self.appearance_session

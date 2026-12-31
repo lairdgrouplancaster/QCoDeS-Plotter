@@ -67,15 +67,32 @@ from ._subplots.subplot1d import (
 )
 from ._subplots.subplot2d import sweeper
 from ._widgets.preview import preview_placeholder_dimensions
-from ._window_controls import sync_close_all_plots_actions
+from ._window_controls import sync_close_all_plots_actions, window_is_retired
 from .plot1d import plot1d
 from .plot2d import plot2d
 from .plot3d import plot3d
 
 
-def _can_add_to_plot(host: PlotActionsMixin, target: plot1d | plot2d, generation: int) -> bool:
-    return (not target.is_closed and not host.shutdown_started
-            and generation == host.plot_launches.generation)
+class _PlotAddition:
+    """Keep one launch generation and editor across lookups and modal callbacks."""
+
+    def __init__(self, host: PlotActionsMixin, origin: plot1d | plot2d | None) -> None:
+        self._host = host
+        self._generation = host.plot_launches.generation
+        self._session = origin.appearance_session if origin is not None else None
+
+    def current(self, target: plot1d | plot2d, source: plotWidget | None = None) -> bool:
+        return (
+            target.accepts_plot_edits(self._session)
+            and not self._host.shutdown_started
+            and self._generation == self._host.plot_launches.generation
+            and (source is None or not window_is_retired(source))
+        )
+
+
+def _close_hidden_source(source: plotWidget) -> None:
+    if not window_is_retired(source) and not source.visible:
+        source.close()
 
 
 def _trusted_plot_action(method):
@@ -89,14 +106,10 @@ def _trusted_plot_action(method):
         # A deferred drop remains owned by the window that received it.
         target = arguments.get("source_identity", arguments.get("guid"))
         if target_window is not None:
-            generation = self.plot_launches.generation
-            appearance_session = target_window.appearance_session
+            addition = _PlotAddition(self, target_window)
 
         def current():
-            return target_window is None or (
-                _can_add_to_plot(self, target_window, generation)
-                and (appearance_session is None or appearance_session.accepts_addition(target_window))
-            )
+            return target_window is None or addition.current(target_window)
 
         def resume():
             if current():
@@ -276,7 +289,7 @@ class PlotActionsMixin(_PlotActionsBase):
 
         def current() -> bool:
             return (service is self.active_trusted_service_for_instance(key.database_instance)
-                    and (target_window is None or not target_window.is_closed)
+                    and (target_window is None or target_window.accepts_plot_edits())
                     and not retired()
                     and self.plot_source_current(key))
 
@@ -1390,12 +1403,12 @@ class PlotActionsMixin(_PlotActionsBase):
     @QtCore.pyqtSlot(object, object)
     def add_dropped_previews_to_plot(self, target_win, previews):
         """Add a selection in order, awaiting each run's trusted metadata."""
+        addition = _PlotAddition(self, target_win)
         sources = tuple((
             DatasetKey(preview["database_path"], preview["guid"])
             if preview.get("database_path") else self._current_dataset_key(preview["guid"]),
             preview["parameter"],
         ) for preview in previews)
-        launch_generation = self.plot_launches.generation
 
         def add_remaining(index=0, target=target_win):
             while index < len(sources):
@@ -1405,7 +1418,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     if successor is None:
                         return
                     target = successor
-                if not _can_add_to_plot(self, target, launch_generation):
+                if not addition.current(target):
                     return
                 key, parameter = sources[index]
                 if self._defer_trusted_plot_action(
@@ -1413,7 +1426,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     target_window=target,
                 ):
                     return
-                if not _can_add_to_plot(self, target, launch_generation):
+                if not addition.current(target):
                     return
                 self.add_dropped_preview_to_plot(target, key, parameter)
                 index += 1
@@ -1455,7 +1468,7 @@ class PlotActionsMixin(_PlotActionsBase):
         layer workflow; line targets retain the existing secondary-trace path.
 
         """
-        generation = self.plot_launches.generation
+        addition = _PlotAddition(self, target_win)
         source_path = (
             source_identity.database_path
             if isinstance(source_identity, DatasetKey)
@@ -1486,7 +1499,7 @@ class PlotActionsMixin(_PlotActionsBase):
                 )
                 return False
 
-        if not _can_add_to_plot(self, target_win, generation):
+        if not addition.current(target_win):
             return False
         if param is None or not getattr(param, "depends_on", ""):
             self.show_status(f"No preview plot found for {parameter_name}.", 5000)
@@ -1521,19 +1534,19 @@ class PlotActionsMixin(_PlotActionsBase):
                 return False
 
         try:
-            if not _can_add_to_plot(self, target_win, generation):
+            if not addition.current(target_win, from_win):
                 return False
             if axes_from_drop:
                 if target_win._has_trace_window(from_win):
                     self.show_status(f"Skipped {parameter_name}; that trace is already shown.", 5000)
                     return False
                 plan = approved_drop_axes(target_win, from_win)
-                if plan is None or not _can_add_to_plot(self, target_win, generation):
+                if plan is None or not addition.current(target_win, from_win):
                     return False
                 return target_win.add_preview_trace(from_win, plan)
 
             self.get_1d_wins(target_win)
-            if not _can_add_to_plot(self, target_win, generation):
+            if not addition.current(target_win, from_win):
                 return False
             if target_win.option_boxes[-1].isEnabled():
                 box = target_win.option_boxes[-1]
@@ -1552,13 +1565,12 @@ class PlotActionsMixin(_PlotActionsBase):
                 )
                 return False
 
-            if not _can_add_to_plot(self, target_win, generation):
+            if not addition.current(target_win, from_win):
                 return False
             box.option_box.setCurrentIndex(index)
             return True
         finally:
-            if not from_win.visible:
-                from_win.close()
+            _close_hidden_source(from_win)
 
 
     def _source_actions(self, target: plot1d | plot2d) -> PlotSourceActions:
@@ -1618,7 +1630,7 @@ class PlotActionsMixin(_PlotActionsBase):
             ):
         """Add a heatmap layer, or rebuild the composition with its own volume."""
 
-        generation = self.plot_launches.generation
+        addition = _PlotAddition(self, target_win)
         source_path = (
             source_identity.database_path
             if isinstance(source_identity, DatasetKey)
@@ -1656,7 +1668,7 @@ class PlotActionsMixin(_PlotActionsBase):
                 )
                 return False
 
-        if not _can_add_to_plot(self, target_win, generation):
+        if not addition.current(target_win):
             return False
         if param is None or not getattr(param, "depends_on", ""):
             self.show_status(f"No preview plot found for {parameter_name}.", 5000)
@@ -1716,7 +1728,7 @@ class PlotActionsMixin(_PlotActionsBase):
                 return False
 
         try:
-            if not _can_add_to_plot(self, target_win, generation):
+            if not addition.current(target_win, from_win):
                 return False
 
             _axis_order, compatibility_error = _heatmap_layer_compatibility(
@@ -1737,10 +1749,12 @@ class PlotActionsMixin(_PlotActionsBase):
 
             if axes_from_drop:
                 plan = approved_drop_axes(target_win, from_win)
-                if plan is None or not _can_add_to_plot(self, target_win, generation):
+                if plan is None or not addition.current(target_win, from_win):
                     return False
                 added = bool(add_heatmap(from_win, axis_plan=plan))
             else:
+                if not addition.current(target_win, from_win):
+                    return False
                 added = bool(add_heatmap(from_win))
         except Exception as err:
             log_exception("Heatmap layer construction failed", err, __name__)
@@ -1751,8 +1765,7 @@ class PlotActionsMixin(_PlotActionsBase):
             )
             added = False
         finally:
-            if not from_win.visible:
-                from_win.close()
+            _close_hidden_source(from_win)
 
         if not added:
             self.show_status(

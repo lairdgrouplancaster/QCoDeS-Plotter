@@ -75,7 +75,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
     @property
     def appearance_available(self) -> bool:
         """A preview can outlive both its source and the source's native widgets."""
-        return not sip.isdeleted(self) and self.accepts_plot_edits
+        return not sip.isdeleted(self) and self.accepts_plot_edits()
 
     def bind_appearance_dialog(self, dialog: PlotAppearanceDialog | None) -> None:
         if dialog is None:

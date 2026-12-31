@@ -85,11 +85,11 @@ from ._widgets import (
     operations_widget,
 )
 from ._window_controls import (
-    _window_is_retired,
     add_application_quit_action,
     add_standard_window_controls,
     main_window_for,
     pending_export_message,
+    window_is_retired,
 )
 
 if TYPE_CHECKING:
@@ -1136,7 +1136,7 @@ class plotWidget(
         Opens the plot context menu from the keyboard.
 
         """
-        if not _window_is_retired(self):
+        if not window_is_retired(self):
             options = self.plot.getContextMenus(None)
             if options is not None and options.menuAction() not in self.vbMenu.actions():
                 self.vbMenu.addSeparator()

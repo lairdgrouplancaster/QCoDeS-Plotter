@@ -812,7 +812,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         assert win is not None
         trace_key = self.window_trace_key(win)
         with self.source_lifetime.reserve_overlay(trace_key) as admitted:
-            if admitted and self.accepts_plot_edits:
+            if admitted and self.accepts_plot_edits():
                 self._attach_trace(win, trace_key, label, axis_plan)
 
     def _attach_trace(self, win: Any, trace_key: Any, label: str, axis_plan: Any) -> None:
@@ -916,7 +916,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
 
     def add_preview_trace(self, source: Any, axis_plan: Any) -> bool:
         """Add an approved drop using the selected physical axes."""
-        if not self.accepts_plot_edits or self._has_trace_window(source):
+        if not self.accepts_plot_edits() or self._has_trace_window(source):
             return False
         key = self.window_trace_key(source)
         if source not in self.mergable:
@@ -945,7 +945,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         if line is None or line is self.line:
             return
         self._detach_trace(trace_key, line)
-        if not self.accepts_plot_edits:
+        if not self.accepts_plot_edits():
             return
         self.sync_trace_order()
         self._sync_trace_axis_labels()

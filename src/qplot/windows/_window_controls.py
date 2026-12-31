@@ -228,7 +228,7 @@ def _add_window_menu_action(menu, target_window, text):
 def focus_qplot_window(target_window):
     """Restore, raise, and activate a qPlot window selected from the menu."""
 
-    if _window_is_retired(target_window):
+    if window_is_retired(target_window):
         return
     if target_window.isMinimized():
         target_window.showNormal()
@@ -239,8 +239,8 @@ def focus_qplot_window(target_window):
     target_window.activateWindow()
 
 
-def _window_is_retired(window):
-    """Cached menu actions may outlive a plot's data and Qt ownership."""
+def window_is_retired(window: object) -> bool:
+    """Menus and pending additions may outlive a plot's data or native widget."""
     return (
         isinstance(window, QtCore.QObject) and sip.isdeleted(window)
     ) or (isinstance(window, PlotHost) and window.is_closed)
@@ -248,7 +248,7 @@ def _window_is_retired(window):
 
 def minimize_window(window):
     """Minimize only a window which still owns its displayed data."""
-    if not _window_is_retired(window):
+    if not window_is_retired(window):
         window.showMinimized()
 
 
@@ -492,7 +492,7 @@ def toggle_maximized(window):
     Toggles a window between maximized and normal size.
 
     """
-    if _window_is_retired(window):
+    if window_is_retired(window):
         return
     if window.isMaximized():
         window.showNormal()
@@ -505,7 +505,7 @@ def toggle_fullscreen(window):
     Toggles a window between full-screen and normal size.
 
     """
-    if _window_is_retired(window):
+    if window_is_retired(window):
         return
     if window.isFullScreen():
         window.showNormal()

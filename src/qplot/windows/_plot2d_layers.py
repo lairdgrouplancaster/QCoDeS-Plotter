@@ -910,7 +910,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
 
         if not isinstance(self.__dict__.get("heatmaps"), dict):
             self._init_heatmap_layers()
-        if not self.accepts_plot_edits or from_win is None or from_win is self or self._has_heatmap_window(from_win):
+        if not self.accepts_plot_edits() or from_win is None or from_win is self or self._has_heatmap_window(from_win):
             return False
 
         _axis_order, compatibility_error = _heatmap_layer_compatibility(

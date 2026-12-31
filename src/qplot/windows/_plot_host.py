@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import pyqtgraph as pg
     from PyQt6 import QtGui
 
+    from ._axis_edit_session import AxisEditSession
     from ._commands import CommandSpec
     from ._dataset_handle import TraceKey
     from ._mixed_plots import MixedPlotMixin
@@ -55,12 +56,17 @@ class PlotHost:
         return self._closed
 
     @property
-    def accepts_plot_edits(self) -> bool:
-        """Overlay cleanup can call editors before the window releases its dataset."""
-        return not self._closing and not self.is_closed
+    def appearance_session(self) -> AxisEditSession | None:
+        """Standalone editors apply changes directly, without a preview."""
+        return None
 
-    def require_open_for_setup(self) -> None:
-        if not self.accepts_plot_edits:
+    def accepts_plot_edits(self, session: AxisEditSession | None = None) -> bool:
+        """Cancel belongs to the initiating editor, even after the dialog clears it."""
+        return (not self._closing and not self.is_closed
+                and (session is None or session.accepts_addition(self)))
+
+    def require_open_for_setup(self, session: AxisEditSession | None = None) -> None:
+        if not self.accepts_plot_edits(session):
             raise PlotClosedDuringSetup("The plot was closed during initialisation.")
 
     if TYPE_CHECKING:

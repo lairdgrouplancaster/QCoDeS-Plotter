@@ -8,6 +8,7 @@ from PyQt6 import QtWidgets as qtw
 
 from qplot.windows import _plot_actions
 from qplot.windows import main as main_window
+from qplot.windows._axis_edit_session import AxisEditSession
 from qplot.windows._dataset_handle import DatasetKey, TraceKey
 from qplot.windows._dragdrop import (
     RUN_PREVIEW_MIME,
@@ -19,6 +20,7 @@ from qplot.windows._dragdrop import (
 )
 from qplot.windows._mixed_plots import MixedPlotMixin
 from qplot.windows._plot_actions import PlotActionsMixin
+from qplot.windows._plot_host import PlotHost
 from qplot.windows._plotWin import plotWidget
 from tests.support.windows.run_actions import RunActionHost
 
@@ -79,9 +81,13 @@ class _GroupDropHost(RunActionHost, PlotActionsMixin):
         return self.defer is not None and self.defer(key, resume)
 
 
-def test_group_add_waits_for_metadata_without_hitting_pending_request_limit():
+@pytest.mark.parametrize("keep", [None, False, True])
+def test_group_add_waits_for_metadata_without_hitting_pending_request_limit(keep):
     pending, added, loaded = [], [], set()
     target = MixedPlotMixin()
+    dialog = SimpleNamespace(axis_edits=AxisEditSession(target))
+    if keep is not None:
+        target.bind_appearance_dialog(dialog)
 
     def defer(key, resume):
         if key in loaded:
@@ -92,12 +98,20 @@ def test_group_add_waits_for_metadata_without_hitting_pending_request_limit():
     harness = _GroupDropHost(lambda win, key, name: added.append((win, key.guid, name)), defer)
     previews = [{"guid": f"run-{index}", "parameter": "signal"} for index in range(20)]
     harness.add_dropped_previews_to_plot(target, previews)
+    assert len(pending) == 1
+    if keep is not None:
+        dialog.axis_edits.begin_finish(keep=keep)
+        dialog.axis_edits = None
     while pending:
         assert len(pending) == 1
         key, resume = pending.pop()
         loaded.add(key)
         resume()
-    assert added == [(target, f"run-{index}", "signal") for index in range(20)]
+    if keep is False:
+        assert len(loaded) == 1
+        assert not added
+    else:
+        assert added == [(target, f"run-{index}", "signal") for index in range(20)]
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -119,13 +133,22 @@ def test_group_add_follows_promoted_window_and_stops_after_source_switch(cancel)
     assert added == [(original, "volume")] + ([] if cancel else [(replacement, "line")])
 
 
-@pytest.mark.parametrize("during", ["group", "trace", "parameter", "approval"])
-@pytest.mark.parametrize("stop", ["close", "shutdown", "switch"])
-def test_group_add_rechecks_before_attaching_to_the_target(monkeypatch, during, stop):
+@pytest.mark.parametrize(("during", "heatmap"), [
+    ("group", False), ("trace", False), ("parameter", False), ("source", False), ("approval", False),
+    ("heatmap", True), ("source", True), ("approval", True),
+])
+@pytest.mark.parametrize("stop", ["close", "shutdown", "switch", "cancel", "keep"])
+def test_group_add_rechecks_before_attaching_to_the_target(monkeypatch, during, heatmap, stop):
     class Target(MixedPlotMixin):
         is_closed = False
         operation_kind = "plot1d"
         option_boxes = ()
+        label = "target"
+        param = SimpleNamespace(depends_on_=("x",))
+
+        def add_heatmap(self, source, *, axis_plan):
+            added.append(source)
+            return True
 
         def _has_trace_window(self, source):
             return False
@@ -140,6 +163,9 @@ def test_group_add_rechecks_before_attaching_to_the_target(monkeypatch, during, 
         interruptions.append(stage)
         if stop == "switch":
             host.plot_launches.cancel()
+        elif stop in ("cancel", "keep"):
+            dialog.axis_edits.begin_finish(keep=stop == "keep")
+            dialog.axis_edits = None
         elif stop == "close":
             target.is_closed = True
         else:
@@ -148,30 +174,87 @@ def test_group_add_rechecks_before_attaching_to_the_target(monkeypatch, during, 
     class Host(RunActionHost, PlotActionsMixin):
         shutdown_started = False
 
+        def show_status(self, message, timeout=5000):
+            assert message == "Added source to target."
+
         def _defer_trusted_plot_action(self, key, resume, *, target_window):
             interrupt(next(lookups))
             return False
 
         def _parameter_from_key(self, key, name):
             interrupt("parameter")
-            return SimpleNamespace(name=name, depends_on="x", depends_on_=("x",))
+            axes = ("x", "y") if heatmap else ("x",)
+            return SimpleNamespace(name=name, depends_on=", ".join(axes), depends_on_=axes)
 
-        def _plot_window_for_param(self, key, param):
-            return SimpleNamespace(visible=True)
+        def _plot_window_for_param(self, key, param, **kwargs):
+            interrupt("source")
+            return SimpleNamespace(visible=False, label="source", close=lambda: closed.append(param.name))
 
     def approve(target, source):
         interrupt("approval")
         return object()
 
     target, host = Target(), Host()
-    lookups = iter(("group", "trace"))
-    added, interruptions = [], []
+    dialog = SimpleNamespace(axis_edits=AxisEditSession(target))
+    target.bind_appearance_dialog(dialog)
+    lookups = iter(("group", "trace", "heatmap"))
+    added, interruptions, closed = [], [], []
     monkeypatch.setattr(_plot_actions, "approved_drop_axes", approve)
     host.add_dropped_previews_to_plot(target, [
         {"database_path": "absent.db", "guid": "run", "parameter": "line"},
     ])
     assert interruptions == [during]
-    assert not added
+    if stop == "keep":
+        assert [source.label for source in added] == ["source"]
+    else:
+        assert not added
+    assert closed == (["line"] if stop == "keep" or during in ("source", "approval") else [])
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+@pytest.mark.parametrize("cancel_all", [False, True])
+def test_axis_approval_outlives_hidden_source(qapplication, monkeypatch, heatmap, cancel_all):
+    class Target(MixedPlotMixin):
+        operation_kind = "plot1d"
+        param = SimpleNamespace(depends_on_=("x",))
+        option_boxes = ()
+
+        def _has_trace_window(self, source):
+            return False
+
+        def add_heatmap(self, source, *, axis_plan):
+            pytest.fail("Attached retired heatmap")
+
+        def add_preview_trace(self, source, plan):
+            pytest.fail("Attached retired line")
+
+    class Host(RunActionHost, PlotActionsMixin):
+        shutdown_started = False
+
+        def _defer_trusted_plot_action(self, key, resume, *, target_window):
+            return False
+
+        def _plot_window_for_param(self, key, param, **kwargs):
+            return source
+
+    def approve(target, hidden):
+        if cancel_all:
+            host.plot_launches.cancel()
+        hidden.deleteLater()
+        qtw.QApplication.sendPostedEvents(hidden, QtCore.QEvent.Type.DeferredDelete)
+        return object()
+
+    monkeypatch.setattr(_plot_actions, "approved_drop_axes", approve)
+    target, host = Target(), Host()
+    source = qtw.QWidget()
+    source.visible = False
+    destroyed = []
+    source.destroyed.connect(lambda: destroyed.append(True))
+    axes = ("x", "y") if heatmap else ("x",)
+    param = SimpleNamespace(name="signal", depends_on=", ".join(axes), depends_on_=axes)
+    key = DatasetKey("absent.db", "run")
+    assert not host.add_trace_to_plot(target, key, param.name, param=param, axes_from_drop=True)
+    assert destroyed == [True]
 
 
 class RunPreviewDragDropTestCase(unittest.TestCase):
@@ -419,9 +502,7 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
             def isEnabled(self):
                 return True
 
-        class Window:
-            is_closed = False
-            appearance_session = None
+        class Window(PlotHost):
 
             def __init__(self, guid, param, label):
                 self.ds = Dataset(guid)
@@ -517,10 +598,8 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
         second = Window("database-b.db")
         target = type(
             "Target",
-            (),
+            (PlotHost,),
             {
-                "is_closed": False,
-                "appearance_session": None,
                 "param": Param(),
                 "label": "ID:2 target",
                 "option_boxes": [
@@ -597,10 +676,8 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
         )()
         target = type(
             "Target",
-            (),
+            (PlotHost,),
             {
-                "is_closed": False,
-                "appearance_session": None,
                 "param": Param(),
                 "label": "ID:2 target",
                 "option_boxes": [Box(source._trace_key)],
@@ -666,11 +743,9 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
         added_sources = []
         target = type(
             "Target",
-            (),
+            (PlotHost,),
             {
                 "operation_kind": "plot2d",
-                "is_closed": False,
-                "appearance_session": None,
                 "_trace_key": TraceKey(target_key, target_param.name),
                 "param": target_param,
                 "display_param": target_display_param,
