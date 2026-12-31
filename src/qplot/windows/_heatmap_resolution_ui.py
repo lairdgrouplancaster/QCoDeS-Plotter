@@ -13,7 +13,9 @@ from qplot.tools.heatmap_resolution import (
     resolution_note,
     resolution_summary,
 )
-from qplot.windows._small_dialogs import close_default
+
+from ._preferences import PERFORMANCE_PAGE
+from ._small_dialogs import close_default
 
 if TYPE_CHECKING:
     from .plot2d import plot2d
@@ -190,6 +192,6 @@ class HeatmapResolutionUi(QtCore.QObject):
         dialog.accept()
         QtCore.QTimer.singleShot(
             0,
-            lambda: self.window.show_preferences_dialog(initial_tab="Performance", focus_setting=setting),
+            lambda: self.window.show_preferences_dialog(initial_tab=PERFORMANCE_PAGE, focus_setting=setting),
             )
 

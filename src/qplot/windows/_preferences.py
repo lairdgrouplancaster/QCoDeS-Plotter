@@ -56,6 +56,8 @@ from ._window_controls import (
     CONFIRM_QUIT_KEY,
 )
 
+PERFORMANCE_PAGE = "performance"
+
 THEME_OPTIONS = (
     ("Light", "light"),
     ("Dark", "dark"),
@@ -448,11 +450,17 @@ class PreferencesDialog(qtw.QDialog):
         tabs = DialogTabs(self)
         tabs.setObjectName("preferencesTabs")
         self.tabs = tabs
-        for title, build in (("Application", self._application_tab), ("Plots", self._plots_tab),
-                             ("Files && export", self._files_tab), ("Performance", self._performance_tab)):
+        bar = tabs.tabBar()
+        assert bar is not None
+        for key, title, build in (
+            ("application", "Application", self._application_tab),
+            ("plots", "Plots", self._plots_tab),
+            ("files", "Files && export", self._files_tab),
+            (PERFORMANCE_PAGE, "Performance", self._performance_tab),
+        ):
             page = _PreferencesPage(build())
             page.setObjectName("preferencesPage" + str(tabs.count()))
-            tabs.addTab(page, title)
+            bar.setTabData(tabs.addTab(page, title), key)
         layout.addWidget(tabs)
 
         self.buttonBox = qtw.QDialogButtonBox(
@@ -499,13 +507,13 @@ class PreferencesDialog(qtw.QDialog):
         screen = parent.screen() if parent is not None else self.screen()
         return screen.availableGeometry() if screen is not None else QtCore.QRect(0, 0, 1024, 768)
 
-    def select_page(self, title, focus_setting=None):
+    def select_page(self, key: str, focus_setting: str | None = None) -> None:
+        bar = self.tabs.tabBar()
+        assert bar is not None
         for index in range(self.tabs.count()):
-            if self.tabs.tabText(index) == title:
+            if bar.tabData(index) == key:
                 self.tabs.setCurrentIndex(index)
-                target = next((binding.control for binding in self._bindings if binding.key == focus_setting),
-                              self.tabs.tabBar())
-                assert target is not None
+                target = next((binding.control for binding in self._bindings if binding.key == focus_setting), bar)
                 target.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
                 return
 

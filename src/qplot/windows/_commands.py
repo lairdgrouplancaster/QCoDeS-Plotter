@@ -12,6 +12,8 @@ from PyQt6.QtGui import QKeySequence
 
 from ._shortcuts import key_sequences, platform_key_sequences, standard_key_sequences
 
+COMMAND_ID_PROPERTY = "qplotCommandId"
+
 ShortcutSource = (
     str
     | QKeySequence
@@ -190,6 +192,11 @@ COMMANDS: dict[str, CommandSpec] = {
         "Open qPlot preferences",
         "Ctrl+,",
         help_section="Main and All Plot Windows",
+    ),
+    "desktop.integration": CommandSpec(
+        "desktop.integration",
+        "Desktop integration…",
+        object_name="desktopIntegrationAction",
     ),
     "window.minimize": CommandSpec(
         "window.minimize",
@@ -591,7 +598,7 @@ def configure_action(
     """
     spec = command_spec(command) if isinstance(command, str) else command
 
-    action.setProperty("qplotCommandId", spec.command_id)
+    action.setProperty(COMMAND_ID_PROPERTY, spec.command_id)
     if set_text:
         action.setText(spec.text)
 
