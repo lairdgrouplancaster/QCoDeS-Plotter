@@ -229,7 +229,7 @@ class HeatmapLayer:
         self.visible = True
         self.set_opacity(opacity)
 
-        self._renderers_added = False
+        self._owns_renderers = False
         self._source_consumer = SourceConsumerRegistration(from_win)
         self._source_update_signal = None
         self._source_end_wait_signal = None
@@ -404,9 +404,9 @@ class HeatmapLayer:
         quietly(self._disconnect_source_updates, "Heatmap source disconnection failed", __name__)
         for item in self.render_items():
             quietly(item.hide, "Hiding heatmap renderer failed", __name__)
-            if self._renderers_added:
+            if self._owns_renderers:
                 quietly(partial(self._remove_renderer, item), "Removing heatmap renderer failed", __name__)
-        self._renderers_added = False
+        self._owns_renderers = False
 
     def _remove_renderer(self, item: Any) -> None:
         remove_item = getattr(self.parent, "_remove_heatmap_render_item", None)
@@ -420,18 +420,11 @@ class HeatmapLayer:
         add_item = getattr(plot, "addItem", None)
         if not callable(add_item):
             return
-        add_item(self.image)
-        try:
-            add_item(self.heatmap_mesh)
-        except Exception:
-            try:
-                plot.removeItem(self.image)
-            except (AttributeError, RuntimeError, ValueError):
-                # Preserve the original renderer-add failure while rolling back the
-                # partial insertion.
-                pass
-            raise
-        self._renderers_added = True
+        # PlotItem can record an item before its ViewBox raises. Retirement
+        # must cover both renderers from the first attempted insertion.
+        self._owns_renderers = True
+        for item in self.render_items():
+            add_item(item)
 
     def _connect_source_updates(self) -> None:
         signal = getattr(self.from_win, "trace_updated", None)

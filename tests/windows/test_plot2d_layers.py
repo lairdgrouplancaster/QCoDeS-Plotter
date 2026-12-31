@@ -539,6 +539,35 @@ def _colorbar_source(tmp_path, host, guid):
     )
 
 
+@pytest.mark.parametrize("position", [1, 2], ids=["image", "mesh"])
+@pytest.mark.parametrize("insert_first", [False, True], ids=["before", "after"])
+def test_failed_renderer_insertion_restores_plot_membership(tmp_path, monkeypatch, position, insert_first):
+    host, source = _colorbar_host_and_source(tmp_path)
+    original_items = tuple(host.plot.items)
+    original_keys = host.heatmap_keys
+    add_item = host.plot.addItem
+    attempts = []
+
+    def interrupted_add(item):
+        attempts.append(item)
+        if len(attempts) != position or insert_first:
+            add_item(item)
+        if len(attempts) == position:
+            raise RuntimeError("renderer insertion interrupted")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(host.plot, "addItem", interrupted_add)
+            with pytest.raises(RuntimeError, match="renderer insertion interrupted"):
+                host.add_heatmap(source)
+        assert tuple(host.plot.items) == original_items
+        assert host.heatmap_keys == original_keys
+        assert host.add_heatmap(source)
+    finally:
+        host.close()
+        source.spinBox.deleteLater()
+
+
 @pytest.mark.parametrize("during_binding", [False, True])
 def test_removal_failure_cannot_keep_or_duplicate_a_mesh_connection(tmp_path, monkeypatch, during_binding):
     host, source = _colorbar_host_and_source(tmp_path)
