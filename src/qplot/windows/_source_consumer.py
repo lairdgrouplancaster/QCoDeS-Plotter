@@ -1,10 +1,11 @@
-"""One overlay's contribution to a shared plot source's lifetime.
+"""Immediate plot sources and the overlays retaining them.
 
 Consumers own registration and interval connections here. The line and heatmap
 owners retain their distinct monitor/reload/cancellation policies on release.
 All operations run on the GUI thread.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from PyQt6 import QtCore, QtWidgets
@@ -12,6 +13,36 @@ from PyQt6 import QtCore, QtWidgets
 from ._dataset_handle import INCOMPLETE_VIEW_WARNING
 from ._plot_lifetime import retire_closed_plot
 from ._refresh_interval import refresh_interval_value, set_refresh_interval
+
+
+def attached_plot_sources(window: Any, *, per_entry: bool = False) -> tuple[Any, ...]:
+    """Snapshot immediate overlays in registry order, including hidden entries.
+
+    A title counts measurements. A per-plot action visits each source once,
+    without following the source's own overlays or a volume cut's parent.
+    """
+    state = window.__dict__
+    line = state.get("line")
+    seen = {id(window)}
+    sources = []
+    for name in ("lines", "heatmaps"):
+        registry = state.get(name)
+        if not isinstance(registry, Mapping):
+            continue
+        for item in tuple(registry.values()):
+            if item is line or item is window:
+                continue
+            source = getattr(item, "from_win", None)
+            if source is None or (not per_entry and id(source) in seen):
+                continue
+            sources.append(source)
+            seen.add(id(source))
+    return tuple(sources)
+
+
+def is_frozen_plot(window: Any) -> bool:
+    """A detached snapshot retains the samples and projection it captured."""
+    return getattr(window, "is_frozen_plot", False)
 
 
 class _SourceWarning(QtWidgets.QLabel):

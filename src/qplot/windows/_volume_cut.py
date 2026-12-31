@@ -692,6 +692,7 @@ def _transpose_metadata(fields: tuple[tuple[str, object], ...]) -> tuple[tuple[s
 class _FrozenPlotMixin(PlotHost):
     """Publish post-freeze operations with the values they produced."""
 
+    is_frozen_plot = True
     _display_snapshot: type[PlotSnapshot] = FrozenSnapshot
     _operation_column: str
     _frozen_result: PlotLoadResult

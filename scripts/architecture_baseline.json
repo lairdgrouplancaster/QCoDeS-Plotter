@@ -260,7 +260,7 @@
   },
   "src/qplot/windows/_plot_refresh.py": {
     "foreign-private-access": 1,
-    "self-dict-get": 13,
+    "self-dict-get": 12,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_plot_refresh_ui.py": {
@@ -281,9 +281,6 @@
   },
   "src/qplot/windows/_run_csv_export.py": {
     "foreign-private-access": 13
-  },
-  "src/qplot/windows/_shared_refresh.py": {
-    "foreign-private-access": 1
   },
   "src/qplot/windows/_shutdown_coordinator.py": {
     "foreign-private-access": 8
@@ -712,9 +709,6 @@
     "test-private-monkeypatch": 5,
     "test-private-write": 38
   },
-  "tests/windows/test_plot_title.py": {
-    "test-private-write": 4
-  },
   "tests/windows/test_plot_window.py": {
     "test-private-write": 54
   },
@@ -745,9 +739,6 @@
   "tests/windows/test_segment_snapping.py": {
     "test-private-monkeypatch": 1,
     "test-private-write": 1
-  },
-  "tests/windows/test_shared_refresh.py": {
-    "test-private-write": 3
   },
   "tests/windows/test_small_dialog_consistency.py": {
     "test-private-monkeypatch": 1

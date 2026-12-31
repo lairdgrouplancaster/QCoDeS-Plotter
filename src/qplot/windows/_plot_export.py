@@ -70,6 +70,7 @@ from ._preferences import (
     COPY_PLOT_IMAGE_RESOLUTION_SCREEN,
     COPY_PLOT_IMAGE_RESOLUTION_SVG,
 )
+from ._source_consumer import attached_plot_sources
 from ._svg_export import svg_bytes, svg_plot_geometry, write_svg_stage
 from ._volume_publication import plane_processing_description
 from ._window_controls import _window_is_retired
@@ -118,9 +119,7 @@ def _trace_metadata_owner(owner: Any, trace: Any) -> Any:
 
 def _multiple_databases(owner: Any) -> bool:
     """Distinguish local run numbers, even for identically named files."""
-    sources = [owner]
-    for registry in ("lines", "heatmaps"):
-        sources.extend(getattr(item, "from_win", None) for item in owner.__dict__.get(registry, {}).values())
+    sources = (owner, *attached_plot_sources(owner))
     return len({key.database_path for source in sources
                 if (key := getattr(source, "dataset_key", None)) is not None}) > 1
 
