@@ -1136,7 +1136,10 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             key for key, layer in list(heatmaps.items()) if layer is not self
         ]
         for key in secondary_keys:
-            self.remove_heatmap(trace_key=key)
+            # A failed redraw of the remaining layers must not interrupt
+            # source release or prevent the window's own close event.
+            quietly(lambda key=key: self.remove_heatmap(trace_key=key),
+                    "Closing heatmap layer failed", __name__)
 
     def _heatmap_colorbar_items(self) -> list[Any]:
         """Return both alternate renderers for the primary and every layer."""
@@ -1208,38 +1211,45 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         """Compare the live PyQtGraph bindings, including after a failed update."""
 
         items = self._heatmap_colorbar_items()
-        previous = bar.img_list
-        bound = tuple(reference() for reference in previous)
+        bound = tuple(reference() for reference in bar.img_list)
         if len(bound) == len(items) and all(
             old is new for old, new in zip(bound, items, strict=True)
         ):
             return
 
-        # setImageItem replaces the weak references but leaves old signals
-        # connected, including those for meshes that will be bound again.
-        handler = getattr(bar, "_levelsChangedHandler", None)
-        disconnected = []
-        if handler is not None:
-            for item in bound:
-                signal = getattr(item, "sigLevelsChanged", None)
-                if signal is None:
-                    continue
-                try:
-                    signal.disconnect(handler)
-                    disconnected.append(signal)
-                except (TypeError, RuntimeError):
-                    # A deleted sender or disconnected signal needs no work.
-                    pass
+        if not items:
+            self._detach_colorbar_items(bar)
+            return
+        self._disconnect_colorbar_items(bar)
         try:
             bar.setImageItem(items)
         except Exception:
-            # If the bar rejected the change before replacing its bindings,
-            # normal reconciliation will see the old list as already current.
-            if bar.img_list is previous:
-                for signal in disconnected:
-                    quietly(lambda signal=signal: signal.connect(handler),
-                            "Colour bar reconnection failed", __name__)
+            # PyQtGraph publishes the new list before connecting every mesh.
+            # Discard even a partial binding. The registry after rollback or
+            # removal determines which renderers survive on the next sync.
+            self._detach_colorbar_items(bar)
             raise
+
+    def _detach_colorbar_items(self, bar: pg.ColorBarItem) -> None:
+        """An empty bar must never block layer retirement or window closure."""
+        self._disconnect_colorbar_items(bar)
+        quietly(lambda: bar.setImageItem([]), "Colour bar detachment failed", __name__)
+
+    @staticmethod
+    def _disconnect_colorbar_items(bar: pg.ColorBarItem) -> None:
+        """PyQtGraph replaces the weak references without detaching signals."""
+        handler = getattr(bar, "_levelsChangedHandler", None)
+        if handler is None:
+            return
+        for reference in bar.img_list:
+            signal = getattr(reference(), "sigLevelsChanged", None)
+            if signal is None:
+                continue
+            try:
+                signal.disconnect(handler)
+            except (TypeError, RuntimeError):
+                # A deleted sender or disconnected signal needs no work.
+                pass
 
     def _set_layer_opacity(self, layer: Any, opacity: float) -> None:
         if layer is not self:

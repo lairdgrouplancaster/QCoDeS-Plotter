@@ -122,6 +122,59 @@ def test_colour_scale_menus_follow_the_last_heatmap(mixed_plot):
 
 
 @pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+@pytest.mark.parametrize("after_binding", [False, True])
+def test_final_heatmap_detaches_even_if_empty_binding_fails(mixed_plot, monkeypatch, after_binding):
+    main, plot, runs = mixed_plot
+    _drop(plot, runs["heatmap"])
+    layer = _added(plot, runs["heatmap"])
+    mesh = layer.heatmap_mesh
+    bar = plot.bar
+    bind = bar.setImageItem
+
+    def reject_empty(items):
+        if items or after_binding:
+            bind(items)
+        if not items:
+            raise RuntimeError("Cannot bind an empty colour bar")
+
+    monkeypatch.setattr(bar, "setImageItem", reject_empty)
+    assert plot.remove_heatmap(trace_key=layer.trace_key)
+    assert not bar.isVisible()
+    assert mesh.receivers(mesh.sigLevelsChanged) == 0
+    _drop(plot, runs["heatmap"])
+    replacement = _added(plot, runs["heatmap"]).heatmap_mesh
+    assert replacement.receivers(replacement.sigLevelsChanged) == 1
+    assert plot.close()
+    assert plot not in main.windows
+    assert replacement.receivers(replacement.sigLevelsChanged) == 0
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
+def test_close_releases_other_layers_if_rebinding_a_survivor_fails(mixed_plot, monkeypatch):
+    main, plot, runs = mixed_plot
+    # The second measurement uses a different colour unit.
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    meshes = []
+    for name in ("heatmap", "other_heatmap"):
+        _drop(plot, runs[name])
+        meshes.append(_added(plot, runs[name]).heatmap_mesh)
+    bind = plot.bar.setImageItem
+    failures = []
+
+    def reject_survivor(items):
+        if items:
+            failures.append(True)
+            raise RuntimeError("Could not redraw the surviving layer")
+        bind(items)
+
+    monkeypatch.setattr(plot.bar, "setImageItem", reject_survivor)
+    assert plot.close()
+    assert failures
+    assert plot not in main.windows
+    assert all(mesh.receivers(mesh.sigLevelsChanged) == 0 for mesh in meshes)
+
+
+@pytest.mark.parametrize("mixed_plot", ["line"], indirect=True)
 def test_colour_scale_stays_hidden_after_failed_heatmap_add(mixed_plot, monkeypatch):
     main, plot, runs = mixed_plot
     _drop(plot, runs["heatmap"])

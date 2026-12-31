@@ -526,16 +526,54 @@ def _colorbar_host_and_source(tmp_path):
         _trace_key(tmp_path, "host-guid", "host_signal"),
         axis_options={"x": "field", "y": "gate"},
     )
-    source = _SourceWindow(
-        _trace_key(tmp_path, "source-guid", "source_signal"),
+    host._init_heatmap_layers()
+    return host, _colorbar_source(tmp_path, host, "source-guid")
+
+
+def _colorbar_source(tmp_path, host, guid):
+    return _SourceWindow(
+        _trace_key(tmp_path, guid, "source_signal"),
         axis_options=host.axis_options,
         x_values=(0.0, 1.0),
         y_values=(10.0, 12.0),
         data_grid=((1.0, 2.0), (3.0, 4.0)),
     )
 
-    host._init_heatmap_layers()
-    return host, source
+
+@pytest.mark.parametrize("during_binding", [False, True])
+def test_removal_failure_cannot_keep_or_duplicate_a_mesh_connection(tmp_path, monkeypatch, during_binding):
+    host, source = _colorbar_host_and_source(tmp_path)
+    removed = _colorbar_source(tmp_path, host, "removed")
+    try:
+        bar = pg.ColorBarItem(colorMap=pg.colormap.get("viridis"))
+        bar.setImageItem([host.image, host.heatmap_mesh])
+        host.bar = bar
+        assert host.add_heatmap(source)
+        assert host.add_heatmap(removed)
+        key, = (key for key, layer in host.heatmaps.items() if layer is not host and layer.from_win is removed)
+        removed_mesh = host.heatmaps[key].heatmap_mesh
+        mesh = host.heatmap_mesh
+        assert mesh.receivers(mesh.sigLevelsChanged) == 1
+        bind = bar.setImageItem
+
+        def fail(*args):
+            raise RuntimeError("Binding interrupted")
+
+        with monkeypatch.context() as fault:
+            if during_binding:
+                fault.setattr(host.image, "getLevels", fail)
+            else:
+                fault.setattr(bar, "setImageItem", lambda items: fail() if items else bind(items))
+            with pytest.raises(RuntimeError, match="Binding interrupted"):
+                host.remove_heatmap(trace_key=key)
+        assert removed_mesh.receivers(removed_mesh.sigLevelsChanged) == 0
+        source.trace_updated.emit()
+        assert mesh.receivers(mesh.sigLevelsChanged) == 1
+        assert removed_mesh.receivers(removed_mesh.sigLevelsChanged) == 0
+    finally:
+        host.close()
+        source.spinBox.deleteLater()
+        removed.spinBox.deleteLater()
 
 
 @pytest.mark.parametrize("after_connect", [False, True])
