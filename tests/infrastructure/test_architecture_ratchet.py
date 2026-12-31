@@ -289,6 +289,8 @@ def test_instance_and_qt_method_aliases_are_not_mixin_dispatch():
 @pytest.mark.parametrize("alias,mutation", [
     ("rows = w._rows\nrow = rows[0]", "row.values.clear()"),
     ("rows = w._rows.get(key)", "rows.values.reverse()"),
+    ("row = w._rows.get(key)", "row |= {'sample': 3}"),
+    ("row = w._rows[0]", "row |= dict(sample=3)"),
     ("row = w._rows.get(index)", "vars(row)['test'] = value"),
     ("row = w._rows.get(index)", "row.__dict__['test'] = value"),
     ("state = vars(w._rows)", "state['data'] = 3"),
@@ -302,7 +304,6 @@ def test_instance_and_qt_method_aliases_are_not_mixin_dispatch():
     ("rows = w._rows\nrow = rows.get(key, {})", "row['data'].popitem()"),
     ("rows = builtins.getattr(w, '_rows')", "rows.clear()"),
     ("rows = vars(w).get('_rows')", "rows.clear()"),
-    ("state = w.__dict__\nrows = state.get('_rows')", "rows[0].value = 1"),
     ("state = vars(w)\nrows = state['_rows'][0]", "monkeypatch.setattr(rows, 'data', value)"),
     ("rows = w._rows\nrow = rows", "row[0] = 5"),
     ("row = w._rows[0]", "monkeypatch.setattr(row, 'data', value)"),
@@ -333,6 +334,9 @@ def test_private_alias_chains_preserve_original_owner(alias, mutation):
     "state = w.__dict__\ndel state['_flag']",
     "state = vars(w)\nother = state\nother.update(_flag=True)",
     "state = vars(w)\nstate.update(**{'_flag': None})",
+    "state = vars(w)\nstate.update(dict(_flag=True))",
+    "state = vars(w)\nstate |= builtins.dict(_flag=True)",
+    "state = vars(w)\nstate.get('_flag')",
     "state = vars(w)\nstate |= {'_flag': None}",
     "state = w.__dict__\nstate |= {**{'_flag': None}}",
     "state = w.__dict__\ncallback = lambda state=state: state.pop('_flag')",
@@ -352,6 +356,16 @@ def test_instance_dictionary_alias_cannot_hide_new_defensive_lookups(dictionary)
     after = f"state = {dictionary}\nstate.get('other')"
     errors, review = new_ownership_sites(WINDOW, before, after, frozenset())
     assert len(errors) == 1 and "self-dict-get" in errors[0] and "other" in errors[0]
+    assert not review
+
+
+def test_instance_dictionary_alias_exposes_both_the_default_lookup_and_the_write():
+    source = "state = w.__dict__\nrows = state.get('_rows')\nrows[0].value = 1"
+    changed = source.replace("w.__dict__", "another.__dict__")
+    errors, review = new_ownership_sites("tests/test_plot.py", source, changed, frozenset())
+    assert len(errors) == 2
+    assert "private-default-lookup get another._rows" in errors[0]
+    assert "alias-write Store another._rows[0].value" in errors[1]
     assert not review
 
 
@@ -377,6 +391,14 @@ def test_private_aliases_do_not_follow_independent_values():
         state.update(public=True)
         state.update(**{'public': {'_flag': False}})
         state |= {'public': True}
+        state.update(dict(public=True))
+        state.get('public')
+        flags = w._flags
+        flags |= 4
+        values = w._values.copy()
+        values |= {'public': 3}
+        public = w.values[0]
+        public |= dict(data=True)
         vars(w.public)['data'] = 3
         vars(self._record)['data'] = 3
         result = vars(w._helper.snapshot())

@@ -693,6 +693,10 @@ def _dict_owner(node: ast.AST | None) -> ast.AST | None:
     return None
 
 
+def _dict_constructor(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Call) and _builtin_name(node.func) == "dict"
+
+
 def _private_keys(mapping: ast.AST | None, keywords=()) -> list[str]:
     """Private string keys of a dict literal and of keyword arguments."""
     keys = []
@@ -702,6 +706,8 @@ def _private_keys(mapping: ast.AST | None, keywords=()) -> list[str]:
                 keys.extend(_private_keys(value))
             else:
                 keys.append(_constant_string(key))
+    elif _dict_constructor(mapping):
+        keys.extend(_private_keys(mapping.args[0] if mapping.args else None, mapping.keywords))
     for keyword in keywords:
         if keyword.arg is None:
             keys.extend(_private_keys(keyword.value))
@@ -936,6 +942,11 @@ def _test_node_findings(node: ast.AST, bindings: SuiteBindings):
                     yield PRIVATE_WRITE, f"{ast.unparse(owner)}.{key}"
             elif isinstance(node.target, ast.Name) and _resolve_alias(target, bindings) is not None:
                 yield PRIVATE_WRITE, ast.unparse(target)
+        elif (owner is None and isinstance(node.target, ast.Name)
+              and (isinstance(node.value, ast.Dict) or _dict_constructor(node.value))
+              and (alias := _resolve_alias(node.target, bindings)) is not None):
+            # Mapping union can mutate the original row. Scalar |= only rebinds a name.
+            yield PRIVATE_WRITE, ast.unparse(alias)
 
 
 def analyse_test_source(
@@ -1259,6 +1270,11 @@ def _ownership_sites(path: str, source: str, modules: frozenset[str]):
             })
 
         for kind, name in _test_node_findings(node, bindings):
+            if (test and kind == PRIVATE_DEFAULT_LOOKUP and isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
+                    and (owner := _dict_owner(bindings.aliases.get(node.func.value.id))) is not None):
+                # The per-file counts see direct lookups. Aliases need lexical bindings.
+                yield (scope, "private-default-lookup", node.func.attr, f"{ast.unparse(owner)}.{name}"), node.lineno
             if kind not in (PRIVATE_WRITE, PRIVATE_MONKEYPATCH):
                 continue
             if isinstance(node, ast.Call):
