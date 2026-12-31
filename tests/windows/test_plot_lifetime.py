@@ -3,6 +3,7 @@
 import pytest
 from PyQt6 import QtCore, QtWidgets, sip
 
+from qplot.windows._plot_lifetime import PlotLifetime
 from qplot.windows._source_consumer import SourceConsumerRegistration
 from tests.support.windows.plot_integration import wait_for
 from tests.support.windows.refresh_interval_precision import assert_interval, live_view
@@ -12,6 +13,37 @@ def deleted(plot):
     # These integration tests pump events without QApplication.exec().
     QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
     return sip.isdeleted(plot)
+
+
+def test_external_native_destruction_retires_remaining_attachments(qapplication):
+    window = QtCore.QObject()
+    lifetime = PlotLifetime()
+    release = lifetime.retain()
+    lifetime.retire_after_close(window, lambda: False)
+    window.deleteLater()
+    assert deleted(window)
+    assert release() == release() == 0
+    with pytest.raises(RuntimeError, match="retired"):
+        lifetime.retain()
+
+
+def test_consumer_claimed_during_retirement_check_delays_deletion(qapplication):
+    window = QtCore.QObject()
+    lifetime = PlotLifetime()
+    consumers = []
+
+    def blocked():
+        if not consumers:
+            consumers.append(lifetime.retain())
+        return False
+
+    lifetime.retire_after_close(window, blocked)
+    timer, = window.findChildren(QtCore.QTimer)
+    timer.timeout.emit()
+    assert not deleted(window)
+    assert consumers[0]() == 0
+    timer.timeout.emit()
+    assert deleted(window)
 
 
 @pytest.mark.parametrize("heatmap", [False, True])

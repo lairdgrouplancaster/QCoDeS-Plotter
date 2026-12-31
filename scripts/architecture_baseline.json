@@ -326,7 +326,7 @@
     "foreign-private-access": 1
   },
   "src/qplot/windows/_window_controls.py": {
-    "foreign-private-access": 10
+    "foreign-private-access": 9
   },
   "src/qplot/windows/main.py": {
     "cross-package-private-import": 2,

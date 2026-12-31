@@ -29,14 +29,14 @@ class PlotLifetime:
 
     def retain(self) -> Callable[[], int]:
         """Give this attachment the right to release only its own retention."""
-        consumers = self._source_consumers
-        if consumers is None:
+        if self._source_consumers is None:
             raise RuntimeError("Cannot retain a retired plot.")
         token = object()
-        consumers.add(token)
+        self._source_consumers.add(token)
 
         def release() -> int:
-            if token not in consumers:
+            consumers = self._source_consumers
+            if consumers is None or token not in consumers:
                 return self.consumer_count
             consumers.remove(token)
             if not consumers and self._plot_retirement_timer is not None:
@@ -47,21 +47,29 @@ class PlotLifetime:
 
     def retire_after_close(self, window: QtCore.QObject, blocked: Callable[[], bool]) -> None:
         """Defer native deletion until the last consumer and callback have left."""
-        if self._plot_retirement_timer is not None:
+        if self._source_consumers is None or self._plot_retirement_timer is not None:
             return
         timer = QtCore.QTimer(window)
         timer.setInterval(25)
         self._plot_retirement_timer = timer
 
         def retire() -> None:
-            if self._source_consumers:
-                timer.stop()
-            elif not blocked():
-                # No callback can reclaim a receiver once deletion is posted.
-                self._source_consumers = None
-                timer.stop()
+            if not self._source_consumers and blocked():
+                return
+            # The check can re-enter, destroy the window or add a new consumer.
+            if self._source_consumers is None:
+                return
+            timer.stop()
+            if not self._source_consumers:
+                self._mark_retired()
                 window.deleteLater()
 
+        window.destroyed.connect(self._mark_retired)
         timer.timeout.connect(retire)
         if not self._source_consumers:
             timer.start()
+
+    def _mark_retired(self) -> None:
+        # Native ownership may end independently of the timer, e.g. at shutdown.
+        self._source_consumers = None
+        self._plot_retirement_timer = None

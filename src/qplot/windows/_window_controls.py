@@ -6,6 +6,7 @@ from ._config_persistence import (
     persist_config_value,
     set_widget_value_without_signals,
 )
+from ._plot_host import PlotHost
 
 CONFIRM_CLOSE_ALL_KEY = "user_preference.confirm_close_all"
 CONFIRM_QUIT_KEY = "user_preference.confirm_close"
@@ -242,7 +243,7 @@ def _window_is_retired(window):
     """Cached menu actions may outlive a plot's data and Qt ownership."""
     return (
         isinstance(window, QtCore.QObject) and sip.isdeleted(window)
-    ) or getattr(window, "_closed", False)
+    ) or (isinstance(window, PlotHost) and window.is_closed)
 
 
 def minimize_window(window):

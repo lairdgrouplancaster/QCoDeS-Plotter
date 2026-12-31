@@ -122,7 +122,8 @@ def test_close_all_inside_final_source_check_cannot_publish_retired_metadata(fai
     assert results == []
 
 
-def test_close_during_request_check_cancels_once_and_leaves_nested_launch_pending():
+@pytest.mark.parametrize("raise_after_delete", [False, True])
+def test_close_during_request_check_cancels_once_and_leaves_nested_launch_pending(qapplication, raise_after_delete):
     parent = QtCore.QObject()
     launches = PlotLaunches(parent, lambda: None)
     results = []
@@ -141,6 +142,9 @@ def test_close_during_request_check_cancels_once_and_leaves_nested_launch_pendin
     def replace():
         launches.cancel()
         start("new", lambda: True)
+        if raise_after_delete:
+            qapplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+            raise RuntimeError("the old timer has already been destroyed")
         return False
 
     start("old", replace)
