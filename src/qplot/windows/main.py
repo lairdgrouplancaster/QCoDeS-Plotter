@@ -972,10 +972,9 @@ class MainWindow(
         # can cover the main window and its status bar.  Mirror feedback to
         # that plot for the duration of the action so rejected drops have an
         # immediately visible explanation.
-        target = getattr(self, "_preview_drop_feedback_window", None)
-        target_show_status = getattr(target, "show_status", None)
-        if callable(target_show_status):
-            target_show_status(message, timeout)
+        target = self._preview_drop_feedback_window
+        if target is not None and not target.is_closed:
+            target.show_status(message, timeout)
 
 
     def show_error(self, title : str, message : str, details : str | None = None):

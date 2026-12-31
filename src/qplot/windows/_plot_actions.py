@@ -82,10 +82,10 @@ def _trusted_plot_action(method):
         arguments = call_signature.bind(self, *args, **kwargs).arguments
         target_window = arguments.get("target_win")
         # A deferred drop remains owned by the window that received it.
-        if getattr(target_window, "_closed", False):
+        if target_window is not None and target_window.is_closed:
             return False
         target = arguments.get("source_identity", arguments.get("guid"))
-        appearance_session = getattr(target_window, "appearance_session", None)
+        appearance_session = target_window.appearance_session if target_window is not None else None
 
         def resume():
             if appearance_session is None or appearance_session.accepts_addition(target_window):
@@ -193,6 +193,7 @@ class PlotActionsMixin(_PlotActionsBase):
     plot_launches: PlotLaunches
     plot_tiling: PlotTiling
     plot_workers: PlotWorkerRegistry
+    _preview_drop_feedback_window: plotWidget | None = None
 
     @property
     def active_plot_workers(self) -> tuple[DatabaseSourceOwner, ...]:
@@ -247,7 +248,7 @@ class PlotActionsMixin(_PlotActionsBase):
 
         def current() -> bool:
             return (service is self.active_trusted_service_for_instance(key.database_instance)
-                    and not getattr(target_window, "_closed", False)
+                    and (target_window is None or not target_window.is_closed)
                     and (selection_generation is None or selected.target_generation == selection_generation)
                     and self.plot_source_current(key))
 
@@ -1368,6 +1369,10 @@ class PlotActionsMixin(_PlotActionsBase):
         ) for preview in previews)
         launch_generation = self.plot_launches.generation
 
+        def current(target: plotWidget) -> bool:
+            return (not target.is_closed and not self.shutdown_started
+                    and launch_generation == self.plot_launches.generation)
+
         def add_remaining(index=0, target=target_win):
             while index < len(sources):
                 # A volume can replace the receiving window while retaining
@@ -1376,15 +1381,15 @@ class PlotActionsMixin(_PlotActionsBase):
                     if successor is None:
                         return
                     target = successor
-                if (getattr(target, "_closed", False)
-                        or getattr(self, "_shutdown_started", False)
-                        or launch_generation != self.plot_launches.generation):
+                if not current(target):
                     return
                 key, parameter = sources[index]
                 if self._defer_trusted_plot_action(
                     key, partial(add_remaining, index, target),
                     target_window=target,
                 ):
+                    return
+                if not current(target):
                     return
                 self.add_dropped_preview_to_plot(target, key, parameter)
                 index += 1
@@ -1402,7 +1407,7 @@ class PlotActionsMixin(_PlotActionsBase):
         # Keep its toolbar in sync with the main-window feedback produced by
         # ``add_trace_to_plot`` so a post-drop rejection is visible where the
         # user performed the action.
-        previous_target = getattr(self, "_preview_drop_feedback_window", None)
+        previous_target = self._preview_drop_feedback_window
         self._preview_drop_feedback_window = target_win
         try:
             return self.add_trace_to_plot(

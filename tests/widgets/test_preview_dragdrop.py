@@ -16,7 +16,8 @@ from qplot.windows._dragdrop import (
     run_preview_payload_from_mime,
     run_preview_payloads_from_mime,
 )
-from qplot.windows._plot_launches import PlotLaunches
+from qplot.windows._mixed_plots import MixedPlotMixin
+from qplot.windows._plot_actions import PlotActionsMixin
 from qplot.windows._plotWin import plotWidget
 from tests.support.windows.run_actions import RunActionHost
 
@@ -62,24 +63,33 @@ def test_group_drop_dispatches_one_ordered_batch():
     assert requests == [(target, run_preview_payloads_from_mime(mime))]
 
 
+class _GroupDropHost(RunActionHost, PlotActionsMixin):
+    shutdown_started = False
+
+    def __init__(self, add, defer=None):
+        self.add_dropped_preview_to_plot = add
+        self.defer = defer
+
+    def _current_dataset_key(self, guid):
+        return DatasetKey("database.db", guid)
+
+    def _defer_trusted_plot_action(self, key, resume, *, target_window):
+        return self.defer is not None and self.defer(key, resume)
+
+
 def test_group_add_waits_for_metadata_without_hitting_pending_request_limit():
     pending, added, loaded = [], [], set()
-    target = SimpleNamespace(drop_target=lambda: target)
+    target = MixedPlotMixin()
 
-    def defer(key, resume, **_kwargs):
+    def defer(key, resume):
         if key in loaded:
             return False
         pending.append((key, resume))
         return True
 
-    harness = SimpleNamespace(
-        plot_launches=PlotLaunches(QtCore.QObject(), lambda: None),
-        _current_dataset_key=lambda guid: DatasetKey("database.db", guid),
-        _defer_trusted_plot_action=defer,
-        add_dropped_preview_to_plot=lambda target, key, name: added.append((target, key.guid, name)),
-    )
+    harness = _GroupDropHost(lambda win, key, name: added.append((win, key.guid, name)), defer)
     previews = [{"guid": f"run-{index}", "parameter": "signal"} for index in range(20)]
-    main_window.MainWindow.add_dropped_previews_to_plot(harness, target, previews)
+    harness.add_dropped_previews_to_plot(target, previews)
     while pending:
         assert len(pending) == 1
         key, resume = pending.pop()
@@ -90,27 +100,43 @@ def test_group_add_waits_for_metadata_without_hitting_pending_request_limit():
 
 @pytest.mark.parametrize("cancel", [False, True])
 def test_group_add_follows_promoted_window_and_stops_after_source_switch(cancel):
-    original = SimpleNamespace(drop_target=lambda: original)
-    replacement = SimpleNamespace(drop_target=lambda: replacement)
+    original, replacement = MixedPlotMixin(), MixedPlotMixin()
     added = []
-    harness = SimpleNamespace(
-        plot_launches=PlotLaunches(QtCore.QObject(), lambda: None),
-        _current_dataset_key=lambda guid: DatasetKey("database.db", guid),
-        _defer_trusted_plot_action=lambda *args, **kwargs: False,
-    )
 
     def add(target, key, name):
         added.append((target, name))
         if target is original:
-            original.drop_target = lambda: replacement
+            original.hand_over_drops(replacement)
             if cancel:
                 harness.plot_launches.cancel()
 
-    harness.add_dropped_preview_to_plot = add
-    main_window.MainWindow.add_dropped_previews_to_plot(harness, original, [
+    harness = _GroupDropHost(add)
+    harness.add_dropped_previews_to_plot(original, [
         {"guid": "run", "parameter": "volume"}, {"guid": "run", "parameter": "line"},
     ])
     assert added == [(original, "volume")] + ([] if cancel else [(replacement, "line")])
+
+
+@pytest.mark.parametrize("stop", ["close", "shutdown", "switch"])
+def test_group_add_rechecks_after_metadata_lookup_even_when_already_loaded(stop):
+    class Target(MixedPlotMixin):
+        is_closed = False
+
+    target = Target()
+    added = []
+
+    def lookup(key, resume):
+        if stop == "switch":
+            harness.plot_launches.cancel()
+        elif stop == "close":
+            target.is_closed = True
+        else:
+            harness.shutdown_started = True
+        return False
+
+    harness = _GroupDropHost(lambda *args: added.append(args), lookup)
+    harness.add_dropped_previews_to_plot(target, [{"guid": "run", "parameter": "line"}])
+    assert not added
 
 
 class RunPreviewDragDropTestCase(unittest.TestCase):
@@ -144,7 +170,7 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
         incompatible = type("Param", (), {
             "depends_on": "bias", "depends_on_": ("bias",),
         })()
-        target = type("Target", (), {
+        target = type("Target", (MixedPlotMixin,), {
             "operation_kind": "plot1d",
             "option_boxes": [],
             "param": type("Param", (), {"depends_on_": ("gate",)})(),
@@ -306,27 +332,23 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
             def show_message(self, message):
                 main_messages.append(message)
 
-        target = type(
-            "Target",
-            (),
-            {
-                "show_status": lambda _self, message, timeout: plot_messages.append(
-                    (message, timeout)
-                ),
-            },
-        )()
-        harness = type(
-            "MainWindowHarness",
-            (),
-            {
-                "_preview_drop_feedback_window": target,
-                "status_label": StatusLabel(),
-            },
-        )()
+        class Target(MixedPlotMixin):
+            def show_status(self, message, timeout):
+                plot_messages.append((message, timeout))
 
-        main_window.MainWindow.show_status(harness, "Drop rejected", 5000)
+        class Host(PlotActionsMixin):
+            status_label = StatusLabel()
+            show_status = main_window.MainWindow.show_status
 
-        self.assertEqual(main_messages, ["Drop rejected"])
+            def add_trace_to_plot(self, *args, **kwargs):
+                self.show_status("Drop rejected", 5000)
+                raise RuntimeError("interrupted")
+
+        harness = Host()
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            harness.add_dropped_preview_to_plot(Target(), "run", "line")
+        harness.show_status("Done")
+        self.assertEqual(main_messages, ["Drop rejected", "Done"])
         self.assertEqual(plot_messages, [("Drop rejected", 5000)])
 
     def test_add_trace_to_plot_uses_existing_add_path(self):
@@ -363,6 +385,9 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
                 return True
 
         class Window:
+            is_closed = False
+            appearance_session = None
+
             def __init__(self, guid, param, label):
                 self.ds = Dataset(guid)
                 self._dataset_key = DatasetKey("database.db", guid)
@@ -459,6 +484,8 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
             "Target",
             (),
             {
+                "is_closed": False,
+                "appearance_session": None,
                 "param": Param(),
                 "label": "ID:2 target",
                 "option_boxes": [
@@ -537,6 +564,8 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
             "Target",
             (),
             {
+                "is_closed": False,
+                "appearance_session": None,
                 "param": Param(),
                 "label": "ID:2 target",
                 "option_boxes": [Box(source._trace_key)],
@@ -605,6 +634,8 @@ class RunPreviewDragDropTestCase(unittest.TestCase):
             (),
             {
                 "operation_kind": "plot2d",
+                "is_closed": False,
+                "appearance_session": None,
                 "_trace_key": TraceKey(target_key, target_param.name),
                 "param": target_param,
                 "display_param": target_display_param,

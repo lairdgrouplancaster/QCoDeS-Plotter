@@ -208,8 +208,8 @@
     "self-hasattr": 4
   },
   "src/qplot/windows/_plot_actions.py": {
-    "foreign-private-access": 15,
-    "self-getattr-default": 15
+    "foreign-private-access": 12,
+    "self-getattr-default": 13
   },
   "src/qplot/windows/_plot_annotation.py": {
     "foreign-private-access": 1,
@@ -332,7 +332,7 @@
     "cross-package-private-import": 2,
     "manual-signal-blocking": 2,
     "self-dict-get": 1,
-    "self-getattr-default": 8,
+    "self-getattr-default": 7,
     "self-hasattr": 3
   },
   "src/qplot/windows/plot1d.py": {
@@ -514,9 +514,6 @@
   "tests/widgets/test_preview_database_instance.py": {
     "test-private-monkeypatch": 5,
     "test-private-write": 1
-  },
-  "tests/widgets/test_preview_dragdrop.py": {
-    "test-private-write": 4
   },
   "tests/widgets/test_preview_startup.py": {
     "test-private-write": 2
