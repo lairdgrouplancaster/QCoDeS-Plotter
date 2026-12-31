@@ -3,13 +3,15 @@
 from PyQt6 import QtCore
 from PyQt6 import QtWidgets as qtw
 
+from qplot.datahandling.plot_progress import PlotProgress
+
 from ._status import StatusLabel
 
 
 class PlotStatusWidget(qtw.QWidget):
     """Use the available header space for a message or current-stage progress."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: qtw.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("plotToolbarStatus")
         self.setSizePolicy(qtw.QSizePolicy.Policy.Expanding, qtw.QSizePolicy.Policy.Preferred)
@@ -50,10 +52,10 @@ class PlotStatusWidget(qtw.QWidget):
         self.stack.addWidget(self.status_label)
         self.stack.addWidget(self.progress_panel)
 
-    def minimumSizeHint(self):
+    def minimumSizeHint(self) -> QtCore.QSize:
         return QtCore.QSize(0, self.stack.minimumSize().height())
 
-    def sizeHint(self):
+    def sizeHint(self) -> QtCore.QSize:
         return QtCore.QSize(self._preferred_width, self.stack.sizeHint().height())
 
     def set_available_width(self, width: int) -> None:
@@ -88,7 +90,7 @@ class PlotStatusWidget(qtw.QWidget):
             else:
                 self.show_message("Plot load complete.")
 
-    def set_progress_details(self, progress, context: str) -> None:
+    def set_progress_details(self, progress: PlotProgress, context: str) -> None:
         self.stage_label.setText(f"Stage {progress.stage}/2")
         details = f"{context}\n{progress.title}\n"
         if progress.total is not None and progress.total > 0:
