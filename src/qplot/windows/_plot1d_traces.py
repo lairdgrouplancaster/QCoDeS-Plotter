@@ -44,7 +44,7 @@ from ._plot_axes import (
     reversible_axes,
     transposed_sides,
 )
-from ._plot_host import PlotClosedDuringSetup, PlotHost
+from ._plot_host import PlotHost, PlotSetupCancelled
 from ._plot_refresh import plot_refresh_required
 from ._plot_transform_labels import (
     AxisQuantity,
@@ -816,6 +816,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 self._attach_trace(win, trace_key, label, axis_plan)
 
     def _attach_trace(self, win: Any, trace_key: Any, label: str, axis_plan: Any) -> None:
+        session = self.appearance_session
         # Secondary traces may be assigned to the right axis immediately.
         self.ensure_axis_views(right=True)
             
@@ -824,14 +825,14 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         subplot = None
         previous_pickers = tuple(self.option_boxes)
         try:
-            self.require_open_for_setup()
+            self.require_open_for_setup(session)
             subplot = subplot1d(
                 self, win,
                 axis_order=None if axis_plan is None else axis_plan.axis_order,
             )
-            self.require_open_for_setup()
+            self.require_open_for_setup(session)
             self.add_option_box()
-            self.require_open_for_setup()
+            self.require_open_for_setup(session)
             selected_box = next((
                 box for box in self.option_boxes
                 if self._picker_matches_trace(box, trace_key, label)
@@ -842,7 +843,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             if subplot is not None:
                 quietly(subplot.discard_unregistered_line, "Secondary line cleanup failed", __name__)
             self.remove_dataset.emit(win.dataset_key)
-            if isinstance(error, PlotClosedDuringSetup):
+            if isinstance(error, PlotSetupCancelled) and not self.accepts_plot_edits():
                 return
             # A nested successful addition may have claimed the new picker.
             # Restore our own selection and remove only unused new controls.
@@ -862,6 +863,8 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                     item_data=[self.window_trace_key(item) for item in self.mergable],
                     )
                 break
+            if isinstance(error, PlotSetupCancelled):
+                return
             raise
 
         # From here the registry owns both the picker and the lease. Ordering

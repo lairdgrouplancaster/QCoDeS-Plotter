@@ -52,7 +52,7 @@ from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
 from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import approved_drop_axes, window_display_unit
-from ._plot_host import PlotClosedDuringSetup, PlotSourceActions
+from ._plot_host import PlotSetupCancelled, PlotSourceActions
 from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
@@ -662,7 +662,7 @@ class PlotActionsMixin(_PlotActionsBase):
     def _open_subplot(self, widget, key, args, source):
         try:
             self.openWin(widget, key, args, sweep_source=source)
-        except PlotClosedDuringSetup:
+        except PlotSetupCancelled:
             return
         except DatabaseInstanceChangedError:
             # The binding check has already requested recovery. Do not let
@@ -795,7 +795,7 @@ class PlotActionsMixin(_PlotActionsBase):
                 if isinstance(win, plotWidget):
                     win.require_open_for_setup()
                 win.closed.connect(self.onClose)
-        except PlotClosedDuringSetup:
+        except PlotSetupCancelled:
             # The close event already released the window's resources.
             raise
         except Exception:

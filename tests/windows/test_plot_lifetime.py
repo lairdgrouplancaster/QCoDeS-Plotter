@@ -315,6 +315,44 @@ def test_failed_line_ordering_rolls_back_only_its_own_attachment(tmp_path, monke
         assert dataset.users == 0
 
 
+@pytest.mark.parametrize("heatmap", [False, True])
+def test_reject_settings_during_overlay_setup_releases_source(tmp_path, monkeypatch, heatmap):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        initial = dataset.users
+        plan = approved_drop_axes(host, source)
+        assert plan is not None
+        opening = host.plot_item_order
+        dialog = host.open_plot_appearance_dialog()
+        install = host.add_source_warning
+
+        def reject(warning):
+            install(warning)
+            dialog.reject()
+
+        monkeypatch.setattr(host, "add_source_warning", reject)
+        if heatmap:
+            assert not host.add_heatmap(source, axis_plan=plan)
+        else:
+            assert not host.add_preview_trace(source, plan)
+        assert host.appearance_session is None
+        assert host.plot_item_order == opening
+        assert source.source_lifetime.consumer_count == 0
+        assert dataset.users == initial
+        monkeypatch.setattr(host, "add_source_warning", install)
+        if heatmap:
+            assert host.add_heatmap(source, axis_plan=plan)
+        else:
+            assert host.add_preview_trace(source, plan)
+        assert dataset.users == initial + 1
+        host.close()
+        source.close()
+        wait_for(lambda: deleted(source) and deleted(host))
+        assert dataset.users == 0
+
+
 def test_label_only_picker_adopts_the_resolved_source_key(tmp_path, monkeypatch):
     with live_view(tmp_path, monkeypatch, 0.) as (_window, open_plot):
         host = open_plot("signal_a")

@@ -328,8 +328,10 @@ for the same key. The original source observation remains authoritative even
 though key equality excludes sidecars. Closing all plots retires that metadata
 and detaches requests before invoking cancellation callbacks. The read-only
 `plot_launches.pending` count drives Close All and lets tests wait for completion.
-A request leaves that count before the final source check. Test the Close All
-generation on both sides of the check, including when reporting a failure.
+A source lookup can return a cached dataset without creating a request.
+Check the Close All generation across that lookup and before submission.
+A request leaves the pending count before the final source check. Check the
+generation on both sides of that check, including when reporting a failure.
 A callback may have cancelled all requests and started a new one.
 
 `_auto_plot.py` owns one automatic queue per trusted session. It retries delayed
@@ -354,8 +356,11 @@ read cannot publish a provisional window's thumbnail.
   mixed plot's weak handoff through `drop_target()`. Cancelling the preview
   restores its owner. Recheck closure, shutdown and the launch generation
   after each metadata lookup and modal axis choice, including the single
-  addition inside a group. A single deferred drop stays with its original
-  target. Store the resolved trace key in the picker's Qt item data.
+  addition inside a group. Keep the initiating session even after the
+  dialog clears it. Cancel invalidates pending additions, whereas OK permits
+  them to complete. A single deferred drop stays with its original target.
+  Use `window_is_retired` before attaching or closing a hidden source after
+  an axis dialog. Store the resolved trace key in the picker's Qt item data.
 * Only original line and heatmap measurements supply missing run previews.
   Cuts and frozen plots reuse parameter names for subsets. After display
   commit, check the accepted source and preview generation across rendering.
@@ -693,9 +698,11 @@ data and completion signals remain separate from publication ownership.
 heatmap, reserve the source key with `reserve_overlay` until the receiving
 plot adopts the renderer or rolls it back. A nested request for the same
 source cannot claim that slot. Recheck `require_open_for_setup` after
-callbacks and balance any dataset lease on failure. Inserting a heatmap
-transfers its lease to the layer registry. Recheck the layer by identity
-after ordering and colour callbacks before continuing or rolling back.
+callbacks with the initiating session and balance any dataset lease on
+failure. Inserting a trace or heatmap transfers its lease to the registry.
+Recheck identity after ordering and colour callbacks before continuing or
+rolling back. Remove the entry before disconnecting its source, so nested
+cleanup cannot release the same lease twice.
 The host stops accepting edits before draining layers or rejecting child
 dialogs, while the dataset is still available for cleanup. Native deletion
 waits for pending attachments to unwind.

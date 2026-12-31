@@ -67,7 +67,7 @@ from ._plot_drop_axes import (
     heatmap_colour_units,
 )
 from ._plot_export import HeatmapCsvMetadata, capture_heatmap_csv_metadata
-from ._plot_host import PlotClosedDuringSetup
+from ._plot_host import PlotSetupCancelled
 from ._plot_refresh import (
     PlotRefreshMixin,
     overlay_waiting_for_worker,
@@ -934,6 +934,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             return admitted and self._attach_heatmap(from_win, trace_key, axis_plan)
 
     def _attach_heatmap(self, from_win: Any, trace_key: Any, axis_plan: Any) -> bool:
+        session = self.appearance_session
         dataset_key = getattr(from_win, "dataset_key", None)
         try:
             make_ds = getattr(self, "make_ds", None)
@@ -951,7 +952,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         )
         layer = None
         try:
-            self.require_open_for_setup()
+            self.require_open_for_setup(session)
             layer = HeatmapLayer(
                 self,
                 from_win,
@@ -960,13 +961,13 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 axis_order=None if axis_plan is None else axis_plan.axis_order,
                 colour_unit_override=None if axis_plan is None else axis_plan.colour_unit_override,
             )
-            self.require_open_for_setup()
+            self.require_open_for_setup(session)
         except Exception as error:
             if layer is not None:
                 layer.retire()
             if retained:
                 self._emit_remove_dataset(dataset_key)
-            if isinstance(error, PlotClosedDuringSetup):
+            if isinstance(error, PlotSetupCancelled):
                 return False
             raise
 

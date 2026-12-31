@@ -34,8 +34,8 @@ class PlotSourceActions:
     promote: Callable[[Sequence[PlotEntry]], MixedPlotMixin | None]
 
 
-class PlotClosedDuringSetup(InterruptedError):
-    """A synchronous callback closed the plot before setup could commit."""
+class PlotSetupCancelled(InterruptedError):
+    """A callback closed the plot or cancelled its initiating edit."""
 
 
 class PlotHost:
@@ -67,7 +67,7 @@ class PlotHost:
 
     def require_open_for_setup(self, session: AxisEditSession | None = None) -> None:
         if not self.accepts_plot_edits(session):
-            raise PlotClosedDuringSetup("The plot was closed during initialisation.")
+            raise PlotSetupCancelled("Plot setup was cancelled.")
 
     if TYPE_CHECKING:
         def show_status(self, message: str, timeout: int = 5000) -> None: ...
