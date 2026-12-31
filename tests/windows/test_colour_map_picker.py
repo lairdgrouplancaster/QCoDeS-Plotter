@@ -1,6 +1,7 @@
 """Browse maps without changing the active map until a result is selected."""
 
 import sys
+from contextlib import nullcontext
 
 import numpy as np
 import pyqtgraph as pg
@@ -8,6 +9,7 @@ import pytest
 from PyQt6 import QtCore, QtGui, QtTest
 
 from qplot.windows._plot2d_colorbar import Plot2DColorbarMixin
+from qplot.windows._signal_blocking import blocked_signals
 from tests.support.windows.color_scale_locale import heatmap
 
 __all__ = ["heatmap"]
@@ -361,3 +363,79 @@ def test_reopening_reveals_and_scrolls_to_active_map(heatmap, qapplication, pick
     rect = table.visualItemRect(table.item(row, 0))
     assert table.viewport().rect().contains(rect.center())
     assert heatmap.colorbar_current_map.name.text() == "twilight_shifted"
+
+
+def test_populate_keeps_enclosing_signal_blocks_until_their_scopes_end(picker):
+    table = picker.table
+    assert not table.signalsBlocked()
+    with blocked_signals(table):
+        picker.populate()
+        assert table.signalsBlocked()
+        with blocked_signals(table):
+            picker.populate()
+            assert table.signalsBlocked()
+        assert table.signalsBlocked()
+    assert not table.signalsBlocked()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_populate_preserves_view_state_and_later_signal_delivery(heatmap, picker, nested):
+    table = picker.table
+
+    def row_names():
+        return [table.item(row, 0).data(QtCore.Qt.ItemDataRole.UserRole)
+                for row in range(table.rowCount())]
+
+    table.sortItems(0, QtCore.Qt.SortOrder.DescendingOrder)
+    choose(picker.source_combo, "matplotlib")
+    choose(picker.category_combo, "perceptual")
+    order, visible = row_names(), visible_names(picker)
+    assert {"viridis", "plasma"} <= visible < set(order)
+    changed = QtTest.QSignalSpy(table.itemSelectionChanged)
+    selected = QtTest.QSignalSpy(picker.mapSelected)
+
+    with blocked_signals(table) if nested else nullcontext():
+        picker.populate()
+        assert table.signalsBlocked() is nested
+
+    assert not table.signalsBlocked()
+    assert table.isSortingEnabled()
+    assert row_names() == order
+    assert visible_names(picker) == visible
+    assert table.currentRow() == picker.row_for_name("viridis")
+    assert table.selectedItems()
+    assert picker.current.name.text() == "Viridis"
+    assert heatmap.current_colour_map_name() == "viridis"
+    assert len(changed) == len(selected) == 0
+
+    table.selectRow(picker.row_for_name("plasma"))
+    assert list(selected) == [["plasma"]]
+    assert picker.current.name.text() == "Plasma"
+    assert heatmap.current_colour_map_name() == "plasma"
+
+
+@pytest.mark.parametrize("sorting", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+def test_failed_population_restores_signal_and_sorting_state(picker, monkeypatch, nested, sorting):
+    table = picker.table
+    names = visible_names(picker)
+    table.setSortingEnabled(sorting)
+
+    def fail_part_way(row, _height):
+        if row == 2:
+            raise RuntimeError("row unavailable")
+
+    with monkeypatch.context() as patch, blocked_signals(table) if nested else nullcontext():
+        patch.setattr(table, "setRowHeight", fail_part_way)
+        with pytest.raises(RuntimeError, match="row unavailable"):
+            picker.populate()
+        assert table.signalsBlocked() is nested
+        assert table.isSortingEnabled() is sorting
+    assert not table.signalsBlocked()
+
+    picker.populate()
+    assert table.isSortingEnabled() is sorting
+    assert visible_names(picker) == names
+    selected = QtTest.QSignalSpy(picker.mapSelected)
+    table.selectRow(picker.row_for_name("plasma"))
+    assert list(selected) == [["plasma"]]

@@ -110,7 +110,6 @@
     "foreign-private-access": 7
   },
   "src/qplot/windows/_colour_map_picker.py": {
-    "manual-signal-blocking": 1,
     "self-getattr-default": 2
   },
   "src/qplot/windows/_commands.py": {

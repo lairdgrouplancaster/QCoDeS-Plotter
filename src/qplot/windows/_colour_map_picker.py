@@ -19,6 +19,7 @@ from ._colorbar import (
     _ColorbarColormapTableItem,
 )
 from ._plot_host import PlotHost
+from ._signal_blocking import blocked_signals
 
 
 @lru_cache(maxsize=512)
@@ -351,35 +352,36 @@ class ColourMapPicker(qtw.QWidget):
     def populate(self):
         """Fill the colour-map table using the current filter settings."""
         table = self.table
-        table.blockSignals(True)
         sorting_enabled = table.isSortingEnabled()
-        table.setSortingEnabled(False)
-        table.setRowCount(0)
+        with blocked_signals(table):
+            table.setSortingEnabled(False)
+            try:
+                table.setRowCount(0)
 
-        colormaps = self._names
-        table.setRowCount(len(colormaps))
-        for row, name in enumerate(colormaps):
-            label = _colorbar_colormap_label(name)
-            type_label = _colorbar_colormap_type_label(name)
-            name_item = _ColorbarColormapTableItem(label)
-            name_item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
-            name_item.setData(_COLORBAR_TABLE_SORT_ROLE, label)
-            type_item = _ColorbarColormapTableItem(type_label)
-            type_item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
-            type_item.setData(_COLORBAR_TABLE_SORT_ROLE, type_label)
-            preview_item = _ColorbarColormapTableItem()
-            preview_item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
-            preview_item.setData(_COLORBAR_TABLE_SORT_ROLE, label)
+                colormaps = self._names
+                table.setRowCount(len(colormaps))
+                for row, name in enumerate(colormaps):
+                    label = _colorbar_colormap_label(name)
+                    type_label = _colorbar_colormap_type_label(name)
+                    name_item = _ColorbarColormapTableItem(label)
+                    name_item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
+                    name_item.setData(_COLORBAR_TABLE_SORT_ROLE, label)
+                    type_item = _ColorbarColormapTableItem(type_label)
+                    type_item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
+                    type_item.setData(_COLORBAR_TABLE_SORT_ROLE, type_label)
+                    preview_item = _ColorbarColormapTableItem()
+                    preview_item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
+                    preview_item.setData(_COLORBAR_TABLE_SORT_ROLE, label)
 
-            table.setItem(row, 0, name_item)
-            table.setItem(row, 1, preview_item)
-            table.setItem(row, 2, type_item)
-            table.setRowHeight(row, max(20, table.fontMetrics().height() + 6))
+                    table.setItem(row, 0, name_item)
+                    table.setItem(row, 1, preview_item)
+                    table.setItem(row, 2, type_item)
+                    table.setRowHeight(row, max(20, table.fontMetrics().height() + 6))
 
-        table.resizeColumnToContents(0)
-        table.resizeColumnToContents(2)
-        table.setSortingEnabled(sorting_enabled)
-        table.blockSignals(False)
+                table.resizeColumnToContents(0)
+                table.resizeColumnToContents(2)
+            finally:
+                table.setSortingEnabled(sorting_enabled)
         self._apply_filters()
 
     def row_for_name(self, name):
