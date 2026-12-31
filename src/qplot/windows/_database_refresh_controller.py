@@ -294,9 +294,13 @@ class DatabaseRefreshController:
         previous_finishing = self._finishing_session
         self._finishing_session = session
         try:
-            effective_runs = {**session.staged_runs, **(runs or {})}
+            context = session.publication(failed=error is not None)
+            # Hand the acknowledged pages to the host exactly once. The
+            # controller no longer observes their nested metadata during finish.
+            effective_runs, session.staged_runs = session.staged_runs, {}
+            effective_runs.update(runs or {})
             self.host.finish(
-                session.publication(failed=error is not None), effective_runs, statuses or {},
+                context, effective_runs, statuses or {},
                 session.publication_error or error,
                 lambda: self._can_publish(session),
             )

@@ -248,7 +248,10 @@ def test_refresh_observers_cannot_rewrite_an_acknowledged_page(refresh):
     observed = controller.staged_runs
     observed[1]["inputs"].clear()
     observed[1]["guid"] = "rewritten"
+    staged_during_handover = []
+    refresh.host.hooks["finish"] = lambda: staged_during_handover.append(dict(controller.staged_runs))
     refresh.finish()
+    assert staged_during_handover == [{}]
     assert refresh.host.results == [({1: {"guid": "accepted", "inputs": ["x"]}}, {}, None)]
 
 
