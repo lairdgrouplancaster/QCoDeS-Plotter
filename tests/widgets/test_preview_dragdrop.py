@@ -212,9 +212,9 @@ def test_group_add_rechecks_before_attaching_to_the_target(monkeypatch, during, 
 
 
 @pytest.mark.parametrize("heatmap", [False, True])
-@pytest.mark.parametrize("cancel_all", [False, True])
-def test_axis_approval_outlives_hidden_source(qapplication, monkeypatch, heatmap, cancel_all):
-    class Target(MixedPlotMixin):
+@pytest.mark.parametrize("destroy", ["target", "source", "all"])
+def test_axis_approval_outlives_plot(qapplication, monkeypatch, heatmap, destroy):
+    class Target(MixedPlotMixin, QtCore.QObject):
         operation_kind = "plot1d"
         param = SimpleNamespace(depends_on_=("x",))
         option_boxes = ()
@@ -238,10 +238,12 @@ def test_axis_approval_outlives_hidden_source(qapplication, monkeypatch, heatmap
             return source
 
     def approve(target, hidden):
-        if cancel_all:
+        if destroy == "all":
             host.plot_launches.cancel()
-        hidden.deleteLater()
-        qtw.QApplication.sendPostedEvents(hidden, QtCore.QEvent.Type.DeferredDelete)
+        victim = target if destroy == "target" else hidden
+        victim.destroyed.connect(lambda: destroyed.append(True))
+        victim.deleteLater()
+        qtw.QApplication.sendPostedEvents(victim, QtCore.QEvent.Type.DeferredDelete)
         return object()
 
     monkeypatch.setattr(_plot_actions, "approved_drop_axes", approve)
@@ -249,7 +251,6 @@ def test_axis_approval_outlives_hidden_source(qapplication, monkeypatch, heatmap
     source = qtw.QWidget()
     source.visible = False
     destroyed = []
-    source.destroyed.connect(lambda: destroyed.append(True))
     axes = ("x", "y") if heatmap else ("x",)
     param = SimpleNamespace(name="signal", depends_on=", ".join(axes), depends_on_=axes)
     key = DatasetKey("absent.db", "run")

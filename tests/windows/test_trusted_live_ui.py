@@ -3140,6 +3140,50 @@ def test_close_all_during_initial_source_check_retires_manual_plot(tmp_path, mon
     assert not host.error_messages
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_reselection_in_final_source_check_only_retires_implicit_launch(tmp_path, monkeypatch, explicit):
+    path = tmp_path / "source.marker"
+    path.write_bytes(b"identity only")
+    instance = database_instance(path)
+    guid = "first"
+    delivered, switched = [], []
+
+    class Request:
+        done = True
+
+        def wait(self, timeout):
+            delivered.append(guid)
+            return _ActionDataset(guid, 7)
+
+        def cancel(self):
+            pass
+
+    class Service(_FakeService):
+        def submit_plot_dataset(self, requested):
+            assert requested == guid
+            return Request()
+
+    host = _TrustedActionHarness(instance, Service(instance), guid)
+    parent = QtCore.QObject()
+    host.plot_launches = plot_actions.PlotLaunches(parent, lambda: None)
+    check = host.plot_source_current
+
+    def reselect(source):
+        if delivered and not switched and not host.plot_launches.pending:
+            switched.append(source.guid)
+            host.run_selection.select_run(8, "second")
+        return check(source)
+
+    monkeypatch.setattr(host, "plot_source_current", reselect)
+    host.openPlot(guid if explicit else None, show=False)
+    timer, = parent.findChildren(QtCore.QTimer)
+    timer.timeout.emit()
+    assert delivered == switched == [guid]
+    assert not host.plot_launches.pending
+    assert not host.error_messages
+    assert [call[3].guid for call in host.opened] == ([guid] if explicit else [])
+
+
 def test_trusted_plot_replacement_starts_recovery_before_requesting_metadata(tmp_path):
     path = tmp_path / "replaced.db"
     path.write_bytes(b"source identity")

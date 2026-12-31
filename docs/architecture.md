@@ -358,7 +358,8 @@ read cannot publish a provisional window's thumbnail.
   after each metadata lookup and modal axis choice, including the single
   addition inside a group. Keep the initiating session even after the
   dialog clears it. Cancel invalidates pending additions, whereas OK permits
-  them to complete. A single deferred drop stays with its original target.
+  them to complete. A pending group can follow a volume handover after
+  OK. A single deferred drop stays with its original target.
   Use `window_is_retired` before attaching or closing a hidden source after
   an axis dialog. Store the resolved trace key in the picker's Qt item data.
 * Only original line and heatmap measurements supply missing run previews.
@@ -494,7 +495,7 @@ quantity with the CSV metadata captured at publication.
 common plotting behaviour such as refresh timers, axis selection controls,
 context menus, plot-area resizing, and operation panels. The plot owns its
 canvas before frame setup can run callbacks. If a callback closes the plot,
-`PlotClosedDuringSetup` aborts the provisional dataset registration. The
+`PlotSetupCancelled` aborts the provisional dataset registration. The
 launch path checks again before connecting the window to the main list.
 
 `windows/_colorbar.py` resolves bundled colour maps without discovering the

@@ -83,7 +83,8 @@ class _PlotAddition:
 
     def current(self, target: plot1d | plot2d, source: plotWidget | None = None) -> bool:
         return (
-            target.accepts_plot_edits(self._session)
+            not window_is_retired(target)
+            and target.accepts_plot_edits(self._session)
             and not self._host.shutdown_started
             and self._generation == self._host.plot_launches.generation
             and (source is None or not window_is_retired(source))
@@ -287,11 +288,13 @@ class PlotActionsMixin(_PlotActionsBase):
             self.show_status("Wait for the pending plots to open.", 5000)
             return True
 
-        def current() -> bool:
+        def still_owned() -> bool:
             return (service is self.active_trusted_service_for_instance(key.database_instance)
                     and (target_window is None or target_window.accepts_plot_edits())
-                    and not retired()
-                    and self.plot_source_current(key))
+                    and not retired())
+
+        def current() -> bool:
+            return still_owned() and self.plot_source_current(key) and still_owned()
 
         def superseded() -> None:
             if selection_generation is not None and selected.target_generation != selection_generation:
@@ -1681,7 +1684,8 @@ class PlotActionsMixin(_PlotActionsBase):
                 self.show_status("Each plot window can contain only one 3D measurement.", 5000)
                 return False
             return promote_plot_source(
-                self, target_win, [], volume=(source_key, param), preview=preview,
+                self, target_win, [], volume=(source_key, param),
+                preview=preview if preview is not None else target_win.appearance_session,
             ) is not None
         if isinstance(target_win, plot3d):
             axes_from_drop = True

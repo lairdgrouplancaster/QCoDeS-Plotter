@@ -752,6 +752,49 @@ def test_volume_preview_keeps_intervening_addition_and_original_edit(volume_main
     assert not errors
 
 
+@pytest.mark.parametrize("editor", ["open", "accept", "cancel", "absent"])
+def test_grouped_drop_follows_volume_while_settings_finish(volume_main, tmp_path, monkeypatch, editor):
+    from qplot.windows._plot_drop_axes import DropAxisPlan
+
+    window, errors = volume_main
+    monkeypatch.setattr(DropAxisPlan, "approve", lambda *args: True)
+    path = tmp_path / "grouped.db"
+    runs = build_mixed_volume(path)
+    window.load_file(str(path))
+    _wait_for(lambda: window.run_selection.run_id is not None)
+    window.openPlot(runs[2][0])
+    _wait_for(lambda: bool(window.windows) and loaded(window.windows[-1]))
+    original = window.windows[-1]
+    before = original.plot_item_order
+    dialog = original.open_plot_appearance_dialog() if editor != "absent" else None
+    window.add_dropped_previews_to_plot(original, [
+        {"guid": runs[dimension][0], "parameter": runs[dimension][1]} for dimension in (3, 1)
+    ])
+    if editor == "cancel":
+        dialog.reject()
+    elif editor == "accept":
+        dialog.accept()
+    _wait_for(lambda: not window.plot_launches.pending)
+    assert not errors
+    if editor != "cancel":
+        successor = original.drop_target()
+        assert successor is not None and successor is not original
+        _wait_for(lambda: loaded(successor))
+        assert {successor.plot_source(*entry).param.name for entry in successor.plot_item_order} == {
+            runs[dimension][1] for dimension in (1, 2, 3)
+        }
+        if editor == "open":
+            assert dialog.owner is successor
+            dialog.reject()
+        else:
+            assert original.is_closed
+            assert window.windows == [successor]
+            return
+    assert original.isVisible()
+    assert original.plot_item_order == before
+    assert window.windows == [original]
+
+
 def test_cancel_during_axis_approval_abandons_volume_preview(volume_main, tmp_path, monkeypatch):
     from qplot.windows._plot_drop_axes import DropAxisPlan
 
