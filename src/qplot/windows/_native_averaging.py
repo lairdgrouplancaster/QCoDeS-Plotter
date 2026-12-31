@@ -135,6 +135,9 @@ class NativePlotItem(pg.PlotItem):
             # to detach the item. On failure it can still be in curves.
             if item in self.curves:
                 self.curves.remove(item)
+                # Restore any surviving trace hidden by the previous limit.
+                quietly(self.updateDecimation, "Restoring visible curves failed", __name__)
+                quietly(self.updateParamList, "Restoring curve parameters failed", __name__)
             quietly(item.hide, "Hiding retired trace failed", __name__)
             quietly(self.refresh_contributors, "Refreshing trace contributors failed", __name__)
             raise

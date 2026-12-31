@@ -366,7 +366,8 @@ def test_reject_settings_during_overlay_setup_releases_source(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("failure", ["plot", "view", "signal"])
-def test_failed_renderer_removal_excludes_retired_trace_from_mean(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("limited", [False, True])
+def test_failed_renderer_removal_excludes_retired_trace_from_mean(tmp_path, monkeypatch, failure, limited):
     with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
         host = open_plot("signal_a")
         source = open_plot("signal_b", show=False)
@@ -382,6 +383,11 @@ def test_failed_renderer_removal_excludes_retired_trace_from_mean(tmp_path, monk
             return count, list(curve.getData()[1])
 
         assert mean() == (2, [6., 7., 8., 9.])
+        host.plot.ctrl.forgetTracesCheck.setChecked(False)
+        if limited:
+            host.plot.ctrl.maxTracesSpin.setValue(1)
+            host.plot.ctrl.maxTracesCheck.setChecked(True)
+            assert mean() == (1, [11., 12., 13., 14.])
         owner = host.vb if failure == "view" else host.plot
         remove = owner.removeItem
         attempts = []
@@ -404,7 +410,6 @@ def test_failed_renderer_removal_excludes_retired_trace_from_mean(tmp_path, monk
         assert not source.source_lifetime.consumer_count
         assert mean() == (1, [1., 2., 3., 4.])
         # Max Traces re-shows the contents of PyQtGraph's curve registry.
-        host.plot.ctrl.forgetTracesCheck.setChecked(False)
         host.plot.ctrl.maxTracesSpin.setValue(10)
         host.plot.ctrl.maxTracesCheck.setChecked(True)
         host.plot.recomputeAverages()
