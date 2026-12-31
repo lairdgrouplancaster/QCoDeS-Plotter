@@ -129,6 +129,8 @@ if TYPE_CHECKING:
     from qplot.configuration.config import config as Config
     from qplot.datahandling.trusted_live_service import TrustedLiveReadService
 
+    from ._export_sources import DatabaseSourceOwner
+    from ._plot_refresh_ui import PlotWorkerRegistry
     from ._widgets import RunList as RunTable
 
     # MainWindow supplies the Qt base and the database action interface.
@@ -183,6 +185,12 @@ class PlotActionsMixin(_PlotActionsBase):
     auto_plot_queue: AutoPlotQueue | None = None
     plot_launches: PlotLaunches
     plot_tiling: PlotTiling
+    plot_workers: PlotWorkerRegistry
+
+    @property
+    def active_plot_workers(self) -> tuple[DatabaseSourceOwner, ...]:
+        """Include queued jobs even if the initiating window has closed."""
+        return tuple(self.plot_workers)
 
     def _sync_plot_actions(self) -> None:
         sync_close_all_plots_actions(self)
@@ -682,6 +690,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     if isinstance(win, sweeper) and isinstance(sweep_source, plot2d):
                         win.inherit_grid_region(sweep_source)
                     win.initialize_plot_window(
+                        workers=self.plot_workers,
                         defer_initial_load=defer_initial_load,
                         refresh_rate=refresh_interval_value(self.spinBox),
                     )

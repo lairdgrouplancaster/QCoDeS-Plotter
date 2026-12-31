@@ -608,7 +608,7 @@ def assert_same_path_generation_consumers_released(window):
     assert detail_channel(window).worker is None
     assert detail_channel(window, True).worker is None
     assert window._database_refresh_worker is None
-    assert not window._plot_workers
+    assert not window.active_plot_workers
     assert window.dataset_holder == {}
     assert window.run_selection.dataset is None
     assert window.run_selection.dataset_key is None
@@ -2962,7 +2962,7 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
                 and not detail_channel(window).active
                 and not detail_channel(window, True).active
                 and not window.infoBox.preview._workers
-                and not window._plot_workers
+                and not window.active_plot_workers
             )
         )
         assert window.run_selection.dataset is None
@@ -2973,7 +2973,7 @@ def test_same_path_generation_gate_blocks_every_database_consumer(
         wait_for(
             lambda: (
                 not getattr(old_plot.worker, "running", False)
-                and not window._plot_workers
+                and not window.active_plot_workers
             )
         )
         original_instance = database_instance(database_path)

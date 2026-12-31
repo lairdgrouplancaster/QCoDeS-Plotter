@@ -23,7 +23,7 @@ def test_closed_plot_releases_native_widgets(tmp_path, monkeypatch, heatmap):
         assert plot not in window.windows
         wait_for(lambda: deleted(plot))
         assert sip.isdeleted(monitor)
-        assert not window._plot_workers
+        assert not window.active_plot_workers
 
 
 @pytest.mark.parametrize("heatmap", [False, True])
@@ -61,7 +61,7 @@ def test_close_inside_publication_waits_for_callback_to_unwind(tmp_path, monkeyp
         assert plot.load_data()
         wait_for(lambda: deleted(plot))
         assert checked == [True]
-        assert not window._plot_workers
+        assert not window.active_plot_workers
 
 
 def test_close_inside_completion_feedback_waits_for_callback_to_unwind(tmp_path, monkeypatch):

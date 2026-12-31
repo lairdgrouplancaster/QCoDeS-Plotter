@@ -114,7 +114,7 @@ _REAL_QTHREADPOOL_SHUTDOWN_PROBE = textwrap.dedent(
             super().__init__()
             self.config = Config()
             self.windows = []
-            self._plot_workers = set()
+            self.active_plot_workers = ()
             self.threadPool = QtCore.QThreadPool(self)
             self.threadPool.setMaxThreadCount(1)
             self.monitor = SimpleNamespace(stop=lambda: None)
@@ -745,7 +745,7 @@ def test_qt_subprocess_exits_at_one_deadline_with_exact_diagnostics(
                 super().__init__()
                 self.config = Config()
                 self.windows = []
-                self._plot_workers = set()
+                self.active_plot_workers = ()
                 self.threadPool = Pool()
                 self.monitor = SimpleNamespace(stop=lambda: None)
                 self.startupDatabaseTimer = SimpleNamespace(stop=lambda: None)

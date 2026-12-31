@@ -137,7 +137,7 @@ class PlotRefreshUi:
         worker.emitter.submissionFailed.connect(callbacks.submission_failed)
         worker.emitter.errorOccurred.connect(callbacks.error)
         worker.emitter.printer.connect(callbacks.status)
-        registry = getattr(getattr(self.window, "threadPool", None), "plot_workers", None)
+        registry = self.window.plot_workers
         if registry is not None:
             registry.retain(worker)
 
@@ -167,7 +167,7 @@ class PlotRefreshUi:
         retire_plot_worker(worker)
         callbacks = self._callbacks.pop(id(worker), None)
         try:
-            registry = getattr(getattr(self.window, "threadPool", None), "plot_workers", None)
+            registry = self.window.plot_workers
             if registry is not None:
                 registry.release(worker)
         finally:

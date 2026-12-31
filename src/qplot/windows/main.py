@@ -195,7 +195,7 @@ class MainWindow(
             *self.infoBox.preview.protected_database_instances(),
             *self.run_selection.protected_database_instances(),
             *self.dataset_holder.protected_database_instances(),
-            *(source for worker in self._plot_workers for source in worker.protected_database_instances()),
+            *(source for worker in self.active_plot_workers for source in worker.protected_database_instances()),
         )
 
     def __init__(self, startup_database_path=None):
@@ -230,8 +230,7 @@ class MainWindow(
             "threadPool",
             max_threads=self.config.get(MAX_THREADS_KEY),
         )
-        self._plot_workers = PlotWorkerRegistry()
-        self.threadPool.plot_workers = self._plot_workers  # type: ignore[attr-defined]
+        self.plot_workers = PlotWorkerRegistry()
         self.databaseLoadThreadPool = resources.create_pool(
             "databaseLoadThreadPool", parent=self,
         )

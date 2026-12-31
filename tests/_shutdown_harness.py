@@ -19,6 +19,8 @@ from tests.support.windows.run_selection import run_selection
 
 def attach_shutdown(window, *, waiting=False):
     """Register only the pools/workers supplied by this test's window double."""
+    if not hasattr(window, "active_plot_workers"):
+        window.active_plot_workers = ()
     if not hasattr(window, "reader_retirement"):
         window.reader_retirement = ReaderRetirement(lambda _: False, QtCore.QTimer())
     if not hasattr(window, "database_read_services"):

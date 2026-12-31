@@ -2394,7 +2394,7 @@ class CloseAllPlotsTestCase(unittest.TestCase):
             "Harness",
             (),
             {
-                "_plot_workers": {active_worker, queued_worker},
+                "active_plot_workers": (active_worker, queued_worker),
                 "windows": [type("Window", (), {"worker": active_worker})()],
                 "threadPool": Pool(),
             },

@@ -72,6 +72,7 @@ def shutdown(monkeypatch):
         def __init__(self):
             self.config = SimpleNamespace(get=lambda _key: False)
             self._shutdown_timer = Timer()
+            self.active_plot_workers = ()
             self.readers = set()
             self.reader_retirement = ReaderRetirement(lambda _: False, QtCore.QTimer())
             self.startupDatabaseTimer = Timer()

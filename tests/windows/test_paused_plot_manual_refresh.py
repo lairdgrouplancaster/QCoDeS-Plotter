@@ -181,7 +181,7 @@ def test_trusted_submission_failure_waits_for_database_refresh(tmp_path, monkeyp
             _wait_for(lambda: attempts)
             assert not plot.monitor.isActive()
             assert not plot.worker.running
-            assert plot.worker not in window._plot_workers
+            assert plot.worker not in window.active_plot_workers
             assert plot.plot_state_overlay.title_label.text() == "Plot could not start"
             assert plot.plot_state_overlay.detail_label.text().endswith("Refresh the plot to retry.")
             assert not dialogs

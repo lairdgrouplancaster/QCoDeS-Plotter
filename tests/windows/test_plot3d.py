@@ -157,6 +157,7 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
 @pytest.mark.parametrize("failure", ["register", "start"])
 def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, monkeypatch, failure):
     from qplot.tools.volume_worker import VolumeTask
+    from qplot.windows._plot_refresh_ui import PlotWorkerRegistry
 
     window, errors = main
     path = tmp_path / "volume_start_failure.db"
@@ -164,17 +165,18 @@ def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, mon
     assert window.load_file(str(path))
     wait_for(lambda: not window._database_load_active)
     pool = window.threadPool
-    actor, method = (pool, "start") if failure == "start" else (pool.plot_workers, "retain")
+    actor, method = (pool, "start") if failure == "start" else (PlotWorkerRegistry, "retain")
     original = getattr(actor, method)
     rejected = []
 
-    def fail_optional(task, *args):
+    def fail_optional(*args):
+        task = args[1] if failure == "register" else args[0]
         if isinstance(task, VolumeTask):
             if failure == "register":
-                original(task, *args)
+                original(*args)
             rejected.append(task)
             raise RuntimeError("optional submission failure")
-        return original(task, *args)
+        return original(*args)
 
     with monkeypatch.context() as setup:
         setup.setattr(actor, method, fail_optional)
@@ -184,7 +186,7 @@ def test_failed_volume_task_submissions_leave_scan_retryable(tmp_path, main, mon
         wait_for(lambda: not plot.worker.running and bool(rejected))
     assert loaded(plot) and not errors
     assert len(rejected) == 2
-    assert not set(rejected).intersection(window._plot_workers)
+    assert not set(rejected).intersection(window.active_plot_workers)
     assert not any(task.running for task in rejected)
     assert not plot.stop_range.isVisible()
     plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))

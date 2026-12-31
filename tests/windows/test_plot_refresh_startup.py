@@ -21,7 +21,7 @@ def test_plot_startup_failure_preserves_display_and_allows_retry(tmp_path, monke
         controller = plot._refresh_controller()
         previous_axes = {name: values.copy() for name, values in plot.axis_data.items()}
         previous_grid = plot.dataGrid.copy() if heatmap else None
-        prior_workers = set(window._plot_workers)
+        prior_workers = set(window.active_plot_workers)
         settled = []
         plot.end_wait.connect(lambda: settled.append(True))
         original = getattr(PlotRefreshUi, stage)
@@ -44,7 +44,7 @@ def test_plot_startup_failure_preserves_display_and_allows_retry(tmp_path, monke
 
         assert not launched
         assert not controller.busy
-        assert set(window._plot_workers) == prior_workers
+        assert set(window.active_plot_workers) == prior_workers
         assert settled == [True]
         assert not plot.plot_state_overlay.progress_timer.isActive()
         assert plot.plot_state_overlay.title_label.text() == "Plot could not start"
@@ -76,22 +76,25 @@ def test_real_worker_completion_runs_on_gui_thread_and_releases_after_render(tmp
         controller = plot._refresh_controller()
         original = plot.refreshPlot
         callbacks = []
+        observed = []
 
         def publish(finished=True, worker=None):
             callbacks.append(QtCore.QThread.currentThread())
+            observed.append(window.active_plot_workers)
             assert controller.busy
-            assert worker in window._plot_workers
+            assert worker in window.active_plot_workers
             original(finished, worker=worker)
             callbacks.append(worker.running)
             assert controller.busy
-            assert worker in window._plot_workers
+            assert worker in window.active_plot_workers
 
         monkeypatch.setattr(plot, "refreshPlot", publish)
         assert plot.load_data()
         wait_for_plot_load(window, plot)
         assert callbacks == [window.thread(), True]
+        assert isinstance(observed[0], tuple) and controller.worker in observed[0]
         assert not controller.busy
-        assert controller.worker not in window._plot_workers
+        assert controller.worker not in window.active_plot_workers
 
 
 def test_synchronous_start_failure_does_not_enter_wait_loop(tmp_path, monkeypatch):
@@ -136,14 +139,14 @@ def test_pool_registration_is_released_after_window_destruction(tmp_path, monkey
         monkeypatch.setattr(plot._refresh_controller().host, "submit_worker", lambda worker: None)
         assert plot.load_data()
         worker = plot.worker
-        assert worker in window._plot_workers
+        assert worker in window.active_plot_workers
         closed = plot.close()
         assert closed
         assert worker.is_cancelled()
         sip.delete(plot)
         worker.emitter.finished.emit(False)
         QtCore.QCoreApplication.processEvents()
-        assert worker not in window._plot_workers
+        assert worker not in window.active_plot_workers
 
 
 def test_cancelling_in_settled_still_releases_waiter_once(tmp_path, monkeypatch):

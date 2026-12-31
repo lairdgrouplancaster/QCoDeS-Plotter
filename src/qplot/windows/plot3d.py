@@ -706,7 +706,7 @@ class plot3d(plot2d):
 
     def _submit_volume_task(self, task, *, done=None, failed=None) -> bool:
         """Optional work must never block publication to linked cuts."""
-        registry = getattr(self.threadPool, "plot_workers", None)
+        registry = self.plot_workers
         try:
             if registry is not None:
                 registry.retain(task)

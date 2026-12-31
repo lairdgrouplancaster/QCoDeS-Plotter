@@ -7,6 +7,7 @@ from PyQt6 import QtCore
 
 from qplot.windows._database_actions import DatabaseActionsMixin
 from qplot.windows._plot_launches import PlotLaunches
+from qplot.windows._plot_refresh_ui import PlotWorkerRegistry
 from tests._database_load_fakes import AvailabilityRecorder
 
 
@@ -26,6 +27,10 @@ class RunActionHost(AvailabilityRecorder):
 
     def reload_if_database_instance_changed(self, database_path):
         return False
+
+    @cached_property
+    def plot_workers(self):
+        return PlotWorkerRegistry()
 
     @cached_property
     def fileTextbox(self):

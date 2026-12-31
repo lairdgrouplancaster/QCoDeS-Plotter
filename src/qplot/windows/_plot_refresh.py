@@ -38,6 +38,7 @@ from ._source_consumer import attached_plot_sources
 if TYPE_CHECKING:
     from qplot.datahandling.complex_data import ComplexSamples
 
+    from ._plot_refresh_ui import PlotWorkerRegistry
     from ._widgets.operations import OperationsState
 
     class _PlotRefreshBase(PlotHost, qtw.QMainWindow):
@@ -113,6 +114,8 @@ class PlotRefreshMixin(_PlotRefreshBase):
     complex_samples: "ComplexSamples | None" = None
     is_frozen_plot = False
     _display_snapshot: type[PlotSnapshot] = PlotSnapshot
+    # Standalone plots have a Qt pool but no main-window lifetime to track.
+    plot_workers: "PlotWorkerRegistry | None" = None
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
 

@@ -97,6 +97,8 @@ if TYPE_CHECKING:
     import qplot
     from qplot.tools.operation_registry import OperationKind
 
+    from ._plot_refresh_ui import PlotWorkerRegistry
+
 
 _A4_LANDSCAPE_PLOT_AREA_SIZE = QtCore.QSize(1123, 794)
 _A4_PORTRAIT_PLOT_AREA_SIZE = QtCore.QSize(794, 1123)
@@ -436,6 +438,7 @@ class plotWidget(
 
     def initialize_plot_window(
         self, *, defer_initial_load: bool = False, refresh_rate: float | None = None,
+        workers: "PlotWorkerRegistry | None" = None,
     ) -> None:
         """Build controls and start reading after every constructor has returned.
 
@@ -446,6 +449,7 @@ class plotWidget(
         if self._plot_setup_started:
             raise RuntimeError("Plot window setup has already started.")
         self._plot_setup_started = True
+        self.plot_workers = workers
         # The main window may have changed the interval during construction.
         refrate = self._initial_refresh_rate if refresh_rate is None else refresh_rate
 

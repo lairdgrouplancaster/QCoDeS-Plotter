@@ -134,7 +134,7 @@ def test_dependent_view_failure_restores_metadata_and_allows_retry(tmp_path, mai
     assert target.axis_data is previous_axes
     assert not target.display_synchronized
     assert not target._refresh_controller().busy
-    assert target.worker not in window._plot_workers
+    assert target.worker not in window.active_plot_workers
     if profile:
         assert not target.marker.isVisible()
         assert not target.coverage_label.text()

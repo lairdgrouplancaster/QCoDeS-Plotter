@@ -283,7 +283,7 @@
     "foreign-private-access": 8
   },
   "src/qplot/windows/_shutdown_resources.py": {
-    "foreign-private-access": 6
+    "foreign-private-access": 5
   },
   "src/qplot/windows/_source_consumer.py": {
     "foreign-private-access": 4
