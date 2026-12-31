@@ -369,7 +369,11 @@ def test_removing_secondary_axis_trace_unregisters_it_for_export_and_controls(
     style = window.trace_style(key)
     assert (style.x_axis, style.y_axis) == (axes[0], destination)
     assert coordinate_viewbox(line.getViewBox()) is window.axis_pair_viewbox(axes[0], destination)
-    _assign_trace_axes(window, key, *axes)
+    picker = next(row for row in window.option_boxes if row.option_box.currentData() == key)
+    assert picker.axis_side.currentData() == destination
+    line.set_side(axes[1].lower())
+    assert picker.axis_side.currentData() == axes[1]
+    assert coordinate_viewbox(line.getViewBox()) is owner
     window.remove_line(line.label, key)
     assert line not in owner.addedItems
     assert line.scene() is None
