@@ -167,9 +167,12 @@ batch and checks ownership and identity again afterwards. A completion received
 during publication waits for the batch to finish; stale callbacks and cleanup
 cannot clear a replacement job's indicators. Export protection and shutdown
 observe the same controller-owned channel state. Nested batches wait in
-private copies. The controller captures the columns and GUIDs to clear before
-the run list can edit the batch. Capture the active generations before collecting
-priorities and recheck each one before passing priorities to its worker.
+private copies. A publication failure discards pending batches before
+cancellation. A late success cannot hide the error. A change of database
+instance still invalidates both stages. The controller captures the columns
+and GUIDs to clear before the run list can edit the batch. Capture the active
+generations before collecting priorities and recheck each one before passing
+priorities to its worker.
 
 `windows/_test_database.py` owns explicit synthetic-data commands, CSV
 templates, overwrite confirmation and the generation worker. It validates
@@ -350,8 +353,9 @@ read cannot publish a provisional window's thumbnail.
   A standalone plot can still use local sources. A grouped drop follows the
   mixed plot's weak handoff through `drop_target()`. Cancelling the preview
   restores its owner. Recheck closure, shutdown and the launch generation
-  after even a synchronous metadata lookup. A single deferred drop stays
-  with its original target.
+  after each metadata lookup and modal axis choice, including the single
+  addition inside a group. A single deferred drop stays with its original
+  target. Store the resolved trace key in the picker's Qt item data.
 * Only original line and heatmap measurements supply missing run previews.
   Cuts and frozen plots reuse parameter names for subsets. After display
   commit, check the accepted source and preview generation across rendering.
@@ -685,8 +689,15 @@ Source and worker checks surround callbacks that can replace or cancel a job,
 including preparation, labels and final dependent-view updates. Worker result
 data and completion signals remain separate from publication ownership.
 
-Each plot's `PlotLifetime` in `_plot_lifetime.py` owns its consumers and
-native retirement timer. Use `SourceConsumerRegistration` for an overlay or
+`PlotHost` supplies one `PlotLifetime` per plot. Before adding a line or
+heatmap, reserve the source key with `reserve_overlay` until the receiving
+plot adopts the renderer or rolls it back. A nested request for the same
+source cannot claim that slot. Recheck `require_open_for_setup` after
+callbacks and balance any dataset lease on failure. Native deletion waits
+for pending attachments to unwind.
+
+`PlotLifetime` also owns the plot's consumers and native retirement timer.
+Use `SourceConsumerRegistration` for an overlay or
 cut. Each attachment can release only its own retention. Detach its interval
 connection and warning independently, then use the surviving consumer count.
 Recheck registration after initial synchronisation because a callback can

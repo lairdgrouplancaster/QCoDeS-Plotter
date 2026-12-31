@@ -67,6 +67,7 @@ from ._plot_drop_axes import (
     heatmap_colour_units,
 )
 from ._plot_export import HeatmapCsvMetadata, capture_heatmap_csv_metadata
+from ._plot_host import PlotClosedDuringSetup
 from ._plot_refresh import (
     PlotRefreshMixin,
     overlay_waiting_for_worker,
@@ -909,7 +910,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
 
         if not isinstance(self.__dict__.get("heatmaps"), dict):
             self._init_heatmap_layers()
-        if from_win is None or from_win is self or self._has_heatmap_window(from_win):
+        if self.is_closed or from_win is None or from_win is self or self._has_heatmap_window(from_win):
             return False
 
         _axis_order, compatibility_error = _heatmap_layer_compatibility(
@@ -926,6 +927,13 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 )
             return False
 
+        trace_key = self._window_heatmap_key(from_win)
+        if trace_key is None:
+            trace_key = id(from_win)
+        with self.source_lifetime.reserve_overlay(trace_key) as admitted:
+            return admitted and self._attach_heatmap(from_win, trace_key, axis_plan)
+
+    def _attach_heatmap(self, from_win: Any, trace_key: Any, axis_plan: Any) -> bool:
         dataset_key = getattr(from_win, "_dataset_key", None)
         try:
             make_ds = getattr(self, "make_ds", None)
@@ -936,9 +944,6 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         if retained:
             emit_make_ds(dataset_key)
 
-        trace_key = self._window_heatmap_key(from_win)
-        if trace_key is None:
-            trace_key = id(from_win)
         overlay_count = sum(1 for layer in self.heatmaps.values() if layer is not self)
         z_value = min(
             _FIRST_OVERLAY_Z_VALUE + overlay_count * _OVERLAY_Z_VALUE_STEP,
@@ -946,6 +951,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         )
         layer = None
         try:
+            self.require_open_for_setup()
             layer = HeatmapLayer(
                 self,
                 from_win,
@@ -954,6 +960,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 axis_order=None if axis_plan is None else axis_plan.axis_order,
                 colour_unit_override=None if axis_plan is None else axis_plan.colour_unit_override,
             )
+            self.require_open_for_setup()
             self.heatmaps[trace_key] = layer
             self._heatmap_axis_assignments[trace_key] = {
                 "x": "Bottom" if axis_plan is None else axis_plan.x_side,
@@ -964,7 +971,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             self._sync_heatmap_layer_order()
             self._sync_heatmap_colorbar_items(rescale=True)
             self._sync_secondary_heatmap_view_ranges(layer=layer)
-        except Exception:
+        except Exception as error:
             if layer is not None:
                 layer.retire()
             self.heatmaps.pop(trace_key, None)
@@ -974,6 +981,8 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             )
             if retained:
                 self._emit_remove_dataset(dataset_key)
+            if isinstance(error, PlotClosedDuringSetup):
+                return False
             if layer is not None:
                 # Rebinding can fail after Qt has already connected the new
                 # mesh. Restore the surviving renderers without losing the error.

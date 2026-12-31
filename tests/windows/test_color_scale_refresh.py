@@ -8,6 +8,7 @@ import pytest
 from PyQt6 import QtWidgets as qtw
 
 from qplot.tools.heatmap_geometry import HeatmapGeometry
+from qplot.windows._plot_host import PlotHost
 from tests.support.windows.color_scale_locale import enter_colour_value
 from tests.support.windows.color_scale_locale import heatmap as heatmap
 
@@ -63,14 +64,27 @@ def add_overlay(heatmap, request):
         heatmap.param_dict[axis] = SimpleNamespace(name=axis, unit="V")
     heatmap.heatmap_geometry = HeatmapGeometry.from_centres([0, 1], [0, 1])
 
+    class Overlay(PlotHost):
+        visible = True
+        label = "overlay"
+
+        def __init__(self, samples):
+            self.param = heatmap.param
+            self.param_dict = heatmap.param_dict
+            self.axis_options = heatmap.axis_options
+            self.axis_data = {"x": [0, 1], "y": [0, 1]}
+            self.dataGrid = np.array(samples)
+
     def add(samples):
-        source = SimpleNamespace(
-            label="overlay", param=heatmap.param, param_dict=heatmap.param_dict,
-            axis_options=heatmap.axis_options, axis_data={"x": [0, 1], "y": [0, 1]},
-            dataGrid=np.array(samples),
-        )
+        source = Overlay(samples)
+
+        def remove():
+            heatmap.remove_heatmap(trace_key=source.label)
+            assert source.source_lifetime.consumer_count == 0
+
         assert heatmap.add_heatmap(source)
-        request.addfinalizer(lambda: heatmap.remove_heatmap(trace_key=source.label))
+        request.addfinalizer(remove)
+        assert source.source_lifetime.consumer_count == 1
         return source.label
 
     return add

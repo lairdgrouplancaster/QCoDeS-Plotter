@@ -44,7 +44,7 @@ from ._plot_axes import (
     reversible_axes,
     transposed_sides,
 )
-from ._plot_host import PlotHost
+from ._plot_host import PlotClosedDuringSetup, PlotHost
 from ._plot_refresh import plot_refresh_required
 from ._plot_transform_labels import (
     AxisQuantity,
@@ -210,7 +210,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         """Return whether ``window`` is already represented on this plot."""
 
         trace_key = self.window_trace_key(window)
-        return any(
+        return self.source_lifetime.attaching(trace_key) or any(
             self._stored_trace_key(stored_key, line) == trace_key
             for stored_key, line in self.__dict__.get("lines", {}).items()
             )
@@ -644,7 +644,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         new_option.closed.connect(
             lambda label, option=new_option: self.remove_line(
                 label,
-                getattr(option, "_trace_key", option.option_box.currentData()),
+                option.option_box.currentData(),
                 )
             )
         
@@ -676,7 +676,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         # Only add options which are not already being plotted
         if self.option_boxes:
             selected_keys = {
-                getattr(box, "_trace_key", box.option_box.currentData())
+                box.option_box.currentData()
                 for box in self.option_boxes
                 if box.option_box.currentIndex() >= 0
                 }
@@ -806,29 +806,38 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 self.mergable.remove(item)
                 break
         
-        # Dedug line
         assert win is not None
-        
+        trace_key = self.window_trace_key(win)
+        with self.source_lifetime.reserve_overlay(trace_key) as admitted:
+            if admitted and not self.is_closed:
+                self._attach_trace(win, trace_key, label, axis_plan)
+
+    def _attach_trace(self, win: Any, trace_key: Any, label: str, axis_plan: Any) -> None:
         # Secondary traces may be assigned to the right axis immediately.
         self.ensure_axis_views(right=True)
             
         # Create and track new line
         self.make_ds.emit(win._dataset_key)
-        trace_key = self.window_trace_key(win)
         subplot = None
         previous_pickers = tuple(self.option_boxes)
         try:
+            self.require_open_for_setup()
             subplot = subplot1d(
                 self, win,
                 axis_order=None if axis_plan is None else axis_plan.axis_order,
             )
+            self.require_open_for_setup()
             self.add_option_box()
-        except BaseException:
+            self.require_open_for_setup()
+        except BaseException as error:
             if subplot is not None:
                 try:
                     subplot.discard_unregistered_line()
-                except Exception as error:
-                    log_exception("Secondary line cleanup failed", error, __name__)
+                except Exception as cleanup_error:
+                    log_exception("Secondary line cleanup failed", cleanup_error, __name__)
+            self.remove_dataset.emit(win._dataset_key)
+            if isinstance(error, PlotClosedDuringSetup):
+                return
             # A nested successful addition may have claimed the new picker.
             # Restore our own selection and remove only unused new controls.
             for added in tuple(self.option_boxes):
@@ -837,7 +846,6 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 self.option_boxes.remove(added)
                 added.setParent(None)
                 added.deleteLater()
-            self.remove_dataset.emit(win._dataset_key)
             self.mergable.append(win)
             for box in self.option_boxes:
                 if not self._picker_matches_trace(box, trace_key, label):
@@ -870,7 +878,10 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                         selected_key, combo.itemData(index),
                     )
                 )
-                box._trace_key = trace_key
+                # A label-only picker now has an exact identity. Keep it in
+                # the same Qt item data used for selection and removal.
+                if box.option_box.currentData() != trace_key:
+                    box.option_box.setItemData(box.option_box.currentIndex(), trace_key)
                 selected_box = box
                 break
         
@@ -897,7 +908,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
 
     def add_preview_trace(self, source: Any, axis_plan: Any) -> bool:
         """Add an approved drop using the selected physical axes."""
-        if self._has_trace_window(source):
+        if self.is_closed or self._has_trace_window(source):
             return False
         key = self.window_trace_key(source)
         if source not in self.mergable:
@@ -948,7 +959,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         side = None
         selected_key = trace_key
         for option in self.option_boxes:
-            option_key = getattr(option, "_trace_key", option.option_box.currentData())
+            option_key = option.option_box.currentData()
             if selected_key is not None and option_key != selected_key:
                 continue
             if selected_key is None and option.option_box.currentText() != label:

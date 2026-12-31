@@ -23,7 +23,6 @@ from qplot.tools.plot_result import PlotLoadResult
 from ._complex_plots import configured_complex_mode, sync_complex_axes
 from ._dataset_handle import DatasetKey, dataset_key_change_notice
 from ._plot_host import PlotHost
-from ._plot_lifetime import PlotLifetime
 from ._plot_publication import (
     DisplaySamples,
     DisplaySync,
@@ -124,14 +123,6 @@ class PlotRefreshMixin(_PlotRefreshBase):
     preview_sink: Callable[[PlotLoadResult], None] | None = None
     _plot_refresh_controller: PlotRefreshController | None = None
     _plot_publication_owner: PlotPublicationOwner | None = None
-
-    _source_lifetime: PlotLifetime | None = None
-
-    @property
-    def source_lifetime(self) -> PlotLifetime:
-        if self._source_lifetime is None:
-            self._source_lifetime = PlotLifetime()
-        return self._source_lifetime
 
     @property
     def has_source_owner(self) -> bool:

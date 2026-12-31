@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from PyQt6 import QtCore
@@ -20,8 +21,24 @@ class PlotLifetime:
     """Keep a plot alive through its consumers and any outstanding Qt callbacks."""
 
     def __init__(self) -> None:
+        self._pending_overlays: set[object] = set()
         self._source_consumers: set[object] | None = set()
         self._plot_retirement_timer: QtCore.QTimer | None = None
+
+    def attaching(self, key: object) -> bool:
+        return key in self._pending_overlays
+
+    @contextmanager
+    def reserve_overlay(self, key: object) -> Iterator[bool]:
+        """Hold a source key and the native host until adoption or rollback."""
+        if self.attaching(key) or self._source_consumers is None:
+            yield False
+            return
+        self._pending_overlays.add(key)
+        try:
+            yield True
+        finally:
+            self._pending_overlays.remove(key)
 
     @property
     def consumer_count(self) -> int:
@@ -54,7 +71,7 @@ class PlotLifetime:
         self._plot_retirement_timer = timer
 
         def retire() -> None:
-            if not self._source_consumers and blocked():
+            if self._pending_overlays or (not self._source_consumers and blocked()):
                 return
             # The check can re-enter, destroy the window or add a new consumer.
             if self._source_consumers is None:

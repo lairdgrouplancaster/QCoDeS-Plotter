@@ -3,6 +3,7 @@
 import pytest
 from PyQt6 import QtCore, QtWidgets, sip
 
+from qplot.windows._plot_drop_axes import approved_drop_axes
 from qplot.windows._plot_lifetime import PlotLifetime
 from qplot.windows._source_consumer import SourceConsumerRegistration
 from tests.support.windows.plot_integration import wait_for
@@ -74,6 +75,67 @@ def test_closed_source_survives_until_final_consumer_release(tmp_path, monkeypat
         assert plot.source_lifetime.consumer_count == 1
         assert consumer.release() == 0
         wait_for(lambda: deleted(plot))
+
+
+@pytest.mark.parametrize("heatmap", [False, True])
+@pytest.mark.parametrize("action", ["close", "duplicate"])
+def test_overlay_admission_owns_one_lease_during_warning_setup(tmp_path, monkeypatch, heatmap, action):
+    with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        initial = dataset.users
+        plan = approved_drop_axes(host, source)
+        assert plan is not None
+        nested = []
+
+        def attach():
+            if heatmap:
+                return host.add_heatmap(source, axis_plan=plan)
+            return host.add_preview_trace(source, plan)
+
+        install = host.add_source_warning
+
+        def interrupt(warning):
+            install(warning)
+            if not nested:
+                nested.append(None)
+                nested[0] = host.close() if action == "close" else attach()
+
+        monkeypatch.setattr(host, "add_source_warning", interrupt)
+        attached = attach()
+        if action == "close":
+            assert nested == [True]
+            assert not attached
+        else:
+            assert nested == [False]
+            assert attached
+            assert source.source_lifetime.consumer_count == 1
+            assert dataset.users == initial + 1
+            host.close()
+        assert source.source_lifetime.consumer_count == 0
+        assert dataset.users == initial - 1
+        source.close()
+        wait_for(lambda: deleted(source) and deleted(host))
+        assert dataset.users == 0
+
+
+def test_label_only_picker_adopts_the_resolved_source_key(tmp_path, monkeypatch):
+    with live_view(tmp_path, monkeypatch, 0.) as (_window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b")
+        host.update_line_picker([source])
+        picker = host.option_boxes[-1]
+        picker.reset_box([source.label])
+        picker.option_box.setCurrentIndex(0)
+        key = host.window_trace_key(source)
+        assert picker.option_box.currentData() == key
+        assert key in host.lines
+        host.update_line_picker([source])
+        assert host.option_boxes[-1].option_box.count() == 0
+        picker.del_box.click()
+        assert key not in host.lines
+        assert source.source_lifetime.consumer_count == 0
 
 
 def test_closed_hidden_source_can_refresh_while_a_trace_retains_it(tmp_path, monkeypatch):

@@ -176,7 +176,7 @@
     "self-getattr-default": 1
   },
   "src/qplot/windows/_plot1d_traces.py": {
-    "foreign-private-access": 17,
+    "foreign-private-access": 13,
     "self-dict-get": 40,
     "self-getattr-default": 19
   },

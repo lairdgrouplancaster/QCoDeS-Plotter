@@ -52,12 +52,12 @@ from ._export_paths import choose_export_path
 from ._plot2d_layers import _heatmap_layer_compatibility
 from ._plot_axes import displayed_axis_names
 from ._plot_drop_axes import approved_drop_axes, window_display_unit
-from ._plot_host import PlotSourceActions
+from ._plot_host import PlotClosedDuringSetup, PlotSourceActions
 from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
 from ._plot_tiling import PlotTiling
-from ._plotWin import PlotClosedDuringSetup, plotWidget
+from ._plotWin import plotWidget
 from ._refresh_interval import refresh_interval_value
 from ._run_selection import RunDataset, RunSelection, measurement_number
 from ._signal_blocking import blocked_signals
@@ -767,7 +767,7 @@ class PlotActionsMixin(_PlotActionsBase):
                     raise InterruptedError("Plot launch was superseded.")
                 self._ensure_bound_plot_dataset_key_can_be_read(dataset_key)
                 if isinstance(win, plotWidget):
-                    win.require_open_for_launch()
+                    win.require_open_for_setup()
                 win.closed.connect(self.onClose)
         except PlotClosedDuringSetup:
             # The close event already released the window's resources.

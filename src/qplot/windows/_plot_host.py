@@ -11,6 +11,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ._plot_lifetime import PlotLifetime
+
 if TYPE_CHECKING:
     import pyqtgraph as pg
     from PyQt6 import QtGui
@@ -31,14 +33,29 @@ class PlotSourceActions:
     promote: Callable[[Sequence[PlotEntry]], MixedPlotMixin | None]
 
 
+class PlotClosedDuringSetup(InterruptedError):
+    """A synchronous callback closed the plot before setup could commit."""
+
+
 class PlotHost:
     source_actions: PlotSourceActions | None = None
     _closed = False
+    _source_lifetime: PlotLifetime | None = None
+
+    @property
+    def source_lifetime(self) -> PlotLifetime:
+        if self._source_lifetime is None:
+            self._source_lifetime = PlotLifetime()
+        return self._source_lifetime
 
     @property
     def is_closed(self) -> bool:
         """A closed plot may still supply samples to an overlay or cut."""
         return self._closed
+
+    def require_open_for_setup(self) -> None:
+        if self.is_closed:
+            raise PlotClosedDuringSetup("The plot was closed during initialisation.")
 
     if TYPE_CHECKING:
         def show_status(self, message: str, timeout: int = 5000) -> None: ...

@@ -298,10 +298,6 @@ class _CursorReadout(qtw.QWidget):
         return super().eventFilter(source, event)
 
 
-class PlotClosedDuringSetup(InterruptedError):
-    """A synchronous callback closed a provisional plot before registration."""
-
-
 class plotWidget(
     PlotCursorHoverMixin,
     PlotAnnotationMixin,
@@ -410,10 +406,6 @@ class plotWidget(
         self._publication_owner()
         register_database_source_owner(self)
 
-    def require_open_for_launch(self) -> None:
-        if self.is_closed:
-            raise PlotClosedDuringSetup("The plot was closed during initialisation.")
-
     def protected_database_instances(self) -> tuple[DatabaseInstance, ...]:
         if not self.has_source_owner:
             return ()
@@ -505,7 +497,7 @@ class plotWidget(
         self.plot_state_overlay = PlotStateOverlay(self.widget, self.plot_status)
         self.show_status("Working, please wait", 0)
         self.initFrame() # See plot1d, plot2d
-        self.require_open_for_launch()
+        self.require_open_for_setup()
         self._init_plot_annotation()
         self._init_native_transform_labels()
         
