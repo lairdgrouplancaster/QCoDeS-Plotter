@@ -11,7 +11,7 @@ from qplot.configuration.config import config
 from qplot.windows._plot_tiling import (
     PLOT_TILE_COLUMNS_KEY,
     PLOT_TILE_ROWS_KEY,
-    place_plot_window,
+    PlotTiling,
     plot_tile_grid,
     plot_tile_size,
 )
@@ -39,23 +39,23 @@ def test_grid_sizes_and_places_windows_in_order(cfg, rows, columns, size, positi
     cfg.update_many({PLOT_TILE_ROWS_KEY: rows, PLOT_TILE_COLUMNS_KEY: columns})
     rect = QtCore.QRect(100, 50, 2000, 1000)
     assert plot_tile_size(cfg, rect) == size
-    owner = SimpleNamespace(config=cfg, screenrect=rect)
+    tiling = PlotTiling(cfg, rect)
     window = Mock()
     for position in positions:
-        place_plot_window(owner, window)
+        tiling.place(window)
         window.move.assert_called_with(*position)
 
 
 def test_changed_grid_restarts_placement(cfg):
     cfg.update(PLOT_TILE_COLUMNS_KEY, 2)
-    owner = SimpleNamespace(config=cfg, screenrect=QtCore.QRect(-2000, 50, 2000, 1000))
+    tiling = PlotTiling(cfg, QtCore.QRect(-2000, 50, 2000, 1000))
     window = Mock()
-    place_plot_window(owner, window)
-    place_plot_window(owner, window)
+    tiling.place(window)
+    tiling.place(window)
     cfg.update(PLOT_TILE_COLUMNS_KEY, 3)
-    place_plot_window(owner, window)
+    tiling.place(window)
     window.move.assert_called_with(-2000, 50)
-    place_plot_window(owner, window)
+    tiling.place(window)
     window.move.assert_called_with(-1334, 50)
 
 
@@ -86,3 +86,17 @@ def test_grid_rejects_invalid_values(cfg, key, value):
     with pytest.raises(ValidationError):
         cfg.update(key, value)
     assert plot_tile_grid(config()) == (2, 3)
+
+
+def test_nested_placement_reserves_a_distinct_cell(cfg):
+    tiling = PlotTiling(cfg, QtCore.QRect(0, 0, 1200, 600))
+    placements = []
+
+    def move(x, y):
+        placements.append((x, y))
+        if len(placements) == 1:
+            tiling.place(window)
+
+    window = SimpleNamespace(move=move)
+    tiling.place(window)
+    assert placements == [(0, 0), (400, 0)]

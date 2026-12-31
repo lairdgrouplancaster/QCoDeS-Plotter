@@ -223,7 +223,7 @@ def promote_plot_source(
             return False
         return True
 
-    def place_replacement(_main: Any, window: Any) -> None:
+    def place_replacement(window: Any) -> None:
         # A nested event loop can open other windows. Keep the exact window
         # being placed and leave the normal tiling cursor alone.
         nonlocal replacement

@@ -298,6 +298,7 @@ files = [
     "src/qplot/windows/_plot_host.py",
     "src/qplot/windows/_plot_chrome.py",
     "src/qplot/windows/_plot_title.py",
+    "src/qplot/windows/_plot_tiling.py",
     "src/qplot/windows/_plot_transform_labels.py",
     "src/qplot/windows/_shared_refresh.py",
     "src/qplot/windows/_source_consumer.py",
@@ -418,6 +419,5 @@ disable_error_code = ["method-assign"]
 "src/qplot/windows/_plot_cursor_hover.py" = "Cursor handling needs typed pyqtgraph events and plot host attributes."
 "src/qplot/windows/_plot_hover.py" = "Hover handling needs typed pyqtgraph events and dimensional plot variants."
 "src/qplot/windows/_plot_status.py" = "Status mixin needs a typed host for current dataset and Qt status widgets."
-"src/qplot/windows/_plot_tiling.py" = "Tiling needs typed MDI window and geometry collections."
 "src/qplot/windows/_status.py" = "Main-window status mixin needs typed widget and lifecycle state attributes."
 "src/qplot/windows/_trace_snap_geometry.py" = "Trace snapping needs explicit numerical geometry and curve input types."

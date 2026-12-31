@@ -269,9 +269,6 @@
   "src/qplot/windows/_plot_source_promotion.py": {
     "foreign-private-access": 6
   },
-  "src/qplot/windows/_plot_tiling.py": {
-    "foreign-private-access": 6
-  },
   "src/qplot/windows/_preferences.py": {
     "self-hasattr": 1
   },

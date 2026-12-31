@@ -870,11 +870,11 @@ def test_source_removal_mirrors_unused_bottom_and_left_axes(mixed_plot, monkeypa
     row = next(row for row in range(dialog.table.rowCount()) if dialog.owner.is_primary(*dialog._row_entry(row)))
     dialog.table.clearSelection()
     dialog.table.selectRow(row)
-    next_position = window._plot_tile_grid, window._next_plot_tile
+    next_position = window.plot_tiling.next_position
     _commit_removal(dialog)
     replacement = next(plot for plot in window.windows if plot is not target and plot.isVisible())
     _wait_for(lambda: not replacement.worker.running)
-    assert (window._plot_tile_grid, window._next_plot_tile) == next_position
+    assert window.plot_tiling.next_position == next_position
     _assert_axis_mirrors(replacement, "bottom", "top", (100, 200))
     _assert_axis_mirrors(replacement, "left", "right", (300, 400))
     assert replacement.plot.getAxis("top").style["showValues"]
@@ -1243,7 +1243,7 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
     target.open_plot_appearance_dialog()
     dialog = target._plot_appearance_dialog
     original_windows = list(window.windows)
-    original_position = window._plot_tile_grid, window._next_plot_tile
+    original_position = window.plot_tiling.next_position
     original_order = _data_identities(target)
     users = {key: handle.users for key, handle in window.dataset_holder.items()}
     open_window = window.openWin
@@ -1273,7 +1273,7 @@ def test_failed_promotion_keeps_original_plot_and_dataset_ownership(mixed_plot, 
     _commit_removal(dialog)
     assert len(errors) == (0 if failure_stage == "closed" else 1)
     assert window.windows == original_windows
-    assert (window._plot_tile_grid, window._next_plot_tile) == original_position
+    assert window.plot_tiling.next_position == original_position
     assert _data_identities(target) == original_order
     assert {key: handle.users for key, handle in window.dataset_holder.items()} == users
     assert not target._closed

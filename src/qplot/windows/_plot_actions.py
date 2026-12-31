@@ -55,7 +55,7 @@ from ._plot_drop_axes import approved_drop_axes, window_display_unit
 from ._plot_launches import MAX_PENDING_LAUNCHES, PlotLaunches
 from ._plot_lifetime import close_superseded_plot
 from ._plot_source_promotion import promote_plot_source
-from ._plot_tiling import place_plot_window
+from ._plot_tiling import PlotTiling
 from ._plotWin import PlotClosedDuringSetup, plotWidget
 from ._refresh_interval import refresh_interval_value
 from ._run_selection import RunDataset, RunSelection, measurement_number
@@ -182,6 +182,7 @@ class PlotActionsMixin(_PlotActionsBase):
 
     auto_plot_queue: AutoPlotQueue | None = None
     plot_launches: PlotLaunches
+    plot_tiling: PlotTiling
 
     def _sync_plot_actions(self) -> None:
         sync_close_all_plots_actions(self)
@@ -630,7 +631,7 @@ class PlotActionsMixin(_PlotActionsBase):
             show=True,
             dataset_key: DatasetKey | None = None,
             sweep_source=None,
-            place: Callable[[object, plotWidget], None] = place_plot_window,
+            place: Callable[[plotWidget], None] | None = None,
             defer_initial_load: bool = False,
             launch_current: Callable[[], bool] | None = None,
             **kargs,
@@ -778,7 +779,10 @@ class PlotActionsMixin(_PlotActionsBase):
                 self.post_admin()
             if show:
                 win.update_theme(self.config)
-                place(self, win)
+                if place is None:
+                    self.plot_tiling.place(win)
+                else:
+                    place(win)
                 if win not in self.windows:
                     return
                 win.show()

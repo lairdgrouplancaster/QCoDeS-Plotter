@@ -44,6 +44,7 @@ from ._export_tasks import cancel_owner_exports
 from ._plot_actions import PlotActionsMixin
 from ._plot_launches import PlotLaunches
 from ._plot_refresh_ui import PlotWorkerRegistry
+from ._plot_tiling import PlotTiling
 from ._preferences import (
     MAX_THREADS_KEY,
     PreferencesDialog,
@@ -315,7 +316,7 @@ class MainWindow(
         
         # Get user's window dimensions to control new window position
         primary_screen = cast(QtGui.QScreen, qtw.QApplication.primaryScreen())
-        self.screenrect = primary_screen.availableGeometry()
+        self.plot_tiling = PlotTiling(self.config, primary_screen.availableGeometry())
         
         register_database_source_owner(self)
         # Try to bring window to top 
