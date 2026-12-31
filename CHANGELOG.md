@@ -4,6 +4,11 @@ All notable user-facing changes are recorded here.
 
 ## Unreleased
 
+- Removing the last heatmap from a line plot now disconnects its colour
+  scale. A detached volume cut can no longer take the active selection.
+- CSV batch review keeps skipped files excluded even if the action label
+  changes.
+
 ## 1.7.1
 
 ### Highlights
