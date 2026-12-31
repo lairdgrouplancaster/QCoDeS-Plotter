@@ -633,21 +633,8 @@ class plot2d(
                 if not exchanged:
                     self.refresh_auto_ranges()
 
-                # Produce color bar on first run
-                if not hasattr(self, "bar"):
-                    colorbar_items = self._heatmap_colorbar_items()
-                    self.bar = self._add_heatmap_colorbar(
-                        colorbar_items,
-                        self._colorbar_rounding_for_levels(*color_levels) if color_levels else 1e-5,
-                        )
-                    self._heatmap_colorbar_item_ids = tuple(
-                        id(item) for item in colorbar_items
-                        )
-                    self._set_colorbar_tick_formatter()
-                    # The colour bar is created after the initial plot theme has
-                    # been applied, so style its axes immediately as well.
-                    self.config.theme.style_plotItem(self)
-                    self.apply_axis_major_tick_count_preference()
+                if "bar" not in self.__dict__:
+                    self._install_heatmap_colorbar(color_levels)
                 self._sync_colour_visibility()
                 if color_levels is not None:
                     self._set_colorbar_levels(*color_levels)

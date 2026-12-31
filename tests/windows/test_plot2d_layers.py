@@ -481,10 +481,8 @@ def _install_test_colorbar(host):
         colorMap=pg.colormap.get("viridis"),
         interactive=True,
     )
-    items = host._heatmap_colorbar_items()
-    bar.setImageItem(items)
+    bar.setImageItem([host.image, host.heatmap_mesh])
     host.bar = bar
-    host._heatmap_colorbar_item_ids = tuple(id(item) for item in items)
     assert host.setColorbarManualRange(0., 10.)
     return bar
 
@@ -523,7 +521,7 @@ def test_source_refresh_respects_colour_range_mode(tmp_path):
         source.spinBox.deleteLater()
 
 
-def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path):
+def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path, monkeypatch):
     host = _LayerHost(
         _trace_key(tmp_path, "host-guid", "host_signal"),
         axis_options={"x": "field", "y": "gate"},
@@ -538,15 +536,28 @@ def test_colorbar_rebind_disconnects_retained_and_removed_meshes(tmp_path):
 
     try:
         host._init_heatmap_layers()
-        _install_test_colorbar(host)
+        bar = _install_test_colorbar(host)
+        changes = []
+        bind = bar.setImageItem
+
+        def record(items):
+            changes.append(list(items))
+            bind(items)
+
+        monkeypatch.setattr(bar, "setImageItem", record)
         assert host.heatmap_mesh.receivers(host.heatmap_mesh.sigLevelsChanged) == 1
 
         assert host.add_heatmap(source)
-        layer = host.heatmaps[source._trace_key]
+        key, = (key for key in host.heatmap_keys if host.heatmaps[key] is not host)
+        layer = host.heatmaps[key]
+        source.trace_updated.emit()
+        assert changes == [[host.image, host.heatmap_mesh, layer.image, layer.heatmap_mesh]]
         assert host.heatmap_mesh.receivers(host.heatmap_mesh.sigLevelsChanged) == 1
         assert layer.heatmap_mesh.receivers(layer.heatmap_mesh.sigLevelsChanged) == 1
 
-        assert host.remove_heatmap(trace_key=source._trace_key)
+        assert host.remove_heatmap(trace_key=key)
+        assert len(changes) == 2
+        assert changes[-1] == [host.image, host.heatmap_mesh]
         assert host.heatmap_mesh.receivers(host.heatmap_mesh.sigLevelsChanged) == 1
         assert layer.heatmap_mesh.receivers(layer.heatmap_mesh.sigLevelsChanged) == 0
     finally:

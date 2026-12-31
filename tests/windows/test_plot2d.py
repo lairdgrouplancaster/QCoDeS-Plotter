@@ -2786,7 +2786,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
                 window.dataGrid = np.full((2, 2), value)
 
                 levels = window._data_colorbar_levels()
-                rounding = window._data_colorbar_rounding()
+                rounding = window._colorbar_rounding_for_levels(levels)
 
                 self.assertIsNotNone(levels)
                 low, high = levels
@@ -2808,7 +2808,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         window.dataGrid = np.array([[0.0, smallest]])
 
         levels = window._data_colorbar_levels()
-        rounding = window._data_colorbar_rounding()
+        rounding = window._colorbar_rounding_for_levels(levels)
         bar = pg.ColorBarItem(values=levels, rounding=rounding)
         bar._regionChanging()
 

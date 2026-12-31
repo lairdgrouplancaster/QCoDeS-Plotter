@@ -165,7 +165,7 @@
     "self-dict-get": 2
   },
   "src/qplot/windows/_mixed_plots.py": {
-    "self-dict-get": 21,
+    "self-dict-get": 20,
     "self-getattr-default": 1
   },
   "src/qplot/windows/_native_transforms.py": {
@@ -195,8 +195,8 @@
   },
   "src/qplot/windows/_plot2d_layers.py": {
     "foreign-private-access": 28,
-    "self-dict-get": 63,
-    "self-getattr-default": 14
+    "self-dict-get": 53,
+    "self-getattr-default": 13
   },
   "src/qplot/windows/_plot2d_sweeps.py": {
     "foreign-private-access": 4,
@@ -354,7 +354,7 @@
     "foreign-private-access": 3,
     "self-dict-get": 27,
     "self-getattr-default": 6,
-    "self-hasattr": 3
+    "self-hasattr": 2
   },
   "src/qplot/windows/plot3d.py": {
     "self-dict-get": 9
@@ -642,7 +642,6 @@
   },
   "tests/windows/test_mixed_plot_drops.py": {
     "test-private-default-lookup": 3,
-    "test-private-monkeypatch": 1,
     "test-private-write": 1
   },
   "tests/windows/test_narrow_float_clipping.py": {
@@ -675,7 +674,7 @@
     "test-private-write": 55
   },
   "tests/windows/test_plot2d_layers.py": {
-    "test-private-write": 3
+    "test-private-write": 2
   },
   "tests/windows/test_plot3d.py": {
     "test-private-monkeypatch": 2,

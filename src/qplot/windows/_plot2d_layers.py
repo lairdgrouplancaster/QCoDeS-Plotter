@@ -34,6 +34,7 @@ from ._display_precision import (
     colour_loses_distinctions,
     heatmap_display_range_is_finite,
 )
+from ._fenced_work import quietly
 from ._heatmap_image import HeatmapImage, HeatmapMesh
 from ._plot_appearance import (
     ReorderAppearanceTable,
@@ -761,9 +762,8 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 if callable(render) and callable(geometry) and geometry() is not None:
                     render()
             else:
-                for item in (self.__dict__.get("image"), self.__dict__.get("heatmap_mesh")):
-                    if item is not None:
-                        item.hide()
+                for item in self._heatmap_render_items(self):
+                    item.hide()
         if changed:
             self.refresh_auto_ranges()
         if (changed and self.__dict__.get("bar") is not None
@@ -802,17 +802,8 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 _MAX_OVERLAY_Z_VALUE,
                 max(0.0, (row + 1) * step),
             )
-            items = (
-                (
-                    self.__dict__.get("image"),
-                    self.__dict__.get("heatmap_mesh"),
-                )
-                if layer is self
-                else tuple(layer.render_items())
-            )
-            for item in items:
-                if item is not None:
-                    item.setZValue(z_value)
+            for item in self._heatmap_render_items(layer):
+                item.setZValue(z_value)
 
     def _default_heatmap_axis_names(self) -> tuple[str, str] | None:
         names = tuple(getattr(self.param, "depends_on_", ()))
@@ -1002,7 +993,12 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             if retained:
                 self._emit_remove_dataset(dataset_key)
             if layer is not None:
-                self._sync_heatmap_layer_order()
+                # Rebinding can fail after Qt has already connected the new
+                # mesh. Restore the surviving renderers without losing the error.
+                quietly(self._sync_heatmap_layer_order, "Heatmap order restoration failed", __name__)
+                if "bar" in self.__dict__:
+                    quietly(lambda: self._sync_heatmap_colorbar_items(rescale=True),
+                            "Colour bar restoration failed", __name__)
             raise
         dialog = self.__dict__.get("_heatmap_appearance_dialog")
         if dialog is not None:
@@ -1145,35 +1141,11 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
     def _heatmap_colorbar_items(self) -> list[Any]:
         """Return both alternate renderers for the primary and every layer."""
 
-        layers = list(self.__dict__.get("heatmaps", {}).values())
-        if not layers:
-            layers = [self]
-        elif self not in layers:
+        layers = [self.heatmaps[key] for key in self.heatmap_keys]
+        if self not in layers:
             layers.insert(0, self)
-
-        items: list[Any] = []
-        seen: set[int] = set()
-        for layer in layers:
-            if layer is self:
-                candidates = [
-                    self.__dict__.get("image"),
-                    self.__dict__.get("heatmap_mesh"),
-                ]
-            else:
-                render_items = getattr(layer, "render_items", None)
-                if callable(render_items):
-                    candidates = render_items()
-                else:
-                    candidates = [
-                        getattr(layer, "image", None),
-                        getattr(layer, "heatmap_mesh", None),
-                    ]
-            for item in candidates:
-                if item is None or id(item) in seen:
-                    continue
-                seen.add(id(item))
-                items.append(item)
-        return items
+        items = {id(item): item for layer in layers for item in self._heatmap_render_items(layer)}
+        return list(items.values())
 
     def _colour_fit_options(self) -> tuple[bool, int]:
         entry = self.__dict__.get("colorbar_range_entry")
@@ -1214,15 +1186,12 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         if bar is None:
             return
 
-        previous_levels = self._valid_colorbar_levels(bar)
-        items = self._heatmap_colorbar_items()
-        item_ids = tuple(id(item) for item in items)
-        if item_ids != self.__dict__.get("_heatmap_colorbar_item_ids"):
-            set_image_item = getattr(bar, "setImageItem", None)
-            if callable(set_image_item):
-                self._disconnect_heatmap_colorbar_items(bar)
-                set_image_item(items)
-            self.__dict__["_heatmap_colorbar_item_ids"] = item_ids
+        try:
+            previous_levels = self._colorbar_levels_from_bar(bar)
+        except RuntimeError:
+            # A layer can be removed during Qt teardown.
+            previous_levels = None
+        self._bind_heatmap_colorbar_items(bar)
 
         manual_levels = self.manual_colour_limits
         levels = None
@@ -1232,39 +1201,33 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             levels = self._data_colorbar_levels()
         if levels is None:
             levels = previous_levels
-        if levels is None:
+        if levels is not None:
+            self._set_colorbar_levels(*levels)
+
+    def _bind_heatmap_colorbar_items(self, bar: pg.ColorBarItem) -> None:
+        """Compare the live PyQtGraph bindings, including after a failed update."""
+
+        items = self._heatmap_colorbar_items()
+        bound = tuple(reference() for reference in bar.img_list)
+        if len(bound) == len(items) and all(
+            old is new for old, new in zip(bound, items, strict=True)
+        ):
             return
 
-        set_levels = getattr(self, "_set_colorbar_levels", None)
-        if callable(set_levels):
-            set_levels(*levels)
-        else:
-            bar_set_levels = getattr(bar, "setLevels", None)
-            if callable(bar_set_levels):
-                bar_set_levels(levels)
-
-    @staticmethod
-    def _disconnect_heatmap_colorbar_items(bar: Any) -> None:
-        """Remove connections that pyqtgraph leaves behind when rebinding."""
-
+        # setImageItem replaces the weak references but leaves old signals
+        # connected, including those for meshes that will be bound again.
         handler = getattr(bar, "_levelsChangedHandler", None)
-        if handler is None:
-            return
-        for item_reference in list(getattr(bar, "img_list", ())):
-            try:
-                item = item_reference()
-            except TypeError:
-                item = item_reference
-            signal = getattr(item, "sigLevelsChanged", None)
-            disconnect = getattr(signal, "disconnect", None)
-            if not callable(disconnect):
-                continue
-            try:
-                disconnect(handler)
-            except (TypeError, RuntimeError):
-                # A deleted sender or already disconnected signal needs no further
-                # disconnection.
-                pass
+        if handler is not None:
+            for item in bound:
+                signal = getattr(item, "sigLevelsChanged", None)
+                if signal is None:
+                    continue
+                try:
+                    signal.disconnect(handler)
+                except (TypeError, RuntimeError):
+                    # A deleted sender or disconnected signal needs no work.
+                    pass
+        bar.setImageItem(items)
 
     def _set_layer_opacity(self, layer: Any, opacity: float) -> None:
         if layer is not self:
@@ -1275,12 +1238,8 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
 
         value = min(max(float(opacity), 0.0), 1.0)
         self.__dict__["_primary_heatmap_opacity"] = value
-        for item in (
-            self.__dict__.get("image"),
-            self.__dict__.get("heatmap_mesh"),
-        ):
-            if item is not None:
-                item.setOpacity(value)
+        for item in self._heatmap_render_items(self):
+            item.setOpacity(value)
 
     def _heatmap_key_for_layer(self, layer: Any) -> Any:
         """Return the stable registry key for a heatmap object."""
@@ -1358,22 +1317,20 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         """Return graphics whose coordinates belong to the primary heatmap."""
 
         names = (
-            "image",
-            "heatmap_mesh",
             "hover_pixel_outline",
             "marquee_highlight",
             "marquee_outline",
             "marquee_handles",
         )
-        items = [self.__dict__.get(name) for name in names]
+        items = self._heatmap_render_items(self)
+        items.extend(self.__dict__.get(name) for name in names)
         items.extend(self.__dict__.get("sweep_lines", {}).values())
         return [item for item in items if item is not None]
 
     def _heatmap_axis_items(self, layer: Any) -> list[Any]:
         if layer is self:
             return self._primary_heatmap_axis_items()
-        render_items = getattr(layer, "render_items", None)
-        return list(render_items()) if callable(render_items) else []
+        return self._heatmap_render_items(layer)
 
     def _heatmap_render_items(self, layer: Any) -> list[Any]:
         """Return only data renderers, excluding interaction decorations."""
@@ -1387,8 +1344,7 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 )
                 if item is not None
             ]
-        render_items = getattr(layer, "render_items", None)
-        return list(render_items()) if callable(render_items) else []
+        return layer.render_items()
 
     def _heatmap_axis_viewbox(self, layer: Any) -> pg.ViewBox:
         return self.axis_pair_viewbox(*self._heatmap_axis_sides(layer))
@@ -1560,32 +1516,6 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         emit = getattr(signal, "emit", None)
         if callable(emit):
             emit(dataset_key)
-
-    @classmethod
-    def _normalise_colorbar_levels(
-        cls,
-        levels: Any,
-    ) -> tuple[float, float] | None:
-        try:
-            low, high = levels
-            low = float(low)
-            high = float(high)
-        except (TypeError, ValueError):
-            return None
-        if not np.isfinite(low) or not np.isfinite(high) or low >= high:
-            return None
-        return low, high
-
-    @classmethod
-    def _valid_colorbar_levels(cls, bar: Any) -> tuple[float, float] | None:
-        levels_getter = getattr(bar, "levels", None)
-        if not callable(levels_getter):
-            return None
-        try:
-            levels = levels_getter()
-        except (TypeError, ValueError, RuntimeError):
-            return None
-        return cls._normalise_colorbar_levels(levels)
 
 
 class _HeatmapTableWidget(ReorderAppearanceTable):
