@@ -54,7 +54,7 @@ from qplot.windows._window_controls import (
 from qplot.windows.plot1d import plot1d
 from qplot.windows.plot3d import plot3d
 from tests._database_load_fakes import IdleShutdown, LoadObservations, seed_load
-from tests._database_refresh_fakes import RefreshObservations, seed_refresh
+from tests._database_refresh_fakes import RefreshObservations, start_refresh
 from tests._shutdown_harness import attach_shutdown
 from tests.support.fences import advance_to
 from tests.support.windows.dataset_registry import registry_for
@@ -4324,8 +4324,7 @@ class RefreshMainLiveDetailsTestCase(unittest.TestCase):
             self.status_messages = []
             self.sync_count = 0
             seed_load(self)
-            seed_refresh(self, generation=4)
-            seed_refresh(self, active=True)
+            start_refresh(self, object())
 
             initial_metadata = {
                 "guid": self.run_selection.dataset.guid,

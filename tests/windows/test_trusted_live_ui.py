@@ -44,7 +44,7 @@ from qplot.windows._run_selection import SELECTED_DATASET_CLEANUP
 from qplot.windows._shutdown_resources import ShutdownResources
 from qplot.windows._widgets import treeWidgets
 from tests._database_load_fakes import AvailabilityRecorder, IdleShutdown, seed_load
-from tests._database_refresh_fakes import seed_refresh
+from tests._database_refresh_fakes import start_refresh
 from tests.support.fences import advance_to
 from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.run_actions import RunActionHost
@@ -110,12 +110,6 @@ class _RefreshPublicationSource:
 
 class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin, AvailabilityRecorder):
     def __init__(self, accepted_instance=None) -> None:
-        seed_refresh(self, generation=7)
-        seed_refresh(self, active=True)
-        seed_refresh(self, publication_active=False)
-        seed_refresh(self, instance=None)
-        seed_refresh(self, staged_new_runs={})
-        seed_load(self, active=False)
         seed_load(self)
         self._shutdown_started = False
         self._shutdown_ready = False
@@ -125,7 +119,6 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin, Availabi
         self.fileTextbox = _Field(accepted_instance.logical_path if accepted_instance else "refresh.db")
         if accepted_instance is None:
             accepted_instance = database_instance(self.fileTextbox.text())
-        seed_refresh(self, instance=accepted_instance)
         self._loaded_database_instance = accepted_instance
         self.RunList = treeWidgets.RunList()
         self.RunList.addRuns(
@@ -185,7 +178,7 @@ class _RefreshPublicationHarness(database_actions.DatabaseActionsMixin, Availabi
 def test_refresh_publication_replays_selection_changed_during_qt_yield():
     harness = _RefreshPublicationHarness()
     source = _RefreshPublicationSource()
-    seed_refresh(harness, worker=source)
+    refresh = start_refresh(harness, source)
     first = harness.RunList._item_for_guid("guid-1")
     second = harness.RunList._item_for_guid("guid-2")
     assert first is not None
@@ -220,7 +213,7 @@ def test_refresh_publication_replays_selection_changed_during_qt_yield():
             ),
         ):
             harness.database_refresh_new_runs_ready(
-                harness._database_refresh_generation,
+                refresh.generation,
                 "refresh.db",
                 page,
                 source,
@@ -239,7 +232,7 @@ def test_refresh_publication_replays_selection_changed_during_qt_yield():
 def test_refresh_publication_abort_rolls_back_partial_page_and_cursor():
     harness = _RefreshPublicationHarness()
     source = _RefreshPublicationSource()
-    seed_refresh(harness, worker=source)
+    refresh = start_refresh(harness, source)
     original_add_runs = harness.RunList.addRuns
     page = {
         run_id: {
@@ -257,7 +250,7 @@ def test_refresh_publication_abort_rolls_back_partial_page_and_cursor():
         harness.RunList.clearSelection()
         staged_item.setSelected(True)
         harness.RunList.setCurrentItem(staged_item)
-        seed_refresh(harness, active=False)
+        refresh.invalidate(cancel=False)
 
     def add_runs_then_clear_removed_selection(runs, **kwargs):
         result = original_add_runs(runs, **kwargs)
@@ -278,7 +271,7 @@ def test_refresh_publication_abort_rolls_back_partial_page_and_cursor():
             ),
         ):
             harness.database_refresh_new_runs_ready(
-                harness._database_refresh_generation,
+                refresh.generation,
                 "refresh.db",
                 page,
                 source,
@@ -293,7 +286,7 @@ def test_refresh_publication_abort_rolls_back_partial_page_and_cursor():
         assert harness.RunList.maxRunId == 2
         assert harness.RunList.topLevelItemCount() == 2
         assert harness.RunList._item_for_guid("guid-252") is None
-        assert harness._database_refresh_staged_new_runs == {}
+        assert refresh.staged_runs == {}
         assert harness.RunList.selectedItems() == []
         assert harness.run_selection.guid is None
         assert harness.selection_updates == [None]
@@ -314,9 +307,6 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
     changed_identity,
     changed_sidecars,
 ):
-    harness = _RefreshPublicationHarness()
-    source = _RefreshPublicationSource()
-    seed_refresh(harness, worker=source)
     path = logical_database_path("refresh-source-change.db")
     accepted = DatabaseInstance(
         path,
@@ -330,9 +320,9 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
         changed_identity,
         sidecar_identities=changed_sidecars,
     )
-    harness.fileTextbox.setText(path)
-    seed_refresh(harness, instance=accepted)
-    harness._loaded_database_instance = accepted
+    harness = _RefreshPublicationHarness(accepted)
+    source = _RefreshPublicationSource()
+    refresh = start_refresh(harness, source, instance=accepted)
     observed = [accepted]
     page = {
         run_id: {
@@ -363,7 +353,7 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
             ),
         ):
             harness.database_refresh_new_runs_ready(
-                harness._database_refresh_generation,
+                refresh.generation,
                 path,
                 page,
                 source,
@@ -378,7 +368,7 @@ def test_refresh_page_source_change_during_qt_yield_rolls_back_before_ack(
         assert harness.RunList.maxRunId == 2
         assert harness.RunList.topLevelItemCount() == 2
         assert harness.RunList._item_for_guid("guid-252") is None
-        assert harness._database_refresh_staged_new_runs == {}
+        assert refresh.staged_runs == {}
         reload_replaced.assert_called_once_with(path)
     finally:
         harness.dispose()
@@ -397,7 +387,7 @@ def test_refresh_commit_uses_promoted_sidecar_baseline(
     initially_empty = DatabaseInstance(path, path, (1, 2))
     harness = _RefreshPublicationHarness(initially_empty)
     source = _RefreshPublicationSource()
-    seed_refresh(harness, worker=source)
+    refresh = start_refresh(harness, source, instance=initially_empty)
     appeared = DatabaseInstance(
         path,
         path,
@@ -441,7 +431,7 @@ def test_refresh_commit_uses_promoted_sidecar_baseline(
             ),
         ):
             harness.database_refresh_new_runs_ready(
-                harness._database_refresh_generation,
+                refresh.generation,
                 path,
                 page,
                 source,
@@ -456,7 +446,7 @@ def test_refresh_commit_uses_promoted_sidecar_baseline(
         assert isinstance(source.rejections[0], expected)
         assert harness.RunList.maxRunId == 2
         assert harness.RunList.topLevelItemCount() == 2
-        assert harness._database_refresh_staged_new_runs == {}
+        assert refresh.staged_runs == {}
         assert harness.reloads == [path]
     finally:
         harness.dispose()
@@ -466,8 +456,6 @@ def test_refresh_commit_uses_promoted_sidecar_baseline(
 def test_trusted_refresh_updates_selected_completed_row_and_reloads_detail(unchanged_bootstrap):
     class Harness(database_actions.DatabaseActionsMixin, IdleShutdown):
         def __init__(self) -> None:
-            seed_load(self)
-            seed_refresh(self, publication_active=False)
             seed_load(self)
             self._database_access_mode = database_actions.TRUSTED_LIVE_MODE
             seed_run_selection(self, guid="selected-guid")
@@ -1441,12 +1429,7 @@ def test_trusted_refresh_callback_rechecks_after_final_view_publication(tmp_path
             self.fileTextbox = _Field(str(database_path))
             self._loaded_database_instance = accepted
             self._snapshot_setpoint_summary_cache = {"old": object()}
-            seed_refresh(self, generation=23)
-            seed_refresh(self, active=True)
-            seed_refresh(self, pending=False)
-            seed_refresh(self, worker=object())
-            seed_refresh(self, instance=accepted)
-            seed_refresh(self, staged_new_runs={})
+            self.refresh = start_refresh(self, object(), instance=accepted)
             self.RunList = _DiscardableRunList()
             self.run_idBox = _Field("7")
             self.measurementBox = _Field("old")
@@ -1470,7 +1453,7 @@ def test_trusted_refresh_callback_rechecks_after_final_view_publication(tmp_path
     statuses = {"guid-7": {"result_count": 13}}
 
     harness.database_refresh_finished(
-        23,
+        harness.refresh.generation,
         str(database_path),
         new_runs,
         statuses,
@@ -1482,7 +1465,7 @@ def test_trusted_refresh_callback_rechecks_after_final_view_publication(tmp_path
     assert harness._snapshot_setpoint_summary_cache == {}
     assert not harness.RunList.signals_blocked
     assert harness.reloads == [str(database_path)]
-    assert not harness._database_refresh_active
+    assert not harness.refresh.active
 
 
 def test_trusted_selection_never_falls_through_for_missing_or_malformed_rows():

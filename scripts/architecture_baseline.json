@@ -364,8 +364,7 @@
     "test-private-write": 5
   },
   "tests/_database_refresh_fakes.py": {
-    "test-private-default-lookup": 1,
-    "test-private-write": 3
+    "test-private-default-lookup": 1
   },
   "tests/_plot_worker.py": {
     "test-private-write": 1
@@ -780,7 +779,7 @@
   },
   "tests/windows/test_trusted_live_ui.py": {
     "test-private-monkeypatch": 7,
-    "test-private-write": 8
+    "test-private-write": 7
   },
   "tests/windows/test_trusted_plot_launch.py": {
     "test-private-monkeypatch": 1

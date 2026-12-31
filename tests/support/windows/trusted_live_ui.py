@@ -14,7 +14,6 @@ from qplot.datahandling.file_identity import (
 from qplot.windows import _database_actions as database_actions
 from qplot.windows._reader_retirement import ReaderRetirement
 from tests._database_load_fakes import seed_load
-from tests._database_refresh_fakes import seed_refresh
 from tests.support.windows.dataset_registry import registry_for
 from tests.support.windows.run_selection import run_selection, seed_run_selection
 
@@ -236,7 +235,6 @@ class _LifecycleHarness(database_actions.DatabaseActionsMixin):
     ) -> None:
         runs = {} if service is None else {1: {"guid": "guid-a", "run_timestamp": 1.0}}
         seed_load(self, generation=4)
-        seed_refresh(self, generation=1)
         run_selection(self, close_dataset=close_dataset)
         self._trusted_derived_bridge = derived_bridge
         if service is not None:

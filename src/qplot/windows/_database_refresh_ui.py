@@ -10,7 +10,7 @@ from PyQt6 import QtCore
 from qplot.datahandling.database import DatabaseRefreshWorker
 from qplot.datahandling.trusted_live import TrustedLiveSourceUncertainError
 
-from ._database_refresh_controller import RefreshSession, RunMetadata, RunStatuses
+from ._database_refresh_controller import RefreshContext, RunMetadata, RunStatuses
 
 if TYPE_CHECKING:
     from qplot.datahandling.file_identity import DatabaseInstance
@@ -43,7 +43,7 @@ class DatabaseRefreshUi:
     def __init__(self, window: DatabaseActionsMixin) -> None:
         self.window = window
 
-    def create_worker(self, session: RefreshSession) -> DatabaseRefreshWorker | None:
+    def create_worker(self, session: RefreshContext) -> DatabaseRefreshWorker | None:
         window = self.window
         watched_pairs = []
         watched_guids = []
@@ -192,12 +192,12 @@ class DatabaseRefreshUi:
         self.window.reconcile_refresh_selection(selected_guid)
 
     def publish_page(
-        self, session: RefreshSession, runs: RunMetadata, is_current: Callable[[], bool],
+        self, session: RefreshContext, runs: RunMetadata, is_current: Callable[[], bool],
     ) -> None:
         self.window.publish_database_refresh_page(session, runs, is_current)
 
     def finish(
-        self, session: RefreshSession, runs: RunMetadata, statuses: RunStatuses,
+        self, session: RefreshContext, runs: RunMetadata, statuses: RunStatuses,
         error: object, is_current: Callable[[], bool],
     ) -> None:
         self.window.complete_database_refresh(
