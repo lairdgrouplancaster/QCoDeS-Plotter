@@ -110,7 +110,6 @@
     "foreign-private-access": 7
   },
   "src/qplot/windows/_colour_map_picker.py": {
-    "foreign-private-access": 3,
     "manual-signal-blocking": 1,
     "self-getattr-default": 2
   },
@@ -192,12 +191,12 @@
   },
   "src/qplot/windows/_plot2d_colorbar_dialog.py": {
     "foreign-private-access": 1,
-    "self-dict-get": 17,
+    "self-dict-get": 15,
     "self-getattr-default": 7
   },
   "src/qplot/windows/_plot2d_layers.py": {
-    "foreign-private-access": 30,
-    "self-dict-get": 67,
+    "foreign-private-access": 28,
+    "self-dict-get": 63,
     "self-getattr-default": 14
   },
   "src/qplot/windows/_plot2d_sweeps.py": {
@@ -269,7 +268,7 @@
     "foreign-private-access": 11
   },
   "src/qplot/windows/_plot_source_promotion.py": {
-    "foreign-private-access": 10
+    "foreign-private-access": 8
   },
   "src/qplot/windows/_plot_tiling.py": {
     "foreign-private-access": 6
@@ -576,7 +575,7 @@
     "test-private-monkeypatch": 1
   },
   "tests/windows/test_config_transactions.py": {
-    "test-private-write": 6
+    "test-private-write": 5
   },
   "tests/windows/test_csv_filenames.py": {
     "test-private-write": 1
@@ -652,7 +651,7 @@
   "tests/windows/test_mixed_plot_drops.py": {
     "test-private-default-lookup": 3,
     "test-private-monkeypatch": 1,
-    "test-private-write": 2
+    "test-private-write": 1
   },
   "tests/windows/test_narrow_float_clipping.py": {
     "test-private-monkeypatch": 1
@@ -681,10 +680,10 @@
     "test-private-write": 39
   },
   "tests/windows/test_plot2d.py": {
-    "test-private-write": 61
+    "test-private-write": 55
   },
   "tests/windows/test_plot2d_layers.py": {
-    "test-private-write": 5
+    "test-private-write": 3
   },
   "tests/windows/test_plot3d.py": {
     "test-private-monkeypatch": 2,
@@ -727,7 +726,7 @@
     "test-private-write": 4
   },
   "tests/windows/test_plot_window.py": {
-    "test-private-write": 55
+    "test-private-write": 54
   },
   "tests/windows/test_preferences.py": {
     "test-private-write": 4

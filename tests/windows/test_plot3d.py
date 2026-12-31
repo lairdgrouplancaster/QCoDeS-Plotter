@@ -127,7 +127,7 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     entry.locks["centre"].click()
     enter_colour_value(plot, "centre", 0)
     assert plot.bar.levels()[0] == -plot.bar.levels()[1]
-    plot.color_mode.setCurrentIndex(2)
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("locked"))
     assert plot.color_mode.currentText() == "Manual"
     assert plot.colour_source_buttons["slice"].isChecked()
     assert not entry.state.automatic
@@ -144,7 +144,7 @@ def test_color_dialog_scope_sync_and_symmetric_lock(tmp_path, main):
     plot.colorbar_auto_radio.click()
     assert plot.colour_source_buttons["slice"].isChecked()
     assert plot.color_mode.currentData() == "slice"
-    plot.color_mode.setCurrentIndex(0)
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("volume"))
     wait_for(lambda: plot._range_complete)
     assert plot.colour_source_buttons["volume"].isChecked()
     plot._context_menu_action("Autoscale colour range").trigger()
@@ -985,6 +985,7 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     ]
     freeze = source.freeze_slice_action
     assert freeze.isEnabled()
+    frozen_limits = tuple(source.bar.levels())
     freeze.trigger()
     wait_for(lambda: len(window.windows) == 2 or bool(errors))
     assert not errors
@@ -994,6 +995,9 @@ def test_freeze_is_independent_and_supports_operations_and_cuts(tmp_path, main):
     for plot in (source, frozen):
         assert plot.heatmap_resolution_report is None
         assert plot.heatmap_downsample_button.isHidden()
+    assert frozen.manual_colour_limits == frozen_limits
+    assert source.setColorbarManualRange(-50., 700.)
+    assert frozen.bar.levels() == frozen_limits
     original = frozen.dataGrid.copy()
     source.select_slice(2)
     assert not freeze.isEnabled()
@@ -1223,7 +1227,7 @@ def test_slice_colours_axis_swap_and_cut_marker_units(tmp_path, main):
     wait_for(lambda: bool(window.windows))
     plot = window.windows[0]
     wait_for(lambda: loaded(plot))
-    plot.color_mode.setCurrentIndex(1)
+    plot.color_mode.setCurrentIndex(plot.color_mode.findData("slice"))
     assert plot.bar.levels() == (100, 155)
     assert plot.range_status.text() == ""
     plot.select_slice(2)
@@ -1531,8 +1535,8 @@ def test_adding_volume_preserves_manual_colour_limits(tmp_path, main, monkeypatc
     wait_for(lambda: len(window.windows) == 1 and isinstance(window.windows[0], plot3d))
     target = window.windows[0]
     wait_for(lambda: loaded(target))
-    assert target._color_mode == "locked"
-    assert target.bar.levels() == (-10., 500.)
+    assert target.color_mode.currentData() == "locked"
+    assert target.manual_colour_limits == target.bar.levels() == (-10., 500.)
     target.select_slice(2)
     wait_for(lambda: loaded(target) and target.slice_frame.index == 2)
     assert target.bar.levels() == (-10., 500.)

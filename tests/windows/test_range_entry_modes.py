@@ -107,7 +107,7 @@ def test_compact_colour_limits_stay_distinct_without_rounding_data(heatmap, qapp
     first, second = heatmap.colorbar_min_text, heatmap.colorbar_max_text
     assert first.presentation_text() != second.presentation_text()
     heatmap.colorbar_manual_radio.click()
-    assert heatmap._colorbar_manual_levels == limits
+    assert heatmap.manual_colour_limits == limits
     assert tuple(heatmap.bar.levels()) == limits
 
 
@@ -394,4 +394,4 @@ def test_focusing_derived_fields_preserves_exact_endpoints(heatmap, limits):
         entry.fields[field].setFocus()
         QtTest.QTest.keyClick(entry.fields[field], QtCore.Qt.Key.Key_Return)
         assert tuple(heatmap.bar.levels()) == limits
-    assert heatmap._colorbar_manual_levels == limits
+    assert heatmap.manual_colour_limits == limits

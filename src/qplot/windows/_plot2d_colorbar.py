@@ -8,6 +8,7 @@ from PyQt6 import QtCore
 from qplot.tools.display_precision import coarse_display_scale
 
 from ._colorbar import (
+    FALLBACK_COLOUR_MAP,
     _colorbar_colormap_for_name,
     _colorbar_colormaps,
     _config_value,
@@ -83,7 +84,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
     filtering, and the color scale dialog.
     """
 
-    _colorbar_manual_levels: tuple[float, float] | None = None
+    _colorbar_colormap_name: str | None = None
     _colorbar_last_levels: tuple[float, float] | None = None
 
     colour_projection: tuple[np.ndarray, np.ndarray] | None = None
@@ -93,10 +94,6 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
         if self.colour_projection is not None and data is self.colour_projection[0]:
             return self.colour_projection[1]
         return np.asarray(data, dtype=float)
-
-    @property
-    def manual_colour_limits(self) -> tuple[float, float] | None:
-        return self._colorbar_manual_levels
 
     def _accept_colour_precision(self, levels: tuple[float, float]) -> bool:
         """Refuse a proposed range before changing the accepted colour controls."""
@@ -165,7 +162,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         if not self._accept_colour_precision(levels):
             return
-        self._colorbar_manual_levels = None
+        self.release_colour_limits()
         minimum, maximum = levels
         self._set_colorbar_levels(minimum, maximum)
 
@@ -1120,7 +1117,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
             return
 
         self._colorbar_last_levels = levels
-        self._colorbar_manual_levels = levels
+        self.retain_colour_limits(levels)
         self._sync_colorbar_level_fields(*levels)
 
     def _current_colorbar_levels(self):
@@ -1138,31 +1135,40 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         return self._data_colorbar_levels()
 
-    def _current_colorbar_colormap_name(self):
-        """
-        Return the selected colorbar color map preference.
+    @property
+    def colour_map_name(self) -> str | None:
+        """Observe an existing choice without initialising a map for a line plot."""
+        return self._colorbar_colormap_name
 
-        """
+    def _accept_colour_map(self, name: str) -> bool:
+        if name not in self.available_colour_maps():
+            return False
+        self._colorbar_colormap_name = name
+        return True
+
+    def current_colour_map_name(self) -> str:
+        """Resolve a drawable choice, keeping the bundled-map fast path."""
         name = self.colour_map_name
-        if name is not None and name in self._available_colorbar_colormaps(requested=name):
+        if name is not None and name in self.available_colour_maps(requested=name):
             return name
 
         name = _config_value(
             self.__dict__.get("config"),
             BAR_COLOUR_KEY,
-            "viridis",
+            FALLBACK_COLOUR_MAP,
         )
 
-        if name not in self._available_colorbar_colormaps(requested=name):
+        if name not in self.available_colour_maps(requested=name):
             name = self._fallback_colorbar_colormap_name()
 
         self._colorbar_colormap_name = name
         return name
 
-    def _available_colorbar_colormaps(self, *, requested: str | None = None):
-        """
-        Return the usable catalogue, independent of the picker search filters.
+    def available_colour_maps(self, *, requested: str | None = None) -> tuple[str, ...]:
+        """List usable maps independently of picker filters.
 
+        Passing a bundled map requests only its availability, so drawing a
+        plot can skip discovering the full catalogue.
         """
         config_obj = self.__dict__.get("config")
         excluded_names = set(_config_value(
@@ -1193,16 +1199,14 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         return tuple(available)
 
-    def _fallback_colorbar_colormap_name(self):
+    def _fallback_colorbar_colormap_name(self) -> str:
         """
         Choose a usable map when the saved preference is filtered out.
 
         """
-        available_colormaps = self._available_colorbar_colormaps()
-        if "viridis" in available_colormaps:
-            return "viridis"
-        if not available_colormaps:
-            return "viridis"
+        available_colormaps = self.available_colour_maps()
+        if not available_colormaps or FALLBACK_COLOUR_MAP in available_colormaps:
+            return FALLBACK_COLOUR_MAP
         return available_colormaps[0]
 
     def _colorbar_colormap(self, name=None):
@@ -1211,7 +1215,7 @@ class Plot2DColorbarMixin(ColorbarScaleDialogMixin):
 
         """
         if name is None:
-            name = self._current_colorbar_colormap_name()
+            name = self.current_colour_map_name()
 
         return _colorbar_colormap_for_name(name)
 

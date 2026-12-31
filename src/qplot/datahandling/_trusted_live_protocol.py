@@ -36,6 +36,7 @@ from qplot.datahandling.trusted_live import (
     TrustedQuery,
     TrustedQueryResult,
     preflight_trusted_query_results,
+    validate_busy_timeout_ms,
 )
 
 PROTOCOL_VERSION: Final = 3
@@ -76,7 +77,6 @@ _CELL_CHARS = 4 * (_CELL_BYTES // 3)
 # Leave small metadata and extent probes on the tagged path so one scalar
 # cannot trigger an extra result-budget pass over a large metadata batch.
 _MIN_PACKED_CELLS: Final = 256
-_MAX_BUSY_TIMEOUT_MS = (1 << 31) - 1
 _MIN_STARTUP_TIMEOUT_MS = 1
 _MIN_ORPHAN_GRACE_MS = 1
 _FRAME_ENVELOPE_RESERVE_BYTES = 512
@@ -1398,6 +1398,28 @@ def _validate_startup_integer(
     return value
 
 
+def _validate_startup_timeouts(
+    busy_timeout_ms: object, operation_timeout_ms: object, orphan_grace_ms: object,
+) -> tuple[int, int, int]:
+    try:
+        busy = validate_busy_timeout_ms(busy_timeout_ms, description="The startup busy timeout")
+    except ValueError as exc:
+        raise TrustedLiveProtocolValidationError(str(exc)) from exc
+    operation = _validate_startup_integer(
+        operation_timeout_ms,
+        minimum=_MIN_STARTUP_TIMEOUT_MS,
+        maximum=MAX_OPERATION_TIMEOUT_MS,
+        description="The startup operation timeout",
+    )
+    grace = _validate_startup_integer(
+        orphan_grace_ms,
+        minimum=_MIN_ORPHAN_GRACE_MS,
+        maximum=MAX_OPERATION_TIMEOUT_MS,
+        description="The startup orphan grace period",
+    )
+    return busy, operation, grace
+
+
 def encode_startup_request(
     session: str,
     first_generation: int,
@@ -1411,23 +1433,8 @@ def encode_startup_request(
 
     validate_generation(first_generation, allow_zero=False)
     validated_path = _validate_startup_database_path(database_path)
-    validated_busy_timeout = _validate_startup_integer(
-        busy_timeout_ms,
-        minimum=0,
-        maximum=_MAX_BUSY_TIMEOUT_MS,
-        description="The startup busy timeout",
-    )
-    validated_operation_timeout = _validate_startup_integer(
-        operation_timeout_ms,
-        minimum=_MIN_STARTUP_TIMEOUT_MS,
-        maximum=MAX_OPERATION_TIMEOUT_MS,
-        description="The startup operation timeout",
-    )
-    validated_orphan_grace = _validate_startup_integer(
-        orphan_grace_ms,
-        minimum=_MIN_ORPHAN_GRACE_MS,
-        maximum=MAX_OPERATION_TIMEOUT_MS,
-        description="The startup orphan grace period",
+    validated_busy_timeout, validated_operation_timeout, validated_orphan_grace = _validate_startup_timeouts(
+        busy_timeout_ms, operation_timeout_ms, orphan_grace_ms,
     )
     budget = _new_role_budget(MAX_REQUEST_BYTES)
     budget.consume(
@@ -1487,23 +1494,8 @@ def decode_startup_request(
     )
     database_path = _validate_startup_database_path(payload["database_path"])
     expected_instance = decode_database_instance(payload["expected_database_instance"])
-    busy_timeout_ms = _validate_startup_integer(
-        payload["busy_timeout_ms"],
-        minimum=0,
-        maximum=_MAX_BUSY_TIMEOUT_MS,
-        description="The startup busy timeout",
-    )
-    operation_timeout_ms = _validate_startup_integer(
-        payload["operation_timeout_ms"],
-        minimum=_MIN_STARTUP_TIMEOUT_MS,
-        maximum=MAX_OPERATION_TIMEOUT_MS,
-        description="The startup operation timeout",
-    )
-    orphan_grace_ms = _validate_startup_integer(
-        payload["orphan_grace_ms"],
-        minimum=_MIN_ORPHAN_GRACE_MS,
-        maximum=MAX_OPERATION_TIMEOUT_MS,
-        description="The startup orphan grace period",
+    busy_timeout_ms, operation_timeout_ms, orphan_grace_ms = _validate_startup_timeouts(
+        payload["busy_timeout_ms"], payload["operation_timeout_ms"], payload["orphan_grace_ms"],
     )
     return (
         first_generation,

@@ -714,7 +714,6 @@ class Plot2dLiveRefreshTestCase(unittest.TestCase):
         )
         window._sync_colorbar_axis_scaling = lambda: None
         window._restore_heatmap_interactions = lambda: None
-        window._colorbar_manual_levels = None
         window.monitor = Monitor()
         window.spinBox = SpinBox()
         window.end_wait = EndWait()
@@ -2165,12 +2164,11 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             data_grid=np.arange(16.0).reshape(4, 4),
             )
         window.bar = self.Colorbar()
-        window._colorbar_manual_levels = None
 
         menu = window._new_marquee_context_menu()
         next(action for action in menu.actions() if action.text() == "Fit colour range to selection").trigger()
 
-        self.assertEqual(window._colorbar_manual_levels, (5.0, 10.0))
+        self.assertEqual(window.manual_colour_limits, (5.0, 10.0))
         self.assertEqual(window.bar.values, (5.0, 10.0))
 
     def test_stats_action_opens_dialog_and_clears_marquee(self):
@@ -2716,23 +2714,22 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
     def test_manual_colorbar_range_sets_levels_and_disables_refresh_autoscale(self):
         window = plot2d.__new__(plot2d)
         window.bar = self.Colorbar()
-        window._colorbar_manual_levels = None
 
         applied = window.setColorbarManualRange(10, 20)
 
         self.assertTrue(applied)
-        self.assertEqual(window._colorbar_manual_levels, (10.0, 20.0))
+        self.assertEqual(window.manual_colour_limits, (10.0, 20.0))
         self.assertEqual(window.bar.values, (10, 20))
 
     def test_auto_colorbar_clears_manual_range_and_uses_data_range(self):
         window = plot2d.__new__(plot2d)
         window.bar = self.Colorbar()
-        window._colorbar_manual_levels = (10.0, 20.0)
+        self.assertTrue(window.setColorbarManualRange(10., 20.))
         window.dataGrid = np.array([[0.0, 40.0], [20.0, np.nan]])
 
         window.setColorbarAuto()
 
-        self.assertIsNone(window._colorbar_manual_levels)
+        self.assertIsNone(window.manual_colour_limits)
         self.assertEqual(window.bar.values, (0.0, 40.0))
 
     def test_colorbar_autoscale_ignores_empty_and_all_nonfinite_data(self):
@@ -2743,14 +2740,13 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
             with self.subTest(data=data):
                 window = plot2d.__new__(plot2d)
                 window.bar = self.Colorbar()
-                window.bar.values = (10.0, 20.0)
-                window._colorbar_manual_levels = (10.0, 20.0)
+                self.assertTrue(window.setColorbarManualRange(10., 20.))
                 window.dataGrid = data
 
                 window.scaleColorbar()
 
                 self.assertEqual(window.bar.values, (10.0, 20.0))
-                self.assertEqual(window._colorbar_manual_levels, (10.0, 20.0))
+                self.assertEqual(window.manual_colour_limits, (10.0, 20.0))
 
     def test_constant_heatmap_uses_padded_levels_and_finite_rounding(self):
         window = plot2d.__new__(plot2d)
@@ -2848,7 +2844,6 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
                 window.bar.horizontal = False
                 window.bar.lo_lim = None
                 window.bar.hi_lim = None
-                window._colorbar_manual_levels = None
 
                 window._install_colorbar_alt_range_drag_handler(window.bar)
                 start_event = self.ColorbarDragEvent(
@@ -2874,7 +2869,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
                 self.assertTrue(move_event.accepted)
                 self.assertTrue(finish_event.accepted)
                 self.assertEqual(window.bar.values, (-6.0, 106.0))
-                self.assertEqual(window._colorbar_manual_levels, (-6.0, 106.0))
+                self.assertEqual(window.manual_colour_limits, (-6.0, 106.0))
                 self.assertEqual(window.bar.region.lines[0].position, 63.0)
                 self.assertEqual(window.bar.region.lines[1].position, 191.0)
 
@@ -3189,7 +3184,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
         applied = window.setColorbarColorMap("Purples")
 
         self.assertTrue(applied)
-        self.assertEqual(window._colorbar_colormap_name, "Purples")
+        self.assertEqual(window.colour_map_name, "Purples")
         self.assertEqual(
             window.config.updates,
             [],
@@ -3241,7 +3236,7 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
         window = plot2d.__new__(plot2d)
         window.config = Config()
-        available = window._available_colorbar_colormaps()
+        available = window.available_colour_maps()
         for name in ("Purples", "CET-D1", "gist_yerg", "gray", "grey", "Grays", "Grays_r"):
             self.assertNotIn(name, available)
         for name in ("viridis", "PAL-relaxed", "Greys", "CET-C1"):
@@ -3258,8 +3253,8 @@ class HeatmapHoverOutlineTestCase(unittest.TestCase):
 
         window = plot2d.__new__(plot2d)
         window.config = Config()
-        self.assertEqual(window._available_colorbar_colormaps(), ())
-        self.assertEqual(window._fallback_colorbar_colormap_name(), "viridis")
+        self.assertEqual(window.available_colour_maps(), ())
+        self.assertEqual(window.current_colour_map_name(), "viridis")
 
     def test_colorbar_tick_formatter_uses_scaled_ticks_and_unit_label(self):
         class Param:

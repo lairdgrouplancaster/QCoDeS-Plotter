@@ -783,7 +783,8 @@ class FrozenSlice(_FrozenPlotMixin, plot2d):
         self._frozen_metadata = metadata
         self._frozen_levels = levels
         super().__init__(dataset_key, param, config, threadPool, dataset_holder, **kwargs)
-        self._colorbar_manual_levels = self._frozen_levels
+        if self._frozen_levels is not None:
+            self.retain_colour_limits(self._frozen_levels)
 
     def _heatmap_csv_metadata(self, order):
         fields = self._displayed_frozen_metadata

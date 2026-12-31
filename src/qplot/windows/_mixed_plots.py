@@ -208,7 +208,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         return replace(
             super().capture_appearance(), order=self.plot_item_order,
             heatmaps=tuple((key, self.heatmap_style(key)) for key in self.heatmap_keys),
-            colour=self._current_colorbar_colormap_name(),
+            colour=self.current_colour_map_name(),
             colour_scale=self._capture_colour_range_settings() if "colorbar_range_entry" in self.__dict__ else None,
         )
 
@@ -593,7 +593,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         self._update_plot_annotation()
         if "bar" not in self.__dict__ and self._data_colorbar_levels() is not None:
             if line_host:
-                self._colorbar_manual_levels = None
+                self.release_colour_limits()
                 self._init_colorbar_scale_controls()
                 # The first heatmap can create these controls after Plot
                 # settings opened. Cancel must also undo their preview edits.

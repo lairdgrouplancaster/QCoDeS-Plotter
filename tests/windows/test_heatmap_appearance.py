@@ -53,7 +53,7 @@ def test_heatmap_appearance_matches_trace_dialog_structure_with_image_preview(no
         assert chooser.isVisible()
         assert chooser.windowTitle() == "Choose colour map"
         chooser.picker.table.selectRow(chooser.picker.row_for_name("plasma"))
-        assert host._current_colorbar_colormap_name() == "plasma"
+        assert host.current_colour_map_name() == "plasma"
         chooser.accept()
         assert dialog.color_scale_button.text() == "Plasma"
     finally:

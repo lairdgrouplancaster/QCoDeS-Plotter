@@ -1031,7 +1031,7 @@ def test_removing_source_promotes_bottom_remaining_dataset(
         target.heatmap_style(heatmap_key), opacity=0.43, x_axis="Top", y_axis="Right",
     ))
     target.setColorbarColorMap("magma")
-    target._colorbar_manual_levels = (9., 30.)
+    assert target.setColorbarManualRange(9., 30.)
     target._sync_heatmap_colorbar_items(rescale=True)
     expected_sides = target._heatmap_axis_sides(target.heatmaps[heatmap_key])
     expected_trace_sides = (target._trace_styles[trace_key].x_axis, target._trace_styles[trace_key].y_axis)
@@ -1098,8 +1098,8 @@ def test_removing_source_promotes_bottom_remaining_dataset(
         layer = replacement if bottom_kind == "heatmap" else replacement.heatmaps[heatmap_key]
         assert replacement._heatmap_axis_sides(layer) == expected_sides
         assert replacement._heatmap_opacity(layer) == 0.43
-        assert replacement._current_colorbar_colormap_name() == "magma"
-        assert replacement._colorbar_manual_levels == (9., 30.)
+        assert replacement.current_colour_map_name() == "magma"
+        assert replacement.manual_colour_limits == (9., 30.)
     if bottom_kind == "heatmap":
         csv_path = tmp_path / "promoted.csv"
         assert replacement._write_heatmap_csv_stage(str(csv_path), CSVExporter(replacement.plot))

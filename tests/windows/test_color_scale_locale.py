@@ -19,7 +19,7 @@ from tests.support.windows.color_scale_locale import (
 def test_manual_input_uses_decimal_point_across_locales(heatmap, texts, expected):
     for field, text in zip(("min", "max"), texts, strict=True):
         enter_colour_value(heatmap, field, text)
-    assert heatmap._colorbar_manual_levels == expected
+    assert heatmap.manual_colour_limits == expected
     assert tuple(heatmap.bar.levels()) == expected
     assert heatmap.colorbar_manual_radio.isChecked()
 
@@ -35,7 +35,7 @@ def test_invalid_input_cannot_apply_through_manual(heatmap, text, field_name):
     field.setText(text)
     field.accepted.emit()
     assert heatmap.colorbar_range_entry.error_label.text()
-    assert heatmap._colorbar_manual_levels == (0.0, 3.0)
+    assert heatmap.manual_colour_limits == (0.0, 3.0)
     assert tuple(heatmap.bar.levels()) == (0.0, 3.0)
 
 
@@ -43,7 +43,7 @@ def test_invalid_input_cannot_apply_through_manual(heatmap, text, field_name):
 def test_manual_requires_increasing_limits(heatmap, limits):
     enter_colour_value(heatmap, "min", limits[0])
     enter_colour_value(heatmap, "max", limits[1])
-    assert heatmap._colorbar_manual_levels == (limits[0], 3.0)
+    assert heatmap.manual_colour_limits == (limits[0], 3.0)
     assert heatmap.colorbar_range_entry.error_label.text()
 
 
@@ -63,5 +63,5 @@ def test_reopening_manual_limits_preserves_values(heatmap, limits, qapplication)
         assert field.hasAcceptableInput()
         assert float(field.text()) == value
     heatmap.colorbar_manual_radio.click()
-    assert heatmap._colorbar_manual_levels == limits
+    assert heatmap.manual_colour_limits == limits
     assert tuple(heatmap.bar.levels()) == limits

@@ -270,8 +270,8 @@ def promote_plot_source(
         _restore_source_controls(replacement, primary)
         _restore_datasets(owner, replacement, datasets, primary)
         _restore_display(owner, replacement)
-        if volume is not None and replacement._colorbar_manual_levels is not None:
-            replacement._set_locked_mode()
+        if volume is not None and not replacement.uses_automatic_colour_limits:
+            replacement.lock_displayed_colour_limits()
         if restoring:
             assert source is not None
             # Keep the old composition and all of its leases until the

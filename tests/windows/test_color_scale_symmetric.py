@@ -7,6 +7,18 @@ from tests.support.windows.color_scale_locale import enter_colour_value
 from tests.support.windows.color_scale_locale import heatmap as heatmap
 
 
+def test_colour_limits_follow_accepted_edits_and_auto(heatmap):
+    assert heatmap.manual_colour_limits is None
+    assert heatmap.setColorbarManualRange(-2., 8.)
+    assert not heatmap.setColorbarManualRange(9., 1.)
+    assert heatmap.manual_colour_limits == heatmap.bar.levels() == (-2., 8.)
+    assert not heatmap.colorbar_range_entry.state.automatic
+    heatmap.setColorbarAuto()
+    assert heatmap.manual_colour_limits is None
+    assert heatmap.bar.levels() == (0., 3.)
+    assert heatmap.colorbar_range_entry.state.automatic
+
+
 def hold_zero(plot):
     plot.colorbar_range_entry.locks["centre"].click()
     enter_colour_value(plot, "centre", 0)
@@ -15,7 +27,7 @@ def hold_zero(plot):
 def test_held_centre_tracks_data_and_can_be_released(heatmap):
     hold_zero(heatmap)
     assert heatmap.bar.levels() == (-3., 3.)
-    assert heatmap._colorbar_manual_levels is None
+    assert heatmap.manual_colour_limits is None
     heatmap.dataGrid = np.array([[-8., 2.]])
     heatmap.scaleColorbar()
     assert heatmap.bar.levels() == (-8., 8.)
@@ -32,7 +44,7 @@ def test_manual_endpoint_mirrors_held_centre(heatmap, field, number):
     hold_zero(heatmap)
     enter_colour_value(heatmap, field, number)
     limits = -abs(number), abs(number)
-    assert heatmap._colorbar_manual_levels == heatmap.bar.levels() == limits
+    assert heatmap.manual_colour_limits == heatmap.bar.levels() == limits
 
 
 def test_held_centre_colorbar_drag_mirrors_and_enters_manual(heatmap):
@@ -42,7 +54,7 @@ def test_held_centre_colorbar_drag_mirrors_and_enters_manual(heatmap):
     heatmap.bar.sigLevelsChanged.emit(heatmap.bar)
     assert heatmap.bar.levels() == (-1., 1.)
     heatmap.bar.sigLevelsChangeFinished.emit(heatmap.bar)
-    assert heatmap._colorbar_manual_levels == (-1., 1.)
+    assert heatmap.manual_colour_limits == (-1., 1.)
     assert heatmap.colorbar_range_entry.state.lock == "centre"
 
 

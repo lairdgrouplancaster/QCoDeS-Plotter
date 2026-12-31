@@ -3468,7 +3468,6 @@ class RunListParentLookupTestCase(unittest.TestCase):
         host.autoscaleSep = host.vbMenu.addSeparator()
         host.bar = Bar()
         host.config = Config()
-        host._colorbar_manual_levels = None
 
         class Axis:
             pass
@@ -3505,7 +3504,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
             self.assertFalse(copy_button.isEnabled())
             host.colorbar_manual_radio.click()
             copy_button.click()
-            self.assertEqual(host._colorbar_manual_levels, (-4.0, 8.0))
+            self.assertEqual(host.manual_colour_limits, (-4.0, 8.0))
             self.assertTrue(host.colorbar_min_text.hasAcceptableInput())
             self.assertTrue(host.colorbar_max_text.hasAcceptableInput())
             self.assertEqual(float(host.colorbar_min_text.text()), -4.0)
@@ -3525,7 +3524,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
                 )
             self.assertEqual(
                 picker.table.rowCount(),
-                len(host._available_colorbar_colormaps()),
+                len(host.available_colour_maps()),
                 )
             type_item = picker.table.item(
                 picker.row_for_name("viridis"),
@@ -3556,7 +3555,7 @@ class RunListParentLookupTestCase(unittest.TestCase):
             self.assertTrue(picker.table.isRowHidden(picker.row_for_name("PAL-relaxed")))
             self.assertTrue(picker.table.isRowHidden(picker.row_for_name("CET-L1")))
             self.assertFalse(picker.table.isRowHidden(picker.row_for_name("CET-C1")))
-            self.assertEqual(host._current_colorbar_colormap_name(), "Purples")
+            self.assertEqual(host.current_colour_map_name(), "Purples")
             self.assertEqual(host.colorbar_current_map.name.text(), "Purples")
             self.assertEqual(host.config.updates, [])
 

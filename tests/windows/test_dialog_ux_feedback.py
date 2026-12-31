@@ -22,7 +22,7 @@ def test_cancel_restores_complete_colour_scale(dialog_plot, manual, held):
     entry.percent.setValue(85)
     before_state = entry.state
     before_levels = plot._current_colorbar_levels()
-    before_map = plot._current_colorbar_colormap_name()
+    before_map = plot.current_colour_map_name()
     before_default = plot.config.get("user_preference.bar_colour")
     plot.appearance_action.trigger()
     dialog = plot._plot_appearance_dialog
@@ -38,7 +38,7 @@ def test_cancel_restores_complete_colour_scale(dialog_plot, manual, held):
     entry.show_error("Invalid draft")
     dialog.reject()
     app.processEvents()
-    assert plot._current_colorbar_colormap_name() == before_map
+    assert plot.current_colour_map_name() == before_map
     np.testing.assert_allclose(plot._current_colorbar_levels(), before_levels)
     assert entry.state == before_state
     assert entry.percent.value() == 85

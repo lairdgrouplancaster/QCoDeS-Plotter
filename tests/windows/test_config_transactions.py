@@ -350,7 +350,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
         qtw.QMainWindow.__init__(plot)
         plot.config = self.config
         plot.bar = Colorbar()
-        plot._colorbar_colormap_name = "viridis"
+        self.assertTrue(plot.setColorbarColorMap("viridis"))
         plot.colorbar_colormap_table = None
         plot_errors = []
         plot.show_error = lambda *args: plot_errors.append(args)
@@ -363,7 +363,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
             with self.failing_save(self.config):
                 self.assertFalse(preferences.apply_preferences())
 
-            self.assertEqual(plot._colorbar_colormap_name, "Purples")
+            self.assertEqual(plot.colour_map_name, "Purples")
             self.assertIsInstance(plot.bar.color_map, pg.ColorMap)
             self.assertEqual(self.config.get("user_preference.bar_colour"), "viridis")
             self.assertEqual(self.disk_value("user_preference.bar_colour"), "viridis")
@@ -373,7 +373,7 @@ class TransactionalGuiTestCase(unittest.TestCase):
             preferences.defaultColourMapButton.setValue("Purples")
             self.assertTrue(preferences.apply_preferences())
             preferences.close()
-            self.assertEqual(plot._colorbar_colormap_name, "Purples")
+            self.assertEqual(plot.colour_map_name, "Purples")
             self.assertIsInstance(plot.bar.color_map, pg.ColorMap)
             self.assertEqual(self.disk_value("user_preference.bar_colour"), "Purples")
         finally:

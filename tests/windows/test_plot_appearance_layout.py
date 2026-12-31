@@ -497,15 +497,15 @@ def test_global_settings_remain_available_across_selection_types(mixed_plot, qap
     assert button.isVisible() and button.isEnabled()
     assert not dialog.line_enable.isEnabled()
     assert not dialog.heatmap_controls.opacity.isEnabled()
-    before = target._current_colorbar_colormap_name()
+    before = target.current_colour_map_name()
     button.click()
     qapplication.processEvents()
     chooser = target.colorbar_map_dialog
     assert chooser.isVisible() and chooser.parentWidget() is dialog
     chooser.picker.table.selectRow(chooser.picker.row_for_name("plasma"))
-    assert target._current_colorbar_colormap_name() == "plasma"
+    assert target.current_colour_map_name() == "plasma"
     dialog.reject()
-    assert target._current_colorbar_colormap_name() == before
+    assert target.current_colour_map_name() == before
 
 
 def test_one_marker_editor_changes_symbols_without_changing_samples(mixed_plot, qapplication):

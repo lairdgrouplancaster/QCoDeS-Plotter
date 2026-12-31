@@ -267,7 +267,7 @@ def test_manual_unrepresentable_color_span_keeps_previous_display(color_plot):
     previous = plot.bar.levels()
     enter_colour_value(plot, "max", "1e308")
     assert plot.bar.levels() == previous
-    assert plot._colorbar_manual_levels == previous
+    assert plot.manual_colour_limits == previous
     assert plot.image.isVisible()
     assert plot.bar.isVisible()
     np.testing.assert_array_equal(plot.dataGrid, grid)
@@ -283,7 +283,7 @@ def test_manual_finite_span_recovers_initial_rejection(color_plot):
     wait_for(lambda: not plot.worker.running and plot.image.isVisible())
     plot.monitor.stop()
     assert plot.bar.isVisible()
-    assert plot._colorbar_manual_levels == (-1e307, 1e307)
+    assert plot.manual_colour_limits == (-1e307, 1e307)
     assert tuple(plot.image.getLevels()) == (-1e307, 1e307)
     assert not plot.plot_state_overlay.frame.isVisible()
     np.testing.assert_array_equal(plot.dataGrid, grid)

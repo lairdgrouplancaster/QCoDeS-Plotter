@@ -10,7 +10,8 @@ from qplot.tools.heatmap_geometry import HeatmapGeometry
 from qplot.tools.plot_csv import HeatmapCsv, frozen_array
 from qplot.tools.plot_result import PlotLoadResult
 
-from ._plot_publication import Absent, PlotSnapshot, RefreshPublication, StagedDisplay
+from ._colour_limits import ColourLimitsSnapshot
+from ._plot_publication import RefreshPublication, StagedDisplay
 
 if TYPE_CHECKING:
     from ._widgets.operations import OperationsState
@@ -41,7 +42,7 @@ def plane_processing_description(fields: tuple[tuple[str, object], ...]) -> str:
 
 
 @dataclass(frozen=True, eq=False)
-class VolumeSnapshot(PlotSnapshot):
+class VolumeSnapshot(ColourLimitsSnapshot):
     """Preserve volume colour decisions along with the buffers they describe."""
 
     _shared_levels: tuple[float, float] | None
@@ -49,7 +50,6 @@ class VolumeSnapshot(PlotSnapshot):
     _range_key: tuple[Any, ...] | None
     _color_mode: str
     _last_auto_mode: str
-    _colorbar_manual_levels: tuple[float, float] | None | Absent
 
 
 @dataclass(frozen=True, slots=True, eq=False)

@@ -99,7 +99,7 @@ class plot2d(
         super().__init__(*args, **kargs)
         self.sweep_lines: dict[int, Any] = {}
         self.active_sweep_line_id = None
-        self.__dict__["_colorbar_manual_levels"] = None
+        self.release_colour_limits()
 
         
     @QtCore.pyqtSlot(object)
@@ -604,7 +604,7 @@ class plot2d(
                     )
                     return
 
-                color_levels = self._colorbar_manual_levels
+                color_levels = self.manual_colour_limits
                 if color_levels is None:
                     color_levels = self._data_colorbar_levels()
                 if colour_loses_distinctions(self.dataGrid, color_levels, self._colour_values(self.dataGrid)):

@@ -1064,7 +1064,7 @@ def test_real_plot_csv_exports_heatmaps_and_keeps_line_behavior(
             == "Subtract Row Mean"
         )
         before_operation = np.asarray(nonuniform_window.dataGrid).copy()
-        assert nonuniform_window._colorbar_manual_levels is None
+        assert nonuniform_window.manual_colour_limits is None
         previous_worker = nonuniform_window.worker
         subtract_row_mean.input.setChecked(True)
         nonuniform_window.oper_widget.apply_but.click()

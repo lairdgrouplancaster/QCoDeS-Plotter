@@ -104,10 +104,10 @@ class _Host(Plot2DLayerMixin, PlotAxisScalingMixin, qtw.QMainWindow):
     def refreshWindow(self, *, force=False):
         self.refreshes.append(force)
 
-    def _current_colorbar_colormap_name(self):
+    def current_colour_map_name(self):
         return self._colour_map
 
-    def _available_colorbar_colormaps(self):
+    def available_colour_maps(self):
         return ("viridis", "plasma", "magma")
 
     def setColorbarColorMap(self, name):
