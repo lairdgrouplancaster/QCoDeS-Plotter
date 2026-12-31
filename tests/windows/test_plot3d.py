@@ -645,7 +645,42 @@ def test_keyboard_cycles_visible_volume_probes_and_moves_selected_probe(tmp_path
     assert not errors
 
 
-def test_last_cut_releases_closed_volume_even_if_marker_cleanup_fails(tmp_path, main, monkeypatch):
+def test_close_during_attachment_cancels_cut_construction(tmp_path, main, monkeypatch):
+    window, errors = main
+    path = tmp_path / "cancelled-cut.db"
+    guid = build_volume(path)
+    protected = trusted_database_artifact_state(path)
+    assert window.load_file(str(path))
+    wait_for(lambda: window.run_selection.guid == guid)
+    window.openPlot(guid)
+    wait_for(lambda: window.windows and loaded(window.windows[0]))
+    volume = window.windows[0]
+    handle, = window.dataset_holder.values()
+    previous = handle.users
+    volume.show_hover_pixel_outline(1, 0)
+    attach = volume.attach_volume_cut
+    destroyed = []
+
+    def interrupt(cut):
+        cut.destroyed.connect(lambda: destroyed.append(True))
+        attach(cut)
+        assert cut.close()
+
+    with monkeypatch.context() as during:
+        during.setattr(volume, "attach_volume_cut", interrupt)
+        volume.openSweep("h")
+    assert window.windows == [volume]
+    assert handle.users == previous
+    wait_for(lambda: destroyed)
+    volume.openSweep("h")
+    wait_for(lambda: len(window.windows) == 2 and loaded(window.windows[-1]))
+    assert handle.users == previous + 1
+    assert not errors
+    assert_database_artifacts_unchanged_except_trusted_shm(path, protected)
+
+
+@pytest.mark.parametrize("before_removal", [False, True])
+def test_cut_retires_even_if_marker_cleanup_fails(tmp_path, main, monkeypatch, before_removal):
     window, errors = main
     path = tmp_path / "retained-volume.db"
     guid = build_volume(path)
@@ -660,25 +695,34 @@ def test_last_cut_releases_closed_volume_even_if_marker_cleanup_fails(tmp_path, 
         volume.openSweep(kind)
         wait_for(lambda count=count: len(window.windows) == count and loaded(window.windows[-1]))
     first, last = window.windows[1:]
-    volume.close()
-    first.close()
+    if not before_removal:
+        volume.close()
+        first.close()
     assert volume.volume is not None
     np.testing.assert_array_equal(last.line.getOriginalDataset()[1], [100., 250., 400.])
 
     marker = last.marker
+    assert marker.isVisible()
     owner = marker.getViewBox()
     remove = owner.removeItem
     detached = []
 
-    def remove_then_fail(item):
-        remove(item)
+    def fail_removal(item):
+        if item is not marker or not before_removal:
+            remove(item)
         if item is marker:
             detached.append(item)
-            raise RuntimeError("marker removal failed after detaching")
+            raise RuntimeError("marker removal failed")
 
-    monkeypatch.setattr(owner, "removeItem", remove_then_fail)
+    monkeypatch.setattr(owner, "removeItem", fail_removal)
     assert last.close()
     assert detached == [marker]
+    if before_removal:
+        assert not marker.isVisible()
+        assert window.windows == [volume, first]
+        assert first.marker.isVisible()
+        first.close()
+        volume.close()
     assert not window.windows
     assert volume.volume is None
     assert not errors

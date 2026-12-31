@@ -236,7 +236,7 @@ class VolumeCut(plot1d):
             self.marker.sigPositionChangeFinished.connect(self._marker_moved)
         if self.marker is not None:
             self.marker.hide()
-            self.marker.sigClicked.connect(lambda *_: self.source.activate_volume_cut(self))
+            self.marker.sigClicked.connect(self._activate_marker)
         if s.kind in ("d", "mean"):
             self.depth_marker = pg.InfiniteLine(pos=s.depth_value or 0, movable=True,
                                                pen=pg.mkPen(self.cut_color, style=QtCore.Qt.PenStyle.DashLine))
@@ -259,10 +259,13 @@ class VolumeCut(plot1d):
                 "x_value" if name == self.selection.x else "y_value": float(values[index])})
             self._reload_cut()
 
+    def _activate_marker(self) -> None:
+        self.source.activate_volume_cut(self)
+
     def _marker_moved(self):
         if self.marker is None:
             return
-        self.source.activate_volume_cut(self)
+        self._activate_marker()
         s = self.selection
         if s.kind == "d":
             positions = {s.x: self.marker.pos().x(), s.y: self.marker.pos().y()}

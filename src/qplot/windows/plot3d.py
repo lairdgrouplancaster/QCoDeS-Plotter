@@ -1060,6 +1060,7 @@ class plot3d(plot2d):
             self._active_volume_cut = None
         marker = cut.marker
         if marker is not None:
+            quietly(marker.hide, "Volume marker hiding failed", __name__)
             quietly(lambda: self._remove_plot_overlay(marker), "Volume marker removal failed", __name__)
         registration.release()
         if self._closed and not self._merged_trace_users:
