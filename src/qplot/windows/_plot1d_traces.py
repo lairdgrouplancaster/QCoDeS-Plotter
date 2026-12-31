@@ -873,9 +873,12 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         self._ensure_trace_controls()[trace_key] = selected_box
         try:
             self._configure_trace(trace_key, subplot, selected_box, axis_plan)
-        except BaseException:
+            self.require_open_for_setup(session)
+        except BaseException as error:
             if self.lines.get(trace_key) is subplot:
                 quietly(lambda: self.remove_line(label, trace_key), "Secondary line rollback failed", __name__)
+            if isinstance(error, PlotSetupCancelled):
+                return
             raise
 
     def _configure_trace(self, trace_key: Any, subplot: subplot1d, selected_box: Any, axis_plan: Any) -> None:
@@ -995,15 +998,15 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
     def _remove_trace_render_item(self, line: Any, style: TraceStyle | None) -> None:
         get_viewbox = getattr(line, "getViewBox", None)
         viewbox = get_viewbox() if callable(get_viewbox) else None
-        if viewbox is self.vb:
-            self.plot.removeItem(line)
-        elif viewbox is not None:
-            viewbox.removeItem(line)
-            self.plot.removeItem(line)
-        else:
+        if viewbox is not None and viewbox is not self.vb:
+            quietly(lambda: viewbox.removeItem(line), "Removing trace from secondary axis failed", __name__)
+        if isinstance(self.plot, NativePlotItem):
+            self.plot.retire_trace(line)
+        elif viewbox is None and style is not None and style.y_axis.lower() != "left":
             # Compatibility fallback for lightweight test and plugin traces.
-            owner = self.plot if style is None or style.y_axis.lower() == "left" else self.right_vb
-            owner.removeItem(line)
+            self.right_vb.removeItem(line)
+        else:
+            self.plot.removeItem(line)
 
     def _axis_swap(self) -> AxisSwap | None:
         independent = tuple(getattr(self.param, "depends_on_", ()))

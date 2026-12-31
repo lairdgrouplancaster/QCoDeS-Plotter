@@ -316,7 +316,8 @@ def test_failed_line_ordering_rolls_back_only_its_own_attachment(tmp_path, monke
 
 
 @pytest.mark.parametrize("heatmap", [False, True])
-def test_reject_settings_during_overlay_setup_releases_source(tmp_path, monkeypatch, heatmap):
+@pytest.mark.parametrize("stage", ["warning", "ordering"])
+def test_reject_settings_during_overlay_setup_releases_source(tmp_path, monkeypatch, heatmap, stage):
     with live_view(tmp_path, monkeypatch, 0., heatmap=heatmap) as (window, open_plot):
         host = open_plot("signal_a")
         source = open_plot("signal_b", show=False)
@@ -326,13 +327,23 @@ def test_reject_settings_during_overlay_setup_releases_source(tmp_path, monkeypa
         assert plan is not None
         opening = host.plot_item_order
         dialog = host.open_plot_appearance_dialog()
+        key = host.window_trace_key(source)
+        sync = host.sync_plot_item_order
         install = host.add_source_warning
 
         def reject(warning):
             install(warning)
             dialog.reject()
 
-        monkeypatch.setattr(host, "add_source_warning", reject)
+        def reject_before_ordering():
+            if key in (host.heatmaps if heatmap else host.lines) and dialog.isVisible():
+                dialog.reject()
+            sync()
+
+        if stage == "warning":
+            monkeypatch.setattr(host, "add_source_warning", reject)
+        else:
+            monkeypatch.setattr(host, "sync_plot_item_order", reject_before_ordering)
         if heatmap:
             assert not host.add_heatmap(source, axis_plan=plan)
         else:
@@ -342,6 +353,7 @@ def test_reject_settings_during_overlay_setup_releases_source(tmp_path, monkeypa
         assert source.source_lifetime.consumer_count == 0
         assert dataset.users == initial
         monkeypatch.setattr(host, "add_source_warning", install)
+        monkeypatch.setattr(host, "sync_plot_item_order", sync)
         if heatmap:
             assert host.add_heatmap(source, axis_plan=plan)
         else:
@@ -351,6 +363,54 @@ def test_reject_settings_during_overlay_setup_releases_source(tmp_path, monkeypa
         source.close()
         wait_for(lambda: deleted(source) and deleted(host))
         assert dataset.users == 0
+
+
+@pytest.mark.parametrize("failure", ["plot", "view", "signal"])
+def test_failed_renderer_removal_excludes_retired_trace_from_mean(tmp_path, monkeypatch, failure):
+    with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b", show=False)
+        dataset = window.dataset_holder[source.dataset_key]
+        initial = dataset.users
+        key = host.window_trace_key(source)
+        assert host.add_preview_trace(source, None)
+        secondary = host.lines[key]
+        host.plot.ctrl.averageGroup.setChecked(True)
+
+        def mean():
+            (count, curve), = host.plot.avgCurves.values()
+            return count, list(curve.getData()[1])
+
+        assert mean() == (2, [6., 7., 8., 9.])
+        owner = host.vb if failure == "view" else host.plot
+        remove = owner.removeItem
+        attempts = []
+
+        def fail(item):
+            if item is secondary:
+                attempts.append(item)
+                raise RuntimeError("renderer removal failed")
+            remove(item)
+
+        if failure == "signal":
+            secondary.sigPlotChanged.disconnect(host.plot.recomputeAverages)
+        else:
+            monkeypatch.setattr(owner, "removeItem", fail)
+        host.remove_line(source.label, key)
+        if failure != "signal":
+            assert attempts == [secondary]
+        assert key not in host.lines
+        assert dataset.users == initial
+        assert not source.source_lifetime.consumer_count
+        assert mean() == (1, [1., 2., 3., 4.])
+        # Max Traces re-shows the contents of PyQtGraph's curve registry.
+        host.plot.ctrl.forgetTracesCheck.setChecked(False)
+        host.plot.ctrl.maxTracesSpin.setValue(10)
+        host.plot.ctrl.maxTracesCheck.setChecked(True)
+        host.plot.recomputeAverages()
+        assert mean() == (1, [1., 2., 3., 4.])
+        assert not secondary.isVisible() or secondary.scene() is None
+        assert secondary not in host.plot.listDataItems()
 
 
 def test_label_only_picker_adopts_the_resolved_source_key(tmp_path, monkeypatch):

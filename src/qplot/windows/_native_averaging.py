@@ -1,6 +1,7 @@
 """Publish averages of visible measurements in physical coordinates."""
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -10,6 +11,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from qplot.datahandling.complex_data import Quantity
 from qplot.tools.trace_average import physical_average
 
+from ._fenced_work import quietly
 from ._native_transforms import NativePlotDataItem, physical_trace_samples
 from ._plot_data_viewbox import coordinate_viewbox
 from ._plot_transform_labels import displays_spectrum
@@ -101,19 +103,41 @@ class NativePlotItem(pg.PlotItem):
         else:
             super().addItem(item, *args, **kwargs)
 
+    def _disconnect_curve(self, item: pg.PlotDataItem) -> None:
+        self._skipped.discard(item)
+        for signal, slot in (
+            (item.sigPlotChanged, self.recomputeAverages),
+            (item.visibleChanged, self._visibility_changed),
+            (item.opacityChanged, self._visibility_changed),
+            (getattr(item, "sigDisplayChanged", None), self._queue_view_averages),
+        ):
+            if signal is not None:
+                quietly(partial(signal.disconnect, slot), "Disconnecting curve signal failed", __name__)
+
     def removeItem(self, item):
         source = is_native_source_curve(item) and item in self.items
         if source:
-            self._skipped.discard(item)
-            item.sigPlotChanged.disconnect(self.recomputeAverages)
-            item.visibleChanged.disconnect(self._visibility_changed)
-            item.opacityChanged.disconnect(self._visibility_changed)
-            display_changed = getattr(item, "sigDisplayChanged", None)
-            if display_changed is not None:
-                display_changed.disconnect(self._queue_view_averages)
+            self._disconnect_curve(item)
         super().removeItem(item)
         if source:
             self.recomputeAverages()
+
+    def retire_trace(self, item: pg.PlotDataItem) -> None:
+        """Never let Max Traces restore a measurement after its lease ends."""
+        try:
+            self.removeItem(item)
+        except Exception:
+            if item in self.items:
+                # The normal removal path failed before reaching PyQtGraph.
+                self._disconnect_curve(item)
+                quietly(partial(super().removeItem, item), "Removing retired curve failed", __name__)
+            # PyQtGraph drops items and dataItems before asking the view box
+            # to detach the item. On failure it can still be in curves.
+            if item in self.curves:
+                self.curves.remove(item)
+            quietly(item.hide, "Hiding retired trace failed", __name__)
+            quietly(self.refresh_contributors, "Refreshing trace contributors failed", __name__)
+            raise
 
     def clear(self):
         # Removing every source is one action. Intermediate averages cannot

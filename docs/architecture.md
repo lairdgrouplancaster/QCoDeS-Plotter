@@ -703,7 +703,9 @@ callbacks with the initiating session and balance any dataset lease on
 failure. Inserting a trace or heatmap transfers its lease to the registry.
 Recheck identity after ordering and colour callbacks before continuing or
 rolling back. Remove the entry before disconnecting its source, so nested
-cleanup cannot release the same lease twice.
+cleanup cannot release the same lease twice. On a failed trace removal
+`NativePlotItem.retire_trace` also removes any remaining curve registration.
+Hiding alone would allow Max Traces to restore a retired contributor.
 The host stops accepting edits before draining layers or rejecting child
 dialogs, while the dataset is still available for cleanup. Native deletion
 waits for pending attachments to unwind.

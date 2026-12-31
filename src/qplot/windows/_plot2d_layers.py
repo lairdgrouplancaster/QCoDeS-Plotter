@@ -975,8 +975,16 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         # removal can retire both before any of the following calls returns.
         self.heatmaps[trace_key] = layer
 
-        def current() -> bool:
+        def registered() -> bool:
             return self.heatmaps.get(trace_key) is layer
+
+        def current() -> bool:
+            if not registered():
+                return False
+            # Cancel may have restored the previous order before this new
+            # entry was visible to the editor's removal pass.
+            self.require_open_for_setup(session)
+            return True
 
         try:
             self._heatmap_axis_assignments[trace_key] = {
@@ -1000,8 +1008,8 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             if current() and dialog is not None:
                 dialog.refresh_rows()
             return current()
-        except Exception:
-            if current():
+        except Exception as error:
+            if registered():
                 self._detach_heatmap(trace_key, layer)
                 # Rebinding can fail after Qt has already connected the new
                 # mesh. Restore the surviving renderers without losing the error.
@@ -1009,6 +1017,8 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
                 if "bar" in self.__dict__:
                     quietly(lambda: self._sync_heatmap_colorbar_items(rescale=True),
                             "Colour bar restoration failed", __name__)
+            if isinstance(error, PlotSetupCancelled):
+                return False
             raise
 
     def remove_heatmap(self, label: str = "", trace_key: Any = None) -> bool:
