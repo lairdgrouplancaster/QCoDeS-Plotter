@@ -3104,6 +3104,42 @@ def test_explicit_plot_and_export_bind_guid_to_exact_instance(
     assert harness.error_messages == []
 
 
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("cancel_at", [1, 2])
+def test_close_all_during_initial_source_check_retires_manual_plot(tmp_path, monkeypatch, cached, cancel_at):
+    path = tmp_path / "source.marker"
+    path.write_bytes(b"identity only")
+    instance = database_instance(path)
+    guid = "plot-source"
+    submitted = []
+
+    class Service(_FakeService):
+        def submit_plot_dataset(self, guid):
+            submitted.append(guid)
+            pytest.fail("Submitted after Close All")
+
+    host = _TrustedActionHarness(instance, Service(instance), guid)
+    key = DatasetKey(str(path), guid)
+    if cached:
+        host.dataset_holder.retain(key, _ActionDataset(guid, 7))
+    check = host.plot_source_current
+    checked = []
+
+    def cancel_once(source):
+        checked.append(source)
+        if len(checked) == cancel_at:
+            host.plot_launches.cancel()
+        return check(source)
+
+    monkeypatch.setattr(host, "plot_source_current", cancel_once)
+    host.openPlot(key, show=False)
+    assert len(checked) == cancel_at
+    assert not submitted
+    assert not host.opened
+    assert not host.plot_launches.pending
+    assert not host.error_messages
+
+
 def test_trusted_plot_replacement_starts_recovery_before_requesting_metadata(tmp_path):
     path = tmp_path / "replaced.db"
     path.write_bytes(b"source identity")

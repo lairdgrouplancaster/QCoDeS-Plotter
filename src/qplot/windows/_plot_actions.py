@@ -230,29 +230,42 @@ class PlotActionsMixin(_PlotActionsBase):
             ) -> bool:
         if not self.trusted_live:
             return False
-        # Qt's str signal converts the run table's None argument to "".
+        # A cached lookup can re-enter Close All before a request exists.
+        # Returning True here also consumes cancelled actions.
+        launches = self.plot_launches
+        generation = launches.generation
         selected = self.run_selection
         selection_generation = None
+
+        def retired() -> bool:
+            return generation != launches.generation or (
+                selection_generation is not None and selected.target_generation != selection_generation
+            )
+
+        # Qt's str signal converts the run table's None argument to "".
         if not target:
             selection_generation = selected.target_generation
             metadata = self.RunList.metadata_for_id(selected.run_id)
             target = str(metadata["guid"]) if metadata.get("guid") else selected.guid
         if not target:
-            return False
+            return retired()
         key = target if isinstance(target, DatasetKey) else self._current_dataset_key(target)
         if not self.run_action_allowed(key.database_path, operation="opening plots"):
             return True
         if selected.dataset is not None and selected.dataset_key == key:
-            return False
-        launches = self.plot_launches
+            return retired()
         try:
             self._ensure_dataset_key_can_be_read(key)
+            if retired():
+                return True
             if launches.dataset(key) is not None or self._dataset_handle_for_key(key) is not None:
-                return False
+                return retired()
         except Exception as error:
             self.show_error("Plot Load Failed", "Could not open the selected source.", str(error))
             return True
         service = self.active_trusted_service_for_instance(key.database_instance)
+        if retired():
+            return True
         if service is None:
             self.show_error("Plot Load Failed", "The trusted plot session is unavailable.",
                             "Reopen the source to start a new trusted session.")
@@ -264,7 +277,7 @@ class PlotActionsMixin(_PlotActionsBase):
         def current() -> bool:
             return (service is self.active_trusted_service_for_instance(key.database_instance)
                     and (target_window is None or not target_window.is_closed)
-                    and (selection_generation is None or selected.target_generation == selection_generation)
+                    and not retired()
                     and self.plot_source_current(key))
 
         def superseded() -> None:
