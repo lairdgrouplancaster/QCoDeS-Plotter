@@ -97,7 +97,8 @@ GUI thread; the action mixin retains the widget transaction and source checks.
 The adapter receives a frozen `RefreshContext` for the current callback.
 The controller keeps its own copy of each bounded page, so edits to nested
 metadata during publication cannot change its staged rows. Only failure
-recovery needs the published GUIDs. Neighbouring components read the
+recovery needs the published GUIDs. The controller hands the staged rows to
+the host once, before its final callback. Neighbouring components read the
 `_database_refresh_*` properties. Shutdown cancels and invalidates the
 controller directly.
 
@@ -305,7 +306,7 @@ by an explicit GUID remains independent of row selection.
 `src/qplot/windows/_plot_actions.py` contains the plot-facing main window
 actions. It handles:
 
-* opening 1D and 2D plot windows
+* opening line, heatmap and volume windows and their cuts
 * exporting measurement data
 * preview plot/export actions
 * adding compatible preview traces to existing 1D plots
@@ -452,7 +453,10 @@ quantity with the CSV metadata captured at publication.
 
 `src/qplot/windows/_plotWin.py` is the shared base for plot windows. It owns
 common plotting behaviour such as refresh timers, axis selection controls,
-context menus, plot-area resizing, and operation panels.
+context menus, plot-area resizing, and operation panels. The plot owns its
+canvas before frame setup can run callbacks. If a callback closes the plot,
+`PlotClosedDuringSetup` aborts the provisional dataset registration. The
+launch path checks again before connecting the window to the main list.
 
 `windows/_colorbar.py` resolves bundled colour maps without discovering the
 whole Matplotlib catalogue. Only equivalent local tables can stand in for
@@ -917,7 +921,9 @@ schedule their own heatmap reloads when their ranges change.
 `src/qplot/windows/_plot2d_layers.py` owns secondary heatmap layers added by
 preview drag-and-drop, including per-layer renderers and opacity controls,
 hidden source-window refresh ownership, shared colour bar membership, and layer
-cleanup.
+cleanup. Both failed attachment and removal call `HeatmapLayer.retire`. A
+failure to detach one renderer leaves the other renderer, the source
+connection and the host's dataset lease free to retire independently.
 
 `src/qplot/windows/_source_consumer.py` owns each secondary trace or heatmap's
 shared source-consumer registration and hidden-source interval connection.
@@ -928,7 +934,8 @@ volume parents and breaks cycles. Frozen plots keep their captured projection.
 
 The volume window in `plot3d.py` owns cut registration, active selection and
 release. A dependent cut requests attachment, activation and detachment through
-the parent. Only a registered cut can become active.
+the parent. Only a registered cut can become active. The parent clears
+selection and hides the marker before asking the scene to remove it.
 
 A new secondary line owns rollback until it is attached. Its host then owns
 rollback of the picker, line and dataset lease until registration completes.
@@ -940,8 +947,10 @@ no refresh controller.
 
 The layer mixin compares ordered renderer identities with the live PyQtGraph
 colour bar bindings. Rebinding disconnects the old level signals, including
-when the final heatmap leaves a line plot. The mixed plot owns when to hide
-or show that bar.
+when the final heatmap leaves a line plot. PyQtGraph can replace the list
+before it finishes connecting the meshes. If binding fails, the layer mixin
+discards partial bindings so the next update can restore the surviving
+renderers. The mixed plot decides when to hide or show the bar.
 
 `windows/_colour_limits.py` checks for finite, ordered endpoints. Rendering
 also requires a representable span. The module owns manual colour limits and the
