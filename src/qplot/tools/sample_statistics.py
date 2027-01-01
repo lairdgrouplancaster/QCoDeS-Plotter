@@ -3,7 +3,7 @@
 import math
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from itertools import chain
+from itertools import chain, repeat
 from sys import float_info
 
 import numpy as np
@@ -163,7 +163,7 @@ def _constant_float(values, check_cancelled=lambda: None) -> float | None:
     return float(first)
 
 
-def packed_float_mean(values: memoryview) -> float:
+def packed_float_mean(values: memoryview, *, round_once: bool = False) -> float:
     """Mean one bounded interval of finite binary64 samples in a packed strip.
 
     Iterating the one-dimensional buffer yields Python floats directly.
@@ -173,7 +173,19 @@ def packed_float_mean(values: memoryview) -> float:
     if constant is not None:
         return constant
     try:
-        return math.fsum(values) / len(values)
+        count = len(values)
+        mean = math.fsum(values) / count
+        if round_once:
+            # Rounding a sum before division can erase a one-step difference
+            # between cells. Sum the residual without rounding count * mean.
+            # Inside the nearer midpoint in its direction the answer stands.
+            # Replay ties too, including half a subnormal step.
+            residual = math.fsum(chain(values, repeat(-mean, count)))
+            if residual:
+                neighbour = math.nextafter(mean, math.copysign(math.inf, residual))
+                if 2 * abs(residual) >= count * abs(neighbour - mean):
+                    return float(exact_finite_mean(values))
+        return mean
     except OverflowError:
         return float(exact_finite_mean(values))
 

@@ -41,6 +41,28 @@ def test_occupied_only_rejects_values_it_would_cast(values):
         mean_grid((1, 1), np.array([0]), np.array([0]), values, occupied_only=True)
 
 
+def test_opposite_sign_fractional_revisits_round_only_after_division():
+    readings = np.array([[.75, .75, -.25], [.75, .75, -.25 - 2**-53]])
+    expected = [float(sum(map(Fraction, row)) / 3) for row in readings]
+    assert expected[0] > expected[1]
+    for full in (False, True):
+        grid = mean_grid((1, 2), np.zeros(6, int), np.repeat([0, 1], 3), readings.ravel(),
+                         full_resolution=full, scalar_numeric=True)
+        np.testing.assert_array_equal(grid[0], expected)
+
+
+@pytest.mark.parametrize("n", [2, 3, 7, 32, 1025])
+def test_fractional_cell_means_match_exact_quotients(n):
+    rows = np.random.default_rng(172).standard_normal((24, n))
+    rows[0] = np.nextafter(0., 1.) * np.arange(1, n+1)
+    rows[1] = np.resize([.5, np.nextafter(.5, 1.)], n)
+    rows[2] = np.resize([.75, -.75, 1e-300], n)
+    expected = [float(sum(map(Fraction, row)) / n) for row in rows]
+    grid = mean_grid((1, len(rows)), np.zeros(rows.size, int), np.repeat(np.arange(len(rows)), n),
+                     rows.ravel(), full_resolution=True, scalar_numeric=True)
+    np.testing.assert_array_equal(grid[0], expected)
+
+
 def test_only_cells_with_whole_readings_need_counter_reduction(monkeypatch):
     from qplot.tools import heatmap_gridding
 

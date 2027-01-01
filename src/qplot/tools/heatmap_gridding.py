@@ -60,6 +60,7 @@ from qplot.tools.heatmap_geometry import (
     spatial_singleton_width,
 )
 from qplot.tools.sample_statistics import (
+    exact_finite_mean,
     exact_sample_mean,
     finite_mean,
     packed_float_mean,
@@ -727,7 +728,9 @@ def _place_readings(grid, indices, values, check_cancelled, *, scalar_numeric=Fa
             if packed is None:
                 grid[target] = exact_sample_mean(ordered[start:stop], check_cancelled)
             elif stop - start <= _CELL_CHECK_INTERVAL:
-                grid[target] = packed_float_mean(packed[start:stop])
+                grid[target] = packed_float_mean(packed[start:stop], round_once=scalar_numeric)
+            elif scalar_numeric:
+                grid[target] = float(exact_finite_mean(ordered[start:stop], check_cancelled=check_cancelled))
             else:
                 grid[target] = finite_mean(ordered[start:stop], check_cancelled=check_cancelled)
             start = stop
