@@ -978,6 +978,9 @@ def test_rollback_probe_waits_for_positive_wal_observation_during_restart(tmp_pa
         for _ in range(2):
             window.request_automatic_refresh()
             assert not window.monitor.isActive()
+        window.spinBox.setValue(20.)
+        assert not window.monitor.isActive()
+        assert "WAL" in window.refreshStateLabel.toolTip()
     _wait_idle(window)
     assert not errors
 

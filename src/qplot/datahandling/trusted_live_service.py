@@ -519,6 +519,7 @@ class TrustedLiveReadService(TrustedDerivedReadService):
         )
         self._supervisor_options = dict(supervisor_options or {})
         self._supervisor: TrustedLiveReaderSupervisor | None = None
+        self._monitoring_mode: str | None = None
         self._closing_supervisor: TrustedLiveReaderSupervisor | None = None
         self._retained_supervisors: list[TrustedLiveReaderSupervisor] = []
         self._adapter: TrustedMetadataQueryAdapter | None = None
@@ -600,11 +601,18 @@ class TrustedLiveReadService(TrustedDerivedReadService):
 
     @property
     def monitoring_mode(self) -> str | None:
-        """Read the accepted helper's observation without entering its IPC lock."""
+        """Keep the session's scheduling mode across helper replacement.
+
+        This is only for timers. The helper still verifies its own source
+        and journal mode on every restart, independently of this observation.
+        """
         with self._condition:
             if self._closing or self._supervisor is None:
                 return None
-            return self._supervisor.monitoring_mode
+            observed = self._supervisor.monitoring_mode
+            if observed is not None:
+                self._monitoring_mode = observed
+            return self._monitoring_mode
 
     @property
     def monitoring_issue(self) -> str | None:

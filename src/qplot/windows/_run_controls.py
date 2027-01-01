@@ -746,9 +746,7 @@ class RunControlsMixin(_RunControlsBase):
 
         if self._mode_monitor.isActive():
             service = self.active_trusted_service_for_instance(expected_instance)
-            # A replacement without a mode observation has not established
-            # a conversion. Keep probing until the helper confirms WAL.
-            if service is not None and service.monitoring_mode != "wal":
+            if service is not None and service.monitoring_mode == "rollback":
                 if self._mode_request is None or self._mode_request.done:
                     try:
                         self._mode_request = service.submit_journal_mode()
