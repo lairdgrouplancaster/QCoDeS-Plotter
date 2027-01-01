@@ -76,16 +76,38 @@ class NativePlotItem(pg.PlotItem):
         self._qplot_average_display_sources = ()
         self._skipped: set[Any] = set()
         self._set_average_error("")
+        self.ctrl.forgetTracesCheck.hide()
+        self.ctrl.forgetTracesCheck.setEnabled(False)
+        self.ctrl.maxTracesCheck.setToolTip("Limit the latest traces selected as visible in Plot settings.")
         self.ctrl.meanRadio.setText("Mean (except wrapped phase)")
         self.ctrl.meanRadio.setToolTip(
-            "Average each group of samples. Arithmetic means can reverse the direction "
-            "of wrapped phase, so these traces are drawn without downsampling."
+            "Show each group's arithmetic mean at its middle sample, in display coordinates. "
+            "On a log Y axis this represents a geometric mean. Wrapped phase stays at full resolution."
+        )
+        self.ctrl.peakRadio.setToolTip(
+            "Keep each group's minimum and maximum at their measured positions, including the last partial group."
         )
         # An owned timer is cancelled with the plot's QObject, including a
         # close before the queued display update reaches the event loop.
         self._qplot_average_refresh_timer = QtCore.QTimer(self)
         self._qplot_average_refresh_timer.setSingleShot(True)
         self._qplot_average_refresh_timer.timeout.connect(self._refresh_view_averages)
+
+    hidden_traces: Callable[[], set[Any]] = staticmethod(set)
+
+    def _handle_max_traces_toggle(self, check_state):
+        # PyQtGraph normally calls show() on every curve when unchecked.
+        self.updateDecimation()
+
+    def updateDecimation(self):
+        """Apply a temporary limit without changing the saved contributor set."""
+        remaining = self.ctrl.maxTracesSpin.value() if self.ctrl.maxTracesCheck.isChecked() else len(self.curves)
+        hidden = self.hidden_traces()
+        for curve in reversed(self.curves):
+            visible = remaining > 0 and curve not in hidden
+            curve.setVisible(visible)
+            if visible:
+                remaining -= 1
 
     def addItem(self, item, *args, **kwargs):
         if is_native_source_curve(item) and item not in self.items:

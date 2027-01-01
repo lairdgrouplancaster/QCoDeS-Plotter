@@ -131,6 +131,10 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         """Return a detached value, including the current drawing order."""
         return replace(self._trace_styles[key])
 
+    def _hidden_traces(self) -> set[Any]:
+        return {line for key, line in self.lines.items()
+                if key in self._trace_styles and not self._trace_styles[key].visible}
+
     def set_trace_style(self, key: Any, style: TraceStyle) -> None:
         """Install a copy so later edits cannot mutate the displayed style."""
         line = self.lines[key]
@@ -1193,7 +1197,11 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 line._qplot_trace_opacity_effect = None
         elif callable(set_opacity):
             set_opacity(style.opacity)
-        line.setVisible(style.visible)
+        if "plot" in self.__dict__ and isinstance(self.plot, NativePlotItem) and line in self.plot.curves:
+            self.plot.hidden_traces = self._hidden_traces
+            self.plot.updateDecimation()
+        else:
+            line.setVisible(style.visible)
 
         if hasattr(line, "side"):
             line.side = style.y_axis.lower()

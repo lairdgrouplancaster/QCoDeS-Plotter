@@ -2414,8 +2414,11 @@ produces offsets. The operation
 registry supplies the same transitions to the physical limit signature and
 the displayed parameter. An overlay retains its own quantity with its grid.
 Native line rendering consults the effective quantity of each source or
-generated trace before PyQtGraph can cache a downsampled curve. Arithmetic
-Mean downsampling is suppressed for wrapped directions.
+generated trace before PyQtGraph can cache a downsampled curve. Wrapped
+directions and gaps bypass reduction. `native_transform_math.reduced_line_samples`
+groups the mapped samples for Peak and Mean after viewport clipping.
+`NativePlotItem` applies Max Traces to the selection owned by the trace styles.
+Generated averages use those visible contributors and never consume a slot.
 The image retains one reduced array until the pixels or footprint change.
 The image and mesh share render-only scaling. The measurement buffers, level
 values and exported grid keep their original units.

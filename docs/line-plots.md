@@ -63,6 +63,19 @@ unavailable**.
   tell whether two signals mean the same thing.
 - The average is not included in CSV exports, which contain the separate traces.
 
+## Reduce the number of points drawn
+
+Under **Plot options** → **Downsample**, **Peak** keeps each group's
+minimum and maximum at their recorded positions. **Mean** shows the group
+average at its middle sample. On a logarithmic Y axis this gives the geometric
+mean. Both include the final group even when it is shorter than the others.
+**Subsample** takes the first point in each group and can miss a peak.
+
+Wrapped phase and traces with gaps stay at full resolution. Snapping and
+CSV export still use the full samples. **Max Traces** temporarily limits the
+most recently added traces among those marked visible in **Plot settings**.
+Clear the limit to return to your selection.
+
 ## Process a trace
 
 You can differentiate a trace, subtract its mean, limit its values or show its

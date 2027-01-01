@@ -19,6 +19,7 @@ from qplot.tools.native_transform_math import (
     _safe_secant,
     centred_trace,
     native_spectrum,
+    reduced_line_samples,
 )
 from qplot.tools.native_transform_math import (
     _interpolate_fft_samples as _interpolate_fft_samples,
@@ -269,12 +270,18 @@ class NativePlotDataItem(pg.PlotDataItem):
         reducing = downsample > 1 or auto
         if self._dataset is None or not (clipping or reducing):
             return super()._getDisplayDataset()
+        method = self.opts["downsampleMethod"]
+        limit = self.opts["dynamicRangeLimit"]
+        previous = self._datasetDisplay
         try:
-            # The first upstream call can both map and reduce the data.
-            # Suppress arithmetic averaging before it can cache a false
-            # direction. Preserve the user's choice for offsets and scalars.
-            if (reducing and self.opts["downsampleMethod"] == "mean"
-                    and self.display_quantity(self) is Quantity.DIRECTION):
+            # Retain PyQtGraph's viewport margin and automatic group size,
+            # but bypass its whole-block reducers and pre-aggregation Y clamp.
+            grouped = reducing and method in ("peak", "mean")
+            if grouped:
+                self.opts["downsampleMethod"] = None
+                self.opts["dynamicRangeLimit"] = None
+            if reducing and (self.display_quantity(self) is Quantity.DIRECTION
+                             or isinstance(self.opts["connect"], np.ndarray)):
                 self.opts["downsample"], self.opts["autoDownsample"] = 1, False
                 reducing = False
             if self._datasetMapped is None:
@@ -309,19 +316,28 @@ class NativePlotDataItem(pg.PlotDataItem):
                     self.opts["downsample"], self.opts["autoDownsample"] = self._adsLastValue, False
                     self._datasetDisplay = None
                     dataset = super()._getDisplayDataset()
+            if (grouped and dataset is not None and dataset is not previous
+                    and reducing and not self._qplot_has_gaps):
+                group = self._adsLastValue if self.opts["autoDownsample"] else self.opts["downsample"]
+                if group > 1:
+                    x, y = reduced_line_samples(dataset.x, dataset.y, group, method)
+                    dataset = self._datasetDisplay = PlotDataset(x, y)
             return dataset
         finally:
+            self.opts["downsampleMethod"] = method
+            self.opts["dynamicRangeLimit"] = limit
             self.opts["clipToView"] = clipping
             self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
 
     def _get_mapped_display_dataset(self) -> PlotDataset | None:
         # Isolate the private PyQtGraph mapping hook here. Seed only the mapped
-        # cache; upstream still owns clipping, downsampling, curve
+        # cache; upstream still owns clipping, automatic group size, curve
         # updates and cache invalidation through its ordinary native setters.
         source = self._dataset
         if source is None:
             self._qplot_precision_error = None
         if source is not None and self._datasetMapped is None:
+            centre = self.opts["subtractMeanMode"] and source.y.dtype.kind in "biufO"
             if self.opts["derivativeMode"] or self.opts["phasemapMode"]:
                 # Native derivative/phase mapping uses original samples,
                 # overriding mean subtraction and (in phase mode) FFT. Phase
@@ -329,12 +345,11 @@ class NativePlotDataItem(pg.PlotDataItem):
                 # discard its first sample.
                 x = source.y[:-1] if self.opts["phasemapMode"] else source.x[:-1]
                 y = _safe_secant(source.x, source.y)
-            elif (self.opts["subtractMeanMode"] and self.opts["fftMode"]
-                  and source.y.dtype.kind in "iufO"):
+            elif centre and self.opts["fftMode"]:
                 x, y = self._fourierTransform(source.x, source.y, subtract_mean=True)
                 if self.opts["logMode"][0]:
                     x, y = x[1:], y[1:]
-            elif self.opts["subtractMeanMode"] and source.y.dtype.kind in "iufO":
+            elif centre:
                 x, y = source.x, centred_trace(source.y)
             elif source.y.dtype.kind == "O" or source.x.dtype.kind == "O":
                 # PyQtGraph's painter cannot call isfinite on object cells.

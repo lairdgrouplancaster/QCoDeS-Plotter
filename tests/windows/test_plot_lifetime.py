@@ -626,3 +626,33 @@ def test_close_inside_completion_feedback_waits_for_callback_to_unwind(tmp_path,
         wait_for(lambda: len(observations) == 2)
         assert observations == ["closing", False]
         wait_for(lambda: deleted(plot))
+
+
+@pytest.mark.parametrize("limit_first", [True, False])
+def test_trace_limit_respects_selected_sources_and_their_average(tmp_path, monkeypatch, limit_first):
+    with live_view(tmp_path, monkeypatch, 0.) as (window, open_plot):
+        host = open_plot("signal_a")
+        source = open_plot("signal_b")
+        assert host.add_preview_trace(source, None)
+        key = host.window_trace_key(source)
+        ctrl = host.plot.ctrl
+        ctrl.averageGroup.setChecked(True)
+        ctrl.maxTracesSpin.setValue(1)
+        if limit_first:
+            ctrl.maxTracesCheck.setChecked(True)
+        host.set_dataset_property("trace", key, "visible", False)
+        for limited in (True, False):
+            ctrl.maxTracesCheck.setChecked(limited)
+            host.refreshWindow(force=True)
+            wait_for(lambda: not host.worker.running)
+            assert host.line.isVisible() and not host.lines[key].isVisible()
+            (count, curve), = host.plot.avgCurves.values()
+            assert count == 1 and list(curve.getData()[1]) == [1, 2, 3, 4]
+        assert ctrl.forgetTracesCheck.isHidden()
+        ctrl.forgetTracesCheck.setChecked(True)
+        ctrl.maxTracesCheck.setChecked(True)
+        ctrl.maxTracesCheck.setChecked(False)
+        ctrl.subtractMeanCheck.setChecked(True)
+        for line in host.lines.values():
+            assert line.scene() is host.plot.scene()
+            assert list(line.curve.getData()[1]) == [-1.5, -.5, .5, 1.5]
