@@ -849,9 +849,16 @@ axis editor opened by double-clicking a plot axis.
 It also owns the coordinate views, their geometry and the propagation of
 gestures and range changes. Traces and heatmaps ask `axis_pair_viewbox` for
 their coordinate owner independently of their drawing order. Each secondary
-view and its signal handlers are installed once. The combined view follows
-the independent horizontal and vertical views. Line plots track geometry
-changes because an axis label can shift the origin without resizing the view.
+view and its signal handlers are installed once. For each drawn axis,
+`_share_axis` links the range and direction of every view using that axis.
+The combined view follows the top and right axes independently. Links
+between windows share ranges and leave each window's direction independent.
+Within one scene, `LinkedViewBox` copies the exact limits between views
+sharing a data rectangle. A round trip through screen pixels can exclude
+an end sample. Including the painting margin in a secondary view can shift
+a reversed scale by more than a pixel.
+Line plots track geometry changes because an axis label can shift the origin
+without resizing the view.
 Heatmaps retain their native Auto handling. Manual and automatic range writes
 share the same guard against interpreting a preview as independent navigation.
 `range_link_views` enumerates each independent range once. An unused side

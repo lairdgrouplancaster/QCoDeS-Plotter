@@ -1544,11 +1544,8 @@ class SnapToTraceTestCase(unittest.TestCase):
             host.widget.deleteLater()
 
     def test_main_plot_gestures_update_top_x_and_right_y_once(self):
-        class MainViewBox:
+        class MainViewBox(qtw.QGraphicsWidget):
             drag_axis = None
-
-            def sceneBoundingRect(self):
-                return QtCore.QRectF(1.0, 2.0, 300.0, 200.0)
 
         class OverlayViewBox:
             def __init__(self):
@@ -1568,6 +1565,7 @@ class SnapToTraceTestCase(unittest.TestCase):
         host = PlotAxisScalingMixin()
         host.operation_kind = "plot1d"
         host.vb = MainViewBox()
+        host.vb.setGeometry(QtCore.QRectF(1.0, 2.0, 300.0, 200.0))
         host.right_vb = OverlayViewBox()
         host.top_vb = OverlayViewBox()
         host.top_right_vb = OverlayViewBox()
@@ -1584,7 +1582,7 @@ class SnapToTraceTestCase(unittest.TestCase):
         self.assertEqual(host.top_right_vb.wheels, [])
         self.assertEqual(host.top_right_vb.drags, [])
         for viewbox in (host.right_vb, host.top_vb, host.top_right_vb):
-            self.assertEqual(viewbox.geometry, host.vb.sceneBoundingRect())
+            self.assertEqual(viewbox.geometry, host.vb.geometry())
 
         host.right_vb.drags.clear()
         host.top_vb.drags.clear()
@@ -2938,7 +2936,7 @@ class SnapToTraceTestCase(unittest.TestCase):
 
             host.vb.setGeometry(QtCore.QRectF(10.0, 20.0, 300.0, 200.0))
             self.assertEqual(
-                host.right_vb.geometry(),
+                host.right_vb.sceneBoundingRect(),
                 host.vb.sceneBoundingRect(),
                 )
 
