@@ -1454,6 +1454,51 @@ def test_swap_preserves_overlay_scale(mixed_plot, monkeypatch, published, action
         assert on_line.x() == pytest.approx(on_map.x(), abs=1)
 
 
+@pytest.mark.parametrize("mixed_plot", ["volume"], indirect=True)
+@pytest.mark.parametrize("published", [False, True])
+def test_cancel_swap_after_plane_change_keeps_line_aligned(mixed_plot, monkeypatch, published):
+    _, plot, runs = mixed_plot
+    _drop(plot, runs["line"])
+    trace = _added(plot, runs["line"])
+    key = next(key for key, line in plot.lines.items() if line is trace)
+    plot.set_dataset_property("trace", key, "y_axis", "Right")
+    editor = plot.open_plot_appearance_dialog()
+    plot.axis_dropdown["y"].setCurrentText("field")
+    _wait_for(lambda: plot.axis_param["y"].name == "field" and not plot.worker.running)
+    with nullcontext() if published else held_load(plot, monkeypatch, False):
+        editor.swap_axes.click()
+        if published:
+            _wait_for(lambda: plot.axis_param["x"].name == "field" and not plot.worker.running)
+        editor.reject()
+    _wait_for(lambda: plot.axis_param["x"].name == "x" and not plot.worker.running)
+    plot.vb.setXRange(.2, 1.5, padding=0)
+    qtw.QApplication.processEvents()
+    point = QtCore.QPointF(1., 1.)
+    assert trace.mapToScene(point).x() == pytest.approx(plot.vb.mapViewToScene(point).x(), abs=1)
+    style = plot.trace_style(key)
+    assert (style.x_axis, style.y_axis) == ("Bottom", "Right")
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+@pytest.mark.parametrize("y_side", ["Right", "Left"])
+def test_cancel_drawn_swap_restores_map_axes(mixed_plot, monkeypatch, y_side):
+    _, plot, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    _drop(plot, runs["other_heatmap"])
+    layer = _added(plot, runs["other_heatmap"])
+    # Top/Right is unchanged by transposition. Top/Left also tests the
+    # temporary assignment while Cancel waits for the original grid.
+    plot.set_dataset_property("heatmap", layer.trace_key, "y_axis", y_side)
+    editor = plot.open_plot_appearance_dialog()
+    editor.swap_axes.click()
+    _wait_for(lambda: plot.axis_param["x"].name == "y" and not plot.worker.running)
+    editor.reject()
+    _wait_for(lambda: plot.axis_param["x"].name == "x" and not plot.worker.running)
+    style = plot.heatmap_style(layer.trace_key)
+    assert (style.x_axis, style.y_axis) == ("Top", y_side)
+    assert coordinate_viewbox(layer.image.getViewBox()) is plot.axis_pair_viewbox("Top", y_side)
+
+
 @pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
 def test_new_map_labels_secondary_axes_on_first_render(mixed_plot, monkeypatch):
     _, plot, runs = mixed_plot

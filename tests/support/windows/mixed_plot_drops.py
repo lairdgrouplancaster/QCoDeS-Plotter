@@ -47,7 +47,7 @@ def mixed_plot(request, tmp_path, monkeypatch):
         ("other_heatmap", "q", ("v", "u"), ("T", "K"), "V"),
         ("third_line", "r", ("t",), ("m",), "m"),
     ]
-    if request.param == "scale":
+    if request.param in ("scale", "volume"):
         specs.append(("volume", "volume", ("field", "y", "x"), ("T", "A", "V"), "A"))
     if request.param in ("layer_labels", "scale"):
         specs.append(("drain", "drain", ("y", "x"), ("A", "V"), "A"))

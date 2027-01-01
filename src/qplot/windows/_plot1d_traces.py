@@ -41,7 +41,6 @@ from ._plot_axes import (
     Y_SIDES,
     AxisSwap,
     PlotAxisSelection,
-    displayed_axis_names,
     reversible_axes,
     transposed_sides,
 )
@@ -59,6 +58,7 @@ from ._widgets import picker_1d
 
 if TYPE_CHECKING:
     class _Plot1DTraceBase(PlotHost, qtw.QMainWindow):
+        _axis_scale_transposed: bool
         axes_dock: Any
         axis_options: dict[str, str]
         box_layout: qtw.QVBoxLayout
@@ -142,16 +142,14 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         self._apply_trace_style(key, line)
 
     def capture_appearance(self) -> PlotAppearance:
-        axes = displayed_axis_names(self)
         return PlotAppearance(
             self.plot_axes_swapped(), tuple((key, self.trace_style(key)) for key in self.lines),
-            displayed_axes=(axes["x"], axes["y"]),
+            displayed_transposed=self._axis_scale_transposed,
         )
 
     def _style_for_displayed_axes(self, style, saved: PlotAppearance):
         """A pending heatmap publication will transpose both sets of sides together."""
-        axes = displayed_axis_names(self)
-        if saved.displayed_axes == (axes["y"], axes["x"]):
+        if saved.displayed_transposed != self._axis_scale_transposed:
             x, y = transposed_sides(style.x_axis, style.y_axis)
             return replace(style, x_axis=x, y_axis=y)
         return style
