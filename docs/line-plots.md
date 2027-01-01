@@ -72,9 +72,10 @@ mean. Both include the final group even when it is shorter than the others.
 **Subsample** takes the first point in each group and can miss a peak.
 
 Wrapped phase and traces with gaps stay at full resolution. Snapping and
-CSV export still use the full samples. **Max Traces** temporarily limits the
-most recently added traces among those marked visible in **Plot settings**.
-Clear the limit to return to your selection.
+CSV export still use the full samples. **Max Traces** temporarily limits how
+many traces marked visible in **Plot settings** are drawn. The last traces
+added take priority. If you remove the primary dataset, the plot is rebuilt
+and the order can change. Clear the limit to return to your selection.
 
 ## Process a trace
 

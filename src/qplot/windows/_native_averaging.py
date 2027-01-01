@@ -78,7 +78,7 @@ class NativePlotItem(pg.PlotItem):
         self._set_average_error("")
         self.ctrl.forgetTracesCheck.hide()
         self.ctrl.forgetTracesCheck.setEnabled(False)
-        self.ctrl.maxTracesCheck.setToolTip("Limit the latest traces selected as visible in Plot settings.")
+        self.ctrl.maxTracesCheck.setToolTip("Limit the number of traces drawn from those marked visible in Plot settings.")
         self.ctrl.meanRadio.setText("Mean (except wrapped phase)")
         self.ctrl.meanRadio.setToolTip(
             "Show each group's arithmetic mean at its middle sample, in display coordinates. "
