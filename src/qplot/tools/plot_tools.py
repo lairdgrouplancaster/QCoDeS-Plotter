@@ -216,7 +216,7 @@ def _gradient_with_integer_samples(
         # Mixed QCoDeS integer/float records use object cells. Their finite
         # floating differences can overflow too; divide the exact recorded
         # difference before rounding, including the first-order edge slopes.
-        repair = ((~np.isfinite(differences) | ~np.isfinite(spacing) | mixed_objects)
+        repair = ((~np.isfinite(slopes) | ~np.isfinite(differences) | ~np.isfinite(spacing) | mixed_objects)
                   & numeric_isfinite(samples[..., 1:])
                   & numeric_isfinite(samples[..., :-1]))
         for index, position in enumerate(zip(*np.nonzero(repair), strict=True)):
@@ -261,11 +261,12 @@ def _gradient_with_integer_samples(
             # and overflow when the centre is much larger than either one.
             outer_difference = (_count_differences(samples, 2, cancelled_callback) if counts else
                                 _integer_differences(samples, axis=-1, step=2, cancelled_callback=cancelled_callback))
-            if abs(dx) > np.finfo(float).max / 2:
-                central = (outer_difference / 2.) / dx
-            else:
-                central = outer_difference / (2. * dx)
-            repair = ((~np.isfinite(outer_difference) | mixed_objects)
+            with np.errstate(over="ignore", invalid="ignore"):
+                if abs(dx) > np.finfo(float).max / 2:
+                    central = (outer_difference / 2.) / dx
+                else:
+                    central = outer_difference / (2. * dx)
+            repair = ((~np.isfinite(central) | ~np.isfinite(outer_difference) | mixed_objects)
                       & numeric_isfinite(samples[..., 2:])
                       & numeric_isfinite(samples[..., :-2]))
             for index, position in enumerate(zip(*np.nonzero(repair), strict=True)):
@@ -319,9 +320,11 @@ def _gradient_with_integer_samples(
             # Finite opposing terms can also cancel after their individual
             # differences or weights have rounded. Recover small residuals
             # from the recorded stencil, not its already rounded secants.
-            cancellation = ((np.signbit(left_term) != np.signbit(right_term))
-                            & (np.abs(central) <= np.sqrt(np.finfo(float).eps)
-                               * np.maximum(np.abs(left_term), np.abs(right_term))))
+            # A count difference has already been rounded from Decimal.
+            # Keep the exact stencil for opposing terms in these grids.
+            opposing = np.signbit(left_term) != np.signbit(right_term)
+            cancellation = opposing & (counts | (np.abs(central) <= np.sqrt(np.finfo(float).eps)
+                                                  * np.maximum(np.abs(left_term), np.abs(right_term))))
             # A normalized spacing can underflow before multiplication by a
             # large secant restores a representable derivative. Replay those
             # stencils even when the rounded weighted terms have the same sign.

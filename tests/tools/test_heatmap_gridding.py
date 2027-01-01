@@ -41,6 +41,35 @@ def test_occupied_only_rejects_values_it_would_cast(values):
         mean_grid((1, 1), np.array([0]), np.array([0]), values, occupied_only=True)
 
 
+@pytest.mark.parametrize("width", [2, 3])
+def test_count_gradient_repairs_finite_slope_at_float_limit(width):
+    from qplot.tools.plot_tools import differentiate
+
+    step = 2.595919501591735e-308
+    readings = np.zeros((width, 3))
+    readings[-1] = np.array([4, 5, 5]) * (width - 1)
+    grid = mean_grid((1, width), np.zeros(width*3, int), np.repeat(np.arange(width), 3),
+                     readings.ravel(), full_resolution=True, scalar_numeric=True)
+    expected = float(Fraction(14, 3) / Fraction(step))
+    assert np.isfinite(expected)
+    result = differentiate("x", {"x": np.arange(width)*step, "z": grid})["z"]
+    assert result[0, width-2] == expected
+
+
+def test_opposing_count_slopes_on_nonuniform_grid_retain_residual():
+    from qplot.tools.plot_tools import differentiate
+
+    observations = np.repeat([3e9, 4e9, 72.], 3)
+    observations[3] += 1
+    grid = mean_grid((1, 3), np.zeros(9, int), np.repeat(np.arange(3), 3), observations,
+                     full_resolution=True, scalar_numeric=True)
+    # Adjacent secants have weights 2/3 and 1/3 at x=1.
+    middle = Fraction(12_000_000_001, 3)
+    expected = (2*(middle - 3_000_000_000) + (72-middle)/2)/3
+    result = differentiate("x", {"x": np.array([0., 1., 3.]), "z": grid})["z"]
+    assert result[0, 1] == float(expected)
+
+
 def test_opposite_sign_fractional_revisits_round_only_after_division():
     readings = np.array([[.75, .75, -.25], [.75, .75, -.25 - 2**-53]])
     expected = [float(sum(map(Fraction, row)) / 3) for row in readings]
