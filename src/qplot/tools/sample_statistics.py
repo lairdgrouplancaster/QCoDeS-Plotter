@@ -183,7 +183,12 @@ def packed_float_mean(values: memoryview, *, round_once: bool = False) -> float:
             residual = math.fsum(chain(values, repeat(-mean, count)))
             if residual:
                 neighbour = math.nextafter(mean, math.copysign(math.inf, residual))
-                if 2 * abs(residual) >= count * abs(neighbour - mean):
+                step = count * abs(neighbour - mean)
+                # Strictly past the midpoint but no farther than the
+                # neighbour itself, the nearer answer is unambiguous.
+                if step < 2 * abs(residual) <= 2 * step:
+                    return neighbour
+                if 2 * abs(residual) >= step:
                     return float(exact_finite_mean(values))
         return mean
     except OverflowError:

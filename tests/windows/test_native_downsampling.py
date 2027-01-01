@@ -135,11 +135,20 @@ def test_mean_avoids_overflow_and_cancellation(qapplication, dtype, high):
 
 
 @pytest.mark.parametrize("dtype", [np.int64, np.float64])
-def test_mean_distinguishes_adjacent_counter_levels(qapplication, dtype):
+def test_mean_distinguishes_adjacent_counter_levels(qapplication, dtype, monkeypatch):
     from fractions import Fraction
 
+    from qplot.tools import sample_statistics
     from qplot.windows._native_transforms import NativePlotDataItem
 
+    original = sample_statistics.exact_finite_mean
+    replayed = []
+
+    def observe(values):
+        replayed.append(len(values))
+        return original(values)
+
+    monkeypatch.setattr(sample_statistics, "exact_finite_mean", observe)
     a = 2**53
     samples = np.array([a, a, a-1, a, a-1, a-1], dtype=dtype)
     item = NativePlotDataItem()
@@ -147,6 +156,7 @@ def test_mean_distinguishes_adjacent_counter_levels(qapplication, dtype):
     item.setDownsampling(ds=3, auto=False, method="mean")
     expected = [float(Fraction(3*a-k, 3)) for k in (1, 2)]
     np.testing.assert_array_equal(item.curve.getData()[1], expected)
+    assert not replayed  # Neither quotient is a tie.
 
 
 def test_mean_keeps_close_float32_plateaux(qapplication):
