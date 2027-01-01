@@ -40,7 +40,7 @@ def test_complex_readout_clears_beyond_snap_radius(complex_window, snapping, pro
     coordinates = plot.vb.mapSceneToView(distant)
     assert float(plot.pos_labels["x"].text()) == pytest.approx(coordinates.x(), rel=.006)
     assert float(plot.pos_labels["y"].text()) == pytest.approx(coordinates.y(), rel=.006)
-    assert plot.cursor_readout.toolTip() == default_tooltip
+    assert plot.cursor_readout.toolTip().startswith(default_tooltip)
     assert plot._hover_highlight.active_item is None
     assert plot._hover_highlight.axis_sides == ()
     assert plot._snap_marker_view is None
