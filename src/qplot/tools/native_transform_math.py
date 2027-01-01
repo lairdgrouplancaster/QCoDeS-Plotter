@@ -862,6 +862,6 @@ def reduced_line_samples(
         return x[middle], np.asarray([finite_mean(y[i:i + group]) for i in starts])
     packed = memoryview(np.asarray(y, dtype=float))
     return x[middle], np.fromiter(
-        (packed_float_mean(packed[i:i + group]) for i in range(0, len(y), group)),
+        (packed_float_mean(packed[i:i + group], round_once=True) for i in range(0, len(y), group)),
         dtype=float, count=len(starts),
     )
