@@ -1463,3 +1463,32 @@ def test_new_map_labels_secondary_axes_on_first_render(mixed_plot, monkeypatch):
     for side, name, unit in [("top", "u", "K"), ("right", "v", "T")]:
         caption = plot.plot.getAxis(side).label.toPlainText()
         assert name in caption and unit in caption
+
+
+@pytest.mark.parametrize("mixed_plot", ["scale"], indirect=True)
+@pytest.mark.parametrize("change", ["swap", "promote"])
+def test_hidden_map_uses_current_cells(mixed_plot, change):
+    _, plot, runs = mixed_plot
+    _drop(plot, runs["drain"])
+    _added(plot, runs["drain"])
+    primary = next(entry for entry in plot.plot_item_order if plot.is_primary(*entry))
+    if change == "promote":
+        _drop(plot, runs["line"])
+        _added(plot, runs["line"])
+        other = next(key for key in plot.heatmap_keys if key != primary[1])
+        plot.set_dataset_property("heatmap", other, "visible", False)
+        plot = plot.remove_plot_items([primary])
+        x, y = 2., 20.
+    else:
+        plot.set_dataset_property(*primary, "visible", False)
+        assert plot.set_plot_axes_swapped(True)
+        x, y = 20., 2.
+    _wait_for(lambda: plot.worker is not None and not plot.worker.running)
+    qtw.QApplication.processEvents()
+    assert not plot.image.isVisible()
+    pos = plot.vb.mapViewToScene(QtCore.QPointF(x, y))
+    sample = plot.heatmap_scene_sample(plot.vb, pos)
+    assert sample is not None and sample[2:] == (x, y, 22.)
+    plot.show_hover_pixel_outline(*sample[:2])
+    centre = plot.hover_pixel_outline.mapToScene(plot.hover_pixel_outline.rect().center())
+    assert (centre - pos).manhattanLength() < 1
