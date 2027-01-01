@@ -12,6 +12,57 @@ from tests.support.windows.numeric_sample_preservation import array_plot
 from tests.support.windows.plot_overlay_integration import loaded_plot as loaded_plot
 
 
+@pytest.mark.parametrize("method", ["peak", "mean"])
+@pytest.mark.parametrize("gap", [False, True])
+@pytest.mark.parametrize("group", [1, 4])
+def test_auto_reduction_limits_overloads_only_for_painting(qapplication, no_callback_errors, method, gap, group):
+    import pyqtgraph as pg
+    from PyQt6 import QtGui
+
+    from qplot.windows._native_transforms import NativePlotDataItem
+
+    widget = pg.PlotWidget(background="k")
+    try:
+        widget.resize(500, 300)
+        widget.hideAxis("left")
+        widget.hideAxis("bottom")
+        item = NativePlotDataItem(pen=pg.mkPen("m", width=2))
+        widget.addItem(item)
+        widget.show()
+        qapplication.processEvents()
+        view = widget.getViewBox()
+        # Stay clear of the density threshold between group sizes.
+        count = int((group + .5) * view.width() * item.opts["autoDownsampleFactor"])
+        x = np.arange(count, dtype=float)
+        y = .002 / (1 + ((x / count - .5) * 20)**2)
+        overload = count // 4
+        y[overload] = -9.9e37
+        if gap:
+            y[count // 2] = np.nan
+        item.setData(x, y)
+        item.setDownsampling(ds=1, auto=True, method=method)
+        view.setRange(xRange=(0, count-1), yRange=(-.0002, .0023), padding=0)
+        qapplication.processEvents()
+        drawn = item.curve.getData()[1]
+        low, high = view.viewRange()[1]
+        floor = high - item.opts["dynamicRangeLimit"] * (high-low)
+        assert np.nanmin(drawn) == pytest.approx(floor)
+        if gap:
+            assert len(drawn) == count and np.isnan(drawn[count // 2])
+        image = widget.grab().toImage().convertToFormat(QtGui.QImage.Format.Format_RGBA8888)
+        red, green, blue = pg.functions.ndarray_from_qimage(image)[:, :, :3].T
+        assert ((red > 128) & (blue > 128) & (green < 64)).any(axis=1).sum() > widget.width() // 2
+
+        # A Y-only zoom must recover the original extreme or group mean.
+        view.setYRange(-1e38, 1e36, padding=0)
+        qapplication.processEvents()
+        divisor = group if method == "mean" and not gap else 1
+        assert np.nanmin(item.curve.getData()[1]) == pytest.approx(-9.9e37 / divisor)
+        np.testing.assert_array_equal(item.getOriginalDataset()[1], y)
+    finally:
+        widget.close()
+
+
 @pytest.mark.parametrize("method", ["mean", "peak"])
 def test_auto_downsampling_across_fft(tmp_path, monkeypatch, qapplication, no_callback_errors, method):
     x = np.arange(24000.)

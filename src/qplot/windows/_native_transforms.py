@@ -276,14 +276,14 @@ class NativePlotDataItem(pg.PlotDataItem):
         try:
             # Retain PyQtGraph's viewport margin and automatic group size,
             # but bypass its whole-block reducers and pre-aggregation Y clamp.
-            grouped = reducing and method in ("peak", "mean")
-            if grouped:
-                self.opts["downsampleMethod"] = None
-                self.opts["dynamicRangeLimit"] = None
             if reducing and (self.display_quantity(self) is Quantity.DIRECTION
                              or isinstance(self.opts["connect"], np.ndarray)):
                 self.opts["downsample"], self.opts["autoDownsample"] = 1, False
                 reducing = False
+            grouped = reducing and method in ("peak", "mean")
+            if grouped:
+                self.opts["downsampleMethod"] = None
+                self.opts["dynamicRangeLimit"] = None
             if self._datasetMapped is None:
                 dataset = super()._getDisplayDataset()
                 if self._datasetMapped is None or not (clipping or reducing):
@@ -317,17 +317,35 @@ class NativePlotDataItem(pg.PlotDataItem):
                     self._datasetDisplay = None
                     dataset = super()._getDisplayDataset()
             if (grouped and dataset is not None and dataset is not previous
-                    and reducing and not self._qplot_has_gaps):
+                    and not self._qplot_has_gaps):
                 group = self._adsLastValue if self.opts["autoDownsample"] else self.opts["downsample"]
                 if group > 1:
                     x, y = reduced_line_samples(dataset.x, dataset.y, group, method)
                     dataset = self._datasetDisplay = PlotDataset(x, y)
+            if grouped and dataset is not None and limit is not None:
+                return self._limit_display_range(dataset, mapped, limit)
             return dataset
         finally:
             self.opts["downsampleMethod"] = method
             self.opts["dynamicRangeLimit"] = limit
             self.opts["clipToView"] = clipping
             self.opts["downsample"], self.opts["autoDownsample"] = downsample, auto
+
+    def _limit_display_range(self, dataset: PlotDataset, mapped: PlotDataset, limit: float) -> PlotDataset:
+        """Apply PyQtGraph's Y limit after grouping, leaving the cached samples intact."""
+        view = self.getViewBox()
+        if view is None:
+            return dataset
+        rect = view.viewRect()
+        height = rect.height()
+        bounds = mapped.dataRect()
+        if (bounds is None or height <= 0 or bounds.bottom() < rect.top() or bounds.top() > rect.bottom()
+                or bounds.height() <= 2 * self.opts["dynamicRangeHyst"] * limit * height):
+            return dataset
+        # In view coordinates bottom is the larger Y. A more distant point
+        # can make Qt discard the entire path, even at a group size of one.
+        y = np.clip(dataset.y, rect.bottom() - limit * height, rect.top() + limit * height)
+        return PlotDataset(dataset.x, y, dataset.xAllFinite, dataset.yAllFinite, dataset.connect)
 
     def _get_mapped_display_dataset(self) -> PlotDataset | None:
         # Isolate the private PyQtGraph mapping hook here. Seed only the mapped
