@@ -274,6 +274,15 @@ def test_index_space_includes_overlays_and_grows_with_live_data(loaded_plot, no_
         del window.lines["long_overlay"]
 
 
+def test_cleared_coordinates_retire_current_readout_tooltip(loaded_plot):
+    plot = loaded_plot
+    plot.pos_labels["x"].setText(" 3.00000e-01")
+    assert "3.00000e-01" in plot.cursor_readout.toolTip()
+    plot.plot.ctrl.subtractMeanCheck.click()
+    assert not plot.pos_labels["x"].text()
+    assert "Current:" not in plot.cursor_readout.toolTip()
+
+
 @pytest.mark.parametrize("source", ["S11", "S21", "cut", "S12"])
 def test_compact_cursor_shows_complete_numbers_or_ellipsis(complex_window, source):
     main, guid, params, _ = complex_window

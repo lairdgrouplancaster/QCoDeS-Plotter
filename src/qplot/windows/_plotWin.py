@@ -274,6 +274,9 @@ class _CursorField(qtw.QLabel):
             super().setText(text)
             self.changed.emit()
 
+    def clear(self):
+        self.setText("")
+
     def full_width(self):
         return max(self.reserved_width, self.fontMetrics().horizontalAdvance(self.text()) + 2)
 
