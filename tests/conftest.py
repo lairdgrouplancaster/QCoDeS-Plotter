@@ -118,12 +118,23 @@ def unexpected_error_dialogs(request, qapplication):
 def integration_state(request):
     """Keep database isolation mandatory unless the test is explicitly pure."""
     if request.node.get_closest_marker("pure") is None:
-        request.getfixturevalue("qapplication")
+        request.getfixturevalue("reset_keyboard_modifiers")
         # Set up before, and torn down after, the test's own window fixtures.
         request.getfixturevalue("modal_watchdog")
         request.getfixturevalue("unexpected_error_dialogs")
         request.getfixturevalue("restore_qcodes_database_location")
         request.getfixturevalue("assert_qcodes_snapshot_connections_closed")
+
+
+@pytest.fixture
+def reset_keyboard_modifiers(qapplication):
+    """A synthetic mouse click can leave a modifier set for the next test."""
+    from PyQt6 import QtCore, QtTest, QtWidgets
+
+    yield
+    if qapplication.keyboardModifiers() != QtCore.Qt.KeyboardModifier.NoModifier:
+        # Deliver an unmodified release to an inert widget, never a plot.
+        QtTest.QTest.mouseRelease(QtWidgets.QWidget(), QtCore.Qt.MouseButton.LeftButton)
 
 
 @pytest.fixture

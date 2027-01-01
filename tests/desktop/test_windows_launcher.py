@@ -69,7 +69,11 @@ def test_launcher_releases_executable_while_bootstrap_runs(tmp_path):
     stop = tmp_path / "stop"
     (tmp_path / "bootstrap.py").write_text(
         "from pathlib import Path\nimport sys, time\n"
-        f"Path({str(started)!r}).write_text(str(sys.flags.isolated))\n"
+        # The parent treats existence as readiness, so publish only the closed file.
+        f"started = Path({str(started)!r})\n"
+        "pending = started.with_suffix('.tmp')\n"
+        "pending.write_text(str(sys.flags.isolated))\n"
+        "pending.rename(started)\n"
         "deadline = time.monotonic() + 15\n"
         f"while not Path({str(stop)!r}).exists() and time.monotonic() < deadline:\n"
         "    time.sleep(0.02)\n",
