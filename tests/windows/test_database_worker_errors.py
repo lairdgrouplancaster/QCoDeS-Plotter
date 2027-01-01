@@ -964,6 +964,24 @@ def test_rollback_mode_probe_allows_manual_refresh_after_commit(tmp_path, error_
             assert not errors and not uncaught
 
 
+def test_rollback_probe_waits_for_positive_wal_observation_during_restart(tmp_path, error_window, monkeypatch):
+    window, errors, _ = error_window
+    path = tmp_path / "paused-restart.db"
+    _create_database(path, "first")
+    assert window.load_file(str(path))
+    _wait_published_metadata(window)
+    window.spinBox.setValue(30.)
+    assert window.committed_reader.monitoring_mode == "rollback"
+    assert not window.monitor.isActive()
+    with monkeypatch.context() as restart:
+        restart.setattr(TrustedLiveReaderSupervisor, "monitoring_mode", property(lambda self: None))
+        for _ in range(2):
+            window.request_automatic_refresh()
+            assert not window.monitor.isActive()
+    _wait_idle(window)
+    assert not errors
+
+
 def test_paused_monitor_tracks_writer_conversion_and_checkpoints(tmp_path, error_window):
     window, errors, _ = error_window
     path = tmp_path / "mode-change.db"
