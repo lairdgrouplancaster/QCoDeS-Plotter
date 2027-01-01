@@ -1199,7 +1199,7 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
             set_opacity(style.opacity)
         if "plot" in self.__dict__ and isinstance(self.plot, NativePlotItem) and line in self.plot.curves:
             self.plot.hidden_traces = self._hidden_traces
-            self.plot.updateDecimation()
+            self.plot.apply_trace_visibility(line, style.visible)
         else:
             line.setVisible(style.visible)
 

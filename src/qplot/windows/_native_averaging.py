@@ -95,13 +95,26 @@ class NativePlotItem(pg.PlotItem):
 
     hidden_traces: Callable[[], set[Any]] = staticmethod(set)
 
+    def apply_trace_visibility(self, curve: pg.PlotDataItem, visible: bool) -> None:
+        """Editing an axis or style must leave unrelated curves alone."""
+        if self.ctrl.maxTracesCheck.isChecked():
+            self.updateDecimation()
+        else:
+            curve.setVisible(visible)
+
     def _handle_max_traces_toggle(self, check_state):
         # PyQtGraph normally calls show() on every curve when unchecked.
-        self.updateDecimation()
+        if check_state:
+            self.updateDecimation()
+        else:
+            self._limit_visible_traces(len(self.curves))
 
     def updateDecimation(self):
+        if self.ctrl.maxTracesCheck.isChecked():
+            self._limit_visible_traces(self.ctrl.maxTracesSpin.value())
+
+    def _limit_visible_traces(self, remaining: int) -> None:
         """Apply a temporary limit without changing the saved contributor set."""
-        remaining = self.ctrl.maxTracesSpin.value() if self.ctrl.maxTracesCheck.isChecked() else len(self.curves)
         hidden = self.hidden_traces()
         for curve in reversed(self.curves):
             visible = remaining > 0 and curve not in hidden
