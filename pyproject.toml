@@ -40,7 +40,7 @@ dependencies = [
     # constructs a QImage from an integer address on Windows.
     "PyQt6-sip>=13.13.2",
     "pyqtgraph>=0.14.0",
-    "qcodes>=0.53.0",
+    "qcodes>=0.54.0",
 ]
 
 [project.optional-dependencies]

@@ -64,7 +64,10 @@ Wait for this last update, and for any warning to clear, before you export.
 ## Leaving qPlot open for a long time
 
 The refresh interval sets how often qPlot looks for new data, not how quickly it
-can draw it. With many plots open, it can fall several seconds behind.
+can draw it. Several live maps from one run can lag well behind the writer.
+In one test the delay was about 1.7 seconds for one map, 6 seconds for four
+maps and over 20 seconds for eight. Close plots you no longer need to help
+the others keep up.
 
 In long tests with repeated plotting and exporting, qPlot's memory use sometimes
 kept growing. If you leave a measurement running unattended, run it in a separate

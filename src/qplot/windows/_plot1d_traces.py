@@ -58,6 +58,7 @@ from ._widgets import picker_1d
 
 if TYPE_CHECKING:
     class _Plot1DTraceBase(PlotHost, qtw.QMainWindow):
+        _axis_scale_transposed: bool
         axes_dock: Any
         axis_options: dict[str, str]
         box_layout: qtw.QVBoxLayout
@@ -130,6 +131,10 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         """Return a detached value, including the current drawing order."""
         return replace(self._trace_styles[key])
 
+    def _hidden_traces(self) -> set[Any]:
+        return {line for key, line in self.lines.items()
+                if key in self._trace_styles and not self._trace_styles[key].visible}
+
     def set_trace_style(self, key: Any, style: TraceStyle) -> None:
         """Install a copy so later edits cannot mutate the displayed style."""
         line = self.lines[key]
@@ -137,14 +142,24 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         self._apply_trace_style(key, line)
 
     def capture_appearance(self) -> PlotAppearance:
-        return PlotAppearance(self.plot_axes_swapped(), tuple((key, self.trace_style(key)) for key in self.lines))
+        return PlotAppearance(
+            self.plot_axes_swapped(), tuple((key, self.trace_style(key)) for key in self.lines),
+            displayed_transposed=self._axis_scale_transposed,
+        )
+
+    def _style_for_displayed_axes(self, style, saved: PlotAppearance):
+        """A pending heatmap publication will transpose both sets of sides together."""
+        if saved.displayed_transposed != self._axis_scale_transposed:
+            x, y = transposed_sides(style.x_axis, style.y_axis)
+            return replace(style, x_axis=x, y_axis=y)
+        return style
 
     def restore_appearance(self, saved: PlotAppearance) -> bool:
         if self.plot_axes_swapped() != saved.swapped and not self.set_plot_axes_swapped(saved.swapped):
             return False
         for key, style in saved.traces:
             if key in self.lines:
-                self.set_trace_style(key, style)
+                self.set_trace_style(key, self._style_for_displayed_axes(style, saved))
         return True
 
     def set_trace_order(self, keys: Sequence[Any]) -> None:
@@ -1180,7 +1195,11 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
                 line._qplot_trace_opacity_effect = None
         elif callable(set_opacity):
             set_opacity(style.opacity)
-        line.setVisible(style.visible)
+        if "plot" in self.__dict__ and isinstance(self.plot, NativePlotItem) and line in self.plot.curves:
+            self.plot.hidden_traces = self._hidden_traces
+            self.plot.apply_trace_visibility(line, style.visible)
+        else:
+            line.setVisible(style.visible)
 
         if hasattr(line, "side"):
             line.side = style.y_axis.lower()

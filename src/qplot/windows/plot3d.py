@@ -272,9 +272,6 @@ class plot3d(plot2d):
             if parameter.unit:
                 label += f" ({parameter.unit})"
             lines.append(f"{role}: {label}")
-        values = [self.pos_labels[role].text().strip() for role in ("x", "y", "depth", "z")]
-        if any(values):
-            lines.append(f"Current: {self.pos_labels['index'].text()} ({', '.join(values)})")
         self.cursor_readout.setToolTip("\n".join(lines))
 
     def format_cursor_number(self, value):

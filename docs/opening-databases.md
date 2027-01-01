@@ -29,9 +29,13 @@ it, and shows new data as it is saved. See
 
 ## Where to keep databases
 
-Live viewing works on an ordinary local drive. On a **network drive**, or
-another kind of drive that qPlot does not recognise as safe for live reading,
-qPlot reads a temporary private copy instead. This has some effects:
+Live viewing works on an ordinary local drive. On Windows, qPlot cannot
+open network paths such as `\\server\share\scan.db`. Ask the person running
+the measurement for a [standalone copy](data-safety.md) on a local drive.
+Copying the database file alone may leave out recent data.
+
+On other drives that qPlot cannot use for live reading, it tries to read a
+temporary private copy. This has some effects:
 
 - Plots and exports can take longer, because the data must be copied first.
 - The details tabs may show only basic information about a run.

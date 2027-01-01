@@ -114,17 +114,19 @@ def test_public_run_preserves_control_flow_until_tree_and_launcher_are_gone(
         from qplot._shutdown_supervisor import ShutdownSupervisorClient
 
         ShutdownSupervisorClient.from_environment().connect()
-        Path(os.environ["_QPLOT_TEST_GUI_PID_PATH"]).write_text(
-            str(os.getpid()), encoding="utf-8"
-        )
+        gui = Path(os.environ["_QPLOT_TEST_GUI_PID_PATH"])
+        pending = gui.with_suffix(".tmp")
+        pending.write_text(str(os.getpid()), encoding="utf-8")
+        pending.rename(gui)
         subprocess.Popen(
             [
                 sys.executable,
                 "-c",
                 (
                     "import os,sys,time; from pathlib import Path; "
-                    "Path(sys.argv[1]).write_text(str(os.getpid()), "
-                    "encoding='utf-8'); time.sleep(30.0)"
+                    "marker = Path(sys.argv[1]); pending = marker.with_suffix('.tmp'); "
+                    "pending.write_text(str(os.getpid()), encoding='utf-8'); "
+                    "pending.rename(marker); time.sleep(30.0)"
                 ),
                 os.environ["_QPLOT_TEST_HELPER_PID_PATH"],
             ],

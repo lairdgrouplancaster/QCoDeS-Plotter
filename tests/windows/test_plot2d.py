@@ -146,7 +146,7 @@ def test_heatmap_coordinate_context_includes_measurement_and_both_setpoints(swap
         window._update_coordinate_context()
         axes = "Source-drain voltage and Gate voltage" if swapped else "Gate voltage and Source-drain voltage"
         assert window.trace_label.text() == f"Run 15: {signal_label or 'signal'} vs {axes}"
-        assert window.trace_label.toolTip() == "Heatmap source"
+        assert window.trace_label.toolTip() == f"{window.trace_label.text()}\nHeatmap source"
     finally:
         sip.delete(window)
 

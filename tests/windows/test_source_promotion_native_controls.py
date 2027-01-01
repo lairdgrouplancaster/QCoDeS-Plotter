@@ -118,7 +118,7 @@ def _control_state(plot):
             "averageGroup", "subtractMeanCheck", "downsampleCheck",
             "autoDownsampleCheck", "subsampleRadio", "meanRadio", "peakRadio",
             "clipToViewCheck", "alphaGroup", "autoAlphaCheck", "xGridCheck", "yGridCheck",
-            "maxTracesCheck", "forgetTracesCheck",
+            "maxTracesCheck",
         )
     }
     state["factor"] = controls.downsampleSpin.value()
@@ -138,9 +138,9 @@ def _display_oracle(x, y, mode, enabled):
         return x[::4], centered[::4]
     if mode == "mean":
         return x[2::4], np.array([sum(map(float, group)) / 4 for group in groups])
-    return np.repeat(x[2::4], 2), np.array([
-        value for group in groups for value in (max(group), min(group))
-    ])
+    indices = [4*i + j for i, group in enumerate(groups)
+               for j in sorted((group.argmin(), group.argmax()))]
+    return x[indices], centered[indices]
 
 
 @pytest.mark.parametrize("merged_plots", [np.arange(5, 69, dtype=float)], indirect=True)
@@ -169,7 +169,7 @@ def test_appearance_removal_preserves_native_display_and_average(
     controls.xGridCheck.setChecked(True)
     controls.yGridCheck.setChecked(True)
     controls.gridAlphaSlider.setValue(85)
-    controls.forgetTracesCheck.setChecked(not enabled)
+    assert controls.forgetTracesCheck.isHidden()
     host.vb.setRange(xRange=[4., 70.], yRange=[-3000., 5000.], padding=0)
     click_average(host)
     qtw.QApplication.processEvents()

@@ -181,6 +181,7 @@ def test_coordinate_fields_have_equal_stable_fixed_widths(cfg, no_callback_error
             window.apply_cursor_label_widths()
             labels = [window.pos_labels[axis] for axis in ("x", "y", "z")
                       if axis in window.pos_labels]
+            qtw.QApplication.processEvents()
             widths = {label.minimumWidth() for label in labels}
             assert len(widths) == 1
             index_label = window.pos_labels["index"]
@@ -271,3 +272,46 @@ def test_index_space_includes_overlays_and_grows_with_live_data(loaded_plot, no_
         assert label.fontMetrics().horizontalAdvance("[100000]") <= label.width()
     finally:
         del window.lines["long_overlay"]
+
+
+def test_cleared_coordinates_retire_current_readout_tooltip(loaded_plot):
+    plot = loaded_plot
+    plot.pos_labels["x"].setText(" 3.00000e-01")
+    assert "3.00000e-01" in plot.cursor_readout.toolTip()
+    plot.plot.ctrl.subtractMeanCheck.click()
+    assert not plot.pos_labels["x"].text()
+    assert "Current:" not in plot.cursor_readout.toolTip()
+
+
+@pytest.mark.parametrize("source", ["S11", "S21", "cut", "S12"])
+def test_compact_cursor_shows_complete_numbers_or_ellipsis(complex_window, source):
+    main, guid, params, _ = complex_window
+    plot = open_plot(main, guid, params["S21" if source == "cut" else source])
+    if source == "cut":
+        plot.show_hover_pixel_outline(1, 1)
+        plot.openSweep("h")
+        wait_for(lambda: len(main.windows) == 2)
+        plot = main.windows[-1]
+        wait_for(lambda: plot.worker is not None and not plot.worker.running)
+    for description in ("G vs V", "Differential conductance vs Electrostatic gate voltage"):
+        plot.trace_label.setText(f"Run 12345: {description}")
+        for width in (428, 601, 802, 1200):
+            plot.resize(width, 480)
+            for key, field in plot.pos_labels.items():
+                field.setText("[2]" if key == "index" else "-5.20000e-01")
+            for _ in range(3):
+                qtw.QApplication.processEvents()
+            for field in plot.pos_labels.values():
+                if field.isHidden():
+                    continue
+                visible = field.visibleRegion().boundingRect().width()
+                assert visible >= field.fontMetrics().horizontalAdvance("…")
+                assert visible == field.width()
+                if field.text() != "[2]":
+                    painted = field.display_text()
+                    assert painted in ("-5.20000e-01", "…")
+                    assert field.fontMetrics().horizontalAdvance(painted) <= visible
+                    if width == 1200:
+                        assert painted == field.text()
+            assert plot.trace_label.display_text().startswith("Run 12345")
+            assert "-5.20000e-01" in plot.cursor_readout.toolTip()

@@ -380,6 +380,8 @@ class HeatmapLayer:
             return False
         self.geometry = geometry
         self._render()
+        if source_ready and isinstance(self.parent, Plot2DLayerMixin):
+            self.parent.sync_layer_axes()
         schedule_validation = getattr(self.parent, "_schedule_heatmap_view_validation", None)
         if callable(schedule_validation):
             schedule_validation()
@@ -1004,6 +1006,9 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
             if not current():
                 return False
             self._sync_secondary_heatmap_view_ranges(layer=layer)
+            if not current():
+                return False
+            self.sync_layer_axes()
             dialog = self.__dict__.get("_heatmap_appearance_dialog")
             if current() and dialog is not None:
                 dialog.refresh_rows()
@@ -1492,6 +1497,10 @@ class Plot2DLayerMixin(PlotAxisSelection, ColourLimits):
         if isinstance(parameter_dict, dict) and name is not None:
             return parameter_dict.get(name)
         return None
+
+    def sync_layer_axes(self) -> None:
+        """Resolve captions once the new layer has samples and participates in the view."""
+        self._sync_heatmap_axis_visibility()
 
     def _sync_heatmap_axis_visibility(self) -> None:
         """Show and label secondary axes used by at least one heatmap."""

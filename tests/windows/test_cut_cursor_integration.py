@@ -54,7 +54,9 @@ def test_cut_toolbar_uses_full_samples(heatmap_cut, method, coordinates, logarit
     cut.plot.setLogMode(x=logarithmic)
     target = np.log10(coordinates[-1]) if logarithmic else coordinates[-1]
     assert_toolbar_index(cut, target, 4)
-    cut.plot.setDownsampling(ds=2, auto=False, mode=method)
+    # A pair already consists of its two extrema. Use larger groups
+    # so Peak also discards an interior sample before we snap.
+    cut.plot.setDownsampling(ds=3, auto=False, mode=method)
     assert len(cut.line.getData()[0]) < len(coordinates)
     assert_toolbar_index(cut, target, 4)
     # Log-space nearest differs from physical-space nearest here.

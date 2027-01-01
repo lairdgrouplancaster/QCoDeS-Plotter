@@ -217,7 +217,7 @@ class MixedPlotMixin(Plot1DTraceMixin, Plot2DLayerMixin, Plot2DColorbarMixin, _M
         # now would reset ranges in plots linked to the original sides.
         for key, style in saved.heatmaps:
             if key in self.heatmaps:
-                self.set_heatmap_style(key, style, auto_range=False)
+                self.set_heatmap_style(key, self._style_for_displayed_axes(style, saved), auto_range=False)
         if saved.colour is not None:
             self.setColorbarColorMap(saved.colour)
         if saved.colour_scale is not None:

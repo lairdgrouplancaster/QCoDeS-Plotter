@@ -76,16 +76,51 @@ class NativePlotItem(pg.PlotItem):
         self._qplot_average_display_sources = ()
         self._skipped: set[Any] = set()
         self._set_average_error("")
+        self.ctrl.forgetTracesCheck.hide()
+        self.ctrl.forgetTracesCheck.setEnabled(False)
+        self.ctrl.maxTracesCheck.setToolTip("Limit the number of traces drawn from those marked visible in Plot settings.")
         self.ctrl.meanRadio.setText("Mean (except wrapped phase)")
         self.ctrl.meanRadio.setToolTip(
-            "Average each group of samples. Arithmetic means can reverse the direction "
-            "of wrapped phase, so these traces are drawn without downsampling."
+            "Show each group's arithmetic mean at its middle sample, in display coordinates. "
+            "On a log Y axis this represents a geometric mean. Wrapped phase stays at full resolution."
+        )
+        self.ctrl.peakRadio.setToolTip(
+            "Keep each group's minimum and maximum at their measured positions, including the last partial group."
         )
         # An owned timer is cancelled with the plot's QObject, including a
         # close before the queued display update reaches the event loop.
         self._qplot_average_refresh_timer = QtCore.QTimer(self)
         self._qplot_average_refresh_timer.setSingleShot(True)
         self._qplot_average_refresh_timer.timeout.connect(self._refresh_view_averages)
+
+    hidden_traces: Callable[[], set[Any]] = staticmethod(set)
+
+    def apply_trace_visibility(self, curve: pg.PlotDataItem, visible: bool) -> None:
+        """Editing an axis or style must leave unrelated curves alone."""
+        if self.ctrl.maxTracesCheck.isChecked():
+            self.updateDecimation()
+        else:
+            curve.setVisible(visible)
+
+    def _handle_max_traces_toggle(self, check_state):
+        # PyQtGraph normally calls show() on every curve when unchecked.
+        if check_state:
+            self.updateDecimation()
+        else:
+            self._limit_visible_traces(len(self.curves))
+
+    def updateDecimation(self):
+        if self.ctrl.maxTracesCheck.isChecked():
+            self._limit_visible_traces(self.ctrl.maxTracesSpin.value())
+
+    def _limit_visible_traces(self, remaining: int) -> None:
+        """Apply a temporary limit without changing the saved contributor set."""
+        hidden = self.hidden_traces()
+        for curve in reversed(self.curves):
+            visible = remaining > 0 and curve not in hidden
+            curve.setVisible(visible)
+            if visible:
+                remaining -= 1
 
     def addItem(self, item, *args, **kwargs):
         if is_native_source_curve(item) and item not in self.items:

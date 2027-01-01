@@ -932,7 +932,7 @@ class SnapToTraceTestCase(unittest.TestCase):
             window.trace_label.text(),
             "Run 1: Conductance vs Gate voltage",
         )
-        self.assertEqual(window.trace_label.toolTip(), Source.label)
+        self.assertEqual(window.trace_label.toolTip(), f"{window.trace_label.text()}\n{Source.label}")
 
         window.line = Line()
         window._clear_snap_report()

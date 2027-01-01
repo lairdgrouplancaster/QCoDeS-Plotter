@@ -161,8 +161,7 @@ def _restore_datasets(
 def _restore_display(owner: Any, replacement: Any) -> None:
     """Restore rendering and view settings before rebuilding derived curves.
 
-    Averages depend on the final layer mappings and viewport. Trace limits
-    follow averaging because they count generated curves as well as sources.
+    Averages depend on the final layer mappings, visibility and viewport.
     """
     # Keep the retained curves' rendering choices, including settings the
     # user may have temporarily disabled. Copy individual controls rather
@@ -180,10 +179,7 @@ def _restore_display(owner: Any, replacement: Any) -> None:
     # Rebuild averages only after the surviving curves have their final
     # mapping and viewport; never transfer the old generated average.
     replacement.plot.ctrl.averageGroup.setChecked(owner.plot.ctrl.averageGroup.isChecked())
-    # Native trace limits include generated averages. Restore them only
-    # after those curves exist, retaining the same visibility semantics.
-    for name in ("forgetTracesCheck", "maxTracesCheck"):
-        getattr(replacement.plot.ctrl, name).setChecked(getattr(owner.plot.ctrl, name).isChecked())
+    replacement.plot.ctrl.maxTracesCheck.setChecked(owner.plot.ctrl.maxTracesCheck.isChecked())
 
 
 def promote_plot_source(
@@ -243,9 +239,11 @@ def promote_plot_source(
             from .plot3d import plot3d
             widget, (key, param) = plot3d, volume
             args = (param,)
+        # Install the final axes before the first publication. Otherwise the
+        # provisional grid transposes the restored sides and ranges again.
         main.openWin(widget, key, *args,
                      refrate=refresh_interval_value(owner.spinBox), show=True, place=place_replacement,
-                     defer_initial_load=restoring)
+                     defer_initial_load=True)
         if replacement is None or not still_open(replacement):
             return None
         replacement.snap_to_trace_action.setChecked(owner.snap_to_trace_action.isChecked())

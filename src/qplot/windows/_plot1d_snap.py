@@ -228,6 +228,28 @@ def _line_snap_geometry(line):
     return geometry
 
 
+class _RunCaption(qtw.QLabel):
+    """Give coordinates priority over the description, keeping the run visible."""
+
+    def setText(self, text):
+        super().setText(text)
+        self.setMinimumWidth(self.fontMetrics().horizontalAdvance(text.partition(":")[0] + "…") + 4)
+
+    def sizeHint(self):
+        return QtCore.QSize(self.minimumWidth(), super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def display_text(self):
+        return self.fontMetrics().elidedText(self.text(), QtCore.Qt.TextElideMode.ElideRight, self.width())
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(self.rect(), self.alignment(), self.display_text())
+
+
 class Plot1DSnapMixin(_Plot1DSnapBase):
     """Snap-to-trace cursor readout for line and mixed plot windows."""
 
@@ -245,8 +267,7 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
         """
         super().initLabels()
 
-        self.trace_label = qtw.QLabel("")
-        self.trace_label.setMinimumWidth(0)
+        self.trace_label = _RunCaption()
         self.trace_label.setSizePolicy(qtw.QSizePolicy.Policy.Expanding, qtw.QSizePolicy.Policy.Preferred)
         self.trace_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         self.toolbarCo_ord.addWidget(self.trace_label)
@@ -375,7 +396,7 @@ class Plot1DSnapMixin(_Plot1DSnapBase):
         if label is None and self._inspecting_secondary_trace():
             self._retire_cursor_values()
         trace_label.setText(message)
-        trace_label.setToolTip(tooltip)
+        trace_label.setToolTip(f"{message}\n{tooltip}")
         trace_label.updateGeometry()
         self.toolbarCo_ord.updateGeometry()
 

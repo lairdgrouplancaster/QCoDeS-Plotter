@@ -24,6 +24,7 @@ from qplot.tools.plot_tools import (
 from qplot.tools.sample_statistics import (
     exact_finite_mean,
     finite_mean,
+    packed_float_mean,
     sample_fraction,
 )
 
@@ -816,3 +817,51 @@ def native_spectrum(
         magnitudes[0] = abs(float_dc)
     frequencies = np.arange(len(magnitudes), dtype=float) * frequency_step
     return NativeSpectrum(frequencies, magnitudes, resampled)
+
+
+def reduced_line_samples(
+    x: np.ndarray, y: np.ndarray, group: int, method: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Reduce finite mapped samples in acquisition order, including the tail."""
+    if group <= 1 or len(y) <= 1:
+        return x, y
+    group = min(group, len(y))
+    end = len(y) - len(y) % group
+    blocks = y[:end].reshape(-1, group)
+    if method == "peak":
+        if group == 2:
+            return x, y
+        # Each extreme stays at its measured x. Flat groups retain both
+        # endpoints, so a constant trace still spans the acquired range.
+        pairs = np.column_stack((blocks.argmin(axis=1), blocks.argmax(axis=1)))
+        pairs[pairs[:, 0] == pairs[:, 1], 1] = group - 1
+        pairs.sort(axis=1)
+        pairs += np.arange(0, end, group)[:, None]
+        indices = pairs.ravel()
+        if end < len(y):
+            tail = y[end:]
+            first, last = sorted((int(tail.argmin()), int(tail.argmax())))
+            if first == last:
+                last = len(tail) - 1
+            indices = np.append(indices, [end + first, end + last] if first != last else [end])
+        return x[indices], y[indices]
+
+    # A mean represents its group at the middle sample, in display units.
+    starts = np.arange(0, len(y), group)
+    middle = starts + np.minimum(group, len(y) - starts) // 2
+    if group == 2 and y.dtype.kind == "f" and y.dtype.itemsize <= 8:
+        # Pairwise addition in binary64 is enough unless it overflows.
+        with np.errstate(over="ignore"):
+            pairs = blocks.astype(float, copy=False)
+            means = (pairs[:, 0] + pairs[:, 1]) / 2
+        overflow = ~np.isfinite(means)
+        means[overflow] = pairs[overflow, 0] / 2 + pairs[overflow, 1] / 2
+        return x[middle], np.append(means, y[end:]) if end < len(y) else means
+    if (y.dtype.itemsize > 8 or
+            (y.dtype.kind in "iu" and (int(y.max()) > 2**53 or int(y.min()) < -(2**53)))):
+        return x[middle], np.asarray([finite_mean(y[i:i + group]) for i in starts])
+    packed = memoryview(np.asarray(y, dtype=float))
+    return x[middle], np.fromiter(
+        (packed_float_mean(packed[i:i + group], round_once=True) for i in range(0, len(y), group)),
+        dtype=float, count=len(starts),
+    )

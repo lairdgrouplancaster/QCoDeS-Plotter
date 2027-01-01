@@ -68,8 +68,9 @@ Check that the file:
 - was made by QCoDeS;
 - is in a folder that you have permission to use.
 
-If it is on a network drive, copy it to a local drive with every program closed,
-and open the copy. If the original is in use, see
+If the database is on a network drive, follow the
+[guidance on the extra files](data-safety.md#look-after-the-extra-files)
+to make a local copy, then open the copy. See also
 [Where to keep databases](opening-databases.md#where-to-keep-databases).
 
 ### A message says the WAL cannot be verified

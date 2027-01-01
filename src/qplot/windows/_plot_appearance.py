@@ -29,6 +29,9 @@ class PlotAppearance:
     traces: tuple[tuple[Any, TraceStyle], ...]
     order: tuple[PlotEntry, ...] = ()
     heatmaps: tuple[tuple[Any, HeatmapStyle], ...] = ()
+    # Axis scales and overlay sides follow the drawn grid, which can lag
+    # the Swap control and survive a change of slice plane.
+    displayed_transposed: bool = False
     colour: str | None = None
     colour_scale: Any = None  # Volumes extend the shared scale with slice scope.
 

@@ -1139,6 +1139,17 @@ class plot2d(
             )
 
 
+    @staticmethod
+    def _cell_transform(geometry: HeatmapGeometry) -> QtGui.QTransform:
+        # A hidden image retains its last painted rectangle, even after a
+        # refresh. Compose the current rectangle in the same order as Qt.
+        transform = QtGui.QTransform()
+        if geometry.is_uniform:
+            x, y, width, height = geometry.rect
+            transform.translate(x, y)
+            transform.scale(width / geometry.x.count, height / geometry.y.count)
+        return transform
+
     def heatmap_scene_sample(
         self, view: pg.ViewBox, point: QtCore.QPointF,
     ) -> tuple[int, int, float, float, float | complex] | None:
@@ -1149,7 +1160,8 @@ class plot2d(
         # Qt composes the item transform before painting. Projecting via
         # the ViewBox instead rounds differently at large absolute offsets.
         image = geometry.is_uniform
-        transform = (self.image if image else self.heatmap_mesh).sceneTransform()
+        renderer = self.image if image else self.heatmap_mesh
+        transform = self._cell_transform(geometry) * renderer.parentItem().sceneTransform()
 
         def x_edge(index: int) -> float:
             return transform.map(QtCore.QPointF(index if image else geometry.x.edges[index], 0.)).x()
@@ -1251,7 +1263,7 @@ class plot2d(
         # edges back to absolute coordinates first can move them by pixels.
         outline = self.hover_pixel_outline
         if geometry.is_uniform:
-            outline.setTransform(self.image.transform())
+            outline.setTransform(self._cell_transform(geometry))
             outline.setRect(QtCore.QRectF(i, j, 1, 1))
         else:
             outline.resetTransform()

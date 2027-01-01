@@ -263,22 +263,83 @@ def _plot_area_size_icon(size):
     return QtGui.QIcon(pixmap)
 
 
-class _CursorReadout(qtw.QWidget):
-    """Clip a full-width row of fields instead of squeezing them together."""
+class _CursorField(qtw.QLabel):
+    """Keep full text for copying and precision changes, even in a compact row."""
 
-    def __init__(self):
+    changed = QtCore.pyqtSignal()
+    reserved_width = 0
+
+    def setText(self, text):
+        if text != self.text():
+            super().setText(text)
+            self.changed.emit()
+
+    def clear(self):
+        self.setText("")
+
+    def full_width(self):
+        return max(self.reserved_width, self.fontMetrics().horizontalAdvance(self.text()) + 2)
+
+    def display_text(self):
+        if self.fontMetrics().horizontalAdvance(self.text()) > self.width():
+            return "…"
+        return self.text()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(self.rect(), self.alignment(), self.display_text())
+
+
+class _CursorReadout(qtw.QWidget):
+    """Reserve room for the run and each separator before fitting whole numbers."""
+
+    def __init__(self, labels):
         super().__init__()
         self.content = qtw.QWidget(self)
         self.content.installEventFilter(self)
-        self.setMinimumWidth(1)
+        self.labels = labels
+        self.description = ""
+
+    def setToolTip(self, text):
+        self.description = text
+        self.update_fields()
+
+    def update_fields(self):
+        index = self.labels.get("index")
+        fields = [label for key, label in self.labels.items() if key != "index" and not label.isHidden()]
+        values = [label.text().strip() for label in fields]
+        text = self.description
+        if index is not None and any(values):
+            text += f"\nCurrent: {index.text()} ({', '.join(values)})"
+        super().setToolTip(text)
+        self._align_content()
+        self.updateGeometry()
+
+    def _widths(self):
+        fields = [label for key, label in self.labels.items() if key != "index" and not label.isHidden()]
+        fixed = sum(label.minimumWidth() for label in self.content.findChildren(qtw.QLabel)
+                    if label not in fields and not label.isHidden())
+        return fields, fixed, self.content.fontMetrics().horizontalAdvance("…") + 2
 
     def sizeHint(self):
-        return self.content.sizeHint()
+        fields, fixed, _ = self._widths()
+        return QtCore.QSize(fixed + sum(label.full_width() for label in fields), self.content.sizeHint().height())
 
     def minimumSizeHint(self):
-        return QtCore.QSize(1, self.content.sizeHint().height())
+        fields, fixed, short = self._widths()
+        return QtCore.QSize(fixed + short * len(fields), self.content.sizeHint().height())
 
     def _align_content(self):
+        fields, fixed, short = self._widths()
+        spare = self.width() - fixed - len(fields) * short
+        for label in fields:
+            width = label.full_width()
+            if width - short > spare:
+                width = short
+            spare -= width - short
+            if label.minimumWidth() != width:
+                label.setFixedWidth(width)
         # Match the baseline of the vertically centred run description, keeping
         # the fixed-width font's descenders inside the available row.
         metrics = self.fontMetrics()
@@ -955,7 +1016,7 @@ class plotWidget(
         self.pos_labels = {}
 
         font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
-        container = _CursorReadout()
+        container = _CursorReadout(self.pos_labels)
         container.content.setFont(font)
         self.cursor_readout = container
         has_depth = self.cursor_has_depth
@@ -965,9 +1026,6 @@ class plotWidget(
             f"Square brackets show zero-based indices.\nValues in parentheses: ({values})."
         )
         container.setToolTip(self._cursor_readout_default_tooltip)
-        # Allow small plot windows to clip the readout without increasing their
-        # minimum width, while retaining its full size hint when space permits.
-        container.setMinimumWidth(1)
         layout = qtw.QHBoxLayout(container.content)
         layout.setSizeConstraint(qtw.QLayout.SizeConstraint.SetFixedSize)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -987,7 +1045,8 @@ class plotWidget(
                     self._cursor_z_separator = separator
                 elif axis == "depth":
                     self._cursor_depth_separator = separator
-            label = qtw.QLabel("")
+            label = _CursorField()
+            label.changed.connect(container.update_fields)
             label.setFont(font)
             label.setSizePolicy(qtw.QSizePolicy.Policy.Fixed, qtw.QSizePolicy.Policy.Preferred)
             # Leave spare index space after the text: the readout starts at
@@ -1534,7 +1593,9 @@ class plotWidget(
             if axis != "index":
                 # Two exponent digits are enough for ordinary measurements.
                 # Qt can grow a field for an exceptional three-digit exponent.
-                label.setMinimumWidth(label.fontMetrics().horizontalAdvance("0" * cursor_field_width(figures)))
+                label.reserved_width = label.fontMetrics().horizontalAdvance("0" * cursor_field_width(figures)) + 2
+        if labels:
+            self.cursor_readout.update_fields()
 
     def _update_cursor_index_width(self) -> None:
         """Reserve the largest source indices, independently of cursor position."""
@@ -1981,8 +2042,14 @@ class plotWidget(
 
         """
         remember_refresh_interval(self.spinBox, interval)
+        was_monitoring = self.monitor.isActive()
         self.monitor.stop()
-        if interval > 0 and self._can_process_refresh() and self._refresh_monitor_required():
+        if not self._can_process_refresh():
+            return
+        # An edit can pre-empt the tick that would explain why polling stopped.
+        if was_monitoring and self._report_automatic_reader_issue():
+            return
+        if interval > 0 and self._refresh_monitor_required():
             self.monitor.start(refresh_milliseconds(interval))
             
             
