@@ -7,6 +7,7 @@ from PyQt6 import QtCore, QtTest
 from PyQt6 import QtWidgets as qtw
 
 from qplot.configuration.config import config
+from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
 from qplot.windows._preferences import PreferencesDialog
 from qplot.windows._refresh_interval import (
     connect_refresh_interval_edits,
@@ -240,3 +241,22 @@ def test_hidden_live_sources_follow_and_rearm_the_exact_shared_rate(
         type_zero(window.spinBox)
         assert_interval(target, 0.)
         assert_interval(source, 0.)
+
+
+def test_idle_reader_replacement_keeps_run_list_and_live_plots_polling(tmp_path, monkeypatch):
+    with live_view(tmp_path, monkeypatch, 30.) as (window, open_plot):
+        plots = [open_plot(name) for name in ("signal_a", "signal_b")]
+        service = window.committed_reader
+        assert service.monitoring_mode == "wal"
+        previous = [plot.worker for plot in plots]
+        # Deliver all three timeouts inside the interval between helpers.
+        with monkeypatch.context() as restart:
+            restart.setattr(TrustedLiveReaderSupervisor, "monitoring_mode", property(lambda self: None))
+            for owner in (window, *plots):
+                owner.monitor.timeout.emit()
+                assert_interval(owner, 30.)
+        for plot, worker in zip(plots, previous, strict=True):
+            wait_for_plot_load(window, plot)
+            assert plot.worker is not worker
+        assert service.monitoring_issue is None
+    assert service.monitoring_issue == "Trusted reader unavailable."

@@ -608,10 +608,10 @@ class TrustedLiveReadService(TrustedDerivedReadService):
 
     @property
     def monitoring_issue(self) -> str | None:
-        """Only an accepted WAL reader can poll alongside an active writer."""
+        """A replacement helper has no journal observation until its first read."""
         mode = self.monitoring_mode
         if mode is None:
-            return "Trusted reader unavailable."
+            return "Trusted reader unavailable." if self.closing or self.closed else None
         if mode != "wal":
             return ("Automatic refresh requires WAL mode. qPlot checks for "
                     "a switch to WAL. Use Refresh manually when the database is idle.")
