@@ -85,9 +85,13 @@ def test_wide_manual_view_keeps_ordinary_trace_for_autoscale(
 @pytest.mark.parametrize("mode", ["peak", "mean"])
 @pytest.mark.parametrize("descending", [False, True])
 def test_reduction_preserves_partial_groups_and_extreme_coordinates(mode, descending, qapplication):
+    from qplot.tools.native_transform_math import reduced_line_samples
     from qplot.windows._native_transforms import NativePlotDataItem
 
     item = NativePlotDataItem()
+    single = np.array([42.])
+    for values in reduced_line_samples(single, single, 4, mode):
+        np.testing.assert_array_equal(values, single)
     x = np.arange(200.) ** 2
     if descending:
         x = x[::-1]

@@ -823,7 +823,7 @@ def reduced_line_samples(
     x: np.ndarray, y: np.ndarray, group: int, method: str,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Reduce finite mapped samples in acquisition order, including the tail."""
-    if group <= 1 or not len(y):
+    if group <= 1 or len(y) <= 1:
         return x, y
     group = min(group, len(y))
     end = len(y) - len(y) % group
