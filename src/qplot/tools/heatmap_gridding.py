@@ -681,17 +681,26 @@ def _place_readings(grid, indices, values, check_cancelled, *, scalar_numeric=Fa
         repeated = counts[indices] > 1
         indices, values = indices[repeated], values[repeated]
         if scalar_numeric and grid.dtype.kind == "f":
-            # Only revisits need an accumulator. Use the same counter-aware
-            # reduction as a bounded read, preserving the fast singleton path.
-            occupied = np.searchsorted(targets, indices)
-            averaged = _reduce_means(
-                targets.shape, (occupied,), values, check_cancelled=check_cancelled,
-                chunk_size=_CELL_CHECK_INTERVAL, complex_mode=None, scalar_numeric=True,
-            )
-            if averaged.dtype.hasobject:
-                grid = grid.astype(object)
-            grid[targets] = averaged
-            return grid
+            # Keep the counter-aware accumulator for every cell containing
+            # even one whole reading. Purely fractional cells can use the
+            # packed compensated sum below, including across sign changes.
+            whole = np.bincount(indices[values == np.trunc(values)], minlength=counts.size) > 0
+            check_cancelled()
+            counters = targets[whole[targets]]
+            if counters.size:
+                selected = whole[indices]
+                occupied = np.searchsorted(counters, indices[selected])
+                averaged = _reduce_means(
+                    counters.shape, (occupied,), values[selected], check_cancelled=check_cancelled,
+                    chunk_size=_CELL_CHECK_INTERVAL, complex_mode=None, scalar_numeric=True,
+                )
+                if averaged.dtype.hasobject:
+                    grid = grid.astype(object)
+                grid[counters] = averaged
+                if counters.size == targets.size:
+                    return grid
+                targets = targets[~whole[targets]]
+                indices, values = indices[~selected], values[~selected]
     else:
         # Object records can contain extended floats even in singletons.
         targets = np.flatnonzero(counts)
@@ -703,7 +712,9 @@ def _place_readings(grid, indices, values, check_cancelled, *, scalar_numeric=Fa
     # of the same sign. A plain sum of 1e16, 1, 1 would lose both small terms.
     # astype(copy=False) can retain the unsupported 'g' buffer format of
     # Windows longdouble even when it has the same width as a double.
-    packed = None if grid.dtype.kind == "O" else memoryview(np.asarray(ordered, dtype=float))
+    packed = None
+    if grid.dtype.kind != "O" or (scalar_numeric and values.dtype.kind == "f" and values.dtype.itemsize <= 8):
+        packed = memoryview(np.asarray(ordered, dtype=float))
     stops = np.cumsum(counts[targets])
     start = 0
     next_check = 0

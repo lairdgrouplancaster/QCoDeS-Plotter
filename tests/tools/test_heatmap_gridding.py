@@ -38,3 +38,24 @@ def test_means_are_exact_for_every_chunking(chunk_size, occupied_only):
 def test_occupied_only_rejects_values_it_would_cast(values):
     with pytest.raises(TypeError, match="real numeric values"):
         mean_grid((1, 1), np.array([0]), np.array([0]), values, occupied_only=True)
+
+
+def test_only_cells_with_whole_readings_need_counter_reduction(monkeypatch):
+    from qplot.tools import heatmap_gridding
+
+    calls = []
+    original = heatmap_gridding.bin_means
+
+    def observe(shape, *args, **kwargs):
+        calls.append(shape)
+        return original(shape, *args, **kwargs)
+
+    monkeypatch.setattr(heatmap_gridding, "bin_means", observe)
+    values = np.array([[.25, -.375, .5], [1., -.25, .125], [2., 2., 3.], [-.1, .1, 1e-25]])
+    rows = np.repeat(np.arange(4), 3)
+    grid = mean_grid((4, 1), rows, np.zeros_like(rows), values.ravel(),
+                     full_resolution=True, scalar_numeric=True)
+    expected = [float(sum(map(Fraction, row)) / 3) for row in values]
+    np.testing.assert_array_equal(grid.astype(float)[:, 0], expected)
+    assert str(grid[2, 0]) == "2." + "3" * 33
+    assert calls == [(2,)]
