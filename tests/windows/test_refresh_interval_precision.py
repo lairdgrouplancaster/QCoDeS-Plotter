@@ -7,7 +7,10 @@ from PyQt6 import QtCore, QtTest
 from PyQt6 import QtWidgets as qtw
 
 from qplot.configuration.config import config
-from qplot.datahandling.trusted_live_supervisor import TrustedLiveReaderSupervisor
+from qplot.datahandling.trusted_live_supervisor import (
+    TrustedLiveHelperExitedError,
+    TrustedLiveReaderSupervisor,
+)
 from qplot.windows._preferences import PreferencesDialog
 from qplot.windows._refresh_interval import (
     connect_refresh_interval_edits,
@@ -241,6 +244,32 @@ def test_hidden_live_sources_follow_and_rearm_the_exact_shared_rate(
         type_zero(window.spinBox)
         assert_interval(target, 0.)
         assert_interval(source, 0.)
+
+
+@pytest.mark.parametrize("edit_interval", [False, True])
+def test_failed_read_warns_live_plot_after_run_list_tick(tmp_path, monkeypatch, edit_interval):
+    with live_view(tmp_path, monkeypatch, 30.) as (window, open_plot):
+        plot = open_plot("signal_a")
+        service = window.committed_reader
+        assert "Loaded" in plot.plot_status.status_label.text()
+        assert window.monitor.isActive() and plot.monitor.isActive()
+
+        def lose_helper(*args, **kwargs):
+            raise TrustedLiveHelperExitedError("Reader exited during the version check")
+
+        monkeypatch.setattr(TrustedLiveReaderSupervisor, "submit_data_version", lose_helper)
+        with pytest.raises(TrustedLiveHelperExitedError):
+            service.submit_refresh().wait(5)
+        assert service.wait_closed(5)
+        window.monitor.timeout.emit()
+        assert not window.monitor.isActive()
+        if edit_interval:
+            window.spinBox.setValue(20.)
+        else:
+            assert plot.monitor.isActive()
+            plot.monitor.timeout.emit()
+        assert "Trusted reader unavailable" in plot.plot_status.status_label.text()
+        assert not plot.monitor.isActive()
 
 
 def test_idle_reader_replacement_keeps_run_list_and_live_plots_polling(tmp_path, monkeypatch):

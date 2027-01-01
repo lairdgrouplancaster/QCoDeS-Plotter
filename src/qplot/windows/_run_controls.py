@@ -759,7 +759,8 @@ class RunControlsMixin(_RunControlsBase):
             self._apply_refresh_interval(interval)
             return
         if refresh_reader(self)[1] is not None:
-            self._apply_refresh_interval(interval)
+            # Each plot needs its own tick to report a failed reader.
+            self._update_automatic_refresh_timer(interval)
             return
 
         # A file can disappear or be atomically replaced between timer ticks.

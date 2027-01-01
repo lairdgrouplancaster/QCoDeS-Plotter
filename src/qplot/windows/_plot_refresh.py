@@ -474,6 +474,12 @@ class PlotRefreshMixin(_PlotRefreshBase):
                 if controller.current_worker(worker):
                     self._ensure_refresh_monitor()
 
+    def _report_automatic_reader_issue(self) -> bool:
+        if issue := _automatic_reader_issue(self.ds):
+            self.show_status(issue, 0)
+            return True
+        return False
+
     def _refresh_monitor_required(self, dataset: Any | None = None) -> bool:
         """Keep polling until this plot has committed its terminal display."""
 
@@ -706,8 +712,7 @@ class PlotRefreshMixin(_PlotRefreshBase):
 
         if not self._refresh_controller().allows_refresh(automatic=not force):
             return
-        if not force and (issue := _automatic_reader_issue(self.ds)):
-            self.show_status(issue, 0)
+        if not force and self._report_automatic_reader_issue():
             return
 
         retry = False

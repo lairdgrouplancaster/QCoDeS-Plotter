@@ -2042,8 +2042,14 @@ class plotWidget(
 
         """
         remember_refresh_interval(self.spinBox, interval)
+        was_monitoring = self.monitor.isActive()
         self.monitor.stop()
-        if interval > 0 and self._can_process_refresh() and self._refresh_monitor_required():
+        if not self._can_process_refresh():
+            return
+        # An edit can pre-empt the tick that would explain why polling stopped.
+        if was_monitoring and self._report_automatic_reader_issue():
+            return
+        if interval > 0 and self._refresh_monitor_required():
             self.monitor.start(refresh_milliseconds(interval))
             
             
