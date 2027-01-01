@@ -3,7 +3,7 @@
 Declare new operations in ``operation_registry``, which also defines the
 array mapping and cancellation contract in ``execute_operations``.
 """
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from fractions import Fraction
 
 import numpy as np
@@ -90,6 +90,48 @@ def _numeric_object_samples(values, cancelled_callback=None):
     )
 
 
+# At most ten integer digits below the count limit. Leave room for
+# subtraction and carry without rounding decimal means to binary64.
+_COUNT_LIMIT = 2**32
+_COUNT_PLACES = 50
+_COUNT_PRECISION = _COUNT_PLACES + 14
+
+
+def _small_count_grid(values, cancelled_callback):
+    """Normalise whole cells alongside decimal count means for exact subtraction.
+
+    Only dense maps qualify. Keep gaps, fractional binary samples, extended
+    precision and large counters on the general rational path. A decimal
+    difference must be formed *before* conversion, even below 2**32.
+    """
+    if values.ndim != 2 or values.dtype.kind != "O":
+        return None
+    counts = np.empty_like(values, order="C")
+    for index, value in enumerate(_checked_samples(values, cancelled_callback)):
+        if isinstance(value, Decimal):
+            if not value.is_finite() or int(value.as_tuple().exponent) < -_COUNT_PLACES:
+                return None
+        elif type(value) is int or (type(value) is float and value.is_integer()):
+            value = int(value)
+        else:
+            return None
+        if not -_COUNT_LIMIT < value < _COUNT_LIMIT:
+            return None
+        counts.flat[index] = value
+    return counts
+
+
+def _count_differences(samples, step, cancelled_callback):
+    """Bound decimal work and round only the finished differences."""
+    left, right = samples[..., :-step], samples[..., step:]
+    result = np.empty(left.shape, dtype=float)
+    for start in range(0, result.size, 1024):
+        _check_cancelled(cancelled_callback)
+        block = slice(start, start + 1024)
+        result.flat[block] = right.flat[block] - left.flat[block]
+    return result
+
+
 def _uniform_coordinate_spacing(coordinates, spacing, cancelled_callback):
     """Check exact intervals before dropping the central sample's coefficient."""
     if not np.all(spacing == spacing[0]):
@@ -153,13 +195,15 @@ def _uniform_coordinate_spacing(coordinates, spacing, cancelled_callback):
 
 
 def _gradient_with_integer_samples(
-        data, coordinates, spacing, axis, integer_data, *, cancelled_callback=None):
+        data, coordinates, spacing, axis, integer_data, *, cancelled_callback=None, counts=False):
     """Use gradient's first-order edges and three-point interior stencil."""
     samples = np.moveaxis(np.asarray(data), axis, -1)
-    mixed_objects = samples.dtype.kind == "O" and not _integer_samples(samples, cancelled_callback)
+    mixed_objects = not counts and samples.dtype.kind == "O" and not _integer_samples(samples, cancelled_callback)
     dtype = np.float64 if integer_data else np.result_type(samples.dtype, np.float64)
     result = np.empty(samples.shape, dtype=dtype)
-    if integer_data:
+    if counts:
+        differences = _count_differences(samples, 1, cancelled_callback)
+    elif integer_data:
         differences = _integer_differences(samples, axis=-1,
                                            cancelled_callback=cancelled_callback)
     else:
@@ -215,9 +259,8 @@ def _gradient_with_integer_samples(
         if integer_data:
             # Subtract the two outer samples directly to avoid cancellation
             # and overflow when the centre is much larger than either one.
-            outer_difference = _integer_differences(
-                samples, axis=-1, step=2, cancelled_callback=cancelled_callback,
-            )
+            outer_difference = (_count_differences(samples, 2, cancelled_callback) if counts else
+                                _integer_differences(samples, axis=-1, step=2, cancelled_callback=cancelled_callback))
             if abs(dx) > np.finfo(float).max / 2:
                 central = (outer_difference / 2.) / dx
             else:
@@ -483,7 +526,18 @@ def subtract_mean(
     num_axis = 1 if axis == "x" else 0
 
     _check_cancelled(cancelled_callback)
-    if dataGrid.dtype.kind in "iuO":
+    counts = _small_count_grid(dataGrid, cancelled_callback)
+    if counts is not None and counts.size:
+        rows = np.moveaxis(counts, num_axis, -1)
+        result = np.empty(rows.shape, dtype=float)
+        with localcontext() as context:
+            context.prec = _COUNT_PRECISION + len(str(rows.shape[-1]))
+            for row, output in zip(rows, result, strict=True):
+                total = sum(_checked_samples(row, cancelled_callback))
+                for index, value in enumerate(_checked_samples(row, cancelled_callback)):
+                    output[index] = (value * len(row) - total) / len(row)
+        dataGrid = np.moveaxis(result, -1, num_axis)
+    elif dataGrid.dtype.kind in "iuO":
         # Center exact samples before conversion; NaN holes remain missing.
         # Work one row/column at a time so this path stays cancellable.
         samples = np.moveaxis(dataGrid, num_axis, -1)
@@ -737,12 +791,21 @@ def differentiate(
         )
 
     _check_cancelled(cancelled_callback)
-    integer_data = (_integer_samples(data, cancelled_callback)
-                    or _numeric_object_samples(data, cancelled_callback))
-    new_data = _gradient_with_integer_samples(
-        data, coordinates, spacing, axis_num, integer_data,
-        cancelled_callback=cancelled_callback,
-    )
+    counts = _small_count_grid(data, cancelled_callback)
+    if counts is not None:
+        with localcontext() as context:
+            context.prec = _COUNT_PRECISION
+            new_data = _gradient_with_integer_samples(
+                counts, coordinates, spacing, axis_num, True, counts=True,
+                cancelled_callback=cancelled_callback,
+            )
+    else:
+        integer_data = (_integer_samples(data, cancelled_callback)
+                        or _numeric_object_samples(data, cancelled_callback))
+        new_data = _gradient_with_integer_samples(
+            data, coordinates, spacing, axis_num, integer_data,
+            cancelled_callback=cancelled_callback,
+        )
     _check_cancelled(cancelled_callback)
     
     return {key : new_data}

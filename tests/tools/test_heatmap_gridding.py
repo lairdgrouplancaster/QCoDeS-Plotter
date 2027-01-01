@@ -1,5 +1,6 @@
 """Shared heatmap cell means keep their exactness however the work is chunked."""
 
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -59,3 +60,34 @@ def test_only_cells_with_whole_readings_need_counter_reduction(monkeypatch):
     np.testing.assert_array_equal(grid.astype(float)[:, 0], expected)
     assert str(grid[2, 0]) == "2." + "3" * 33
     assert calls == [(2,)]
+
+
+@pytest.mark.parametrize("base", [10**3, 10**9, 2**32, 10**12, 10**15])
+@pytest.mark.parametrize("n", [3, 7])
+def test_counter_operations_preserve_fractional_steps_and_csv(base, n, monkeypatch):
+    from qplot.tools import plot_tools
+
+    readings = np.full((3, n), float(base))
+    readings[:, 0] += [1, 2, 4]
+    grid = mean_grid((1, 3), np.zeros(3*n, int), np.repeat(np.arange(3), n),
+                     readings.ravel(), scalar_numeric=True, full_resolution=True)
+    exact = [Fraction(base) + Fraction(k, n) for k in (1, 2, 4)]
+    text = [str(v) for v in grid.flat]
+    calls = []
+    original = plot_tools.sample_fraction
+
+    def observe(value):
+        if isinstance(value, Decimal):
+            calls.append(value)
+        return original(value)
+
+    monkeypatch.setattr(plot_tools, "sample_fraction", observe)
+    data = {"z": grid, "x": np.arange(3.) / 64}
+    slopes = plot_tools.differentiate("x", data)["z"]
+    centred = plot_tools.subtract_mean("x", data)["z"]
+    expected = [(exact[1] - exact[0])*64, (exact[2] - exact[0])*32, (exact[2] - exact[1])*64]
+    np.testing.assert_allclose(slopes[0], list(map(float, expected)), atol=1e-14, rtol=1e-14)
+    residuals = [float(v - sum(exact)/3) for v in exact]
+    np.testing.assert_allclose(centred[0], residuals, atol=1e-14, rtol=1e-14)
+    assert text == [str(v) for v in grid.flat]
+    assert bool(calls) == (base >= 2**32)
