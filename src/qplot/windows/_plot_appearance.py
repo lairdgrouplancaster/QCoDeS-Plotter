@@ -29,6 +29,7 @@ class PlotAppearance:
     traces: tuple[tuple[Any, TraceStyle], ...]
     order: tuple[PlotEntry, ...] = ()
     heatmaps: tuple[tuple[Any, HeatmapStyle], ...] = ()
+    displayed_axes: tuple[str, str] | None = None
     colour: str | None = None
     colour_scale: Any = None  # Volumes extend the shared scale with slice scope.
 

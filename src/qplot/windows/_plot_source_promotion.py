@@ -243,9 +243,11 @@ def promote_plot_source(
             from .plot3d import plot3d
             widget, (key, param) = plot3d, volume
             args = (param,)
+        # Install the final axes before the first publication. Otherwise the
+        # provisional grid transposes the restored sides and ranges again.
         main.openWin(widget, key, *args,
                      refrate=refresh_interval_value(owner.spinBox), show=True, place=place_replacement,
-                     defer_initial_load=restoring)
+                     defer_initial_load=True)
         if replacement is None or not still_open(replacement):
             return None
         replacement.snap_to_trace_action.setChecked(owner.snap_to_trace_action.isChecked())

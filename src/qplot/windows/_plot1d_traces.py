@@ -41,6 +41,7 @@ from ._plot_axes import (
     Y_SIDES,
     AxisSwap,
     PlotAxisSelection,
+    displayed_axis_names,
     reversible_axes,
     transposed_sides,
 )
@@ -137,14 +138,26 @@ class Plot1DTraceMixin(PlotAxisSelection, _Plot1DTraceBase):
         self._apply_trace_style(key, line)
 
     def capture_appearance(self) -> PlotAppearance:
-        return PlotAppearance(self.plot_axes_swapped(), tuple((key, self.trace_style(key)) for key in self.lines))
+        axes = displayed_axis_names(self)
+        return PlotAppearance(
+            self.plot_axes_swapped(), tuple((key, self.trace_style(key)) for key in self.lines),
+            displayed_axes=(axes["x"], axes["y"]),
+        )
+
+    def _style_for_displayed_axes(self, style, saved: PlotAppearance):
+        """A pending heatmap publication will transpose both sets of sides together."""
+        axes = displayed_axis_names(self)
+        if saved.displayed_axes == (axes["y"], axes["x"]):
+            x, y = transposed_sides(style.x_axis, style.y_axis)
+            return replace(style, x_axis=x, y_axis=y)
+        return style
 
     def restore_appearance(self, saved: PlotAppearance) -> bool:
         if self.plot_axes_swapped() != saved.swapped and not self.set_plot_axes_swapped(saved.swapped):
             return False
         for key, style in saved.traces:
             if key in self.lines:
-                self.set_trace_style(key, style)
+                self.set_trace_style(key, self._style_for_displayed_axes(style, saved))
         return True
 
     def set_trace_order(self, keys: Sequence[Any]) -> None:

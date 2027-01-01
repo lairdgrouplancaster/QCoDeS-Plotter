@@ -1,5 +1,6 @@
 """Mix real QCoDeS line and heatmap datasets without altering their source DB."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from pyqtgraph.exporters import CSVExporter
 from qplot.windows._plot_data_viewbox import coordinate_viewbox
 from tests.support.windows.differentiation_integration import (
     apply_operations,
+    held_load,
     operation_option,
 )
 from tests.support.windows.heatmap_layer_integration import (
@@ -1402,3 +1404,62 @@ def test_colour_label_uses_drawn_measurement(mixed_plot, hidden):
     plot.set_heatmap_style(primary, original)
     label = plot.bar.axis.label.toPlainText()
     assert "drain" in label and "z" in label
+
+
+@pytest.mark.parametrize("mixed_plot", ["scale"], indirect=True)
+@pytest.mark.parametrize("published", [True, False])
+@pytest.mark.parametrize("action", ["cancel", "remove", "volume"])
+def test_swap_preserves_overlay_scale(mixed_plot, monkeypatch, published, action):
+    window, plot, runs = mixed_plot
+    if action == "remove":
+        _drop(plot, runs["drain"])
+        _added(plot, runs["drain"])
+    _drop(plot, runs["line"])
+    trace = _added(plot, runs["line"])
+    key = next(key for key, line in plot.lines.items() if line is trace)
+    plot.set_dataset_property("trace", key, "y_axis", "Right")
+    plot.vb.setRange(xRange=(0.2, 1.5), yRange=(8., 22.), padding=0)
+    primary = next(entry for entry in plot.plot_item_order if plot.is_primary(*entry))
+    editor = plot.open_plot_appearance_dialog() if action == "cancel" else None
+    with nullcontext() if published else held_load(plot, monkeypatch, False):
+        if editor:
+            editor.swap_axes.click()
+        else:
+            assert plot.set_plot_axes_swapped(True)
+        if published:
+            _wait_for(lambda: plot.axis_param["x"].name == "y" and not plot.worker.running)
+        if editor:
+            editor.reject()
+            result = plot
+        elif action == "remove":
+            result = plot.remove_plot_items([primary])
+        else:
+            _drop(plot, runs["volume"])
+            _wait_for(lambda: plot not in window.windows)
+            result = next(item for item in window.windows if item.visible)
+    _wait_for(lambda: result.worker is not None and not result.worker.running)
+    qtw.QApplication.processEvents()
+    swapped = published and action != "cancel"
+    trace = _added(result, runs["line"])
+    style = result.trace_style(next(key for key, line in result.lines.items() if line is trace))
+    assert (style.x_axis, style.y_axis) == (("Top", "Left") if swapped else ("Bottom", "Right"))
+    expected = [[8., 22.], [0.2, 1.5]] if swapped else [[0.2, 1.5], [8., 22.]]
+    np.testing.assert_allclose(result.vb.viewRange(), expected, atol=.01)
+    point = QtCore.QPointF(1., 1.)
+    on_line = trace.getViewBox().mapViewToScene(point)
+    on_map = result.vb.mapViewToScene(QtCore.QPointF(10., 1.) if swapped else QtCore.QPointF(1., 10.))
+    if swapped:
+        assert on_line.y() == pytest.approx(on_map.y(), abs=1)
+    else:
+        assert on_line.x() == pytest.approx(on_map.x(), abs=1)
+
+
+@pytest.mark.parametrize("mixed_plot", ["heatmap"], indirect=True)
+def test_new_map_labels_secondary_axes_on_first_render(mixed_plot, monkeypatch):
+    _, plot, runs = mixed_plot
+    monkeypatch.setattr(qtw.QMessageBox, "exec", lambda box: qtw.QMessageBox.StandardButton.Ok)
+    _drop(plot, runs["other_heatmap"])
+    _added(plot, runs["other_heatmap"])
+    for side, name, unit in [("top", "u", "K"), ("right", "v", "T")]:
+        caption = plot.plot.getAxis(side).label.toPlainText()
+        assert name in caption and unit in caption

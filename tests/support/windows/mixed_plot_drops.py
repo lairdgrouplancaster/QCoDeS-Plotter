@@ -47,7 +47,9 @@ def mixed_plot(request, tmp_path, monkeypatch):
         ("other_heatmap", "q", ("v", "u"), ("T", "K"), "V"),
         ("third_line", "r", ("t",), ("m",), "m"),
     ]
-    if request.param == "layer_labels":
+    if request.param == "scale":
+        specs.append(("volume", "volume", ("field", "y", "x"), ("T", "A", "V"), "A"))
+    if request.param in ("layer_labels", "scale"):
         specs.append(("drain", "drain", ("y", "x"), ("A", "V"), "A"))
     for key, name, axes, units, unit in specs:
         coordinates = [ManualParameter(axis, unit=axis_unit) for axis, axis_unit in zip(axes, units, strict=True)]
@@ -57,7 +59,13 @@ def mixed_plot(request, tmp_path, monkeypatch):
             measurement.register_parameter(coordinate)
         measurement.register_parameter(signal, setpoints=tuple(coordinates))
         with measurement.run() as saver:
-            if len(axes) == 1:
+            if len(axes) == 3:
+                for field in (0, 1):
+                    for y in (10, 20):
+                        for x in range(3):
+                            saver.add_result((coordinates[0], field), (coordinates[1], y),
+                                             (coordinates[2], x), (signal, field + y + x))
+            elif len(axes) == 1:
                 for x in range(3):
                     saver.add_result((coordinates[0], x), (signal, x))
             else:
@@ -80,7 +88,7 @@ def mixed_plot(request, tmp_path, monkeypatch):
         window.close_database(status=False)
         assert window.load_file(str(path))
         _wait_for(lambda: not window._database_load_active and window.run_selection.guid)
-        window.openPlot(guid=runs["heatmap" if request.param == "layer_labels" else request.param].guid)
+        window.openPlot(guid=runs["heatmap" if request.param in ("layer_labels", "scale") else request.param].guid)
         _wait_for(lambda: bool(window.windows))
         target = window.windows[-1]
         _wait_for(lambda: not target.worker.running and (
