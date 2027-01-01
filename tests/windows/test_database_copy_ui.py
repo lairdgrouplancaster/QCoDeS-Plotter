@@ -459,3 +459,41 @@ def test_database_menu_exports_only_embedded_measurements(
             values = dataset.get_parameter_data()["flux"]
             assert values["field"].tolist() == [-2, 0, 5]
             assert values["flux"].tolist() == [10 * run_id - 2, 10 * run_id, 10 * run_id + 5]
+
+
+def test_copy_keeps_runs_when_the_writer_closes_first(export_window, tmp_path, monkeypatch):
+    window, errors = export_window
+    source = tmp_path / "writer.db"
+    target = tmp_path / "saved.db"
+    plain = tmp_path / "plain.db"
+    initialise_or_create_database_at(str(source), journal_mode="WAL")
+    with closing(connect(str(source))) as writer:
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        experiment = load_or_create_experiment("count", sample_name="synthetic", conn=writer)
+        measurement = Measurement(exp=experiment)
+        measurement.register_custom_parameter("value")
+        for value in (1, 2, 3):
+            with measurement.run(write_in_background=False) as saver:
+                saver.add_result(("value", value))
+            if value == 1:
+                assert window.load_file(str(source))
+                wait_for(lambda: window.exportDatabaseAction.isEnabled() and window.RunList.topLevelItemCount() == 1)
+                window.monitor.stop()
+    before = trusted_database_artifact_state(source)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **kw: (str(target), ""))
+    window.exportDatabaseAction.trigger()
+    task = export_task_manager(window).history[-1]
+    wait_for(lambda: task.done)
+    assert not errors and not task.error
+    reader = window.committed_reader
+    window.close_database(status=False)
+    wait_for(lambda: reader.closed)
+    assert_database_artifacts_unchanged_except_trusted_shm(source, before)
+    plain.write_bytes(source.read_bytes())
+
+    def runs(path):
+        with closing(sqlite3.connect(sqlite_read_only_uri(path), uri=True)) as db:
+            return db.execute("SELECT count(*) FROM runs").fetchone()[0]
+
+    assert runs(plain) < 3
+    assert runs(target) == 3

@@ -26,10 +26,18 @@ how long QCoDeS may have to wait for a lock.
     Never delete a `-wal`, `-shm` or `-journal` file by hand. The `-wal` file can
     contain measurements that are not yet in the main file.
 
-These files normally disappear when every program using the database closes it
-properly. For the same reason, do not copy only the `.db` file while a database
-is in use. Use [**Save a copy of the database**](exporting.md#export-a-database)
-instead. Close qPlot before copying a file over an existing database. An
+If QCoDeS closes first and qPlot closes last, the `-wal` file can remain
+even after both programs have closed normally. Copying only the `.db` file
+can leave out entire runs, even if the copy opens without an error.
+
+Keep the database and its extra files together. Use
+[**Save a copy of the database**](exporting.md#export-a-database) to make a
+standalone copy under a new name. If you need to copy the file yourself,
+close all viewers, open and close the database in QCoDeS and check that
+the extra files have gone before copying the `.db` file alone.
+
+Never copy a database over one that is open or has extra files beside it.
+An old `-wal` file may belong to a different measurement. An
 in-place overwrite can retain the original file identity and leave a reader
 showing stale or mixed measurements. When an idle file changes while SQLite
 still reports the same data version, the trusted reader may stop and ask you
