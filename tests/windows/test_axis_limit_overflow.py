@@ -47,7 +47,7 @@ def _axis_controls(fft_plots, axis):
     for name in ("right_vb", "top_vb", "top_right_vb"):
         linked_viewbox = plot.__dict__.get(name)
         if linked_viewbox is not None:
-            assert linked_viewbox.geometry() == plot.vb.sceneBoundingRect()
+            assert linked_viewbox.sceneBoundingRect() == plot.vb.sceneBoundingRect()
             linked_viewbox.linkedXChanged()
             linked_viewbox.linkedYChanged()
     return plot, plot._axis_scale_controls[axis], plot._axis_scale_viewbox(axis)
@@ -83,7 +83,7 @@ def _complete_native_axis_layout(plot):
     for name in ("right_vb", "top_vb", "top_right_vb"):
         viewbox = plot.__dict__.get(name)
         if viewbox is not None:
-            assert viewbox.geometry() == plot.vb.sceneBoundingRect()
+            assert viewbox.sceneBoundingRect() == plot.vb.sceneBoundingRect()
             viewbox.linkedXChanged()
             viewbox.linkedYChanged()
     # Link notifications invalidate cached axis pictures. Paint the final
@@ -146,7 +146,7 @@ def test_axis_snapshots_follow_completed_overlay_geometry(
     def open_with_pending_geometry(requested_axis):
         open_dialog(requested_axis)
         viewbox = plot._axis_scale_viewbox(requested_axis)
-        geometry = plot.vb.sceneBoundingRect()
+        geometry = plot.vb.mapRectToScene(plot.vb.rect())
         # Reproduce an overlay awaiting the next main-view resize sync.
         viewbox.setGeometry(geometry.adjusted(0, 0, 0, 1) if axis == "x2"
                             else geometry.adjusted(0, 0, 1, 0))
@@ -156,7 +156,7 @@ def test_axis_snapshots_follow_completed_overlay_geometry(
     _plot, _controls, viewbox = _axis_controls(fft_plots, axis)
     assert plot.plot.layout.isActivated()
     for name in ("right_vb", "top_vb", "top_right_vb"):
-        assert plot.__dict__[name].geometry() == plot.vb.sceneBoundingRect()
+        assert plot.__dict__[name].sceneBoundingRect() == plot.vb.sceneBoundingRect()
     before = deepcopy(viewbox.getState())
     before_view = deepcopy(viewbox.viewRange())
     qapplication.processEvents()

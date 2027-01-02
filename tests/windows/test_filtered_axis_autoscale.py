@@ -267,10 +267,11 @@ def test_mutually_dependent_visible_auto_axes_settle_without_feedback(loaded_plo
     QTest.keyClick(x_range.fields["span"], QtCore.Qt.Key.Key_Return)
     qtw.QApplication.processEvents()
     np.testing.assert_allclose(window.vb.viewRange()[0], [12.6, 50.4])
-    # Native linking aligns screen coordinates, so the trace's owning view
-    # can expose a different edge sample when platform margins differ.
+    # Both views must include the same edge samples, even when the axis
+    # span is not an exact multiple of the screen pixel width.
     x, y = window.line.getData()
     visible = window.line.getViewBox().viewRange()[0]
+    np.testing.assert_array_equal(visible, window.vb.viewRange()[0])
     selected = y[(x >= visible[0]) & (x <= visible[1])]
     assert selected.size >= 2
     assert_data_bounds(window.right_vb.viewRange()[1], [selected.min(), selected.max()])

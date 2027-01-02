@@ -365,9 +365,9 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
     """Edit the range and behaviour of individual ViewBox axes in plot windows."""
 
     vbMenu: Any = None
-    right_vb: pg.ViewBox | None = None
-    top_vb: pg.ViewBox | None = None
-    top_right_vb: pg.ViewBox | None = None
+    right_vb: LinkedViewBox | None = None
+    top_vb: LinkedViewBox | None = None
+    top_right_vb: LinkedViewBox | None = None
     _axis_scale_editor: qtw.QWidget | None = None
     _axis_scale_dialog: qtw.QDialog | None = None
 
@@ -456,6 +456,17 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         self.plot.scene().addItem(view)
         return view
 
+    def _share_axis(self, view: LinkedViewBox, axis: AxisName) -> None:
+        """Follow one drawn axis. Links between windows share only the range."""
+        spec = AXIS_BY_NAME[axis]
+        owner = self._axis_scale_viewbox(axis)
+        # A PyQtGraph range link alone leaves the follower facing the wrong
+        # way. Match the direction on installation and on later reversals.
+        sync = view.sync_x_direction if spec.dimension == "x" else view.sync_y_direction
+        sync(owner)
+        owner.sigStateChanged.connect(sync)
+        view.linkView(spec.number, owner)
+
     def ensure_axis_views(self, *, top: bool = False, right: bool = False) -> None:
         """Install each secondary coordinate view and its signal handlers once."""
         first = self.right_vb is None and self.top_vb is None
@@ -463,17 +474,17 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if right and self.right_vb is None:
             self.right_vb = self._new_axis_view()
             self.plot.getAxis("right").linkToView(self.right_vb)
-            self.right_vb.setXLink(self.vb)
+            self._share_axis(self.right_vb, "x")
             created.append(self.right_vb)
         if top and self.top_vb is None:
             self.top_vb = self._new_axis_view()
             self.plot.getAxis("top").linkToView(self.top_vb)
-            self.top_vb.setYLink(self.vb)
+            self._share_axis(self.top_vb, "y")
             created.append(self.top_vb)
         if top and right and self.top_right_vb is None:
             self.top_right_vb = self._new_axis_view()
-            self.top_right_vb.setXLink(self.top_vb)
-            self.top_right_vb.setYLink(self.right_vb)
+            self._share_axis(self.top_right_vb, "x2")
+            self._share_axis(self.top_right_vb, "y2")
             created.append(self.top_right_vb)
 
         for view in created:
@@ -523,7 +534,9 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
 
     def updateViews(self, ev: object | None = None) -> None:
         """Align every overlay and relay each gesture once per independent axis."""
-        geometry = self.vb.sceneBoundingRect()
+        # ViewBox.boundingRect includes a painting margin. Giving that margin
+        # to a follower as data space shifts its linked range when reversed.
+        geometry = self.vb.mapRectToScene(self.vb.rect())
         for view in self._secondary_views():
             view.setGeometry(geometry)
         if ev is None:
@@ -823,7 +836,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         ui.mouseCheck.toggled.connect(lambda checked: self._axis_scale_mouse_toggled(axis, checked))
         ui.linkCombo.currentIndexChanged.connect(lambda _index: self._axis_scale_link_changed(axis))
         ui.visibleOnlyCheck.toggled.connect(lambda checked: self._axis_scale_visible_only_toggled(axis, checked))
-        ui.invertCheck.toggled.connect(lambda checked: self._axis_scale_invert_toggled(axis, checked))
+        ui.invertCheck.toggled.connect(lambda checked: self._set_axis_inverted(axis, checked))
         ui.logCheck.toggled.connect(lambda checked: self._axis_scale_log_toggled(axis, checked, from_editor=True))
         return ui
 
@@ -1130,10 +1143,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             view.enableAutoRange(number, saved.auto)
             view.state["autoVisibleOnly"][number] = saved.visible_only
             view.setMouseEnabled(**{dimension: saved.mouse})
-            if dimension == "x":
-                view.invertX(saved.inverted)
-            else:
-                view.invertY(saved.inverted)
+            self._set_axis_inverted(axis, saved.inverted)
             if saved.linked is not None:
                 self._apply_range_link(axis, saved.linked)
         self._axis_scale_custom_auto_axes = {axis for axis, saved in axes.items() if saved.filtered_auto}
@@ -1178,7 +1188,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
             self._axis_range_states[axis] = saved.editor
         view.state["autoVisibleOnly"][number] = saved.visible_only
         self._axis_scale_mouse_toggled(axis, saved.mouse)
-        self._axis_scale_invert_toggled(axis, saved.inverted)
+        self._set_axis_inverted(axis, saved.inverted)
         ui = self._axis_scale_controls.get(axis)
         if ui is not None and clear_draft:
             ui.rangeEntry.restore()
@@ -1701,7 +1711,7 @@ class PlotAxisScalingMixin(_PlotAxisScalingBase):
         if self._axis_range_state(axis).automatic:
             self._apply_axis_scale_filtered_auto(axis)
 
-    def _axis_scale_invert_toggled(self, axis: AxisName, checked: bool) -> None:
+    def _set_axis_inverted(self, axis: AxisName, checked: bool) -> None:
         viewbox = self._axis_scale_viewbox(axis)
         if self._axis_scale_dimension(axis) == "x":
             viewbox.invertX(checked)

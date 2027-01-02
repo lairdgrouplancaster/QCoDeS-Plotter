@@ -259,7 +259,7 @@ def test_only_trace_on_right_stays_aligned_with_bottom_axis(mixed_plot, qapplica
     qapplication.processEvents()
     host = plot.line.getViewBox()
     assert host is plot.right_vb
-    assert host.geometry() == plot.vb.sceneBoundingRect()
+    assert host.sceneBoundingRect() == plot.vb.sceneBoundingRect()
     point = QtCore.QPointF(1, 1)
     assert host.mapViewToScene(point).x() == pytest.approx(plot.vb.mapViewToScene(point).x(), abs=1)
 

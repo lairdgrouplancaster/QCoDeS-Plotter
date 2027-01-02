@@ -11,9 +11,29 @@ class LinkedViewBox(pg.ViewBox):
 
     linked_range_changed = QtCore.pyqtSignal()
 
+    def sync_x_direction(self, owner: pg.ViewBox) -> None:
+        self.invertX(owner.xInverted())
+
+    def sync_y_direction(self, owner: pg.ViewBox) -> None:
+        self.invertY(owner.yInverted())
+
     def linkedViewChanged(self, view, axis):
         before = self.viewRange()[axis]
-        super().linkedViewChanged(view, axis)
+        if view is not None and self.scene() is not None and view.scene() is self.scene():
+            # Views on the same plot share a data rectangle. Converting the
+            # range to units per screen pixel and back can drop an end sample.
+            if self.linksBlocked:
+                return
+            blocked = view.linksBlocked
+            view.blockLink(True)
+            try:
+                low, high = view.viewRange()[axis]
+                set_range = self.setXRange if axis == self.XAxis else self.setYRange
+                set_range(low, high, padding=0)
+            finally:
+                view.blockLink(blocked)
+        else:
+            super().linkedViewChanged(view, axis)
         if self.viewRange()[axis] != before:
             self.linked_range_changed.emit()
 
