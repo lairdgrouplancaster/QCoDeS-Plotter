@@ -79,7 +79,7 @@ the hosted Linux workflow uses the runner's temporary directory.
 
 ```console
 MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python -m pip install ./native -e . -r requirements/screenshots.txt
-MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python scripts/capture_demo_screenshots.py --expected-version 1.7.1
+MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python scripts/capture_demo_screenshots.py --expected-version 1.7.2
 MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache .venv-mac/bin/python scripts/screenshot_support.py validate
 ```
 
