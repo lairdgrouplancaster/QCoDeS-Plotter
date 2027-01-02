@@ -1,8 +1,9 @@
 # Installation
 
-qPlot runs on Windows (64-bit x64) and macOS (Apple silicon and Intel). You
-need [Python](https://www.python.org/downloads/) 3.12, 3.13 or 3.14. You do not
-need a compiler or administrator rights.
+qPlot runs on Windows x64 and macOS (Apple silicon and Intel). Use standard
+[CPython](https://www.python.org/downloads/) 3.12, 3.13 or 3.14. Installing
+qPlot 1.7.2 also installs QCoDeS 0.54.0 or later and the native reader 1.0.2.
+You do not need a compiler or administrator rights.
 
 ## Install qPlot
 

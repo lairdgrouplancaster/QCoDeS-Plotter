@@ -34,8 +34,10 @@ It describes the development version, which can be newer than the latest release
 
 ## Install
 
-qPlot runs on 64-bit Windows and on macOS, with Python 3.12, 3.13 or 3.14. In a
-new virtual environment, run:
+qPlot runs on Windows x64 and macOS (Apple silicon and Intel) with standard
+CPython 3.12, 3.13 or 3.14. Installing qPlot 1.7.2 brings in QCoDeS 0.54.0
+or later and the matching native reader. To install the latest stable release,
+run this command in a new virtual environment.
 
 ```console
 python -m pip install --only-binary=:all: qplotter

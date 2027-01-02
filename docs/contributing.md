@@ -112,16 +112,18 @@ python -m pip install --only-binary=:all: -e ".[dev]"
 Changes to the Python code take effect the next time you start qPlot, with
 `python -m qplot`.
 
-**If pip cannot find `qplotter-native`,** the development version needs a version
-of it that has not been released yet. If you have
-[a C compiler](distribution.md#native-development), build it first, then repeat
-the command above:
+**If pip cannot find `qplotter-native`**, check your
+[platform and interpreter](distribution.md#supported-platforms) and access
+to PyPI. The reader used by qPlot 1.7.2 is already on PyPI. If you are
+working on a branch that requires an unpublished reader and have
+[a C compiler](distribution.md#native-development), build it first and then
+repeat the installation.
 
 ```console
 python -m pip install --only-binary apsw ./native
 ```
 
-Otherwise, you can
+For an unpublished reader you can also
 [use a package built by GitHub](distribution.md#using-an-unpublished-native-package).
 
 ### 3. Make the change

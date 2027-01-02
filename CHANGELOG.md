@@ -4,10 +4,159 @@ All notable user-facing changes are recorded here.
 
 ## Unreleased
 
-- Removing the last heatmap from a line plot now disconnects its colour
-  scale. A detached volume cut can no longer take the active selection.
-- CSV batch review keeps skipped files excluded even if the action label
-  changes.
+## 1.7.2
+
+If you used qPlot 1.7.1 for analysis or to prepare figures, some results
+may need checking. **The original measurements in your QCoDeS database
+are unchanged.** The errors affected what qPlot displayed or calculated,
+including some figures and processed data exported from plots.
+
+### Results from 1.7.1 that may need checking
+
+Reopen the original runs in 1.7.2. Check the axes, units and processing,
+then repeat the affected calculations and compare them with your previous
+results. Replace any figures or exported columns that have changed. For a
+live run, compare the same part of the sweep.
+
+#### Figures, cursor readings and cuts
+
+- **Reverse axis with a second axis.** Check figures where two datasets
+  shared one axis but used different scales for the other. A trace or
+  heatmap could be drawn backwards against the shared scale. A peak at
+  0.5 V could appear at 3.5 V on a reversed 0–4 V axis even though the
+  cursor still said 0.5 V. This also affected exported figures and datasets
+  moved to a second axis after reversal. All datasets now follow the
+  direction of the axis they share.
+- **Numbers copied by eye.** The cursor readout could lose digits or an
+  exponent without warning. For example, `5.20000e-01` could look like
+  `5.20000`. Check values transcribed from heatmaps, slices and line plots,
+  especially in small windows or with long labels. This also affected
+  1.7.0. Hover over the readout to see the complete number.
+- **Hidden heatmaps.** The first heatmap remains the reference for the
+  cursor and cuts even when hidden. If its grid changed while hidden,
+  for example as a sweep grew or after **Swap X/Y**, the cursor could
+  report a different cell from the one under the pointer. Show the
+  reference map, check the coordinates and repeat any **H** or **V** cuts
+  and exports made from them.
+- **Downsample** was off by default. With **Peak** or **Mean**, an
+  incomplete group at the end of a trace could disappear, taking the
+  newest reading, a switching event or the last FFT bin with it. **Peak**
+  could also place an extremum at the middle of its group, a large shift
+  on some uneven sweeps. Check the figure with **Downsample** off. These
+  drawing errors did not remove samples from line CSV files.
+- **Zoom and axis limits.** After an interrupted axis swap, zooming could
+  load the wrong region of a large map. Check the extent of the loaded grid
+  and the fixed coordinate of each cut before exporting again. Cut markers
+  now follow the accepted cut. Very close values could also look identical
+  on logarithmic axes or colour scales. qPlot now preserves the distinction
+  where possible and explains when it cannot draw the data reliably.
+
+#### Calculations and exported values
+
+- **Phase averages.** A trace average, selection mean, mean over a region
+  of a slice or thumbnail could give 0° for +179° and −179°. The mean
+  direction is 180°. If the directions cancel, the mean is undefined.
+  Recheck averages near the wrap and regions containing opposing phases.
+  **Mean** downsampling could make the same error and now leaves wrapped
+  phase traces at full resolution. Averaging complex readings before
+  taking their phase is a separate calculation. Subtracting row or column
+  means still uses arithmetic means.
+- **Large counts and small differences.** Check averages of repeated
+  readings, reduced maps, mean cuts and their CSV files when the variation
+  is small compared with the offset. Single counts or fractional differences
+  could be lost. Equal readings averaged in different group sizes could
+  acquire a small false gradient. Grouping measured setpoints by the planned
+  sweep shape could also lose individual steps. Check the coordinates as
+  well as any derivative calculated from them.
+- **Subtract Mean** could lose small steps on a large background. One
+  missing reading could blank the whole trace. The mean now uses the
+  available readings and leaves a gap at a missing point.
+- **Limits after processing.** If you applied **Limit Minimum** or
+  **Limit Maximum** after a derivative, then swapped axes, the old limit
+  could clip a slope in different units. Changing the component of a
+  complex measurement could have the same effect. Check the quantity, units
+  and order of operations. qPlot now blocks changes that would apply a
+  limit to a different quantity. To swap axes on an ordinary line plot,
+  remove the limits, select **Apply/Refresh** and swap. Set the limits
+  in the new units and apply them again.
+- **Line transforms.** With an infinite setpoint, **dy/dx** and **Y vs. Y'**
+  could show a zero slope where none could be calculated. They now leave
+  a gap. Check transformed CSV files as well as plots.
+- **Power Spectrum (FFT).** Recheck the zero-frequency term and weak
+  components, especially for unevenly spaced data or a large background.
+  Rounding and the treatment of the mean during interpolation could change
+  the spectrum and its CSV export. **Subtract Mean** removes the mean of
+  the acquired readings. Interpolating onto an even grid can still leave
+  a non-zero mean on that grid.
+- **Max Traces** could bring a hidden trace back into view and into
+  **Average**. **Forget hidden traces** could leave a trace available to
+  the cursor and CSV export even though later transforms no longer reached
+  it. Check which runs contributed and whether each column had the intended
+  processing. **Max Traces** now respects your selection in **Plot settings**.
+  **Forget hidden traces** has been removed from the menu.
+
+### Plot CSV headings have changed
+
+With **Descriptive headers** selected (the default), plot CSV and TSV
+headings now identify the applied operations. They can also include fixed
+cut coordinates, details of the grid and, for runs from different databases,
+database paths. Slice exports have separate columns for processing and,
+where applicable, the complex component.
+
+**If a script looks up columns by name**, test it on a new export and
+update the names it expects. Clear **Descriptive headers** for shorter
+names. Check for local paths before sharing a file. These heading changes
+apply to plot exports. You can still export the raw measurements from the
+run list.
+
+### Working with plots
+
+- Edits in **Data operations** take effect when you select **Apply/Refresh**.
+  A refresh uses the last settings applied successfully. During a calculation,
+  or if it fails or is cancelled, the plot and its export retain the previous
+  result. Titles and annotations identify the processing applied to each
+  source. A live cut has its own operations and excludes those of the
+  parent heatmap.
+- Map and cut descriptions distinguish averaging at a single position
+  from combining different positions in a bin or inferring groups of
+  setpoints. A plot export uses the loaded grid, which may cover only
+  part of a large map.
+- 3D and array measurements with a missing scalar can now open with an
+  empty cell. Newly added maps show the name and unit on their axes.
+  Removing the last map from a line plot disconnects its colour scale.
+  A detached volume cut can no longer take over the selection.
+- **Peak** now draws each extremum at its recorded position and includes
+  the final group. Traces with gaps stay at full resolution.
+
+Mean downsampling now includes the end of every line and keeps close levels apart. Panning and zooming with Mean is slower on lines of about a million points or more. Peak is not noticeably affected.
+
+### Databases and live measurements
+
+- qPlot checks for replacement or overwriting of an open database. If it
+  cannot verify that the write-ahead log belongs to a replacement, it warns
+  that recent readings may be missing. Check warnings on the plot and the
+  export receipt. Ask the measurement owner for a verified standalone copy.
+  Keep the original database and its companion files together. qPlot refuses
+  databases with multiple hard links.
+- **Export selected runs as database** checks both the run number and
+  unique identifier of each selected run, so a reused number cannot
+  silently select a different measurement. Skipped files stay excluded
+  when you review a batch CSV export.
+- Automatic live refresh requires a local database in write-ahead logging
+  (WAL) mode. For a rollback-journal database, press **F5** when the writer
+  is idle. With automatic refresh enabled, monitoring resumes when QCoDeS
+  switches to WAL. Several large maps can take longer to update than the
+  refresh interval.
+- **Running (unknown)** means qPlot has no reliable total for the run.
+  If a plot warns that a source has stopped updating, it still shows the
+  last data received. Press **F5** and check that the warning clears before
+  using the result.
+
+### Installation
+
+qPlot supports standard CPython 3.12–3.14 on Windows x64 and macOS
+(Apple silicon and Intel). It requires QCoDeS 0.54.0 or later and works
+with NumPy 2.6. The native reader remains at 1.0.2.
 
 ## 1.7.1
 

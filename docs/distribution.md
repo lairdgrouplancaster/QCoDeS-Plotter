@@ -87,14 +87,14 @@ Install the latest stable PyPI release in a supported virtual environment.
 python -m pip install --only-binary=:all: qplotter
 ```
 
-The current development target is the stable application release `1.7.1`,
-with exact native dependency `1.0.2`. Existing candidate tags do not establish
-that publication succeeded. Preparing a PR does not publish either package.
+The 1.7.2 application uses the published `qplotter-native==1.0.2` wheels
+and requires QCoDeS 0.54.0 or later. Check PyPI for the application version
+before installing it. A tag alone does not establish publication.
 
 Once published, install that release explicitly with
 
 ```console
-python -m pip install --only-binary=:all: qplotter==1.7.1
+python -m pip install --only-binary=:all: qplotter==1.7.2
 ```
 
 To upgrade an existing `qplotter` environment after publication, close qPlot
@@ -110,22 +110,23 @@ compiling native source. `--only-binary=:all:` also prevents source builds of
 runtime dependencies. Application sdists remain on PyPI; native source builds
 are an explicit developer workflow from this repository or its CI native sdist.
 
-Before publication, install both validated wheels from the same revision.
-For a local Windows x64 build of 1.7.1, use
+To try a local build of the application before publication, install the
+validated application wheel in a fresh environment. Pip obtains the pinned
+native wheel from PyPI.
 
 ```console
-python -m pip install --only-binary=:all: dist/qplotter_native-1.0.2-cp311-abi3-win_amd64.whl dist/qplotter-1.7.1-py3-none-any.whl
+python -m pip install --only-binary=:all: dist/qplotter-1.7.2-py3-none-any.whl
 ```
 
-Use the native filename for your platform on macOS or Linux. Never mix artefacts from
-different revisions when validating a paired release.
+When validating a paired release with a new reader, supply both validated
+wheels from the same revision.
 
 Application installs expose the `qplot`, `qplot-cfg`, and `qplot-generate-db` entry
 points.
 
 ## Editable application development
 
-After the pinned native version is published:
+For 1.7.2, install the editable application with the published reader.
 
 ```console
 python -m pip install --only-binary=:all: -e ".[dev]"
@@ -139,10 +140,10 @@ setup.
 
 ### Using an unpublished native package
 
-Until the pinned native version is on PyPI, either
-[build it](#native-development) or take the wheel from a CI run of the same
-revision. On GitHub, open **Actions → CI**, choose a successful run and download
-the artifact for your platform. You must be signed in.
+This step applies only to branches that require an unpublished reader.
+Either [build it](#native-development) or take the wheel from a CI run of
+the same revision. On GitHub, sign in, open **Actions → CI** and download
+the artefact for your platform from a successful run that built it.
 
 | Platform | Artifact |
 | --- | --- |
@@ -168,7 +169,7 @@ and uninstall the overlapping packages before installing the replacement.
 
 ```console
 python -m pip uninstall -y qplot qcodes-plotter qcodes-plotter-native qplotter qplotter-native
-python -m pip install --only-binary=:all: qplotter==1.7.1
+python -m pip install --only-binary=:all: qplotter==1.7.2
 python -m pip check
 python -c "from importlib.metadata import packages_distributions; p = packages_distributions(); assert set(p['qplot']) == {'qplotter'}; assert set(p['qplot_native']) == {'qplotter-native'}"
 ```
@@ -232,8 +233,8 @@ check, not execution on those platforms, and the failure can mask further
 dependency issues.
 
 The candidate retains APSW 3.53.4.0 / SQLite 3.53.4, its source ID, ABI
-declarations and runtime guards. The Windows live reader change requires
-new qplotter-native 1.0.2 wheels across all supported platforms. The
+declarations and runtime guards. The published qplotter-native 1.0.2
+wheels include the Windows live reader fix. The
 native distribution's `Requires-Python: >=3.11`, build interpreter and
 `cp311-abi3` tag describe its retained stable ABI; they do not advertise
 application support for Python 3.11.
@@ -632,8 +633,8 @@ application version from `pyproject.toml`:
 
 | Tag | Native handling | PyPI uploads |
 | --- | --- | --- |
-| `native-and-app/v1.7.1` | Build and validate native `1.0.2` at this revision, if unpublished | Native wheels first, then application wheel/sdist |
-| `v1.7.2` (example future release) | Fetch and validate the application's exact published native pin | Application wheel/sdist only |
+| `native-and-app/v<version>` | Build and validate a new native version at this revision | Native wheels first, then application wheel/sdist |
+| `v1.7.2` | Fetch and validate the application's exact published native pin | Application wheel/sdist only |
 
 The workflow calls the entire CI workflow at the tagged revision. Failure of
 any build, static check, source-distribution suite, database-protection suite,
@@ -665,7 +666,7 @@ After application publication and byte verification, `public-installations`
 runs on all four platforms and every advertised CPython version (3.12–3.14).
 Each entry creates two fresh environments outside the original checkout.
 The ordinary path runs `python -m pip install --only-binary=:all:
-qplotter==1.7.1` against the public PyPI index with all runtime dependencies.
+qplotter==1.7.2` against the public PyPI index with all runtime dependencies.
 The editable path fetches the exact tested commit into a fresh checkout and
 installs `.[dev]` with `qplotter-native==1.0.2` resolved from public PyPI.
 Neither path installs a local release wheel; the validated artifacts are only
@@ -716,60 +717,54 @@ See the [official publishing guide](https://packaging.python.org/en/latest/guide
    release version before tagging; never move a published tag. If migrating
    from token publishing, revoke/remove the old upload tokens/secrets.
 
-### Application 1.7.1 release commands
+### Application 1.7.2 release commands
 
-Version 1.7.1 uses native reader 1.0.2 for the Windows WAL polling fix.
-Use a paired release while native 1.0.2 is unpublished.
+This is an application-only release. The native source is unchanged from
+`native-and-app/v1.7.1`. Keep the published `qplotter-native==1.0.2` and
+`apsw==3.53.4.0` pins. Check that PyPI has all four compatible native wheels
+and that none has been withdrawn. Confirm that the application version and
+tag are unused.
 
-Complete the account setup and merge the reviewed packaging/release changes
-and this cycle's reviewed screenshot set to `main`. Complete pre-tag screenshot
-verification from [the documentation process](documentation-releases.md#local-generation-and-pre-tag-verification).
-With application `1.7.1` and native `1.0.2`, use the configured Git remote
-and credentials. Replace `RUN_ID/ATTEMPT` with the reviewed generation ID.
+Complete the [release checklist](#release-checklist) through the pre-tag
+checks, including account setup and the review of this cycle's screenshots.
+After merging the preparation PR, require comprehensive CI on the exact
+commit to be tagged. Use the configured Git remote and credentials.
+On a clean checkout of that commit, compare the output of `git rev-parse HEAD`
+with the successful run. Replace `RUN_ID/ATTEMPT` with the reviewed
+[generation ID](documentation-releases.md#local-generation-and-pre-tag-verification).
 
 ```console
-git fetch origin
-git switch main
-git pull --ff-only origin main
+git rev-parse HEAD
 python scripts/validate_distribution.py --check-clean
 python scripts/screenshot_support.py verify-release --require-clean --generation-id RUN_ID/ATTEMPT
-git tag -a native-and-app/v1.7.1 -m "qPlot 1.7.1 and qplotter-native 1.0.2"
-git push origin refs/tags/native-and-app/v1.7.1
 ```
 
-Use the activated project venv for Python; on macOS set
-`MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache` for Python commands that may
-import Matplotlib. The tag push is the publication trigger. Review its hosted
-CI results before approving `pypi-native`. Confirm verification of the published
-native wheels succeeds before approving `pypi-application`. After the tag
-workflow succeeds, follow the
-[release checklist](#release-checklist) to publish and verify the GitHub Release.
+Use the activated project environment. On macOS set
+`MPLCONFIGDIR=/private/tmp/qplot-matplotlib-cache` for commands that may
+import Matplotlib. If the source changes, reassess the checks and the
+screenshot fingerprint before proceeding.
 
-### Later Python-only releases
-
-Update the application version (for example to `1.7.2`) and changelog, keep
-the exact native/APSW pins when still compatible, and merge the changes. Do
-not change native sources/ABI under an existing native version. Then:
-
-Regenerate and review screenshots for this preparation cycle, merge the entire
-approved set and its record, then run the clean-candidate pre-tag verification
-from [the documentation process](documentation-releases.md#local-generation-and-pre-tag-verification)
-before the tag commands below.
+Only after explicit release approval, replace `APPROVED_SHA` with the full
+commit ID above. Pushing the annotated tag starts the publication workflow.
 
 ```console
-git fetch origin
-git switch main
-git pull --ff-only origin main
-python scripts/validate_distribution.py --check-clean
-git tag -a v1.7.2 -m "qPlot 1.7.2"
+git tag -a v1.7.2 APPROVED_SHA -m "qPlot 1.7.2"
 git push origin refs/tags/v1.7.2
 ```
 
-The native release must already contain all four non-yanked compatible wheels.
-CI installs those exact PyPI files and validates the new application against
-them. Only `pypi-application` needs approval. When native/SQLite compatibility
-changes, bump the native version and every coordinated application/validator/
-reader pin, then use a new `native-and-app/v<application-version>` tag.
+The workflow validates the application against the published native
+wheels. Check the tag's CI and native verification before approving
+`pypi-application`. There is no native upload or native approval for 1.7.2.
+Wait for public installation checks to pass before preparing the GitHub
+Release from the existing tag.
+
+### Future native changes
+
+When native code or SQLite compatibility changes, update the native
+version and all corresponding application, validator and reader pins.
+Use a new `native-and-app/v<application-version>` tag for a paired release.
+After CI passes, approve `pypi-native` first. Verify all four published
+wheels before approving `pypi-application`.
 
 Uploads deliberately do not use `skip-existing`. If a job fails after native
 publication, rerun the failed jobs in GitHub Actions; successful upload jobs
@@ -821,22 +816,26 @@ a PyPI release.
 
 The [paired 1.7.0 run](https://github.com/lairdgrouplancaster/QCoDeS-Plotter/actions/runs/52168426530)
 stopped before publication because the build changed the quotation marks in
-a Windows dependency marker. The tag stays in place. The next paired release
-uses application 1.7.1 and the unpublished native reader 1.0.2.
+a Windows dependency marker. The tag stays in place. The subsequent paired
+release used `native-and-app/v1.7.1`. All four native 1.0.2 wheels are
+published on PyPI and are reused for the 1.7.2 application.
 
 ## Release checklist
 
 Complete these steps for both application-only and paired releases.
 
 1. Update the version in `pyproject.toml`. For prereleases, use the PEP 440
-   package form, such as `1.6.0b1`, with a matching Git tag prefixed by `v`,
+   package form, such as `1.6.0b3`, with a matching Git tag prefixed by `v`,
    such as `v1.6.0b3` for an application-only release or
    `native-and-app/v1.6.0b3` for a paired release.
 2. Move relevant entries from `CHANGELOG.md`'s Unreleased section into the new
    release section.
 3. Run `python -m ruff check .`.
-4. Run `python -m mypy`.
-5. Run `python -m pytest`.
+4. Run the [typing inventory and mypy](testing.md#static-analysis) in the
+   analysis environment. Run `python scripts/check_architecture_ratchet.py
+   --base-commit BASE_SHA` against the base of the change.
+5. Run `python -m pytest` or the [two-pass suite](testing.md) on a quiet
+   machine. Run timing tests serially.
 6. Run `python scripts/validate_distribution.py --check-clean`.
 7. Run `python -m build native --outdir dist` and `python -m build`.
 8. Run `python scripts/validate_distribution.py dist`. Install the metadata
@@ -851,8 +850,9 @@ Complete these steps for both application-only and paired releases.
     use the repaired manylinux artifact for Linux publication.
 12. Start `python -m qplot`, inspect it and close it normally.
 13. Confirm README install and compatibility notes still match the release.
-14. Confirm the publisher and environment settings. With approval, push the
-    appropriate tag using the commands above. This starts PyPI publication.
+14. Confirm the trusted publishers, environment settings and tag protection.
+    Require comprehensive validation on the exact final commit. With
+    approval, push the appropriate tag to start the publication workflow.
 15. Wait for the release workflow on that tag to succeed, including final PyPI
     verification and all `public-installations` jobs. Confirm the published
     application version matches the tag.
